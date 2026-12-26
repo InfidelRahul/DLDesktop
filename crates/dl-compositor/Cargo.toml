@@ -10,6 +10,9 @@ dl-core = { path = "../dl-core" }
 dl-ipc = { path = "../dl-ipc" }
 dl-shell = { path = "../dl-shell" }
 dl-ui = { path = "../dl-ui" }
+smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop", "renderer_gl", "backend_egl"] }
 
 [dev-dependencies]

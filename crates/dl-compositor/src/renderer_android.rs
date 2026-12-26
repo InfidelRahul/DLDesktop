@@ -1,0 +1,982 @@
+//! Direct Android `libEGL.so` + `libGLESv2.so` presenter for `dl-compositor`.
+//!
+//! Avoids Smithay's `backend_egl` `LazyLock` which hardcodes Linux SONAME
+//! `libEGL.so.1` and panics on Android (`/system/lib64/libEGL.so`).
+//! Composites cached `dl-ui::Canvas` chrome spans and real Wayland `wl_shm`
+//! window surface trees in exact z-order using a minimal GLES2 quad shader.
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::{c_char, c_int, c_uint, c_void};
+
+use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode, WindowId};
+use dl_shell::SceneCommand;
+use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
+use smithay::output::Output;
+use smithay::reexports::wayland_server::backend::ObjectId;
+use smithay::reexports::wayland_server::protocol::wl_shm::Format as ShmFormat;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::Resource;
+use smithay::wayland::compositor::{
+    with_states, with_surface_tree_downward, SubsurfaceCachedState, TraversalAction,
+};
+use smithay::wayland::shm::with_buffer_contents;
+
+use crate::chrome::rasterize_span_to_canvas;
+use crate::state::DlCompositorState;
+
+const RTLD_LAZY: c_int = 1;
+
+const EGL_DEFAULT_DISPLAY: *mut c_void = core::ptr::null_mut();
+const EGL_NO_DISPLAY: *mut c_void = core::ptr::null_mut();
+const EGL_NO_CONTEXT: *mut c_void = core::ptr::null_mut();
+const EGL_NO_SURFACE: *mut c_void = core::ptr::null_mut();
+const EGL_RED_SIZE: c_int = 0x3024;
+const EGL_GREEN_SIZE: c_int = 0x3023;
+const EGL_BLUE_SIZE: c_int = 0x3022;
+const EGL_ALPHA_SIZE: c_int = 0x3021;
+const EGL_SURFACE_TYPE: c_int = 0x3033;
+#[cfg(test)]
+const EGL_PBUFFER_BIT: c_int = 0x0001;
+const EGL_WINDOW_BIT: c_int = 0x0004;
+const EGL_RENDERABLE_TYPE: c_int = 0x3040;
+const EGL_OPENGL_ES2_BIT: c_int = 0x0004;
+const EGL_HEIGHT: c_int = 0x3056;
+const EGL_WIDTH: c_int = 0x3057;
+const EGL_CONTEXT_CLIENT_VERSION: c_int = 0x3098;
+const EGL_NONE: c_int = 0x3038;
+
+const GL_COLOR_BUFFER_BIT: c_uint = 0x0000_4000;
+const GL_TRIANGLE_STRIP: c_uint = 0x0005;
+const GL_BLEND: c_uint = 0x0BE2;
+const GL_ONE: c_uint = 1;
+const GL_ONE_MINUS_SRC_ALPHA: c_uint = 0x0303;
+const GL_TEXTURE_2D: c_uint = 0x0DE1;
+const GL_TEXTURE0: c_uint = 0x84C0;
+const GL_TEXTURE_MIN_FILTER: c_uint = 0x2801;
+const GL_TEXTURE_MAG_FILTER: c_uint = 0x2800;
+const GL_TEXTURE_WRAP_S: c_uint = 0x2802;
+const GL_TEXTURE_WRAP_T: c_uint = 0x2803;
+const GL_LINEAR: c_int = 0x2601;
+const GL_CLAMP_TO_EDGE: c_int = 0x812F;
+const GL_UNPACK_ALIGNMENT: c_uint = 0x0CF5;
+const GL_RGBA: c_uint = 0x1908;
+const GL_UNSIGNED_BYTE: c_uint = 0x1401;
+const GL_FLOAT: c_uint = 0x1406;
+const GL_VERTEX_SHADER: c_uint = 0x8B31;
+const GL_FRAGMENT_SHADER: c_uint = 0x8B30;
+const GL_COMPILE_STATUS: c_uint = 0x8B81;
+const GL_LINK_STATUS: c_uint = 0x8B82;
+
+const VERT_SRC: &[u8] = b"\
+attribute vec2 a_pos;\n\
+uniform vec4 u_rect;\n\
+uniform vec2 u_viewport;\n\
+varying vec2 v_uv;\n\
+void main() {\n\
+    v_uv = a_pos;\n\
+    vec2 px = u_rect.xy + a_pos * u_rect.zw;\n\
+    vec2 ndc = vec2((px.x / u_viewport.x) * 2.0 - 1.0, 1.0 - (px.y / u_viewport.y) * 2.0);\n\
+    gl_Position = vec4(ndc, 0.0, 1.0);\n\
+}\n\0";
+
+const FRAG_SRC: &[u8] = b"\
+precision mediump float;\n\
+varying vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+uniform int u_swizzle;\n\
+void main() {\n\
+    vec4 c = texture2D(u_tex, v_uv);\n\
+    if (u_swizzle == 1) {\n\
+        gl_FragColor = vec4(c.b, c.g, c.r, c.a);\n\
+    } else if (u_swizzle == 2) {\n\
+        gl_FragColor = vec4(c.b, c.g, c.r, 1.0);\n\
+    } else {\n\
+        gl_FragColor = c;\n\
+    }\n\
+}\n\0";
+
+extern "C" {
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+unsafe fn open_any(names: &[&[u8]]) -> Result<*mut c_void, String> {
+    for name in names {
+        let h = dlopen(name.as_ptr() as *const c_char, RTLD_LAZY);
+        if !h.is_null() {
+            return Ok(h);
+        }
+    }
+    Err(format!(
+        "dlopen failed for {:?}",
+        names
+            .iter()
+            .map(|b| String::from_utf8_lossy(&b[..b.len().saturating_sub(1)]).into_owned())
+            .collect::<Vec<_>>()
+    ))
+}
+
+unsafe fn sym<T>(handle: *mut c_void, name: &[u8]) -> Result<T, String> {
+    let p = dlsym(handle, name.as_ptr() as *const c_char);
+    if p.is_null() {
+        return Err(format!(
+            "missing symbol {}",
+            String::from_utf8_lossy(&name[..name.len().saturating_sub(1)])
+        ));
+    }
+    Ok(core::mem::transmute_copy(&p))
+}
+
+struct EglApi {
+    get_display: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    initialize: unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int) -> c_uint,
+    choose_config:
+        unsafe extern "C" fn(*mut c_void, *const c_int, *mut *mut c_void, c_int, *mut c_int) -> c_uint,
+    create_context:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *const c_int) -> *mut c_void,
+    create_window_surface:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *const c_int) -> *mut c_void,
+    #[cfg(test)]
+    create_pbuffer_surface:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_int) -> *mut c_void,
+    make_current:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> c_uint,
+    query_surface: unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, *mut c_int) -> c_uint,
+    swap_buffers: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_uint,
+    destroy_surface: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_uint,
+    destroy_context: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_uint,
+    terminate: unsafe extern "C" fn(*mut c_void) -> c_uint,
+    get_error: unsafe extern "C" fn() -> c_int,
+}
+
+impl EglApi {
+    unsafe fn load() -> Result<Self, String> {
+        let h = open_any(&[b"libEGL.so\0", b"libEGL.so.1\0"])?;
+        Ok(Self {
+            get_display: sym(h, b"eglGetDisplay\0")?,
+            initialize: sym(h, b"eglInitialize\0")?,
+            choose_config: sym(h, b"eglChooseConfig\0")?,
+            create_context: sym(h, b"eglCreateContext\0")?,
+            create_window_surface: sym(h, b"eglCreateWindowSurface\0")?,
+            #[cfg(test)]
+            create_pbuffer_surface: sym(h, b"eglCreatePbufferSurface\0")?,
+            make_current: sym(h, b"eglMakeCurrent\0")?,
+            query_surface: sym(h, b"eglQuerySurface\0")?,
+            swap_buffers: sym(h, b"eglSwapBuffers\0")?,
+            destroy_surface: sym(h, b"eglDestroySurface\0")?,
+            destroy_context: sym(h, b"eglDestroyContext\0")?,
+            terminate: sym(h, b"eglTerminate\0")?,
+            get_error: sym(h, b"eglGetError\0")?,
+        })
+    }
+}
+
+struct GlesApi {
+    create_shader: unsafe extern "C" fn(c_uint) -> c_uint,
+    shader_source: unsafe extern "C" fn(c_uint, c_int, *const *const c_char, *const c_int),
+    compile_shader: unsafe extern "C" fn(c_uint),
+    get_shader_iv: unsafe extern "C" fn(c_uint, c_uint, *mut c_int),
+    get_shader_info_log: unsafe extern "C" fn(c_uint, c_int, *mut c_int, *mut c_char),
+    delete_shader: unsafe extern "C" fn(c_uint),
+    create_program: unsafe extern "C" fn() -> c_uint,
+    attach_shader: unsafe extern "C" fn(c_uint, c_uint),
+    link_program: unsafe extern "C" fn(c_uint),
+    get_program_iv: unsafe extern "C" fn(c_uint, c_uint, *mut c_int),
+    get_program_info_log: unsafe extern "C" fn(c_uint, c_int, *mut c_int, *mut c_char),
+    delete_program: unsafe extern "C" fn(c_uint),
+    use_program: unsafe extern "C" fn(c_uint),
+    get_attrib_location: unsafe extern "C" fn(c_uint, *const c_char) -> c_int,
+    get_uniform_location: unsafe extern "C" fn(c_uint, *const c_char) -> c_int,
+    uniform_2f: unsafe extern "C" fn(c_int, f32, f32),
+    uniform_4f: unsafe extern "C" fn(c_int, f32, f32, f32, f32),
+    uniform_1i: unsafe extern "C" fn(c_int, c_int),
+    enable_vertex_attrib_array: unsafe extern "C" fn(c_uint),
+    vertex_attrib_pointer:
+        unsafe extern "C" fn(c_uint, c_int, c_uint, u8, c_int, *const c_void),
+    draw_arrays: unsafe extern "C" fn(c_uint, c_int, c_int),
+    viewport: unsafe extern "C" fn(c_int, c_int, c_int, c_int),
+    clear_color: unsafe extern "C" fn(f32, f32, f32, f32),
+    clear: unsafe extern "C" fn(c_uint),
+    enable: unsafe extern "C" fn(c_uint),
+    blend_func: unsafe extern "C" fn(c_uint, c_uint),
+    gen_textures: unsafe extern "C" fn(c_int, *mut c_uint),
+    delete_textures: unsafe extern "C" fn(c_int, *const c_uint),
+    active_texture: unsafe extern "C" fn(c_uint),
+    bind_texture: unsafe extern "C" fn(c_uint, c_uint),
+    tex_parameter_i: unsafe extern "C" fn(c_uint, c_uint, c_int),
+    pixel_store_i: unsafe extern "C" fn(c_uint, c_int),
+    tex_image_2d: unsafe extern "C" fn(
+        c_uint,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        c_uint,
+        c_uint,
+        *const c_void,
+    ),
+    #[cfg(test)]
+    read_pixels:
+        unsafe extern "C" fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void),
+}
+
+impl GlesApi {
+    unsafe fn load() -> Result<Self, String> {
+        let h = open_any(&[b"libGLESv2.so\0", b"libGLESv2.so.2\0"])?;
+        Ok(Self {
+            create_shader: sym(h, b"glCreateShader\0")?,
+            shader_source: sym(h, b"glShaderSource\0")?,
+            compile_shader: sym(h, b"glCompileShader\0")?,
+            get_shader_iv: sym(h, b"glGetShaderiv\0")?,
+            get_shader_info_log: sym(h, b"glGetShaderInfoLog\0")?,
+            delete_shader: sym(h, b"glDeleteShader\0")?,
+            create_program: sym(h, b"glCreateProgram\0")?,
+            attach_shader: sym(h, b"glAttachShader\0")?,
+            link_program: sym(h, b"glLinkProgram\0")?,
+            get_program_iv: sym(h, b"glGetProgramiv\0")?,
+            get_program_info_log: sym(h, b"glGetProgramInfoLog\0")?,
+            delete_program: sym(h, b"glDeleteProgram\0")?,
+            use_program: sym(h, b"glUseProgram\0")?,
+            get_attrib_location: sym(h, b"glGetAttribLocation\0")?,
+            get_uniform_location: sym(h, b"glGetUniformLocation\0")?,
+            uniform_2f: sym(h, b"glUniform2f\0")?,
+            uniform_4f: sym(h, b"glUniform4f\0")?,
+            uniform_1i: sym(h, b"glUniform1i\0")?,
+            enable_vertex_attrib_array: sym(h, b"glEnableVertexAttribArray\0")?,
+            vertex_attrib_pointer: sym(h, b"glVertexAttribPointer\0")?,
+            draw_arrays: sym(h, b"glDrawArrays\0")?,
+            viewport: sym(h, b"glViewport\0")?,
+            clear_color: sym(h, b"glClearColor\0")?,
+            clear: sym(h, b"glClear\0")?,
+            enable: sym(h, b"glEnable\0")?,
+            blend_func: sym(h, b"glBlendFunc\0")?,
+            gen_textures: sym(h, b"glGenTextures\0")?,
+            delete_textures: sym(h, b"glDeleteTextures\0")?,
+            active_texture: sym(h, b"glActiveTexture\0")?,
+            bind_texture: sym(h, b"glBindTexture\0")?,
+            tex_parameter_i: sym(h, b"glTexParameteri\0")?,
+            pixel_store_i: sym(h, b"glPixelStorei\0")?,
+            tex_image_2d: sym(h, b"glTexImage2D\0")?,
+            #[cfg(test)]
+            read_pixels: sym(h, b"glReadPixels\0")?,
+        })
+    }
+}
+
+struct GlProgram {
+    id: c_uint,
+    a_pos: c_int,
+    u_rect: c_int,
+    u_viewport: c_int,
+    u_tex: c_int,
+    u_swizzle: c_int,
+}
+
+enum CachedLayer {
+    Chrome {
+        logical_pos: (i32, i32),
+        logical_size: (i32, i32),
+        tex_id: c_uint,
+    },
+    WindowSlot {
+        window_id: WindowId,
+        dest: Rect,
+        in_overview: bool,
+    },
+}
+
+struct WindowTex {
+    tex_id: c_uint,
+}
+
+pub struct EglPresenter {
+    egl: EglApi,
+    gl: GlesApi,
+    display: *mut c_void,
+    config: *mut c_void,
+    context: *mut c_void,
+    surface: *mut c_void,
+    program: Option<GlProgram>,
+    clear_color: (f32, f32, f32, f32),
+    last_scene: Vec<SceneCommand>,
+    last_buf_scale: i32,
+    cached_layers: Vec<CachedLayer>,
+    window_textures: HashMap<ObjectId, WindowTex>,
+    tight_scratch: Vec<u8>,
+}
+
+fn to_clear_rgba(c: ColorRgba) -> (f32, f32, f32, f32) {
+    let a = c.a as f32 / 255.0;
+    (
+        (c.r as f32 / 255.0) * a,
+        (c.g as f32 / 255.0) * a,
+        (c.b as f32 / 255.0) * a,
+        a,
+    )
+}
+
+unsafe fn compile_shader(gl: &GlesApi, kind: c_uint, src: &[u8]) -> Result<c_uint, String> {
+    let shader = (gl.create_shader)(kind);
+    if shader == 0 {
+        return Err(String::from("glCreateShader returned 0"));
+    }
+    let ptr = src.as_ptr() as *const c_char;
+    (gl.shader_source)(shader, 1, &ptr, core::ptr::null());
+    (gl.compile_shader)(shader);
+    let mut ok: c_int = 0;
+    (gl.get_shader_iv)(shader, GL_COMPILE_STATUS, &mut ok);
+    if ok == 0 {
+        let mut buf = [0u8; 512];
+        let mut len: c_int = 0;
+        (gl.get_shader_info_log)(shader, buf.len() as c_int, &mut len, buf.as_mut_ptr() as *mut c_char);
+        (gl.delete_shader)(shader);
+        let msg = String::from_utf8_lossy(&buf[..len.max(0) as usize]);
+        return Err(format!("shader compile failed: {msg}"));
+    }
+    Ok(shader)
+}
+
+unsafe fn build_program(gl: &GlesApi) -> Result<GlProgram, String> {
+    let vs = compile_shader(gl, GL_VERTEX_SHADER, VERT_SRC)?;
+    let fs = match compile_shader(gl, GL_FRAGMENT_SHADER, FRAG_SRC) {
+        Ok(s) => s,
+        Err(e) => {
+            (gl.delete_shader)(vs);
+            return Err(e);
+        }
+    };
+    let prog = (gl.create_program)();
+    if prog == 0 {
+        (gl.delete_shader)(vs);
+        (gl.delete_shader)(fs);
+        return Err(String::from("glCreateProgram returned 0"));
+    }
+    (gl.attach_shader)(prog, vs);
+    (gl.attach_shader)(prog, fs);
+    (gl.link_program)(prog);
+    (gl.delete_shader)(vs);
+    (gl.delete_shader)(fs);
+
+    let mut ok: c_int = 0;
+    (gl.get_program_iv)(prog, GL_LINK_STATUS, &mut ok);
+    if ok == 0 {
+        let mut buf = [0u8; 512];
+        let mut len: c_int = 0;
+        (gl.get_program_info_log)(prog, buf.len() as c_int, &mut len, buf.as_mut_ptr() as *mut c_char);
+        (gl.delete_program)(prog);
+        let msg = String::from_utf8_lossy(&buf[..len.max(0) as usize]);
+        return Err(format!("program link failed: {msg}"));
+    }
+    Ok(GlProgram {
+        id: prog,
+        a_pos: (gl.get_attrib_location)(prog, b"a_pos\0".as_ptr() as *const c_char),
+        u_rect: (gl.get_uniform_location)(prog, b"u_rect\0".as_ptr() as *const c_char),
+        u_viewport: (gl.get_uniform_location)(prog, b"u_viewport\0".as_ptr() as *const c_char),
+        u_tex: (gl.get_uniform_location)(prog, b"u_tex\0".as_ptr() as *const c_char),
+        u_swizzle: (gl.get_uniform_location)(prog, b"u_swizzle\0".as_ptr() as *const c_char),
+    })
+}
+
+unsafe fn create_configured_texture(gl: &GlesApi) -> c_uint {
+    let mut tex: c_uint = 0;
+    (gl.gen_textures)(1, &mut tex);
+    (gl.bind_texture)(GL_TEXTURE_2D, tex);
+    (gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    (gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    (gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    (gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    tex
+}
+
+impl EglPresenter {
+    pub fn new(_output: &Output, mode: ThemeMode) -> Result<Self, String> {
+        Self::new_with_surface_type(EGL_WINDOW_BIT, mode)
+    }
+
+    fn new_with_surface_type(surface_type: c_int, mode: ThemeMode) -> Result<Self, String> {
+        // SAFETY: loads public Android NDK libEGL.so and libGLESv2.so without SONAME panic.
+        unsafe {
+            let egl = EglApi::load()?;
+            let gl = GlesApi::load()?;
+
+            let dpy = (egl.get_display)(EGL_DEFAULT_DISPLAY);
+            if dpy == EGL_NO_DISPLAY {
+                return Err(String::from("eglGetDisplay(DEFAULT_DISPLAY) returned NO_DISPLAY"));
+            }
+            let mut major: c_int = 0;
+            let mut minor: c_int = 0;
+            if (egl.initialize)(dpy, &mut major, &mut minor) == 0 {
+                let err = (egl.get_error)();
+                return Err(format!("eglInitialize failed (err=0x{err:x})"));
+            }
+
+            let attribs = [
+                EGL_SURFACE_TYPE,
+                surface_type,
+                EGL_RENDERABLE_TYPE,
+                EGL_OPENGL_ES2_BIT,
+                EGL_RED_SIZE,
+                8,
+                EGL_GREEN_SIZE,
+                8,
+                EGL_BLUE_SIZE,
+                8,
+                EGL_ALPHA_SIZE,
+                8,
+                EGL_NONE,
+            ];
+            let mut config: *mut c_void = core::ptr::null_mut();
+            let mut num_configs: c_int = 0;
+            if (egl.choose_config)(dpy, attribs.as_ptr(), &mut config, 1, &mut num_configs) == 0
+                || num_configs < 1
+                || config.is_null()
+            {
+                let _ = (egl.terminate)(dpy);
+                return Err(String::from("eglChooseConfig found no RGBA8 GLES2 config"));
+            }
+
+            let ctx_attrs_gles3 = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
+            let ctx_attrs_gles2 = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
+            let mut ctx = (egl.create_context)(dpy, config, EGL_NO_CONTEXT, ctx_attrs_gles3.as_ptr());
+            if ctx == EGL_NO_CONTEXT {
+                ctx = (egl.create_context)(dpy, config, EGL_NO_CONTEXT, ctx_attrs_gles2.as_ptr());
+            }
+            if ctx == EGL_NO_CONTEXT {
+                let err = (egl.get_error)();
+                let _ = (egl.terminate)(dpy);
+                return Err(format!("eglCreateContext failed (err=0x{err:x})"));
+            }
+
+            let bg = DesignTokens::for_mode(mode).background;
+            Ok(Self {
+                egl,
+                gl,
+                display: dpy,
+                config,
+                context: ctx,
+                surface: EGL_NO_SURFACE,
+                program: None,
+                clear_color: to_clear_rgba(bg),
+                last_scene: Vec::new(),
+                last_buf_scale: 0,
+                cached_layers: Vec::new(),
+                window_textures: HashMap::new(),
+                tight_scratch: Vec::new(),
+            })
+        }
+    }
+
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) {
+        self.clear_color = to_clear_rgba(DesignTokens::for_mode(mode).background);
+        self.last_scene.clear();
+    }
+
+    /// Attaches an Android `ANativeWindow*`.
+    ///
+    /// # Safety
+    ///
+    /// `native_window` must be non-null and remain valid until `detach_surface()`
+    /// completes or this presenter is dropped.
+    pub unsafe fn attach_native_window(
+        &mut self,
+        _output: &Output,
+        native_window: *mut core::ffi::c_void,
+    ) -> Result<(), String> {
+        if native_window.is_null() {
+            return Err(String::from("null native window"));
+        }
+        self.detach_surface();
+        let surf = (self.egl.create_window_surface)(
+            self.display,
+            self.config,
+            native_window,
+            core::ptr::null(),
+        );
+        if surf == EGL_NO_SURFACE {
+            let err = (self.egl.get_error)();
+            return Err(format!("eglCreateWindowSurface failed (err=0x{err:x})"));
+        }
+        self.bind_surface(surf)
+    }
+
+    #[cfg(test)]
+    fn attach_pbuffer(&mut self, width: i32, height: i32) -> Result<(), String> {
+        self.detach_surface();
+        let attribs = [EGL_WIDTH, width, EGL_HEIGHT, height, EGL_NONE];
+        let surf = unsafe { (self.egl.create_pbuffer_surface)(self.display, self.config, attribs.as_ptr()) };
+        if surf == EGL_NO_SURFACE {
+            let err = unsafe { (self.egl.get_error)() };
+            return Err(format!("eglCreatePbufferSurface failed (err=0x{err:x})"));
+        }
+        unsafe { self.bind_surface(surf) }
+    }
+
+    unsafe fn bind_surface(&mut self, surf: *mut c_void) -> Result<(), String> {
+        if (self.egl.make_current)(self.display, surf, surf, self.context) == 0 {
+            let err = (self.egl.get_error)();
+            let _ = (self.egl.destroy_surface)(self.display, surf);
+            return Err(format!("eglMakeCurrent failed (err=0x{err:x})"));
+        }
+        self.surface = surf;
+        if self.program.is_none() {
+            self.program = Some(build_program(&self.gl)?);
+        }
+        self.last_scene.clear();
+        Ok(())
+    }
+
+    pub fn detach_surface(&mut self) {
+        if self.surface != EGL_NO_SURFACE {
+            unsafe {
+                self.clear_chrome_textures();
+                for (_, wt) in self.window_textures.drain() {
+                    (self.gl.delete_textures)(1, &wt.tex_id);
+                }
+                if let Some(prog) = self.program.take() {
+                    (self.gl.delete_program)(prog.id);
+                }
+                let _ = (self.egl.make_current)(
+                    self.display,
+                    EGL_NO_SURFACE,
+                    EGL_NO_SURFACE,
+                    EGL_NO_CONTEXT,
+                );
+                let _ = (self.egl.destroy_surface)(self.display, self.surface);
+            }
+            self.surface = EGL_NO_SURFACE;
+            self.last_scene.clear();
+        }
+    }
+
+    pub fn has_surface(&self) -> bool {
+        self.surface != EGL_NO_SURFACE
+    }
+
+    unsafe fn clear_chrome_textures(&mut self) {
+        for layer in self.cached_layers.drain(..) {
+            if let CachedLayer::Chrome { tex_id, .. } = layer {
+                (self.gl.delete_textures)(1, &tex_id);
+            }
+        }
+    }
+
+    fn rebuild_layers(&mut self, scene: &[SceneCommand], buf_scale: i32) {
+        unsafe {
+            self.clear_chrome_textures();
+        }
+        let mut layers = Vec::new();
+        let mut pending: Vec<&SceneCommand> = Vec::new();
+        let gl = &self.gl;
+        let flush_pending = |pending: &mut Vec<&SceneCommand>, layers: &mut Vec<CachedLayer>| {
+            if pending.is_empty() {
+                return;
+            }
+            if let Some(span) = rasterize_span_to_canvas(pending, buf_scale) {
+                unsafe {
+                    let tex_id = create_configured_texture(gl);
+                    (gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+                    (gl.tex_image_2d)(
+                        GL_TEXTURE_2D,
+                        0,
+                        GL_RGBA as c_int,
+                        span.canvas.width() as c_int,
+                        span.canvas.height() as c_int,
+                        0,
+                        GL_RGBA,
+                        GL_UNSIGNED_BYTE,
+                        span.canvas.as_bytes().as_ptr() as *const c_void,
+                    );
+                    layers.push(CachedLayer::Chrome {
+                        logical_pos: span.logical_pos,
+                        logical_size: span.logical_size,
+                        tex_id,
+                    });
+                }
+            }
+            pending.clear();
+        };
+
+        for cmd in scene {
+            match cmd {
+                SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
+                    flush_pending(&mut pending, &mut layers);
+                    layers.push(CachedLayer::WindowSlot {
+                        window_id: *window_id,
+                        dest: *dest,
+                        in_overview: *in_overview,
+                    });
+                }
+                _ => pending.push(cmd),
+            }
+        }
+        flush_pending(&mut pending, &mut layers);
+        self.cached_layers = layers;
+    }
+
+    unsafe fn draw_quad(
+        gl: &GlesApi,
+        prog: &GlProgram,
+        tex_id: c_uint,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        swizzle: c_int,
+    ) {
+        (gl.active_texture)(GL_TEXTURE0);
+        (gl.bind_texture)(GL_TEXTURE_2D, tex_id);
+        (gl.uniform_4f)(prog.u_rect, x, y, w, h);
+        (gl.uniform_1i)(prog.u_swizzle, swizzle);
+        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+    }
+
+    unsafe fn upload_and_draw_surface(
+        &mut self,
+        surface: &WlSurface,
+        base_x: f32,
+        base_y: f32,
+        scale: f32,
+        seen: &mut HashSet<ObjectId>,
+    ) {
+        let mut nodes: Vec<(WlSurface, i32, i32)> = Vec::new();
+        with_surface_tree_downward(
+            surface,
+            (0i32, 0i32),
+            |_, _, parent_loc| TraversalAction::DoChildren(*parent_loc),
+            |s, states, parent_loc| {
+                let off = states
+                    .cached_state
+                    .get::<SubsurfaceCachedState>()
+                    .current()
+                    .location;
+                let loc = (parent_loc.0 + off.x, parent_loc.1 + off.y);
+                nodes.push((s.clone(), loc.0, loc.1));
+            },
+            |_, _, _| true,
+        );
+
+        let prog = match self.program {
+            Some(ref p) => p,
+            None => return,
+        };
+        let mut drawn: Vec<(c_uint, f32, f32, f32, f32, c_int)> = Vec::new();
+
+        for (surf, ox, oy) in nodes {
+            let obj_id = surf.id();
+            let uploaded = with_states(&surf, |states| {
+                let Some(rs) = states.data_map.get::<RendererSurfaceStateUserData>() else {
+                    return None;
+                };
+                let Ok(guard) = rs.lock() else {
+                    return None;
+                };
+                let Some(buf) = guard.buffer() else {
+                    return None;
+                };
+                let buf_scale = guard.buffer_scale().max(1) as f32;
+                let res = with_buffer_contents(buf, |ptr, len, data| {
+                    let swizzle = match data.format {
+                        ShmFormat::Argb8888 => 1,
+                        ShmFormat::Xrgb8888 => 2,
+                        _ => return None,
+                    };
+                    if data.width <= 0 || data.height <= 0 || data.stride < data.width * 4 {
+                        return None;
+                    }
+                    let start = data.offset.max(0) as usize;
+                    let row_bytes = (data.width as usize) * 4;
+                    let stride = data.stride as usize;
+                    let needed = start.checked_add(stride.checked_mul(data.height as usize)?)?;
+                    if needed > len || ptr.is_null() {
+                        return None;
+                    }
+                    let tex_id = self
+                        .window_textures
+                        .entry(obj_id.clone())
+                        .or_insert_with(|| WindowTex {
+                            tex_id: create_configured_texture(&self.gl),
+                        })
+                        .tex_id;
+                    (self.gl.bind_texture)(GL_TEXTURE_2D, tex_id);
+                    (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+                    if stride == row_bytes {
+                        (self.gl.tex_image_2d)(
+                            GL_TEXTURE_2D,
+                            0,
+                            GL_RGBA as c_int,
+                            data.width,
+                            data.height,
+                            0,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            ptr.add(start) as *const c_void,
+                        );
+                    } else {
+                        let tight_len = row_bytes * (data.height as usize);
+                        self.tight_scratch.resize(tight_len, 0);
+                        for row in 0..(data.height as usize) {
+                            let src = ptr.add(start + row * stride);
+                            let dst = self.tight_scratch.as_mut_ptr().add(row * row_bytes);
+                            core::ptr::copy_nonoverlapping(src, dst, row_bytes);
+                        }
+                        (self.gl.tex_image_2d)(
+                            GL_TEXTURE_2D,
+                            0,
+                            GL_RGBA as c_int,
+                            data.width,
+                            data.height,
+                            0,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            self.tight_scratch.as_ptr() as *const c_void,
+                        );
+                    }
+                    let lw = (data.width as f32) / buf_scale;
+                    let lh = (data.height as f32) / buf_scale;
+                    Some((
+                        tex_id,
+                        base_x + (ox as f32) * scale,
+                        base_y + (oy as f32) * scale,
+                        lw * scale,
+                        lh * scale,
+                        swizzle,
+                    ))
+                });
+                res.ok().flatten()
+            });
+            if let Some(item) = uploaded {
+                seen.insert(obj_id);
+                drawn.push(item);
+            }
+        }
+
+        for (tex_id, x, y, w, h, swizzle) in drawn {
+            Self::draw_quad(&self.gl, prog, tex_id, x, y, w, h, swizzle);
+        }
+    }
+
+    /// Composites `dl-shell` chrome and real Wayland client windows onto the attached EGL surface.
+    pub fn render_scene(&mut self, state: &DlCompositorState) -> Result<bool, String> {
+        if self.surface == EGL_NO_SURFACE {
+            return Ok(false);
+        }
+        let scale = state.output.current_scale().fractional_scale() as f32;
+        let buf_scale = if scale >= 1.75 { 2 } else { 1 };
+        let scene = state.build_shell_scene();
+        let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
+        if scene_changed {
+            self.rebuild_layers(&scene, buf_scale);
+            self.last_scene = scene;
+            self.last_buf_scale = buf_scale;
+        }
+        self.clear_color = to_clear_rgba(state.shell.tokens().background);
+
+        let logical_w = state.output_info.logical_size.width.max(1) as f32;
+        let logical_h = state.output_info.logical_size.height.max(1) as f32;
+
+        unsafe {
+            let mut surf_w: c_int = 0;
+            let mut surf_h: c_int = 0;
+            (self.egl.query_surface)(self.display, self.surface, EGL_WIDTH, &mut surf_w);
+            (self.egl.query_surface)(self.display, self.surface, EGL_HEIGHT, &mut surf_h);
+            let vw = surf_w.max(1);
+            let vh = surf_h.max(1);
+
+            (self.gl.viewport)(0, 0, vw, vh);
+            (self.gl.clear_color)(
+                self.clear_color.0,
+                self.clear_color.1,
+                self.clear_color.2,
+                self.clear_color.3,
+            );
+            (self.gl.clear)(GL_COLOR_BUFFER_BIT);
+            (self.gl.enable)(GL_BLEND);
+            (self.gl.blend_func)(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+            let Some(ref prog) = self.program else {
+                return Err(String::from("GLES2 shader program not initialized"));
+            };
+            (self.gl.use_program)(prog.id);
+            (self.gl.uniform_1i)(prog.u_tex, 0);
+            (self.gl.uniform_2f)(prog.u_viewport, logical_w, logical_h);
+
+            const QUAD: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            (self.gl.enable_vertex_attrib_array)(prog.a_pos as c_uint);
+            (self.gl.vertex_attrib_pointer)(
+                prog.a_pos as c_uint,
+                2,
+                GL_FLOAT,
+                0,
+                0,
+                QUAD.as_ptr() as *const c_void,
+            );
+
+            let mut seen_surfaces: HashSet<ObjectId> = HashSet::new();
+            let layer_count = self.cached_layers.len();
+            for i in 0..layer_count {
+                match self.cached_layers[i] {
+                    CachedLayer::Chrome { logical_pos, logical_size, tex_id } => {
+                        let Some(ref prog) = self.program else { break };
+                        Self::draw_quad(
+                            &self.gl,
+                            prog,
+                            tex_id,
+                            logical_pos.0 as f32,
+                            logical_pos.1 as f32,
+                            logical_size.0 as f32,
+                            logical_size.1 as f32,
+                            0,
+                        );
+                    }
+                    CachedLayer::WindowSlot { window_id, dest, in_overview } => {
+                        if let Some(win) = state.window_element(window_id) {
+                            if let Some(top) = win.toplevel() {
+                                let draw_scale = if in_overview {
+                                    let base_w = state
+                                        .wm
+                                        .window(window_id)
+                                        .map(|w| w.geometry.width)
+                                        .unwrap_or(dest.width)
+                                        .max(1) as f32;
+                                    let base_h = state
+                                        .wm
+                                        .window(window_id)
+                                        .map(|w| w.geometry.height)
+                                        .unwrap_or(dest.height)
+                                        .max(1) as f32;
+                                    (dest.width as f32 / base_w)
+                                        .min(dest.height as f32 / base_h)
+                                        .clamp(0.1, 1.0)
+                                } else {
+                                    1.0
+                                };
+                                let wl_surf = top.wl_surface().clone();
+                                self.upload_and_draw_surface(
+                                    &wl_surf,
+                                    dest.x as f32,
+                                    dest.y as f32,
+                                    draw_scale,
+                                    &mut seen_surfaces,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            let gl = &self.gl;
+            self.window_textures.retain(|id, wt| {
+                if seen_surfaces.contains(id) {
+                    true
+                } else {
+                    (gl.delete_textures)(1, &wt.tex_id);
+                    false
+                }
+            });
+
+            if (self.egl.swap_buffers)(self.display, self.surface) == 0 {
+                let err = (self.egl.get_error)();
+                return Err(format!("eglSwapBuffers failed (err=0x{err:x})"));
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl Drop for EglPresenter {
+    fn drop(&mut self) {
+        self.detach_surface();
+        unsafe {
+            let _ = (self.egl.destroy_context)(self.display, self.context);
+            let _ = (self.egl.terminate)(self.display);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dl_core::{
+        DisplayCapabilities, GraphicsCapabilities, InputCapabilities, Insets,
+        IntegrationCapabilities, OutputInfo, PlatformCapabilities, Rotation, Size,
+        SystemCapabilities,
+    };
+    use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn android_gles2_presenter_renders_shell_scene_to_pbuffer() {
+        let tmp = std::env::temp_dir().join(format!("dl-gles-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        if let Some(xkb_root) = crate::keymap::ensure_xkb_config_root(&tmp).expect("ensure xkb") {
+            std::env::set_var("XKB_CONFIG_ROOT", &xkb_root);
+        }
+
+        let mut presenter =
+            EglPresenter::new_with_surface_type(EGL_PBUFFER_BIT, ThemeMode::Dark)
+                .expect("init Android libEGL.so + libGLESv2.so");
+        presenter.attach_pbuffer(360, 640).expect("attach pbuffer");
+
+        let display: Display<DlCompositorState> = Display::new().unwrap();
+        let output_info = OutputInfo {
+            id: 1,
+            logical_size: Size::new(360, 640),
+            scale_120: 120,
+            refresh_mhz: 60_000,
+            rotation: Rotation::Normal,
+            safe_area: Insets::zero(),
+        };
+        let caps = PlatformCapabilities {
+            graphics: GraphicsCapabilities {
+                hardware_acceleration: true,
+                dmabuf_import: false,
+                explicit_sync: false,
+                blur_supported: false,
+            },
+            display: DisplayCapabilities {
+                rotation: true,
+                multiple_outputs: false,
+                refresh_rate_control: false,
+                safe_area_insets: true,
+            },
+            input: InputCapabilities {
+                touch: true,
+                pointer: true,
+                keyboard: true,
+                stylus: false,
+            },
+            system: SystemCapabilities {
+                audio: false,
+                networking: false,
+                battery: false,
+                notifications: false,
+            },
+            integration: IntegrationCapabilities {
+                clipboard: false,
+                ime: false,
+                file_portal: false,
+            },
+        };
+        let state = DlCompositorState::new(&display.handle(), output_info, caps, None)
+            .expect("create DlCompositorState");
+
+        let rendered = presenter.render_scene(&state).expect("render shell scene");
+        assert!(rendered);
+
+        let mut pixels = vec![0u8; 360 * 640 * 4];
+        unsafe {
+            (presenter.gl.read_pixels)(
+                0,
+                0,
+                360,
+                640,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                pixels.as_mut_ptr() as *mut c_void,
+            );
+        }
+        let non_zero = pixels.chunks_exact(4).filter(|p| p[0] | p[1] | p[2] != 0).count();
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(non_zero > 1000, "expected rendered shell pixels, got {non_zero}");
+    }
+}
