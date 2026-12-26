@@ -1,28 +1,31 @@
 //! Platform-agnostic EGL/GLES2 presenter for `dl-compositor`.
 //!
 //! Initializes an EGL display/context against `EGL_DEFAULT_DISPLAY` using
-//! Smithay's `ffi::egl` loader (which loads system `libEGL.so` dynamically —
-//! zero link-time `libEGL` dependency). Renders the declarative `dl-shell` scene
-//! together with real Wayland client surface textures front-to-back using
-//! `OutputDamageTracker`.
+//! Smithay's `ffi::egl` loader (zero link-time `libEGL` dependency).
+//! Rasterizes contiguous `dl-shell` chrome spans (anti-aliased SDF rounded
+//! rectangles, borders, and crisp scaled bitmap text) into cached
+//! `MemoryRenderBuffer` layers interleaved in exact z-order with real Wayland
+//! client surface textures using `OutputDamageTracker`.
 
 use std::ffi::c_void;
 use std::sync::Arc;
 
 use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
 use dl_shell::SceneCommand;
+use dl_ui::{Canvas, PixelFormat};
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::ffi;
 use smithay::backend::egl::native::EGLNativeSurface;
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface};
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::solid::SolidColorRenderElement;
+use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
-use smithay::backend::renderer::element::{AsRenderElements, Id, Kind};
-use smithay::backend::renderer::{Bind, Color32F};
+use smithay::backend::renderer::element::{AsRenderElements, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::{Bind, Color32F};
 use smithay::output::Output;
-use smithay::utils::{Physical, Point, Rectangle, Scale};
+use smithay::utils::{Physical, Point, Scale, Size as SmSize, Transform};
 
 use crate::state::DlCompositorState;
 
@@ -39,8 +42,21 @@ const EGL_NONE: i32 = 0x3038;
 
 smithay::backend::renderer::element::render_elements! {
     pub(crate) ShellRenderElement<=GlesRenderer>;
-    Solid=SolidColorRenderElement,
+    Layer=MemoryRenderBufferRenderElement<GlesRenderer>,
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+}
+
+enum CachedLayer {
+    Chrome {
+        logical_pos: (i32, i32),
+        logical_size: (i32, i32),
+        buffer: MemoryRenderBuffer,
+    },
+    WindowSlot {
+        window_id: dl_core::WindowId,
+        dest: Rect,
+        in_overview: bool,
+    },
 }
 
 fn to_color32f(c: ColorRgba) -> Color32F {
@@ -87,15 +103,12 @@ pub struct EglPresenter {
     renderer: GlesRenderer,
     damage_tracker: OutputDamageTracker,
     clear_color: Color32F,
-    solid_ids: Vec<Id>,
     last_scene: Vec<SceneCommand>,
-    scene_commit: usize,
+    last_buf_scale: i32,
+    cached_layers: Vec<CachedLayer>,
 }
 
 impl EglPresenter {
-    /// Initializes an EGL display, GLES context, and Smithay `GlesRenderer`.
-    /// Does not require a native window surface yet; call `attach_native_window`
-    /// once the host window becomes available.
     pub fn new(output: &Output, mode: ThemeMode) -> Result<Self, String> {
         // SAFETY: Smithay loads libEGL.so via libloading and initializes function pointers.
         unsafe {
@@ -159,9 +172,9 @@ impl EglPresenter {
                 renderer,
                 damage_tracker: OutputDamageTracker::from_output(output),
                 clear_color: to_color32f(bg),
-                solid_ids: Vec::new(),
                 last_scene: Vec::new(),
-                scene_commit: 1,
+                last_buf_scale: 0,
+                cached_layers: Vec::new(),
             })
         }
     }
@@ -200,7 +213,6 @@ impl EglPresenter {
         Ok(())
     }
 
-    /// Drops the current `EGLSurface` without destroying the GLES context or clients.
     pub fn detach_surface(&mut self) {
         self.surface = None;
     }
@@ -209,38 +221,34 @@ impl EglPresenter {
         self.surface.is_some()
     }
 
-    fn next_solid_id(&mut self, idx: usize) -> Id {
-        while self.solid_ids.len() <= idx {
-            self.solid_ids.push(Id::new());
-        }
-        self.solid_ids[idx].clone()
-    }
+    fn rebuild_layers(&mut self, scene: &[SceneCommand], buf_scale: i32) {
+        let mut layers = Vec::new();
+        let mut pending: Vec<&SceneCommand> = Vec::new();
+        let flush_pending = |pending: &mut Vec<&SceneCommand>, layers: &mut Vec<CachedLayer>| {
+            if pending.is_empty() {
+                return;
+            }
+            if let Some(layer) = rasterize_span(pending, buf_scale) {
+                layers.push(layer);
+            }
+            pending.clear();
+        };
 
-    fn push_solid(
-        &mut self,
-        back_to_front: &mut Vec<ShellRenderElement>,
-        solid_idx: &mut usize,
-        rect: Rect,
-        scale: f64,
-        color: ColorRgba,
-    ) {
-        if rect.width == 0 || rect.height == 0 || color.a == 0 {
-            return;
+        for cmd in scene {
+            match cmd {
+                SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
+                    flush_pending(&mut pending, &mut layers);
+                    layers.push(CachedLayer::WindowSlot {
+                        window_id: *window_id,
+                        dest: *dest,
+                        in_overview: *in_overview,
+                    });
+                }
+                _ => pending.push(cmd),
+            }
         }
-        let id = self.next_solid_id(*solid_idx);
-        *solid_idx += 1;
-        let px = (rect.x as f64 * scale).round() as i32;
-        let py = (rect.y as f64 * scale).round() as i32;
-        let pw = (rect.width as f64 * scale).round().max(1.0) as i32;
-        let ph = (rect.height as f64 * scale).round().max(1.0) as i32;
-        let geo = Rectangle::<i32, Physical>::new((px, py).into(), (pw, ph).into());
-        back_to_front.push(ShellRenderElement::Solid(SolidColorRenderElement::new(
-            id,
-            geo,
-            self.scene_commit,
-            to_color32f(color),
-            Kind::Unspecified,
-        )));
+        flush_pending(&mut pending, &mut layers);
+        self.cached_layers = layers;
     }
 
     /// Composites `dl-shell` chrome and real Wayland client windows onto the
@@ -249,30 +257,37 @@ impl EglPresenter {
         if self.surface.is_none() {
             return Ok(false);
         }
+        let scale = state.output.current_scale().fractional_scale();
+        let buf_scale = if scale >= 1.75 { 2 } else { 1 };
         let scene = state.build_shell_scene();
-        if scene != self.last_scene {
-            self.scene_commit = self.scene_commit.wrapping_add(1).max(1);
-            self.last_scene = scene.clone();
+        if scene != self.last_scene || buf_scale != self.last_buf_scale {
+            self.rebuild_layers(&scene, buf_scale);
+            self.last_scene = scene;
+            self.last_buf_scale = buf_scale;
         }
         self.clear_color = to_color32f(state.shell.tokens().background);
 
-        let scale = state.output.current_scale().fractional_scale();
-        let mut back_to_front: Vec<ShellRenderElement> = Vec::with_capacity(scene.len() * 2);
-        let mut solid_idx = 0usize;
-
-        for cmd in &scene {
-            match cmd {
-                SceneCommand::RoundedRect { rect, color, border, .. } => {
-                    self.push_solid(&mut back_to_front, &mut solid_idx, *rect, scale, *color);
-                    if let Some(bc) = border {
-                        let t = 1u32;
-                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.x, rect.y, rect.width, t), scale, *bc);
-                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.x, rect.bottom().saturating_sub(t as i32), rect.width, t), scale, *bc);
-                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.x, rect.y, t, rect.height), scale, *bc);
-                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.right().saturating_sub(t as i32), rect.y, t, rect.height), scale, *bc);
-                    }
+        let mut back_to_front: Vec<ShellRenderElement> = Vec::with_capacity(self.cached_layers.len());
+        for layer in &self.cached_layers {
+            match layer {
+                CachedLayer::Chrome { logical_pos, logical_size, buffer } => {
+                    let loc = Point::<f64, Physical>::from((
+                        logical_pos.0 as f64 * scale,
+                        logical_pos.1 as f64 * scale,
+                    ));
+                    let elem = MemoryRenderBufferRenderElement::from_buffer(
+                        &mut self.renderer,
+                        loc,
+                        buffer,
+                        None,
+                        None,
+                        Some(SmSize::from(*logical_size)),
+                        Kind::Unspecified,
+                    )
+                    .map_err(|e| format!("upload shell chrome buffer: {e}"))?;
+                    back_to_front.push(ShellRenderElement::Layer(elem));
                 }
-                SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
+                CachedLayer::WindowSlot { window_id, dest, in_overview } => {
                     if let Some(win) = state.window_element(*window_id) {
                         let win_scale = if *in_overview {
                             let base_w = state.wm.window(*window_id).map(|w| w.geometry.width).unwrap_or(dest.width).max(1) as f64;
@@ -288,14 +303,10 @@ impl EglPresenter {
                         ));
                         let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                             win.render_elements(&mut self.renderer, loc, Scale::from(win_scale), 1.0);
-                        // Smithay returns front-to-back per window; reverse into back-to-front before final rev().
                         for elem in elems.into_iter().rev() {
                             back_to_front.push(ShellRenderElement::Surface(elem));
                         }
                     }
-                }
-                SceneCommand::Text { .. } => {
-                    // Bitmap/SDF text glyph atlas lands in Phase 4c.
                 }
             }
         }
@@ -323,6 +334,88 @@ impl EglPresenter {
             .map_err(|e| format!("swap_buffers failed: {e}"))?;
         Ok(true)
     }
+}
+
+fn cmd_rect(cmd: &SceneCommand) -> Option<Rect> {
+    match cmd {
+        SceneCommand::RoundedRect { rect, .. } | SceneCommand::Text { rect, .. } => Some(*rect),
+        SceneCommand::WindowSurfaceSlot { .. } => None,
+    }
+}
+
+fn rasterize_span(cmds: &[&SceneCommand], buf_scale: i32) -> Option<CachedLayer> {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for cmd in cmds {
+        if let Some(r) = cmd_rect(cmd) {
+            if r.width == 0 || r.height == 0 {
+                continue;
+            }
+            min_x = min_x.min(r.x);
+            min_y = min_y.min(r.y);
+            max_x = max_x.max(r.right());
+            max_y = max_y.max(r.bottom());
+        }
+    }
+    if min_x >= max_x || min_y >= max_y {
+        return None;
+    }
+    let lw = (max_x - min_x).max(1) as usize;
+    let lh = (max_y - min_y).max(1) as usize;
+    let bs = buf_scale.max(1) as usize;
+    let mut canvas = Canvas::new(lw * bs, lh * bs, PixelFormat::RgbaPremul);
+
+    for cmd in cmds {
+        match cmd {
+            SceneCommand::RoundedRect { rect, color, border, radius, .. } => {
+                canvas.fill_rounded_rect(
+                    Rect::new(
+                        (rect.x - min_x) * bs as i32,
+                        (rect.y - min_y) * bs as i32,
+                        rect.width * bs as u32,
+                        rect.height * bs as u32,
+                    ),
+                    (*radius as f32) * bs as f32,
+                    *color,
+                    *border,
+                );
+            }
+            SceneCommand::Text { rect, text, color, centered, dimmed } => {
+                let mut col = *color;
+                if *dimmed {
+                    col.a = col.a.saturating_mul(2) / 3;
+                }
+                let rx = (rect.x - min_x) * bs as i32;
+                let ry = (rect.y - min_y) * bs as i32;
+                let rw = rect.width * bs as u32;
+                let rh = rect.height * bs as u32;
+                let text_scale = bs;
+                if *centered {
+                    canvas.draw_text_centered(Rect::new(rx, ry, rw, rh), text, col, text_scale);
+                } else {
+                    let ty = ry + (rh.saturating_sub(7 * text_scale as u32) as i32) / 2;
+                    canvas.draw_text(rx + (4 * bs as i32), ty, text, col, text_scale, Some(rw.saturating_sub(8 * bs as u32)));
+                }
+            }
+            SceneCommand::WindowSurfaceSlot { .. } => {}
+        }
+    }
+
+    let buffer = MemoryRenderBuffer::from_slice(
+        canvas.as_bytes(),
+        Fourcc::Abgr8888,
+        (canvas.width() as i32, canvas.height() as i32),
+        buf_scale.max(1),
+        Transform::Normal,
+        None,
+    );
+    Some(CachedLayer::Chrome {
+        logical_pos: (min_x, min_y),
+        logical_size: (lw as i32, lh as i32),
+        buffer,
+    })
 }
 
 impl Drop for EglPresenter {
