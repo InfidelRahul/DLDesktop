@@ -1,0 +1,10 @@
+[package]
+name = "dl-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Real /proc system monitor for DroidLinux Desktop"
+
+[dependencies]
+dl-core = { path = "../../crates/dl-core" }
+dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }
