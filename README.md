@@ -26,8 +26,8 @@
 | `dl-core`, `dl-ipc`, `dl-ui`, `dl-shell`, `dl-platform-linux` | Implemented & host-tested | Unit tests + `clippy --all-targets` pass (0 warnings) |
 | `dl-compositor` | Implemented & protocol-tested | Multi-client Wayland vertical slice (`wl_touch`, metadata sync, rotation clamp, shell close button, clean shutdown) passes; `EglPresenter` links dynamically against system `libEGL.so` |
 | `dl-session` | Implemented & socket-tested | Unit tests + live `0600` Unix-socket integration test pass; full `aarch64-unknown-linux-gnu` build requires a Linux/CI host with `rust-std` |
-| `dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor` | Implemented & unit/PTY-tested | Unit tests (including live PTY shell capture in `dl-terminal`), `clippy` (0 warnings), and `0x4000`-aligned release builds pass |
-| Live EGL rendering, `DRM/KMS` + `XWayland` backend, `zwp_linux_dmabuf_v1` zero-copy, real-device touch/rotation & 2nd distro | Pending CI / device | Requires Android APK build/install on device and conventional Linux host validation |
+| `dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor` | Implemented & E2E-tested | Unit tests (including live PTY shell capture in `dl-terminal`), `clippy` (0 warnings), `0x4000`-aligned release builds, and multi-process `apps_e2e` against `DlCompositorServer` pass |
+| Live EGL rendering, `DRM/KMS` + `XWayland` backend, `zwp_linux_dmabuf_v1` zero-copy, real-device touch/rotation & 2nd distro | Pending CI / device | `../DL/android` `app-debug.apk` packages cleanly via Gradle 9.7.1; interactive device install & conventional Linux host validation remain |
 
 ## Building (Android ARM64 in Termux)
 
