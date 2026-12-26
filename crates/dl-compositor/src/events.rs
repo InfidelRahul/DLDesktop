@@ -1,0 +1,54 @@
+//! Host-to-compositor commands and compositor-to-host events.
+
+use dl_core::{Insets, Rect, Rotation, Size, WindowId};
+
+#[derive(Clone, Debug)]
+pub enum HostCommand {
+    UpdateOutput {
+        size: Size,
+        scale_120: u32,
+        refresh_mhz: u32,
+        rotation: Rotation,
+        safe_area: Insets,
+    },
+    PointerMotion { x: f64, y: f64, time_ms: u32 },
+    PointerButton { button: u32, pressed: bool, time_ms: u32 },
+    PointerAxis { horizontal: f64, vertical: f64, discrete_h: i32, discrete_v: i32, time_ms: u32 },
+    PointerAxisStop { horizontal: bool, vertical: bool, time_ms: u32 },
+    TouchDown { slot: i32, x: f64, y: f64, time_ms: u32 },
+    TouchMotion { slot: i32, x: f64, y: f64, time_ms: u32 },
+    TouchUp { slot: i32, time_ms: u32 },
+    TouchCancel,
+    Key { evdev_keycode: u32, pressed: bool, time_ms: u32 },
+    TextCommit { text: String },
+    SetClipboard { text: String },
+    FocusWindow(WindowId),
+    MoveResizeWindow { id: WindowId, rect: Rect },
+    MinimizeWindow(WindowId),
+    MaximizeWindow(WindowId),
+    RestoreWindow(WindowId),
+    CloseWindow(WindowId),
+    /// Signaled by host VSync (`AChoreographer` on Android, vblank on DRM).
+    Vsync { timestamp_ms: u32 },
+    Shutdown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowSnapshot {
+    pub id: WindowId,
+    pub app_id: String,
+    pub title: String,
+    pub geometry: Rect,
+    pub focused: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostEvent {
+    ClientConnected { total: u64 },
+    WindowMapped(WindowSnapshot),
+    WindowUpdated(WindowSnapshot),
+    WindowClosed(WindowId),
+    ClipboardUpdated(String),
+    FrameCommitted { count: u64 },
+    Stopped,
+}

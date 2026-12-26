@@ -1,0 +1,839 @@
+//! Smithay compositor state wired directly to `dl_core::WindowManager` and `LayoutEngine`.
+
+use std::collections::HashMap;
+use std::os::unix::io::OwnedFd;
+use std::sync::Arc;
+use std::time::Duration;
+
+use dl_core::{
+    LayoutEngine, LayoutInputs, OutputInfo, PlatformCapabilities, Rect, Rotation, WindowId,
+    WindowManager, WindowRole,
+};
+use smithay::backend::input::ButtonState;
+use smithay::desktop::{
+    layer_map_for_output, LayerSurface as DesktopLayerSurface, PopupKind, PopupManager, Space,
+    Window, WindowSurfaceType,
+};
+use smithay::input::keyboard::{FilterResult, XkbConfig};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
+use smithay::input::touch::{DownEvent, MotionEvent as TouchMotionEvent, UpEvent};
+use smithay::input::{Seat, SeatHandler, SeatState};
+use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{DisplayHandle, Resource};
+use smithay::utils::{Logical, Point, Serial, Size as SmSize, Transform, SERIAL_COUNTER};
+use smithay::wayland::buffer::BufferHandler;
+use smithay::wayland::compositor::{
+    with_states, CompositorClientState, CompositorHandler, CompositorState,
+};
+use smithay::wayland::fractional_scale::{
+    with_fractional_scale, FractionalScaleHandler, FractionalScaleManagerState,
+};
+use smithay::wayland::output::{OutputHandler, OutputManagerState};
+use smithay::wayland::selection::data_device::{
+    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+};
+use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
+use smithay::wayland::shell::wlr_layer::{
+    Layer, LayerSurface as WlrLayerSurface, LayerSurfaceConfigure, WlrLayerShellHandler,
+    WlrLayerShellState,
+};
+use smithay::wayland::shell::xdg::decoration::{XdgDecorationHandler, XdgDecorationState};
+use smithay::wayland::shell::xdg::{
+    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+};
+use smithay::wayland::shm::{ShmHandler, ShmState};
+use smithay::wayland::text_input::TextInputManagerState;
+use smithay::wayland::viewporter::ViewporterState;
+use smithay::wayland::xdg_activation::{
+    XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+};
+use smithay::{
+    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_layer_shell,
+    delegate_output, delegate_seat, delegate_shm, delegate_text_input_manager, delegate_viewporter,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+};
+
+use crate::events::{HostCommand, HostEvent, WindowSnapshot};
+
+pub type EventCallback = Arc<dyn Fn(HostEvent) + Send + Sync>;
+
+#[derive(Default)]
+pub struct ClientState {
+    pub compositor_state: CompositorClientState,
+}
+
+impl ClientData for ClientState {
+    fn initialized(&self, _client_id: ClientId) {}
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}
+
+pub struct DlCompositorState {
+    pub display_handle: DisplayHandle,
+    pub compositor_state: CompositorState,
+    pub shm_state: ShmState,
+    pub xdg_shell_state: XdgShellState,
+    pub layer_shell_state: WlrLayerShellState,
+    pub seat_state: SeatState<Self>,
+    pub output_manager_state: OutputManagerState,
+    pub data_device_state: DataDeviceState,
+    pub viewporter_state: ViewporterState,
+    pub fractional_scale_state: FractionalScaleManagerState,
+    pub xdg_decoration_state: XdgDecorationState,
+    pub xdg_activation_state: XdgActivationState,
+    pub text_input_state: TextInputManagerState,
+
+    pub space: Space<Window>,
+    pub popups: PopupManager,
+    pub output: Output,
+    pub seat: Seat<Self>,
+
+    pub capabilities: PlatformCapabilities,
+    pub output_info: OutputInfo,
+    pub top_bar_height: u32,
+    pub dock_reserved_height: u32,
+    pub wm: WindowManager,
+
+    window_map: HashMap<WindowId, Window>,
+    surface_to_window: HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowId>,
+    cascade_index: usize,
+    pointer_pos: Point<f64, Logical>,
+    pub clients_connected: u64,
+    pub frames_committed: u64,
+    pub should_stop: bool,
+    on_event: Option<EventCallback>,
+}
+
+fn to_transform(rot: Rotation) -> Transform {
+    match rot {
+        Rotation::Normal => Transform::Normal,
+        Rotation::Rotate90 => Transform::_90,
+        Rotation::Rotate180 => Transform::_180,
+        Rotation::Rotate270 => Transform::_270,
+    }
+}
+
+impl DlCompositorState {
+    pub fn new(
+        dh: &DisplayHandle,
+        output_info: OutputInfo,
+        capabilities: PlatformCapabilities,
+        on_event: Option<EventCallback>,
+    ) -> Result<Self, String> {
+        let compositor_state = CompositorState::new::<Self>(dh);
+        let shm_state = ShmState::new::<Self>(dh, vec![]);
+        let xdg_shell_state = XdgShellState::new::<Self>(dh);
+        let layer_shell_state = WlrLayerShellState::new::<Self>(dh);
+        let mut seat_state = SeatState::new();
+        let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
+        let data_device_state = DataDeviceState::new::<Self>(dh);
+        let viewporter_state = ViewporterState::new::<Self>(dh);
+        let fractional_scale_state = FractionalScaleManagerState::new::<Self>(dh);
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
+        let xdg_activation_state = XdgActivationState::new::<Self>(dh);
+        let text_input_state = TextInputManagerState::new::<Self>(dh);
+
+        let output = Output::new(
+            "dl-output-0".into(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "DroidLinux".into(),
+                model: "Virtual Output".into(),
+            },
+        );
+        let mode = Mode {
+            size: (output_info.logical_size.width as i32, output_info.logical_size.height as i32).into(),
+            refresh: output_info.refresh_mhz as i32,
+        };
+        output.change_current_state(
+            Some(mode),
+            Some(to_transform(output_info.rotation)),
+            Some(smithay::output::Scale::Fractional(output_info.scale_f32() as f64)),
+            Some((0, 0).into()),
+        );
+        output.set_preferred(mode);
+        output.create_global::<Self>(dh);
+
+        let mut space = Space::default();
+        space.map_output(&output, (0, 0));
+
+        let mut seat = seat_state.new_wl_seat(dh, "seat0");
+        if capabilities.input.pointer {
+            seat.add_pointer();
+        }
+        if capabilities.input.keyboard {
+            seat.add_keyboard(XkbConfig::default(), 200, 25)
+                .map_err(|_| String::from("failed to initialize XKB keyboard (set XKB_CONFIG_ROOT)"))?;
+        }
+        if capabilities.input.touch {
+            seat.add_touch();
+        }
+
+        Ok(Self {
+            display_handle: dh.clone(),
+            compositor_state,
+            shm_state,
+            xdg_shell_state,
+            layer_shell_state,
+            seat_state,
+            output_manager_state,
+            data_device_state,
+            viewporter_state,
+            fractional_scale_state,
+            xdg_decoration_state,
+            xdg_activation_state,
+            text_input_state,
+            space,
+            popups: PopupManager::default(),
+            output,
+            seat,
+            capabilities,
+            output_info,
+            top_bar_height: 32,
+            dock_reserved_height: 76,
+            wm: WindowManager::new(),
+            window_map: HashMap::new(),
+            surface_to_window: HashMap::new(),
+            cascade_index: 0,
+            pointer_pos: (0.0, 0.0).into(),
+            clients_connected: 0,
+            frames_committed: 0,
+            should_stop: false,
+            on_event,
+        })
+    }
+
+    pub fn emit(&self, ev: HostEvent) {
+        if let Some(cb) = &self.on_event {
+            cb(ev);
+        }
+    }
+
+    pub fn layout_inputs(&self) -> LayoutInputs {
+        LayoutInputs {
+            output: self.output_info,
+            top_bar_height: self.top_bar_height,
+            dock_reserved_height: self.dock_reserved_height,
+            has_touch: self.capabilities.input.touch,
+            has_pointer: self.capabilities.input.pointer,
+            has_keyboard: self.capabilities.input.keyboard,
+            window_count: self.window_map.len(),
+        }
+    }
+
+    fn snapshot(&self, id: WindowId) -> Option<WindowSnapshot> {
+        let rec = self.wm.window(id)?;
+        Some(WindowSnapshot {
+            id: rec.id,
+            app_id: rec.app_id.clone(),
+            title: rec.title.clone(),
+            geometry: rec.geometry,
+            focused: rec.focused,
+        })
+    }
+
+    fn configure_toplevel(&mut self, id: WindowId, rect: Rect) {
+        if let Some(window) = self.window_map.get(&id) {
+            if let Some(tl) = window.toplevel() {
+                let state = self.wm.window(id).map(|w| w.state);
+                tl.with_pending_state(|s| {
+                    s.size = Some(SmSize::from((rect.width as i32, rect.height as i32)));
+                    match state {
+                        Some(dl_core::WindowState::Maximized) => {
+                            s.states.set(xdg_toplevel::State::Maximized);
+                            s.states.unset(xdg_toplevel::State::Fullscreen);
+                        }
+                        Some(dl_core::WindowState::Fullscreen) => {
+                            s.states.set(xdg_toplevel::State::Fullscreen);
+                            s.states.unset(xdg_toplevel::State::Maximized);
+                        }
+                        _ => {
+                            s.states.unset(xdg_toplevel::State::Maximized);
+                            s.states.unset(xdg_toplevel::State::Fullscreen);
+                        }
+                    }
+                    if self.wm.focused_window() == Some(id) {
+                        s.states.set(xdg_toplevel::State::Activated);
+                    } else {
+                        s.states.unset(xdg_toplevel::State::Activated);
+                    }
+                });
+                let serial = tl.send_configure();
+                let _ = self.wm.issue_configure(id, rect);
+                let _ = serial;
+            }
+            self.space.map_element(window.clone(), (rect.x, rect.y), false);
+        }
+    }
+
+    fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+        self.space.element_under(pos).and_then(|(window, loc)| {
+            window
+                .surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
+                .map(|(s, off)| (s, (off + loc).to_f64()))
+        })
+    }
+
+    fn focus_window(&mut self, id: WindowId) {
+        if self.wm.focus_window(id).is_err() {
+            return;
+        }
+        let target_surface = self
+            .window_map
+            .get(&id)
+            .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
+        if let Some(window) = self.window_map.get(&id).cloned() {
+            self.space.raise_element(&window, true);
+        }
+        if let Some(kbd) = self.seat.get_keyboard() {
+            let serial = SERIAL_COUNTER.next_serial();
+            kbd.set_focus(self, target_surface, serial);
+        }
+        let all_ids: Vec<WindowId> = self.window_map.keys().copied().collect();
+        for wid in all_ids {
+            if let Some(rect) = self.wm.window(wid).map(|w| w.geometry) {
+                self.configure_toplevel(wid, rect);
+            }
+        }
+        if let Some(snap) = self.snapshot(id) {
+            self.emit(HostEvent::WindowUpdated(snap));
+        }
+    }
+
+    pub fn handle_command(&mut self, cmd: HostCommand) {
+        match cmd {
+            HostCommand::UpdateOutput { size, scale_120, refresh_mhz, rotation, safe_area } => {
+                self.output_info.logical_size = size;
+                self.output_info.scale_120 = scale_120;
+                self.output_info.refresh_mhz = refresh_mhz;
+                self.output_info.rotation = rotation;
+                self.output_info.safe_area = safe_area;
+                let mode = Mode {
+                    size: (size.width as i32, size.height as i32).into(),
+                    refresh: refresh_mhz as i32,
+                };
+                self.output.change_current_state(
+                    Some(mode),
+                    Some(to_transform(rotation)),
+                    Some(smithay::output::Scale::Fractional(scale_120 as f64 / 120.0)),
+                    Some((0, 0).into()),
+                );
+                self.output.set_preferred(mode);
+                let inputs = self.layout_inputs();
+                let work = inputs.work_area();
+                let ids: Vec<WindowId> = self.window_map.keys().copied().collect();
+                for id in ids {
+                    let Some(rec) = self.wm.window(id).cloned() else { continue };
+                    let next = match rec.state {
+                        dl_core::WindowState::Maximized => work,
+                        dl_core::WindowState::Fullscreen => {
+                            Rect::new(0, 0, size.width, size.height)
+                        }
+                        _ => LayoutEngine::clamp_into(rec.geometry, work, rec.min_size),
+                    };
+                    let _ = self.wm.move_resize(id, next);
+                    self.configure_toplevel(id, next);
+                    if let Some(snap) = self.snapshot(id) {
+                        self.emit(HostEvent::WindowUpdated(snap));
+                    }
+                }
+            }
+            HostCommand::PointerMotion { x, y, time_ms } => {
+                self.pointer_pos = (x, y).into();
+                let under = self.surface_under(self.pointer_pos);
+                if let Some(ptr) = self.seat.get_pointer() {
+                    let serial = SERIAL_COUNTER.next_serial();
+                    ptr.motion(
+                        self,
+                        under,
+                        &MotionEvent { location: self.pointer_pos, serial, time: time_ms },
+                    );
+                    ptr.frame(self);
+                }
+            }
+            HostCommand::PointerButton { button, pressed, time_ms } => {
+                let serial = SERIAL_COUNTER.next_serial();
+                if pressed {
+                    if let Some((surf, _)) = self.surface_under(self.pointer_pos) {
+                        if let Some(&wid) = self.surface_to_window.get(&surf.id()) {
+                            self.focus_window(wid);
+                        }
+                    }
+                }
+                if let Some(ptr) = self.seat.get_pointer() {
+                    ptr.button(
+                        self,
+                        &ButtonEvent {
+                            serial,
+                            time: time_ms,
+                            button,
+                            state: if pressed { ButtonState::Pressed } else { ButtonState::Released },
+                        },
+                    );
+                    ptr.frame(self);
+                }
+            }
+            HostCommand::PointerAxis { horizontal, vertical, discrete_h, discrete_v, time_ms } => {
+                if let Some(ptr) = self.seat.get_pointer() {
+                    let mut frame = AxisFrame::new(time_ms)
+                        .value(smithay::backend::input::Axis::Horizontal, horizontal)
+                        .value(smithay::backend::input::Axis::Vertical, vertical);
+                    if discrete_h != 0 {
+                        frame = frame.v120(smithay::backend::input::Axis::Horizontal, discrete_h * 120);
+                    }
+                    if discrete_v != 0 {
+                        frame = frame.v120(smithay::backend::input::Axis::Vertical, discrete_v * 120);
+                    }
+                    ptr.axis(self, frame);
+                    ptr.frame(self);
+                }
+            }
+            HostCommand::PointerAxisStop { horizontal, vertical, time_ms } => {
+                if let Some(ptr) = self.seat.get_pointer() {
+                    let mut frame = AxisFrame::new(time_ms);
+                    if horizontal {
+                        frame = frame.stop(smithay::backend::input::Axis::Horizontal);
+                    }
+                    if vertical {
+                        frame = frame.stop(smithay::backend::input::Axis::Vertical);
+                    }
+                    ptr.axis(self, frame);
+                    ptr.frame(self);
+                }
+            }
+            HostCommand::TouchDown { slot, x, y, time_ms } => {
+                let loc: Point<f64, Logical> = (x, y).into();
+                let focus = self.surface_under(loc);
+                if let Some((ref surf, _)) = focus {
+                    if let Some(&wid) = self.surface_to_window.get(&surf.id()) {
+                        self.focus_window(wid);
+                    }
+                }
+                if let Some(touch) = self.seat.get_touch() {
+                    let serial = SERIAL_COUNTER.next_serial();
+                    touch.down(
+                        self,
+                        focus,
+                        &DownEvent {
+                            slot: smithay::backend::input::TouchSlot::from(Some(slot as u32)),
+                            location: loc,
+                            serial,
+                            time: time_ms,
+                        },
+                    );
+                    touch.frame(self);
+                }
+            }
+            HostCommand::TouchMotion { slot, x, y, time_ms } => {
+                let loc: Point<f64, Logical> = (x, y).into();
+                let focus = self.surface_under(loc);
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.motion(
+                        self,
+                        focus,
+                        &TouchMotionEvent {
+                            slot: smithay::backend::input::TouchSlot::from(Some(slot as u32)),
+                            location: loc,
+                            time: time_ms,
+                        },
+                    );
+                    touch.frame(self);
+                }
+            }
+            HostCommand::TouchUp { slot, time_ms } => {
+                if let Some(touch) = self.seat.get_touch() {
+                    let serial = SERIAL_COUNTER.next_serial();
+                    touch.up(
+                        self,
+                        &UpEvent {
+                            slot: smithay::backend::input::TouchSlot::from(Some(slot as u32)),
+                            serial,
+                            time: time_ms,
+                        },
+                    );
+                    touch.frame(self);
+                }
+            }
+            HostCommand::TouchCancel => {
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.cancel(self);
+                }
+            }
+            HostCommand::Key { evdev_keycode, pressed, time_ms } => {
+                if let Some(kbd) = self.seat.get_keyboard() {
+                    let serial = SERIAL_COUNTER.next_serial();
+                    // XKB keycodes are evdev + 8.
+                    let key_state = if pressed {
+                        smithay::backend::input::KeyState::Pressed
+                    } else {
+                        smithay::backend::input::KeyState::Released
+                    };
+                    kbd.input::<(), _>(
+                        self,
+                        (evdev_keycode + 8).into(),
+                        key_state,
+                        serial,
+                        time_ms,
+                        |_, _, _| FilterResult::Forward,
+                    );
+                }
+            }
+            HostCommand::TextCommit { .. } => {
+                // Full zwp_text_input_v3 commit wiring lands with Android IME bridge in Phase 2b.
+            }
+            HostCommand::SetClipboard { text } => {
+                self.emit(HostEvent::ClipboardUpdated(text));
+            }
+            HostCommand::FocusWindow(id) => self.focus_window(id),
+            HostCommand::MoveResizeWindow { id, rect } => {
+                let work = self.layout_inputs().work_area();
+                let min = self.wm.window(id).map(|w| w.min_size).unwrap_or(dl_core::Size::new(200, 140));
+                let clamped = LayoutEngine::clamp_into(rect, work, min);
+                if self.wm.move_resize(id, clamped).is_ok() {
+                    self.configure_toplevel(id, clamped);
+                    if let Some(snap) = self.snapshot(id) {
+                        self.emit(HostEvent::WindowUpdated(snap));
+                    }
+                }
+            }
+            HostCommand::MinimizeWindow(id) => {
+                if self.wm.minimize_window(id).is_ok() {
+                    if let Some(w) = self.window_map.get(&id) {
+                        self.space.unmap_elem(w);
+                    }
+                    if let Some(next_focus) = self.wm.focused_window() {
+                        self.focus_window(next_focus);
+                    }
+                }
+            }
+            HostCommand::MaximizeWindow(id) => {
+                let work = self.layout_inputs().work_area();
+                if self.wm.maximize_window(id, work).is_ok() {
+                    self.configure_toplevel(id, work);
+                    self.focus_window(id);
+                }
+            }
+            HostCommand::RestoreWindow(id) => {
+                if self.wm.restore_window(id).is_ok() {
+                    if let Some(rect) = self.wm.window(id).map(|w| w.geometry) {
+                        self.configure_toplevel(id, rect);
+                        self.focus_window(id);
+                    }
+                }
+            }
+            HostCommand::CloseWindow(id) => {
+                if let Some(window) = self.window_map.get(&id) {
+                    if let Some(tl) = window.toplevel() {
+                        tl.send_close();
+                    }
+                }
+            }
+            HostCommand::Vsync { timestamp_ms } => {
+                let time = Duration::from_millis(timestamp_ms as u64);
+                let out = self.output.clone();
+                for window in self.space.elements() {
+                    window.send_frame(&out, time, Some(Duration::ZERO), |_, _| Some(out.clone()));
+                }
+            }
+            HostCommand::Shutdown => {
+                self.should_stop = true;
+            }
+        }
+    }
+
+    pub fn sync_output_scale(&self, surface: &WlSurface) {
+        with_states(surface, |states| {
+            with_fractional_scale(states, |fs| {
+                fs.set_preferred_scale(self.output_info.scale_f32() as f64);
+            });
+        });
+    }
+}
+
+impl CompositorHandler for DlCompositorState {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+
+    fn client_compositor_state<'a>(
+        &self,
+        client: &'a smithay::reexports::wayland_server::Client,
+    ) -> &'a CompositorClientState {
+        &client.get_data::<ClientState>().unwrap().compositor_state
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        smithay::backend::renderer::utils::on_commit_buffer_handler::<Self>(surface);
+        self.popups.commit(surface);
+        self.sync_output_scale(surface);
+        if let Some(&wid) = self.surface_to_window.get(&surface.id()) {
+            if let Some(window) = self.window_map.get(&wid).cloned() {
+                window.on_commit();
+                self.space.refresh();
+                self.frames_committed += 1;
+                self.emit(HostEvent::FrameCommitted { count: self.frames_committed });
+            }
+        }
+    }
+}
+
+impl BufferHandler for DlCompositorState {
+    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+}
+
+impl ShmHandler for DlCompositorState {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm_state
+    }
+}
+
+impl XdgShellHandler for DlCompositorState {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell_state
+    }
+
+    fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        let wl_surface = surface.wl_surface().clone();
+        let rect = LayoutEngine::initial_floating_rect(
+            &self.layout_inputs(),
+            dl_core::Size::new(200, 140),
+            self.cascade_index,
+        );
+        self.cascade_index = self.cascade_index.wrapping_add(1);
+
+        let id = self.wm.create_window(WindowRole::Toplevel, "", "", rect);
+        let _ = self.wm.map_window(id);
+        let window = Window::new_wayland_window(surface.clone());
+        self.space.map_element(window.clone(), (rect.x, rect.y), true);
+        self.window_map.insert(id, window);
+        self.surface_to_window.insert(wl_surface.id(), id);
+
+        self.configure_toplevel(id, rect);
+        self.focus_window(id);
+
+        if let Some(snap) = self.snapshot(id) {
+            self.emit(HostEvent::WindowMapped(snap));
+        }
+    }
+
+    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        let _ = self.popups.track_popup(PopupKind::Xdg(surface.clone()));
+        let _ = surface.send_configure();
+    }
+
+    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+
+    fn reposition_request(
+        &mut self,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: u32,
+    ) {
+        surface.with_pending_state(|state| {
+            state.geometry = positioner.get_geometry();
+            state.positioner = positioner;
+        });
+        surface.send_repositioned(token);
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(&id) = self.surface_to_window.get(&surface.wl_surface().id()) {
+            self.handle_command(HostCommand::MaximizeWindow(id));
+        }
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(&id) = self.surface_to_window.get(&surface.wl_surface().id()) {
+            self.handle_command(HostCommand::RestoreWindow(id));
+        }
+    }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        if let Some(&id) = self.surface_to_window.get(&surface.wl_surface().id()) {
+            let full = Rect::new(
+                0,
+                0,
+                self.output_info.logical_size.width,
+                self.output_info.logical_size.height,
+            );
+            if self.wm.set_fullscreen(id, full).is_ok() {
+                self.configure_toplevel(id, full);
+                self.focus_window(id);
+            }
+        }
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(&id) = self.surface_to_window.get(&surface.wl_surface().id()) {
+            self.handle_command(HostCommand::RestoreWindow(id));
+        }
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(&id) = self.surface_to_window.get(&surface.wl_surface().id()) {
+            self.handle_command(HostCommand::MinimizeWindow(id));
+        }
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        let oid = surface.wl_surface().id();
+        if let Some(id) = self.surface_to_window.remove(&oid) {
+            if let Some(window) = self.window_map.remove(&id) {
+                self.space.unmap_elem(&window);
+            }
+            self.wm.close_window(id);
+            self.emit(HostEvent::WindowClosed(id));
+            if let Some(next_focus) = self.wm.focused_window() {
+                self.focus_window(next_focus);
+            }
+        }
+    }
+}
+
+impl WlrLayerShellHandler for DlCompositorState {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell_state
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: WlrLayerSurface,
+        output: Option<WlOutput>,
+        _layer: Layer,
+        namespace: String,
+    ) {
+        let out = output
+            .as_ref()
+            .and_then(Output::from_resource)
+            .unwrap_or_else(|| self.output.clone());
+        let mut map = layer_map_for_output(&out);
+        let _ = map.map_layer(&DesktopLayerSurface::new(surface.clone(), namespace));
+        let size = self.output_info.logical_size;
+        surface.with_pending_state(|s| {
+            s.size = Some((size.width as i32, size.height as i32).into());
+        });
+        surface.send_configure();
+    }
+
+    fn ack_configure(&mut self, _surface: WlSurface, _configure: LayerSurfaceConfigure) {}
+
+    fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
+        let mut map = layer_map_for_output(&self.output);
+        let found = map.layers().find(|l| l.wl_surface() == surface.wl_surface()).cloned();
+        if let Some(layer) = found {
+            map.unmap_layer(&layer);
+        }
+    }
+}
+
+impl XdgDecorationHandler for DlCompositorState {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|s| {
+            s.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        });
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: zxdg_toplevel_decoration_v1::Mode) {
+        toplevel.with_pending_state(|s| {
+            s.decoration_mode = Some(mode);
+        });
+        toplevel.send_configure();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|s| {
+            s.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        });
+        toplevel.send_configure();
+    }
+}
+
+impl SeatHandler for DlCompositorState {
+    type KeyboardFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type TouchFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
+        &mut self.seat_state
+    }
+}
+
+impl OutputHandler for DlCompositorState {}
+
+impl SelectionHandler for DlCompositorState {
+    type SelectionUserData = ();
+
+    fn new_selection(
+        &mut self,
+        _ty: SelectionTarget,
+        _source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+    }
+
+    fn send_selection(
+        &mut self,
+        _ty: SelectionTarget,
+        _mime_type: String,
+        _fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &Self::SelectionUserData,
+    ) {
+    }
+}
+
+impl DataDeviceHandler for DlCompositorState {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device_state
+    }
+}
+
+impl ClientDndGrabHandler for DlCompositorState {}
+impl ServerDndGrabHandler for DlCompositorState {}
+
+impl FractionalScaleHandler for DlCompositorState {
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        self.sync_output_scale(&surface);
+    }
+}
+
+impl XdgActivationHandler for DlCompositorState {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.xdg_activation_state
+    }
+
+    fn token_created(&mut self, _token: XdgActivationToken, _data: XdgActivationTokenData) -> bool {
+        true
+    }
+
+    fn request_activation(
+        &mut self,
+        _token: XdgActivationToken,
+        _token_data: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        if let Some(&id) = self.surface_to_window.get(&surface.id()) {
+            self.focus_window(id);
+        }
+    }
+}
+
+delegate_compositor!(DlCompositorState);
+delegate_shm!(DlCompositorState);
+delegate_xdg_shell!(DlCompositorState);
+delegate_layer_shell!(DlCompositorState);
+delegate_xdg_decoration!(DlCompositorState);
+delegate_seat!(DlCompositorState);
+delegate_output!(DlCompositorState);
+delegate_data_device!(DlCompositorState);
+delegate_viewporter!(DlCompositorState);
+delegate_fractional_scale!(DlCompositorState);
+delegate_xdg_activation!(DlCompositorState);
+delegate_text_input_manager!(DlCompositorState);

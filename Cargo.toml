@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/dl-core",
     "crates/dl-ipc",
+    "crates/dl-compositor",
 ]
 
 [workspace.package]
