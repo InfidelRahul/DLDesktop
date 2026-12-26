@@ -1,0 +1,47 @@
+name: dl-desktop CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo build --release --workspace
+      - name: Run multi-process built-in apps E2E test
+        run: cargo test -p dl-compositor --test apps_e2e -- --nocapture
+
+  linux-arm64-glibc:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build full glibc dl-session
+        run: ./scripts/build-dl-session-linux.sh
+      - name: Build full glibc built-in apps
+        run: RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo build --release -p dl-files -p dl-terminal -p dl-settings -p dl-monitor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dl-linux-arm64-glibc
+          path: |
+            target/linux-deps/dl-session
+            target/release/dl-files
+            target/release/dl-terminal
+            target/release/dl-settings
+            target/release/dl-monitor
