@@ -1,0 +1,10 @@
+[package]
+name = "dl-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Versioned atomic settings app for DroidLinux Desktop"
+
+[dependencies]
+dl-core = { path = "../../crates/dl-core" }
+dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }
