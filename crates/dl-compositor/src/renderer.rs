@@ -2,25 +2,29 @@
 //!
 //! Initializes an EGL display/context against `EGL_DEFAULT_DISPLAY` using
 //! Smithay's `ffi::egl` loader (which loads system `libEGL.so` dynamically —
-//! zero link-time `libEGL` dependency). Host adapters attach and detach an
-//! opaque native window handle (`ANativeWindow*` on Android) without tearing
-//! down the `GlesRenderer`, `EGLContext`, or connected Wayland clients.
+//! zero link-time `libEGL` dependency). Renders the declarative `dl-shell` scene
+//! together with real Wayland client surface textures front-to-back using
+//! `OutputDamageTracker`.
 
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use dl_core::{DesignTokens, ThemeMode};
+use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
+use dl_shell::SceneCommand;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::ffi;
 use smithay::backend::egl::native::EGLNativeSurface;
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface};
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::element::{AsRenderElements, Id, Kind};
 use smithay::backend::renderer::{Bind, Color32F};
-use smithay::desktop::space::render_output;
-use smithay::desktop::{Space, Window};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
+use smithay::utils::{Physical, Point, Rectangle, Scale};
+
+use crate::state::DlCompositorState;
 
 const EGL_RED_SIZE: i32 = 0x3024;
 const EGL_GREEN_SIZE: i32 = 0x3023;
@@ -33,12 +37,28 @@ const EGL_OPENGL_ES2_BIT: i32 = 0x0004;
 const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
 const EGL_NONE: i32 = 0x3038;
 
+smithay::backend::renderer::element::render_elements! {
+    pub(crate) ShellRenderElement<=GlesRenderer>;
+    Solid=SolidColorRenderElement,
+    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+}
+
+fn to_color32f(c: ColorRgba) -> Color32F {
+    let a = c.a as f32 / 255.0;
+    Color32F::new(
+        (c.r as f32 / 255.0) * a,
+        (c.g as f32 / 255.0) * a,
+        (c.b as f32 / 255.0) * a,
+        a,
+    )
+}
+
 /// Wrapper for an opaque host native window (`ANativeWindow*` on Android).
 struct RawNativeWindow {
     ptr: *mut c_void,
 }
 
-// Safety: ownership/lifetime of `ptr` is coordinated exclusively with the host
+// SAFETY: ownership/lifetime of `ptr` is coordinated exclusively with the host
 // adapter before sending `DetachNativeWindow` (which drops `EGLSurface` synchronously
 // on the compositor loop before returning or before the host releases the window).
 unsafe impl Send for RawNativeWindow {}
@@ -67,6 +87,9 @@ pub struct EglPresenter {
     renderer: GlesRenderer,
     damage_tracker: OutputDamageTracker,
     clear_color: Color32F,
+    solid_ids: Vec<Id>,
+    last_scene: Vec<SceneCommand>,
+    scene_commit: usize,
 }
 
 impl EglPresenter {
@@ -74,7 +97,7 @@ impl EglPresenter {
     /// Does not require a native window surface yet; call `attach_native_window`
     /// once the host window becomes available.
     pub fn new(output: &Output, mode: ThemeMode) -> Result<Self, String> {
-        // Safety: Smithay loads libEGL.so via libloading and initializes function pointers.
+        // SAFETY: Smithay loads libEGL.so via libloading and initializes function pointers.
         unsafe {
             let _ = ffi::make_sure_egl_is_loaded()
                 .map_err(|e| format!("failed to load libEGL.so: {e}"))?;
@@ -127,12 +150,6 @@ impl EglPresenter {
                 .map_err(|e| format!("GlesRenderer::new failed: {e}"))?;
 
             let bg = DesignTokens::for_mode(mode).background;
-            let clear_color = Color32F::new(
-                bg.r as f32 / 255.0,
-                bg.g as f32 / 255.0,
-                bg.b as f32 / 255.0,
-                1.0,
-            );
             Ok(Self {
                 egl_display_raw: dpy,
                 egl_config_raw: config,
@@ -141,19 +158,17 @@ impl EglPresenter {
                 surface: None,
                 renderer,
                 damage_tracker: OutputDamageTracker::from_output(output),
-                clear_color,
+                clear_color: to_color32f(bg),
+                solid_ids: Vec::new(),
+                last_scene: Vec::new(),
+                scene_commit: 1,
             })
         }
     }
 
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
-        let bg = DesignTokens::for_mode(mode).background;
-        self.clear_color = Color32F::new(
-            bg.r as f32 / 255.0,
-            bg.g as f32 / 255.0,
-            bg.b as f32 / 255.0,
-            1.0,
-        );
+        self.clear_color = to_color32f(DesignTokens::for_mode(mode).background);
+        self.last_scene.clear();
     }
 
     /// Attaches a native host window (`ANativeWindow*` on Android).
@@ -181,6 +196,7 @@ impl EglPresenter {
         .map_err(|e| format!("EGLSurface::new failed: {e}"))?;
         self.surface = Some(surface);
         self.damage_tracker = OutputDamageTracker::from_output(output);
+        self.last_scene.clear();
         Ok(())
     }
 
@@ -193,9 +209,98 @@ impl EglPresenter {
         self.surface.is_some()
     }
 
-    /// Composites the desktop `Space<Window>` onto the attached `EGLSurface` using
-    /// damage tracking and swaps buffers. Returns `Ok(true)` if a frame was swapped.
-    pub fn render_frame(&mut self, output: &Output, space: &Space<Window>) -> Result<bool, String> {
+    fn next_solid_id(&mut self, idx: usize) -> Id {
+        while self.solid_ids.len() <= idx {
+            self.solid_ids.push(Id::new());
+        }
+        self.solid_ids[idx].clone()
+    }
+
+    fn push_solid(
+        &mut self,
+        back_to_front: &mut Vec<ShellRenderElement>,
+        solid_idx: &mut usize,
+        rect: Rect,
+        scale: f64,
+        color: ColorRgba,
+    ) {
+        if rect.width == 0 || rect.height == 0 || color.a == 0 {
+            return;
+        }
+        let id = self.next_solid_id(*solid_idx);
+        *solid_idx += 1;
+        let px = (rect.x as f64 * scale).round() as i32;
+        let py = (rect.y as f64 * scale).round() as i32;
+        let pw = (rect.width as f64 * scale).round().max(1.0) as i32;
+        let ph = (rect.height as f64 * scale).round().max(1.0) as i32;
+        let geo = Rectangle::<i32, Physical>::new((px, py).into(), (pw, ph).into());
+        back_to_front.push(ShellRenderElement::Solid(SolidColorRenderElement::new(
+            id,
+            geo,
+            self.scene_commit,
+            to_color32f(color),
+            Kind::Unspecified,
+        )));
+    }
+
+    /// Composites `dl-shell` chrome and real Wayland client windows onto the
+    /// attached `EGLSurface` with damage tracking.
+    pub fn render_scene(&mut self, state: &DlCompositorState) -> Result<bool, String> {
+        if self.surface.is_none() {
+            return Ok(false);
+        }
+        let scene = state.build_shell_scene();
+        if scene != self.last_scene {
+            self.scene_commit = self.scene_commit.wrapping_add(1).max(1);
+            self.last_scene = scene.clone();
+        }
+        self.clear_color = to_color32f(state.shell.tokens().background);
+
+        let scale = state.output.current_scale().fractional_scale();
+        let mut back_to_front: Vec<ShellRenderElement> = Vec::with_capacity(scene.len() * 2);
+        let mut solid_idx = 0usize;
+
+        for cmd in &scene {
+            match cmd {
+                SceneCommand::RoundedRect { rect, color, border, .. } => {
+                    self.push_solid(&mut back_to_front, &mut solid_idx, *rect, scale, *color);
+                    if let Some(bc) = border {
+                        let t = 1u32;
+                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.x, rect.y, rect.width, t), scale, *bc);
+                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.x, rect.bottom().saturating_sub(t as i32), rect.width, t), scale, *bc);
+                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.x, rect.y, t, rect.height), scale, *bc);
+                        self.push_solid(&mut back_to_front, &mut solid_idx, Rect::new(rect.right().saturating_sub(t as i32), rect.y, t, rect.height), scale, *bc);
+                    }
+                }
+                SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
+                    if let Some(win) = state.window_element(*window_id) {
+                        let win_scale = if *in_overview {
+                            let base_w = state.wm.window(*window_id).map(|w| w.geometry.width).unwrap_or(dest.width).max(1) as f64;
+                            let base_h = state.wm.window(*window_id).map(|w| w.geometry.height).unwrap_or(dest.height).max(1) as f64;
+                            let fit = (dest.width as f64 / base_w).min(dest.height as f64 / base_h).clamp(0.1, 1.0);
+                            scale * fit
+                        } else {
+                            scale
+                        };
+                        let loc = Point::<i32, Physical>::from((
+                            (dest.x as f64 * scale).round() as i32,
+                            (dest.y as f64 * scale).round() as i32,
+                        ));
+                        let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                            win.render_elements(&mut self.renderer, loc, Scale::from(win_scale), 1.0);
+                        // Smithay returns front-to-back per window; reverse into back-to-front before final rev().
+                        for elem in elems.into_iter().rev() {
+                            back_to_front.push(ShellRenderElement::Surface(elem));
+                        }
+                    }
+                }
+                SceneCommand::Text { .. } => {
+                    // Bitmap/SDF text glyph atlas lands in Phase 4c.
+                }
+            }
+        }
+        back_to_front.reverse();
+
         let Some(ref mut egl_surface) = self.surface else {
             return Ok(false);
         };
@@ -204,18 +309,10 @@ impl EglPresenter {
             .renderer
             .bind(egl_surface)
             .map_err(|e| format!("renderer.bind failed: {e}"))?;
-        let result = render_output(
-            output,
-            &mut self.renderer,
-            &mut fb,
-            1.0,
-            age,
-            [space],
-            &[] as &[WaylandSurfaceRenderElement<GlesRenderer>],
-            &mut self.damage_tracker,
-            self.clear_color,
-        )
-        .map_err(|e| format!("render_output failed: {e}"))?;
+        let result = self
+            .damage_tracker
+            .render_output(&mut self.renderer, &mut fb, age, &back_to_front, self.clear_color)
+            .map_err(|e| format!("render_output failed: {e}"))?;
         drop(fb);
         if result.damage.is_none() {
             return Ok(false);
@@ -231,7 +328,7 @@ impl EglPresenter {
 impl Drop for EglPresenter {
     fn drop(&mut self) {
         self.surface = None;
-        // EGLDisplay::from_raw does not call eglTerminate; clean up manually after surface/renderer drop.
+        // SAFETY: EGLDisplay::from_raw does not call eglTerminate; clean up after surface/renderer drop.
         unsafe {
             let _ = ffi::egl::MakeCurrent(
                 self.egl_display_raw,

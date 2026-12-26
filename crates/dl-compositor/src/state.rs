@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dl_core::{
-    LayoutEngine, LayoutInputs, OutputInfo, PlatformCapabilities, Rect, Rotation, WindowId,
-    WindowManager, WindowRole,
+    LayoutEngine, LayoutInputs, OutputInfo, PlatformCapabilities, Point as DlPoint, Rect, Rotation,
+    WindowId, WindowManager, WindowRole,
 };
+use dl_shell::{SceneBuilder, SceneCommand, ShellAction, ShellState};
 use smithay::backend::input::ButtonState;
 use smithay::desktop::{
     layer_map_for_output, LayerSurface as DesktopLayerSurface, PopupKind, PopupManager, Space,
@@ -47,6 +48,7 @@ use smithay::wayland::shell::wlr_layer::{
 use smithay::wayland::shell::xdg::decoration::{XdgDecorationHandler, XdgDecorationState};
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+    XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::text_input::TextInputManagerState;
@@ -99,11 +101,13 @@ pub struct DlCompositorState {
     pub top_bar_height: u32,
     pub dock_reserved_height: u32,
     pub wm: WindowManager,
+    pub shell: ShellState,
 
     window_map: HashMap<WindowId, Window>,
     surface_to_window: HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowId>,
     cascade_index: usize,
     pointer_pos: Point<f64, Logical>,
+    touch_slot0_grabbed: bool,
     pub clients_connected: u64,
     pub frames_committed: u64,
     pub should_stop: bool,
@@ -176,6 +180,9 @@ impl DlCompositorState {
             seat.add_touch();
         }
 
+        let shell = ShellState::new(output_info, capabilities);
+        let init_inputs = shell.layout_inputs(0);
+
         Ok(Self {
             display_handle: dh.clone(),
             compositor_state,
@@ -196,13 +203,15 @@ impl DlCompositorState {
             seat,
             capabilities,
             output_info,
-            top_bar_height: 32,
-            dock_reserved_height: 76,
+            top_bar_height: init_inputs.top_bar_height,
+            dock_reserved_height: init_inputs.dock_reserved_height,
             wm: WindowManager::new(),
+            shell,
             window_map: HashMap::new(),
             surface_to_window: HashMap::new(),
             cascade_index: 0,
             pointer_pos: (0.0, 0.0).into(),
+            touch_slot0_grabbed: false,
             clients_connected: 0,
             frames_committed: 0,
             should_stop: false,
@@ -217,15 +226,109 @@ impl DlCompositorState {
     }
 
     pub fn layout_inputs(&self) -> LayoutInputs {
-        LayoutInputs {
-            output: self.output_info,
-            top_bar_height: self.top_bar_height,
-            dock_reserved_height: self.dock_reserved_height,
-            has_touch: self.capabilities.input.touch,
-            has_pointer: self.capabilities.input.pointer,
-            has_keyboard: self.capabilities.input.keyboard,
-            window_count: self.window_map.len(),
+        self.shell.layout_inputs(self.window_map.len())
+    }
+
+    pub fn window_element(&self, id: WindowId) -> Option<&Window> {
+        self.window_map.get(&id)
+    }
+
+    pub fn build_shell_scene(&self) -> Vec<SceneCommand> {
+        let all = self.wm.all_windows();
+        SceneBuilder::build(
+            &self.shell,
+            self.wm.workspaces(),
+            &all,
+            self.wm.active_workspace(),
+            self.wm.z_order(),
+        )
+    }
+
+    fn sync_toplevel_metadata(&mut self, id: WindowId, surface: &WlSurface) {
+        let (title, app_id) = with_states(surface, |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|m| m.lock().ok())
+                .map(|attrs| (attrs.title.clone(), attrs.app_id.clone()))
+                .unwrap_or((None, None))
+        });
+        let changed = self.wm.window(id).is_some_and(|w| {
+            title.as_deref().is_some_and(|t| t != w.title)
+                || app_id.as_deref().is_some_and(|a| a != w.app_id)
+        });
+        if changed {
+            let _ = self.wm.set_metadata(id, title, app_id);
+            if let Some(snap) = self.snapshot(id) {
+                self.emit(HostEvent::WindowUpdated(snap));
+            }
         }
+    }
+
+    fn apply_shell_actions(&mut self, actions: Vec<ShellAction>) -> bool {
+        let mut forward = false;
+        for action in actions {
+            match action {
+                ShellAction::FocusWindow(id) => self.focus_window(id),
+                ShellAction::MoveResizeWindow { id, rect } => {
+                    self.handle_command(HostCommand::MoveResizeWindow { id, rect });
+                }
+                ShellAction::MinimizeWindow(id) => {
+                    self.handle_command(HostCommand::MinimizeWindow(id));
+                }
+                ShellAction::MaximizeWindow(id) => {
+                    self.handle_command(HostCommand::MaximizeWindow(id));
+                }
+                ShellAction::RestoreWindow(id) => {
+                    self.handle_command(HostCommand::RestoreWindow(id));
+                }
+                ShellAction::CloseWindow(id) => {
+                    self.handle_command(HostCommand::CloseWindow(id));
+                }
+                ShellAction::SwitchWorkspace(ws) => {
+                    if self.wm.switch_workspace(ws).is_ok() {
+                        if let Some(next_focus) = self.wm.focused_window() {
+                            self.focus_window(next_focus);
+                        }
+                    }
+                }
+                ShellAction::AddWorkspace { name } => {
+                    let ws = self.wm.add_workspace(name);
+                    let _ = self.wm.switch_workspace(ws);
+                }
+                ShellAction::MoveWindowToWorkspace { id, workspace } => {
+                    let _ = self.wm.move_to_workspace(id, workspace);
+                }
+                ShellAction::LaunchApp { desktop_id } => {
+                    self.emit(HostEvent::LaunchAppRequested { desktop_id });
+                }
+                ShellAction::RequestPower(act) => {
+                    self.emit(HostEvent::PowerRequested(act));
+                }
+                ShellAction::SetThemeMode(mode) => {
+                    self.shell.theme_mode = mode;
+                }
+                ShellAction::SetReducedMotion(v) => {
+                    self.shell.reduced_motion = v;
+                }
+                ShellAction::SetHighContrast(v) => {
+                    self.shell.high_contrast = v;
+                }
+                ShellAction::ForwardToCompositor => forward = true,
+                ShellAction::OpenPath { .. } | ShellAction::RunInTerminal { .. } | ShellAction::Redraw => {}
+            }
+        }
+        forward
+    }
+
+    fn client_content_rect(&self, id: WindowId, frame: Rect) -> Rect {
+        if let Some(rec) = self.wm.window(id) {
+            if rec.state == dl_core::WindowState::Fullscreen {
+                return frame;
+            }
+            return self.shell.window_chrome_rects(rec).content;
+        }
+        frame
     }
 
     fn snapshot(&self, id: WindowId) -> Option<WindowSnapshot> {
@@ -240,11 +343,12 @@ impl DlCompositorState {
     }
 
     fn configure_toplevel(&mut self, id: WindowId, rect: Rect) {
+        let content = self.client_content_rect(id, rect);
         if let Some(window) = self.window_map.get(&id) {
             if let Some(tl) = window.toplevel() {
                 let state = self.wm.window(id).map(|w| w.state);
                 tl.with_pending_state(|s| {
-                    s.size = Some(SmSize::from((rect.width as i32, rect.height as i32)));
+                    s.size = Some(SmSize::from((content.width as i32, content.height as i32)));
                     match state {
                         Some(dl_core::WindowState::Maximized) => {
                             s.states.set(xdg_toplevel::State::Maximized);
@@ -269,7 +373,7 @@ impl DlCompositorState {
                 let _ = self.wm.issue_configure(id, rect);
                 let _ = serial;
             }
-            self.space.map_element(window.clone(), (rect.x, rect.y), false);
+            self.space.map_element(window.clone(), (content.x, content.y), false);
         }
     }
 
@@ -315,6 +419,10 @@ impl DlCompositorState {
                 self.output_info.refresh_mhz = refresh_mhz;
                 self.output_info.rotation = rotation;
                 self.output_info.safe_area = safe_area;
+                self.shell.on_output_changed(self.output_info);
+                let inputs = self.layout_inputs();
+                self.top_bar_height = inputs.top_bar_height;
+                self.dock_reserved_height = inputs.dock_reserved_height;
                 let mode = Mode {
                     size: (size.width as i32, size.height as i32).into(),
                     refresh: refresh_mhz as i32,
@@ -326,7 +434,6 @@ impl DlCompositorState {
                     Some((0, 0).into()),
                 );
                 self.output.set_preferred(mode);
-                let inputs = self.layout_inputs();
                 let work = inputs.work_area();
                 let ids: Vec<WindowId> = self.window_map.keys().copied().collect();
                 for id in ids {
@@ -347,6 +454,11 @@ impl DlCompositorState {
             }
             HostCommand::PointerMotion { x, y, time_ms } => {
                 self.pointer_pos = (x, y).into();
+                let all = self.wm.all_windows();
+                let actions = self.shell.on_pointer_move(DlPoint { x: x as i32, y: y as i32 }, &all);
+                if !self.apply_shell_actions(actions) {
+                    return;
+                }
                 let under = self.surface_under(self.pointer_pos);
                 if let Some(ptr) = self.seat.get_pointer() {
                     let serial = SERIAL_COUNTER.next_serial();
@@ -361,10 +473,27 @@ impl DlCompositorState {
             HostCommand::PointerButton { button, pressed, time_ms } => {
                 let serial = SERIAL_COUNTER.next_serial();
                 if pressed {
+                    let all = self.wm.all_windows();
+                    let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
+                    let actions = self.shell.on_pointer_down(
+                        DlPoint { x: self.pointer_pos.x as i32, y: self.pointer_pos.y as i32 },
+                        self.wm.workspaces(),
+                        &all,
+                        self.wm.active_workspace(),
+                        &top_first,
+                    );
+                    if !self.apply_shell_actions(actions) {
+                        return;
+                    }
                     if let Some((surf, _)) = self.surface_under(self.pointer_pos) {
                         if let Some(&wid) = self.surface_to_window.get(&surf.id()) {
                             self.focus_window(wid);
                         }
+                    }
+                } else {
+                    let actions = self.shell.on_pointer_up();
+                    if !self.apply_shell_actions(actions) {
+                        return;
                     }
                 }
                 if let Some(ptr) = self.seat.get_pointer() {
@@ -410,6 +539,22 @@ impl DlCompositorState {
             }
             HostCommand::TouchDown { slot, x, y, time_ms } => {
                 let loc: Point<f64, Logical> = (x, y).into();
+                if slot == 0 {
+                    let all = self.wm.all_windows();
+                    let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
+                    let actions = self.shell.on_pointer_down(
+                        DlPoint { x: x as i32, y: y as i32 },
+                        self.wm.workspaces(),
+                        &all,
+                        self.wm.active_workspace(),
+                        &top_first,
+                    );
+                    if !self.apply_shell_actions(actions) {
+                        self.touch_slot0_grabbed = true;
+                        return;
+                    }
+                    self.touch_slot0_grabbed = false;
+                }
                 let focus = self.surface_under(loc);
                 if let Some((ref surf, _)) = focus {
                     if let Some(&wid) = self.surface_to_window.get(&surf.id()) {
@@ -432,6 +577,12 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchMotion { slot, x, y, time_ms } => {
+                if slot == 0 && self.touch_slot0_grabbed {
+                    let all = self.wm.all_windows();
+                    let actions = self.shell.on_pointer_move(DlPoint { x: x as i32, y: y as i32 }, &all);
+                    let _ = self.apply_shell_actions(actions);
+                    return;
+                }
                 let loc: Point<f64, Logical> = (x, y).into();
                 let focus = self.surface_under(loc);
                 if let Some(touch) = self.seat.get_touch() {
@@ -448,6 +599,12 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchUp { slot, time_ms } => {
+                if slot == 0 && self.touch_slot0_grabbed {
+                    self.touch_slot0_grabbed = false;
+                    let actions = self.shell.on_pointer_up();
+                    let _ = self.apply_shell_actions(actions);
+                    return;
+                }
                 if let Some(touch) = self.seat.get_touch() {
                     let serial = SERIAL_COUNTER.next_serial();
                     touch.up(
@@ -462,6 +619,8 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchCancel => {
+                self.touch_slot0_grabbed = false;
+                let _ = self.shell.on_pointer_up();
                 if let Some(touch) = self.seat.get_touch() {
                     touch.cancel(self);
                 }
@@ -490,6 +649,15 @@ impl DlCompositorState {
             }
             HostCommand::SetClipboard { text } => {
                 self.emit(HostEvent::ClipboardUpdated(text));
+            }
+            HostCommand::SetThemeMode(mode) => {
+                self.shell.theme_mode = mode;
+            }
+            HostCommand::SetApps(apps) => {
+                self.shell.set_apps(apps);
+            }
+            HostCommand::SetClock(clock) => {
+                self.shell.clock_label = clock;
             }
             HostCommand::FocusWindow(id) => self.focus_window(id),
             HostCommand::MoveResizeWindow { id, rect } => {
@@ -577,6 +745,7 @@ impl CompositorHandler for DlCompositorState {
         self.popups.commit(surface);
         self.sync_output_scale(surface);
         if let Some(&wid) = self.surface_to_window.get(&surface.id()) {
+            self.sync_toplevel_metadata(wid, surface);
             if let Some(window) = self.window_map.get(&wid).cloned() {
                 window.on_commit();
                 self.space.refresh();
@@ -617,6 +786,7 @@ impl XdgShellHandler for DlCompositorState {
         self.space.map_element(window.clone(), (rect.x, rect.y), true);
         self.window_map.insert(id, window);
         self.surface_to_window.insert(wl_surface.id(), id);
+        self.sync_toplevel_metadata(id, &wl_surface);
 
         self.configure_toplevel(id, rect);
         self.focus_window(id);

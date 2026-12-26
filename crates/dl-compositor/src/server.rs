@@ -128,10 +128,10 @@ impl DlCompositorServer {
         let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600));
 
         let display: Display<DlCompositorState> = Display::new()
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("display init: {e}")))?;
+            .map_err(|e| io::Error::other(format!("display init: {e}")))?;
         let dh = display.handle();
         let state = DlCompositorState::new(&dh, output_info, capabilities, on_event)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+            .map_err(io::Error::other)?;
 
         let (tx, cmd_rx) = channel::channel::<HostCommand>();
         let handle = CompositorHandle { tx, socket_path: socket_path.clone() };
@@ -145,7 +145,7 @@ impl DlCompositorServer {
 
     pub fn run(mut self) -> io::Result<()> {
         let mut event_loop: EventLoop<'static, DlCompositorState> = EventLoop::try_new()
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("calloop init: {e}")))?;
+            .map_err(|e| io::Error::other(format!("calloop init: {e}")))?;
         let loop_handle = event_loop.handle();
         let signal = event_loop.get_signal();
 
@@ -179,7 +179,7 @@ impl DlCompositorServer {
                 }
                 Ok(PostAction::Continue)
             })
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("insert listener: {e}")))?;
+            .map_err(|e| io::Error::other(format!("insert listener: {e}")))?;
 
         // 2. Dispatch Wayland client requests when display poll fd becomes readable.
         let mut display = self.display;
@@ -192,7 +192,7 @@ impl DlCompositorServer {
                     Ok(PostAction::Continue)
                 },
             )
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("insert display: {e}")))?;
+            .map_err(|e| io::Error::other(format!("insert display: {e}")))?;
 
         // 3. Receive host commands (input, VSync, output resize, native surface, shutdown) instantly.
         //    `EglPresenter` stays strictly local to this loop thread (thread-local GLES context).
@@ -217,7 +217,7 @@ impl DlCompositorServer {
                             let res = unsafe {
                                 p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
                             }
-                            .and_then(|()| p.render_frame(&st.output, &st.space));
+                            .and_then(|()| p.render_scene(st));
                             if let Err(err) = res {
                                 st.emit(HostEvent::Error(err));
                             }
@@ -231,7 +231,7 @@ impl DlCompositorServer {
                     }
                     HostCommand::Vsync { timestamp_ms } => {
                         if let Some(ref mut p) = presenter {
-                            match p.render_frame(&st.output, &st.space) {
+                            match p.render_scene(st) {
                                 Ok(true) => {
                                     st.frames_committed += 1;
                                     st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
@@ -254,13 +254,13 @@ impl DlCompositorServer {
                 },
                 ChannelEvent::Closed => sig_cmd.stop(),
             })
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("insert cmd channel: {e}")))?;
+            .map_err(|e| io::Error::other(format!("insert cmd channel: {e}")))?;
 
         // Note: display_fd stays alive for the lifetime of this run() call.
         while !self.state.should_stop {
             event_loop
                 .dispatch(None, &mut self.state)
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("event loop: {e}")))?;
+                .map_err(|e| io::Error::other(format!("event loop: {e}")))?;
             let _ = dh.flush_clients();
         }
         drop(display_fd);

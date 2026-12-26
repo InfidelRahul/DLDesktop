@@ -39,6 +39,7 @@ struct ClientData {
     touch: Option<wl_touch::WlTouch>,
     configures: Vec<(i32, i32, u32)>,
     touch_events: Vec<&'static str>,
+    close_requested: bool,
     seat_caps: u32,
 }
 
@@ -112,8 +113,14 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for ClientData {
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ClientData {
     fn event(state: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
-            state.configures.push((width, height, 0));
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                state.configures.push((width, height, 0));
+            }
+            xdg_toplevel::Event::Close => {
+                state.close_requested = true;
+            }
+            _ => {}
         }
     }
 }
@@ -271,10 +278,13 @@ fn vertical_slice_multi_client_touch_and_rotation() {
     assert!(mapped1.focused);
     assert!(c1.data.touch.is_some(), "wl_seat must expose native wl_touch");
 
-    // 2. Native wl_touch delivery into Client 1 (wait for buffer commit first).
+    // 2. Native wl_touch delivery into Client 1 content body (wait for metadata & commit first).
+    let _ = wait_for(&ev_rx, |e| {
+        matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.app_id == "org.dl.terminal" && w.title == "Terminal")
+    });
     let _ = wait_for(&ev_rx, |e| matches!(e, HostEvent::FrameCommitted { .. }));
     let cx = mapped1.geometry.x as f64 + mapped1.geometry.width as f64 / 2.0;
-    let cy = mapped1.geometry.y as f64 + mapped1.geometry.height as f64 / 2.0;
+    let cy = mapped1.geometry.y as f64 + 44.0 + (mapped1.geometry.height as f64 - 44.0) / 2.0;
     handle.send(HostCommand::TouchDown { slot: 0, x: cx, y: cy, time_ms: 10 }).unwrap();
     handle.send(HostCommand::TouchMotion { slot: 0, x: cx + 4.0, y: cy + 4.0, time_ms: 20 }).unwrap();
     handle.send(HostCommand::TouchUp { slot: 0, time_ms: 30 }).unwrap();
@@ -300,14 +310,28 @@ fn vertical_slice_multi_client_touch_and_rotation() {
         })
         .unwrap();
     let updated = match wait_for(&ev_rx, |e| {
-        matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.geometry.bottom() <= 412 - 16 - 76)
+        matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.geometry.bottom() <= 412 - 16 - 72)
     }) {
         HostEvent::WindowUpdated(w) => w,
         _ => unreachable!(),
     };
     assert!(updated.geometry.right() <= 915 - 42);
-    assert!(updated.geometry.bottom() <= 412 - 16 - 76);
+    assert!(updated.geometry.bottom() <= 412 - 16 - 72);
     assert!(updated.focused);
+
+    // 3b. Tap shell titlebar Close button on Client 1 -> client receives xdg_toplevel.close.
+    let close_x = updated.geometry.x as f64 + updated.geometry.width as f64 - 22.0;
+    let close_y = updated.geometry.y as f64 + 22.0;
+    handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 40 }).unwrap();
+    handle.send(HostCommand::TouchUp { slot: 0, time_ms: 50 }).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !c1.data.close_requested && Instant::now() < deadline {
+        c1.queue.roundtrip(&mut c1.data).unwrap();
+        if !c1.data.close_requested {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(c1.data.close_requested, "shell close button must emit xdg_toplevel.close");
 
     // 4. Connect Client 2 -> close Client 2 -> focus restores to Client 1.
     let c2 = TestClient::connect_and_map(&sock_path, "org.dl.files", "Files");

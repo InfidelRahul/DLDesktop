@@ -1,6 +1,7 @@
 //! Host-to-compositor commands and compositor-to-host events.
 
-use dl_core::{Insets, Rect, Rotation, Size, WindowId};
+use dl_core::{Insets, Rect, Rotation, Size, ThemeMode, WindowId};
+use dl_ipc::{AppEntry, PowerAction};
 
 #[derive(Clone, Debug)]
 pub enum HostCommand {
@@ -22,6 +23,9 @@ pub enum HostCommand {
     Key { evdev_keycode: u32, pressed: bool, time_ms: u32 },
     TextCommit { text: String },
     SetClipboard { text: String },
+    SetThemeMode(ThemeMode),
+    SetApps(Vec<AppEntry>),
+    SetClock(String),
     FocusWindow(WindowId),
     MoveResizeWindow { id: WindowId, rect: Rect },
     MinimizeWindow(WindowId),
@@ -54,6 +58,8 @@ pub enum HostEvent {
     WindowUpdated(WindowSnapshot),
     WindowClosed(WindowId),
     ClipboardUpdated(String),
+    LaunchAppRequested { desktop_id: String },
+    PowerRequested(PowerAction),
     FrameCommitted { count: u64 },
     Error(String),
     Stopped,
