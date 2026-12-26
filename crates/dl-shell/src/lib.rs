@@ -1,0 +1,254 @@
+//! `dl-shell`: portable pure-Rust desktop shell model, declarative scene builder,
+//! and `dl-ipc` client for DroidLinux Desktop.
+
+pub mod ipc_client;
+pub mod scene;
+pub mod state;
+
+pub use ipc_client::SessionClient;
+pub use scene::{SceneBuilder, SceneCommand};
+pub use state::{
+    DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,
+    WindowChrome, DOCK_RESERVED_COMPACT, DOCK_RESERVED_WIDE, MAX_NOTIFICATIONS, TOP_BAR_HEIGHT,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dl_core::{
+        Insets, MaterialQuality, OutputInfo, PlatformCapabilities, Point, Rect, Rotation, Size,
+        ThemeMode, WindowManager, WindowRole,
+    };
+    use dl_ipc::AppEntry;
+
+    fn phone_output_portrait() -> OutputInfo {
+        OutputInfo {
+            id: 1,
+            logical_size: Size::new(412, 915),
+            scale_120: 300,
+            refresh_mhz: 120_000,
+            rotation: Rotation::Normal,
+            safe_area: Insets::new(42, 0, 24, 0),
+        }
+    }
+
+    fn touch_caps() -> PlatformCapabilities {
+        let mut caps = PlatformCapabilities::minimal();
+        caps.graphics.hardware_acceleration = true;
+        caps.graphics.blur_supported = true;
+        caps.display.rotation = true;
+        caps.input.touch = true;
+        caps.input.pointer = false;
+        caps
+    }
+
+    fn sample_apps() -> Vec<AppEntry> {
+        vec![
+            AppEntry {
+                desktop_id: "org.dl.files.desktop".into(),
+                name: "Files".into(),
+                comment: "Manage files".into(),
+                icon: "system-file-manager".into(),
+                categories: vec!["System".into()],
+                terminal: false,
+            },
+            AppEntry {
+                desktop_id: "org.dl.terminal.desktop".into(),
+                name: "Terminal".into(),
+                comment: "Command shell".into(),
+                icon: "utilities-terminal".into(),
+                categories: vec!["System".into(), "TerminalEmulator".into()],
+                terminal: false,
+            },
+        ]
+    }
+
+    #[test]
+    fn touch_titlebar_drag_clamps_and_controls_work() {
+        let mut wm = WindowManager::new();
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.terminal.desktop",
+            "Terminal",
+            Rect::new(20, 90, 360, 500),
+        );
+        wm.map_window(w1).unwrap();
+        let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
+        let all: Vec<_> = vec![wm.window(w1).unwrap().clone()];
+        let chrome = shell.window_chrome_rects(&all[0]);
+        assert_eq!(chrome.titlebar.height, 44);
+
+        // Dragging way off-screen clamps into work area.
+        let down = shell.on_pointer_down(
+            Point { x: chrome.titlebar.x + 20, y: chrome.titlebar.y + 18 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(down.contains(&ShellAction::FocusWindow(w1)));
+        let moved = shell.on_pointer_move(Point { x: -500, y: -500 }, &all);
+        match moved[0] {
+            ShellAction::MoveResizeWindow { id, rect } => {
+                assert_eq!(id, w1);
+                let work = shell.layout_inputs(1).work_area();
+                assert_eq!(rect.x, work.x);
+                assert_eq!(rect.y, work.y);
+            }
+            ref other => panic!("expected MoveResizeWindow, got {other:?}"),
+        }
+        assert!(shell.on_pointer_up().contains(&ShellAction::Redraw));
+
+        // Close button emits CloseWindow.
+        let close_hit = shell.on_pointer_down(
+            Point { x: chrome.close_btn.x + 6, y: chrome.close_btn.y + 6 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(close_hit.contains(&ShellAction::CloseWindow(w1)));
+
+        // Bottom-right resize grip clamps to min_size (200x140).
+        let _ = shell.on_pointer_down(
+            Point { x: chrome.resize_br.x + 6, y: chrome.resize_br.y + 6 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        let resized = shell.on_pointer_move(Point { x: chrome.frame.x + 10, y: chrome.frame.y + 10 }, &all);
+        match resized[0] {
+            ShellAction::MoveResizeWindow { rect, .. } => {
+                assert_eq!(rect.width, 200);
+                assert_eq!(rect.height, 140);
+            }
+            ref other => panic!("expected clamped resize, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn dock_launches_pinned_or_restores_minimized_window() {
+        let mut wm = WindowManager::new();
+        let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
+        shell.set_apps(sample_apps());
+        shell.pin_app("org.dl.files.desktop");
+        shell.pin_app("org.dl.terminal.desktop");
+
+        let regions = shell.compute_regions(wm.workspaces(), &[], wm.active_workspace());
+        let (files_rect, _) = regions.dock_slots[0].clone();
+        let launch = shell.on_pointer_down(
+            Point { x: files_rect.x + 10, y: files_rect.y + 10 },
+            wm.workspaces(),
+            &[],
+            wm.active_workspace(),
+            &[],
+        );
+        assert!(launch.contains(&ShellAction::LaunchApp { desktop_id: "org.dl.files.desktop".into() }));
+
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.files.desktop",
+            "Files",
+            Rect::new(16, 90, 360, 480),
+        );
+        wm.map_window(w1).unwrap();
+        wm.minimize_window(w1).unwrap();
+        let all = vec![wm.window(w1).unwrap().clone()];
+        let regions2 = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let (files_rect2, item) = regions2.dock_slots[0].clone();
+        assert_eq!(item.running_windows, vec![w1]);
+        let restore = shell.on_pointer_down(
+            Point { x: files_rect2.x + 10, y: files_rect2.y + 10 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[],
+        );
+        assert!(restore.contains(&ShellAction::RestoreWindow(w1)));
+    }
+
+    #[test]
+    fn rotation_preserves_shell_mode_search_and_theme() {
+        let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
+        shell.set_apps(sample_apps());
+        shell.pin_app("org.dl.files.desktop");
+        shell.mode = ShellMode::Launcher;
+        shell.search_query = "term".into();
+        shell.theme_mode = ThemeMode::Light;
+        assert_eq!(shell.filtered_apps().len(), 1);
+        assert_eq!(shell.filtered_apps()[0].desktop_id, "org.dl.terminal.desktop");
+        assert!(shell.submit_run_in_terminal("   ").is_none());
+        assert_eq!(
+            shell.submit_run_in_terminal("ls -la"),
+            Some(ShellAction::RunInTerminal { command: "ls -la".into() })
+        );
+
+        let landscape = OutputInfo {
+            logical_size: Size::new(915, 412),
+            rotation: Rotation::Rotate90,
+            safe_area: Insets::new(0, 42, 16, 42),
+            ..phone_output_portrait()
+        };
+        shell.on_output_changed(landscape);
+        assert_eq!(shell.mode, ShellMode::Launcher);
+        assert_eq!(shell.search_query, "term");
+        assert_eq!(shell.theme_mode, ThemeMode::Light);
+        assert_eq!(shell.dock_pinned, vec!["org.dl.files.desktop"]);
+    }
+
+    #[test]
+    fn overview_quick_settings_notifications_and_scene_slots() {
+        let mut wm = WindowManager::new();
+        let w1 = wm.create_window(WindowRole::Toplevel, "org.dl.files.desktop", "Files", Rect::new(20, 90, 340, 400));
+        wm.map_window(w1).unwrap();
+        let all = vec![wm.window(w1).unwrap().clone()];
+
+        let mut shell = ShellState::new(phone_output_portrait(), PlatformCapabilities::minimal());
+        assert_eq!(shell.material_policy().quality, MaterialQuality::Solid);
+
+        // Quick settings does not fabricate Wi-Fi toggle when host lacks networking.
+        shell.mode = ShellMode::QuickSettings;
+        let qr = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let (wifi_rect, _) = qr.quick_toggles[0];
+        let _ = shell.on_pointer_down(
+            Point { x: wifi_rect.x + 10, y: wifi_rect.y + 10 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert_eq!(shell.quick_settings.wifi_enabled, None);
+
+        // Notifications group by app_id, obey cap, and pause under DND.
+        let n1 = shell.push_notification("app.a", "First", "hi").unwrap();
+        let n2 = shell.push_notification("app.a", "Second", "again").unwrap();
+        assert_eq!(n1, n2);
+        assert_eq!(shell.notifications()[0].group_count, 2);
+        for i in 0..80 {
+            shell.push_notification(format!("app.{i}"), "T", "B");
+        }
+        assert_eq!(shell.notifications().len(), MAX_NOTIFICATIONS);
+        shell.quick_settings.do_not_disturb = true;
+        assert_eq!(shell.push_notification("app.new", "Hidden", "no"), None);
+
+        // Overview emits real WindowSurfaceSlot and focuses tapped window.
+        shell.mode = ShellMode::Overview;
+        let scene = SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
+        assert!(scene.iter().any(|c| matches!(c, SceneCommand::WindowSurfaceSlot { window_id, in_overview: true, .. } if *window_id == w1)));
+        assert!(!scene.iter().any(|c| matches!(c, SceneCommand::RoundedRect { blur_hint: true, .. })));
+
+        let ov = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let (card, _, cid) = ov.overview_cards[0];
+        assert_eq!(cid, w1);
+        let focus = shell.on_pointer_down(
+            Point { x: card.x + 10, y: card.y + 40 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(focus.contains(&ShellAction::FocusWindow(w1)));
+        assert_eq!(shell.mode, ShellMode::Desktop);
+    }
+}

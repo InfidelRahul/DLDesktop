@@ -5,6 +5,7 @@ members = [
     "crates/dl-ipc",
     "crates/dl-compositor",
     "crates/dl-session",
+    "crates/dl-shell",
 ]
 
 [workspace.package]

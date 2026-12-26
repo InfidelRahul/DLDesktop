@@ -1,0 +1,10 @@
+[package]
+name = "dl-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Portable pure-Rust desktop shell model, hit-testing, declarative scene builder, and dl-ipc client for DroidLinux Desktop"
+
+[dependencies]
+dl-core = { path = "../dl-core" }
+dl-ipc = { path = "../dl-ipc" }

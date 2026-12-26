@@ -1,0 +1,892 @@
+//! Pure-Rust desktop shell state machine, hit-testing, and interaction policy.
+//!
+//! Zero Wayland, Smithay, EGL, or Android imports — shared identically across
+//! Android-hosted and conventional Linux sessions. All visual output is emitted
+//! via `scene::SceneBuilder` referencing real compositor `WindowId` surfaces.
+
+use std::collections::VecDeque;
+
+use dl_core::{
+    DesignTokens, LayoutEngine, LayoutInputs, MaterialPolicy, OutputInfo, PlatformCapabilities,
+    Point, Rect, Size, ThemeMode, WindowId, WindowRecord, WindowState, Workspace, WorkspaceId,
+};
+use dl_ipc::{AppEntry, PowerAction};
+
+pub const TOP_BAR_HEIGHT: u32 = 32;
+pub const DOCK_RESERVED_COMPACT: u32 = 76;
+pub const DOCK_RESERVED_WIDE: u32 = 72;
+pub const MAX_NOTIFICATIONS: usize = 64;
+const CONTROL_BTN_SIZE_TOUCH: u32 = 28;
+const CONTROL_BTN_SIZE_POINTER: u32 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellMode {
+    Desktop,
+    Overview,
+    Launcher,
+    QuickSettings,
+    Notifications,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragKind {
+    Move { window: WindowId, start_pointer: Point, start_rect: Rect },
+    ResizeBottomRight { window: WindowId, start_pointer: Point, start_rect: Rect },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub id: u64,
+    pub app_id: String,
+    pub title: String,
+    pub body: String,
+    pub group_count: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuickSettingsState {
+    pub wifi_enabled: Option<bool>,
+    pub bluetooth_enabled: Option<bool>,
+    pub volume_pct: Option<u8>,
+    pub brightness_pct: Option<u8>,
+    pub battery_pct: Option<u8>,
+    pub charging: bool,
+    pub do_not_disturb: bool,
+    pub rotation_locked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DockItem {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+    pub pinned: bool,
+    pub running_windows: Vec<WindowId>,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellAction {
+    FocusWindow(WindowId),
+    MoveResizeWindow { id: WindowId, rect: Rect },
+    MinimizeWindow(WindowId),
+    MaximizeWindow(WindowId),
+    RestoreWindow(WindowId),
+    CloseWindow(WindowId),
+    SwitchWorkspace(WorkspaceId),
+    AddWorkspace { name: String },
+    MoveWindowToWorkspace { id: WindowId, workspace: WorkspaceId },
+    LaunchApp { desktop_id: String },
+    OpenPath { path: String },
+    RunInTerminal { command: String },
+    RequestPower(PowerAction),
+    SetThemeMode(ThemeMode),
+    SetReducedMotion(bool),
+    SetHighContrast(bool),
+    ForwardToCompositor,
+    Redraw,
+}
+
+/// Interactive hit regions computed deterministically from the current layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShellRegions {
+    pub top_bar: Rect,
+    pub btn_overview_top: Rect,
+    pub btn_quick_settings: Rect,
+    pub btn_notifications: Rect,
+    pub dock: Rect,
+    pub dock_launcher_btn: Rect,
+    pub dock_overview_btn: Rect,
+    pub dock_slots: Vec<(Rect, DockItem)>,
+    pub overlay_panel: Option<Rect>,
+    pub overview_cards: Vec<(Rect, Rect, WindowId)>, // (card_rect, close_btn, window_id)
+    pub workspace_pills: Vec<(Rect, WorkspaceId)>,
+    pub workspace_add_btn: Option<Rect>,
+    pub launcher_slots: Vec<(Rect, String)>, // (rect, desktop_id)
+    pub quick_toggles: Vec<(Rect, QuickToggle)>,
+    pub notif_dismiss_all: Option<Rect>,
+    pub notif_dismiss_items: Vec<(Rect, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuickToggle {
+    ThemeMode,
+    ReducedMotion,
+    HighContrast,
+    DoNotDisturb,
+    RotationLock,
+    Wifi,
+    Bluetooth,
+    PowerLogout,
+}
+
+pub struct ShellState {
+    pub output: OutputInfo,
+    pub capabilities: PlatformCapabilities,
+    pub theme_mode: ThemeMode,
+    pub reduced_motion: bool,
+    pub high_contrast: bool,
+    pub mode: ShellMode,
+    pub clock_label: String,
+    pub network_label: Option<String>,
+    pub apps: Vec<AppEntry>,
+    pub dock_pinned: Vec<String>,
+    pub search_query: String,
+    pub quick_settings: QuickSettingsState,
+    notifications: VecDeque<Notification>,
+    next_notif_id: u64,
+    active_drag: Option<DragKind>,
+}
+
+impl ShellState {
+    pub fn new(output: OutputInfo, capabilities: PlatformCapabilities) -> Self {
+        Self {
+            output,
+            capabilities,
+            theme_mode: ThemeMode::Dark,
+            reduced_motion: false,
+            high_contrast: false,
+            mode: ShellMode::Desktop,
+            clock_label: String::from("00:00"),
+            network_label: None,
+            apps: Vec::new(),
+            dock_pinned: Vec::new(),
+            search_query: String::new(),
+            quick_settings: QuickSettingsState::default(),
+            notifications: VecDeque::new(),
+            next_notif_id: 1,
+            active_drag: None,
+        }
+    }
+
+    pub fn tokens(&self) -> DesignTokens {
+        DesignTokens::for_mode(self.theme_mode)
+    }
+
+    pub fn material_policy(&self) -> MaterialPolicy {
+        MaterialPolicy::resolve(self.capabilities, self.reduced_motion, self.high_contrast)
+    }
+
+    pub fn layout_inputs(&self, window_count: usize) -> LayoutInputs {
+        let compact = self.output.usable_bounds().width < 600;
+        LayoutInputs {
+            output: self.output,
+            top_bar_height: TOP_BAR_HEIGHT,
+            dock_reserved_height: if compact { DOCK_RESERVED_COMPACT } else { DOCK_RESERVED_WIDE },
+            has_touch: self.capabilities.input.touch,
+            has_pointer: self.capabilities.input.pointer,
+            has_keyboard: self.capabilities.input.keyboard,
+            window_count,
+        }
+    }
+
+    /// Updates output geometry/rotation/safe-area without losing workspace, mode,
+    /// pinned Dock apps, search text, theme, or notifications.
+    pub fn on_output_changed(&mut self, output: OutputInfo) {
+        self.output = output;
+        self.active_drag = None;
+    }
+
+    pub fn set_apps(&mut self, apps: Vec<AppEntry>) {
+        self.apps = apps;
+    }
+
+    pub fn filtered_apps(&self) -> Vec<&AppEntry> {
+        let q = self.search_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return self.apps.iter().collect();
+        }
+        self.apps
+            .iter()
+            .filter(|a| {
+                a.name.to_ascii_lowercase().contains(&q)
+                    || a.comment.to_ascii_lowercase().contains(&q)
+                    || a.categories.iter().any(|c| c.to_ascii_lowercase().contains(&q))
+            })
+            .collect()
+    }
+
+    pub fn filtered_windows<'a>(&self, windows: &'a [&'a WindowRecord]) -> Vec<&'a WindowRecord> {
+        let q = self.search_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return windows.to_vec();
+        }
+        windows
+            .iter()
+            .copied()
+            .filter(|w| {
+                w.title.to_ascii_lowercase().contains(&q)
+                    || w.app_id.to_ascii_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    /// Explicit command trigger only — search text is never auto-executed.
+    pub fn submit_run_in_terminal(&self, explicit_command: &str) -> Option<ShellAction> {
+        let trimmed = explicit_command.trim();
+        (!trimmed.is_empty() && !trimmed.contains('\0')).then(|| ShellAction::RunInTerminal {
+            command: trimmed.to_owned(),
+        })
+    }
+
+    pub fn pin_app(&mut self, desktop_id: impl Into<String>) {
+        let id = desktop_id.into();
+        if !self.dock_pinned.contains(&id) {
+            self.dock_pinned.push(id);
+        }
+    }
+
+    pub fn unpin_app(&mut self, desktop_id: &str) {
+        self.dock_pinned.retain(|id| id != desktop_id);
+    }
+
+    pub fn notifications(&self) -> &VecDeque<Notification> {
+        &self.notifications
+    }
+
+    /// Records a notification, grouping consecutive entries from the same `app_id`
+    /// and capping retained history at `MAX_NOTIFICATIONS`.
+    pub fn push_notification(
+        &mut self,
+        app_id: impl Into<String>,
+        title: impl Into<String>,
+        body: impl Into<String>,
+    ) -> Option<u64> {
+        if self.quick_settings.do_not_disturb {
+            return None;
+        }
+        let app_id = app_id.into();
+        let title = title.into();
+        let body = body.into();
+        if let Some(existing) = self.notifications.iter_mut().find(|n| n.app_id == app_id) {
+            existing.title = title;
+            existing.body = body;
+            existing.group_count = existing.group_count.saturating_add(1);
+            return Some(existing.id);
+        }
+        let id = self.next_notif_id;
+        self.next_notif_id += 1;
+        if self.notifications.len() >= MAX_NOTIFICATIONS {
+            self.notifications.pop_front();
+        }
+        self.notifications.push_back(Notification {
+            id,
+            app_id,
+            title,
+            body,
+            group_count: 1,
+        });
+        Some(id)
+    }
+
+    pub fn dismiss_notification(&mut self, id: u64) {
+        self.notifications.retain(|n| n.id != id);
+    }
+
+    pub fn dismiss_all_notifications(&mut self) {
+        self.notifications.clear();
+    }
+
+    pub fn toggle_mode(&mut self, target: ShellMode) {
+        self.active_drag = None;
+        self.mode = if self.mode == target { ShellMode::Desktop } else { target };
+    }
+
+    /// Builds Dock entries from pinned `desktop_id`s plus currently open windows
+    /// (including minimized ones so users can always restore them).
+    pub fn dock_items(&self, all_windows: &[WindowRecord]) -> Vec<DockItem> {
+        let mut items: Vec<DockItem> = Vec::new();
+        for pinned_id in &self.dock_pinned {
+            let app = self.apps.iter().find(|a| &a.desktop_id == pinned_id);
+            let label = app.map(|a| a.name.clone()).unwrap_or_else(|| pinned_id.clone());
+            let icon = app.map(|a| a.icon.clone()).unwrap_or_default();
+            let running_windows: Vec<WindowId> = all_windows
+                .iter()
+                .filter(|w| w.state != WindowState::Closed && matches_app(&w.app_id, pinned_id))
+                .map(|w| w.id)
+                .collect();
+            let active = all_windows
+                .iter()
+                .any(|w| w.focused && running_windows.contains(&w.id));
+            items.push(DockItem {
+                id: pinned_id.clone(),
+                label,
+                icon,
+                pinned: true,
+                running_windows,
+                active,
+            });
+        }
+        for win in all_windows {
+            if win.state == WindowState::Closed {
+                continue;
+            }
+            let key = if win.app_id.is_empty() {
+                format!("window:{}", win.id.0)
+            } else {
+                win.app_id.clone()
+            };
+            if let Some(existing) = items.iter_mut().find(|i| matches_app(&key, &i.id)) {
+                if !existing.running_windows.contains(&win.id) {
+                    existing.running_windows.push(win.id);
+                }
+                existing.active |= win.focused;
+            } else {
+                items.push(DockItem {
+                    id: key,
+                    label: if win.title.is_empty() { win.app_id.clone() } else { win.title.clone() },
+                    icon: String::new(),
+                    pinned: false,
+                    running_windows: vec![win.id],
+                    active: win.focused,
+                });
+            }
+        }
+        items
+    }
+
+    pub(crate) fn compute_regions(
+        &self,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+    ) -> ShellRegions {
+        let safe = self.output.usable_bounds();
+        let inputs = self.layout_inputs(all_windows.len());
+        let compact = inputs.is_compact_width();
+
+        let top_bar = Rect::new(safe.x, safe.y, safe.width, TOP_BAR_HEIGHT.min(safe.height));
+        let top_btn_h = top_bar.height;
+        let btn_overview_top = Rect::new(top_bar.x + 8, top_bar.y, 72.min(top_bar.width / 3), top_btn_h);
+        let btn_quick_settings = Rect::new(
+            top_bar.right().saturating_sub(84),
+            top_bar.y,
+            76.min(top_bar.width / 3),
+            top_btn_h,
+        );
+        let btn_notifications = Rect::new(
+            btn_quick_settings.x.saturating_sub(56),
+            top_bar.y,
+            52.min(top_bar.width / 4),
+            top_btn_h,
+        );
+
+        let dock_h = if compact { 60 } else { 56 };
+        let dock_margin_bottom = 8i32;
+        let dock_items = self.dock_items(all_windows);
+        let slot_size = 44u32;
+        let slot_gap = 8u32;
+        let total_buttons = dock_items.len() + 2; // Launcher + Overview
+        let max_dock_w = safe.width.saturating_sub(16);
+        let desired_dock_w = (total_buttons as u32)
+            .saturating_mul(slot_size)
+            .saturating_add((total_buttons.saturating_sub(1) as u32).saturating_mul(slot_gap))
+            .saturating_add(24);
+        let dock_w = desired_dock_w.min(max_dock_w).max(slot_size * 2 + 24);
+        let dock_x = safe.x + (safe.width.saturating_sub(dock_w) as i32) / 2;
+        let dock_y = safe.bottom().saturating_sub((dock_h + dock_margin_bottom as u32) as i32);
+        let dock = Rect::new(dock_x, dock_y, dock_w, dock_h);
+
+        let inner_y = dock.y + ((dock.height.saturating_sub(slot_size)) as i32) / 2;
+        let mut cursor_x = dock.x + 12;
+        let step = (slot_size + slot_gap) as i32;
+        let dock_launcher_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
+        cursor_x += step;
+        let dock_overview_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
+        cursor_x += step;
+
+        let mut dock_slots = Vec::new();
+        for item in dock_items {
+            if cursor_x + slot_size as i32 > dock.right() - 8 {
+                break;
+            }
+            dock_slots.push((Rect::new(cursor_x, inner_y, slot_size, slot_size), item));
+            cursor_x += step;
+        }
+
+        let work = inputs.work_area();
+        let mut overlay_panel = None;
+        let mut overview_cards = Vec::new();
+        let mut workspace_pills = Vec::new();
+        let mut workspace_add_btn = None;
+        let mut launcher_slots = Vec::new();
+        let mut quick_toggles = Vec::new();
+        let mut notif_dismiss_all = None;
+        let mut notif_dismiss_items = Vec::new();
+
+        match self.mode {
+            ShellMode::Desktop => {}
+            ShellMode::Overview => {
+                let panel = work;
+                overlay_panel = Some(panel);
+                let pill_h = 34u32;
+                let pill_w = 92u32;
+                let mut px = panel.x + 12;
+                let py = panel.y + 8;
+                for ws in workspaces {
+                    if px + pill_w as i32 > panel.right() - 52 {
+                        break;
+                    }
+                    workspace_pills.push((Rect::new(px, py, pill_w, pill_h), ws.id));
+                    px += (pill_w + 8) as i32;
+                }
+                workspace_add_btn = Some(Rect::new(px, py, 36, pill_h));
+
+                let visible: Vec<&WindowRecord> = all_windows
+                    .iter()
+                    .filter(|w| w.workspace == active_workspace && w.state != WindowState::Closed)
+                    .collect();
+                if !visible.is_empty() {
+                    let cols = if compact { 2usize } else { 3usize }.min(visible.len()).max(1);
+                    let rows = visible.len().div_ceil(cols);
+                    let grid_top = py + pill_h as i32 + 12;
+                    let grid_h = panel.bottom().saturating_sub(grid_top + 12).max(1) as u32;
+                    let grid_w = panel.width.saturating_sub(24);
+                    let gap = 12u32;
+                    let cell_w = grid_w.saturating_sub(gap * (cols.saturating_sub(1) as u32)) / (cols as u32);
+                    let cell_h = grid_h.saturating_sub(gap * (rows.saturating_sub(1) as u32)) / (rows as u32);
+                    for (idx, w) in visible.iter().enumerate() {
+                        let col = (idx % cols) as u32;
+                        let row = (idx / cols) as u32;
+                        let cx = panel.x + 12 + (col * (cell_w + gap)) as i32;
+                        let cy = grid_top + (row * (cell_h + gap)) as i32;
+                        let card = Rect::new(cx, cy, cell_w, cell_h);
+                        let close_btn = Rect::new(card.right().saturating_sub(32), card.y + 4, 28, 28);
+                        overview_cards.push((card, close_btn, w.id));
+                    }
+                }
+            }
+            ShellMode::Launcher => {
+                let pw = if compact { work.width.saturating_sub(20) } else { 520.min(work.width.saturating_sub(32)) };
+                let ph = (work.height * 76 / 100).max(200).min(work.height.saturating_sub(16));
+                let px = work.x + (work.width.saturating_sub(pw) as i32) / 2;
+                let py = work.bottom().saturating_sub(ph as i32 + 8);
+                let panel = Rect::new(px, py, pw, ph);
+                overlay_panel = Some(panel);
+
+                let filtered = self.filtered_apps();
+                let cols = if compact { 3usize } else { 4usize };
+                let pad = 14u32;
+                let gap = 10u32;
+                let cell_w = panel
+                    .width
+                    .saturating_sub(pad * 2 + gap * (cols.saturating_sub(1) as u32))
+                    / cols as u32;
+                let cell_h = 74u32;
+                let grid_top = panel.y + 58;
+                for (idx, app) in filtered.iter().enumerate() {
+                    let col = (idx % cols) as u32;
+                    let row = (idx / cols) as u32;
+                    let cy = grid_top + (row * (cell_h + gap)) as i32;
+                    if cy + cell_h as i32 > panel.bottom() - 10 {
+                        break;
+                    }
+                    let cx = panel.x + pad as i32 + (col * (cell_w + gap)) as i32;
+                    launcher_slots.push((Rect::new(cx, cy, cell_w, cell_h), app.desktop_id.clone()));
+                }
+            }
+            ShellMode::QuickSettings => {
+                let pw = if compact { work.width.saturating_sub(20) } else { 320.min(work.width.saturating_sub(24)) };
+                let ph = 290u32.min(work.height.saturating_sub(12));
+                let px = safe.right().saturating_sub(pw as i32 + 10);
+                let py = top_bar.bottom() + 6;
+                let panel = Rect::new(px, py, pw, ph);
+                overlay_panel = Some(panel);
+
+                let entries = [
+                    QuickToggle::Wifi,
+                    QuickToggle::Bluetooth,
+                    QuickToggle::DoNotDisturb,
+                    QuickToggle::RotationLock,
+                    QuickToggle::ThemeMode,
+                    QuickToggle::ReducedMotion,
+                    QuickToggle::HighContrast,
+                    QuickToggle::PowerLogout,
+                ];
+                let cols = 2usize;
+                let pad = 12u32;
+                let gap = 10u32;
+                let btn_w = panel.width.saturating_sub(pad * 2 + gap) / cols as u32;
+                let btn_h = 52u32;
+                for (idx, kind) in entries.into_iter().enumerate() {
+                    let col = (idx % cols) as u32;
+                    let row = (idx / cols) as u32;
+                    let bx = panel.x + pad as i32 + (col * (btn_w + gap)) as i32;
+                    let by = panel.y + 18 + (row * (btn_h + gap)) as i32;
+                    if by + btn_h as i32 <= panel.bottom() - 8 {
+                        quick_toggles.push((Rect::new(bx, by, btn_w, btn_h), kind));
+                    }
+                }
+            }
+            ShellMode::Notifications => {
+                let pw = if compact { work.width.saturating_sub(20) } else { 340.min(work.width.saturating_sub(24)) };
+                let ph = (work.height * 65 / 100).max(160).min(work.height.saturating_sub(12));
+                let px = safe.right().saturating_sub(pw as i32 + 10);
+                let py = top_bar.bottom() + 6;
+                let panel = Rect::new(px, py, pw, ph);
+                overlay_panel = Some(panel);
+                notif_dismiss_all = Some(Rect::new(panel.right().saturating_sub(76), panel.y + 10, 64, 28));
+                let mut ny = panel.y + 46;
+                for notif in self.notifications.iter().rev() {
+                    let row_h = 54u32;
+                    if ny + row_h as i32 > panel.bottom() - 8 {
+                        break;
+                    }
+                    let close = Rect::new(panel.right().saturating_sub(36), ny + 12, 26, 26);
+                    notif_dismiss_items.push((close, notif.id));
+                    ny += (row_h + 6) as i32;
+                }
+            }
+        }
+
+        ShellRegions {
+            top_bar,
+            btn_overview_top,
+            btn_quick_settings,
+            btn_notifications,
+            dock,
+            dock_launcher_btn,
+            dock_overview_btn,
+            dock_slots,
+            overlay_panel,
+            overview_cards,
+            workspace_pills,
+            workspace_add_btn,
+            launcher_slots,
+            quick_toggles,
+            notif_dismiss_all,
+            notif_dismiss_items,
+        }
+    }
+
+    pub fn window_chrome_rects(&self, win: &WindowRecord) -> WindowChrome {
+        let tokens = self.tokens();
+        let bar_h = if self.capabilities.input.touch {
+            tokens.titlebar_height_touch as u32
+        } else {
+            tokens.titlebar_height_pointer as u32
+        };
+        let frame = win.geometry;
+        let titlebar = Rect::new(frame.x, frame.y, frame.width, bar_h.min(frame.height));
+        let btn = if self.capabilities.input.touch {
+            CONTROL_BTN_SIZE_TOUCH
+        } else {
+            CONTROL_BTN_SIZE_POINTER
+        };
+        let btn_y = titlebar.y + ((titlebar.height.saturating_sub(btn)) as i32) / 2;
+        let gap = 8i32;
+        let close_btn = Rect::new(titlebar.right().saturating_sub(btn as i32 + 8), btn_y, btn, btn);
+        let max_btn = Rect::new(close_btn.x.saturating_sub(btn as i32 + gap), btn_y, btn, btn);
+        let min_btn = Rect::new(max_btn.x.saturating_sub(btn as i32 + gap), btn_y, btn, btn);
+        let grip = tokens.resize_handle_touch as u32;
+        let resize_br = Rect::new(
+            frame.right().saturating_sub(grip as i32),
+            frame.bottom().saturating_sub(grip as i32),
+            grip,
+            grip,
+        );
+        let content = Rect::new(
+            frame.x,
+            frame.y + titlebar.height as i32,
+            frame.width,
+            frame.height.saturating_sub(titlebar.height),
+        );
+        WindowChrome {
+            frame,
+            titlebar,
+            close_btn,
+            max_btn,
+            min_btn,
+            resize_br,
+            content,
+        }
+    }
+
+    pub fn on_pointer_down(
+        &mut self,
+        pos: Point,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+        z_order_top_first: &[WindowId],
+    ) -> Vec<ShellAction> {
+        let regions = self.compute_regions(workspaces, all_windows, active_workspace);
+
+        // 1. Top Bar always accessible.
+        if regions.top_bar.contains(pos) {
+            if regions.btn_overview_top.contains(pos) {
+                self.toggle_mode(ShellMode::Overview);
+                return vec![ShellAction::Redraw];
+            }
+            if regions.btn_quick_settings.contains(pos) {
+                self.toggle_mode(ShellMode::QuickSettings);
+                return vec![ShellAction::Redraw];
+            }
+            if regions.btn_notifications.contains(pos) {
+                self.toggle_mode(ShellMode::Notifications);
+                return vec![ShellAction::Redraw];
+            }
+            return vec![ShellAction::Redraw];
+        }
+
+        // 2. Dock always accessible.
+        if regions.dock.contains(pos) {
+            if regions.dock_launcher_btn.contains(pos) {
+                self.toggle_mode(ShellMode::Launcher);
+                return vec![ShellAction::Redraw];
+            }
+            if regions.dock_overview_btn.contains(pos) {
+                self.toggle_mode(ShellMode::Overview);
+                return vec![ShellAction::Redraw];
+            }
+            for (rect, item) in regions.dock_slots {
+                if rect.contains(pos) {
+                    self.mode = ShellMode::Desktop;
+                    if let Some(&wid) = item.running_windows.first() {
+                        let minimized = all_windows
+                            .iter()
+                            .any(|w| w.id == wid && w.state == WindowState::Minimized);
+                        if minimized {
+                            return vec![ShellAction::RestoreWindow(wid), ShellAction::Redraw];
+                        }
+                        return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
+                    }
+                    return vec![
+                        ShellAction::LaunchApp { desktop_id: item.id },
+                        ShellAction::Redraw,
+                    ];
+                }
+            }
+            return vec![ShellAction::Redraw];
+        }
+
+        // 3. Active modal overlay intercepts pointer events before windows.
+        if self.mode != ShellMode::Desktop {
+            if let Some(panel) = regions.overlay_panel {
+                if !panel.contains(pos) {
+                    self.mode = ShellMode::Desktop;
+                    return vec![ShellAction::Redraw];
+                }
+            }
+            match self.mode {
+                ShellMode::Overview => {
+                    for (rect, ws_id) in regions.workspace_pills {
+                        if rect.contains(pos) {
+                            return vec![ShellAction::SwitchWorkspace(ws_id), ShellAction::Redraw];
+                        }
+                    }
+                    if regions.workspace_add_btn.is_some_and(|r| r.contains(pos)) {
+                        let name = format!("Workspace {}", workspaces.len() + 1);
+                        return vec![ShellAction::AddWorkspace { name }, ShellAction::Redraw];
+                    }
+                    for (card, close_btn, wid) in regions.overview_cards {
+                        if close_btn.contains(pos) {
+                            return vec![ShellAction::CloseWindow(wid), ShellAction::Redraw];
+                        }
+                        if card.contains(pos) {
+                            self.mode = ShellMode::Desktop;
+                            return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
+                        }
+                    }
+                    self.mode = ShellMode::Desktop;
+                    return vec![ShellAction::Redraw];
+                }
+                ShellMode::Launcher => {
+                    for (rect, desktop_id) in regions.launcher_slots {
+                        if rect.contains(pos) {
+                            self.mode = ShellMode::Desktop;
+                            return vec![ShellAction::LaunchApp { desktop_id }, ShellAction::Redraw];
+                        }
+                    }
+                    return vec![ShellAction::Redraw];
+                }
+                ShellMode::QuickSettings => {
+                    for (rect, kind) in regions.quick_toggles {
+                        if rect.contains(pos) {
+                            return self.apply_quick_toggle(kind);
+                        }
+                    }
+                    return vec![ShellAction::Redraw];
+                }
+                ShellMode::Notifications => {
+                    if regions.notif_dismiss_all.is_some_and(|r| r.contains(pos)) {
+                        self.dismiss_all_notifications();
+                        return vec![ShellAction::Redraw];
+                    }
+                    for (rect, id) in regions.notif_dismiss_items {
+                        if rect.contains(pos) {
+                            self.dismiss_notification(id);
+                            return vec![ShellAction::Redraw];
+                        }
+                    }
+                    return vec![ShellAction::Redraw];
+                }
+                ShellMode::Desktop => unreachable!(),
+            }
+        }
+
+        // 4. Floating window chrome (top-most window first).
+        for &wid in z_order_top_first {
+            let Some(win) = all_windows
+                .iter()
+                .find(|w| w.id == wid && w.workspace == active_workspace && w.state.is_visible())
+            else {
+                continue;
+            };
+            let chrome = self.window_chrome_rects(win);
+            if !chrome.frame.contains(pos) {
+                continue;
+            }
+            if chrome.close_btn.contains(pos) {
+                return vec![ShellAction::CloseWindow(wid), ShellAction::Redraw];
+            }
+            if chrome.min_btn.contains(pos) {
+                return vec![ShellAction::MinimizeWindow(wid), ShellAction::Redraw];
+            }
+            if chrome.max_btn.contains(pos) {
+                let act = if win.state == WindowState::Maximized {
+                    ShellAction::RestoreWindow(wid)
+                } else {
+                    ShellAction::MaximizeWindow(wid)
+                };
+                return vec![act, ShellAction::Redraw];
+            }
+            if win.state == WindowState::Mapped && chrome.resize_br.contains(pos) {
+                self.active_drag = Some(DragKind::ResizeBottomRight {
+                    window: wid,
+                    start_pointer: pos,
+                    start_rect: win.geometry,
+                });
+                return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
+            }
+            if chrome.titlebar.contains(pos) {
+                if win.state == WindowState::Mapped {
+                    self.active_drag = Some(DragKind::Move {
+                        window: wid,
+                        start_pointer: pos,
+                        start_rect: win.geometry,
+                    });
+                }
+                return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
+            }
+            return vec![ShellAction::FocusWindow(wid), ShellAction::ForwardToCompositor];
+        }
+
+        vec![ShellAction::ForwardToCompositor]
+    }
+
+    pub fn on_pointer_move(&mut self, pos: Point, all_windows: &[WindowRecord]) -> Vec<ShellAction> {
+        let Some(drag) = self.active_drag else {
+            return vec![ShellAction::ForwardToCompositor];
+        };
+        let work = self.layout_inputs(all_windows.len()).work_area();
+        match drag {
+            DragKind::Move { window, start_pointer, start_rect } => {
+                let dx = pos.x - start_pointer.x;
+                let dy = pos.y - start_pointer.y;
+                let min_size = all_windows
+                    .iter()
+                    .find(|w| w.id == window)
+                    .map(|w| w.min_size)
+                    .unwrap_or(Size::new(200, 140));
+                let next = LayoutEngine::clamp_into(
+                    Rect::new(start_rect.x + dx, start_rect.y + dy, start_rect.width, start_rect.height),
+                    work,
+                    min_size,
+                );
+                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+            }
+            DragKind::ResizeBottomRight { window, start_pointer, start_rect } => {
+                let dx = pos.x - start_pointer.x;
+                let dy = pos.y - start_pointer.y;
+                let min_size = all_windows
+                    .iter()
+                    .find(|w| w.id == window)
+                    .map(|w| w.min_size)
+                    .unwrap_or(Size::new(200, 140));
+                let raw_w = (start_rect.width as i32 + dx).max(min_size.width as i32) as u32;
+                let raw_h = (start_rect.height as i32 + dy).max(min_size.height as i32) as u32;
+                let next = LayoutEngine::clamp_into(
+                    Rect::new(start_rect.x, start_rect.y, raw_w, raw_h),
+                    work,
+                    min_size,
+                );
+                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+            }
+        }
+    }
+
+    pub fn on_pointer_up(&mut self) -> Vec<ShellAction> {
+        if self.active_drag.take().is_some() {
+            vec![ShellAction::Redraw]
+        } else {
+            vec![ShellAction::ForwardToCompositor]
+        }
+    }
+
+    fn apply_quick_toggle(&mut self, kind: QuickToggle) -> Vec<ShellAction> {
+        match kind {
+            QuickToggle::ThemeMode => {
+                self.theme_mode = match self.theme_mode {
+                    ThemeMode::Dark => ThemeMode::Light,
+                    ThemeMode::Light => ThemeMode::Dark,
+                };
+                vec![ShellAction::SetThemeMode(self.theme_mode), ShellAction::Redraw]
+            }
+            QuickToggle::ReducedMotion => {
+                self.reduced_motion = !self.reduced_motion;
+                vec![ShellAction::SetReducedMotion(self.reduced_motion), ShellAction::Redraw]
+            }
+            QuickToggle::HighContrast => {
+                self.high_contrast = !self.high_contrast;
+                vec![ShellAction::SetHighContrast(self.high_contrast), ShellAction::Redraw]
+            }
+            QuickToggle::DoNotDisturb => {
+                self.quick_settings.do_not_disturb = !self.quick_settings.do_not_disturb;
+                vec![ShellAction::Redraw]
+            }
+            QuickToggle::RotationLock => {
+                if self.capabilities.display.rotation {
+                    self.quick_settings.rotation_locked = !self.quick_settings.rotation_locked;
+                }
+                vec![ShellAction::Redraw]
+            }
+            QuickToggle::Wifi => {
+                // Only toggle when host actually exposes networking capability and state.
+                if self.capabilities.system.networking {
+                    if let Some(ref mut enabled) = self.quick_settings.wifi_enabled {
+                        *enabled = !*enabled;
+                    }
+                }
+                vec![ShellAction::Redraw]
+            }
+            QuickToggle::Bluetooth => {
+                if let Some(ref mut enabled) = self.quick_settings.bluetooth_enabled {
+                    *enabled = !*enabled;
+                }
+                vec![ShellAction::Redraw]
+            }
+            QuickToggle::PowerLogout => {
+                self.mode = ShellMode::Desktop;
+                vec![ShellAction::RequestPower(PowerAction::Logout), ShellAction::Redraw]
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowChrome {
+    pub frame: Rect,
+    pub titlebar: Rect,
+    pub close_btn: Rect,
+    pub max_btn: Rect,
+    pub min_btn: Rect,
+    pub resize_br: Rect,
+    pub content: Rect,
+}
+
+fn matches_app(win_app_id: &str, desktop_id: &str) -> bool {
+    let wa = win_app_id.trim_end_matches(".desktop");
+    let da = desktop_id.trim_end_matches(".desktop");
+    !wa.is_empty() && !da.is_empty() && wa.eq_ignore_ascii_case(da)
+}

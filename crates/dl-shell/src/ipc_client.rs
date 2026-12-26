@@ -1,0 +1,95 @@
+//! Timeout-bounded `dl-ipc` v1 Unix-socket client for `dl-launcher.sock`.
+
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use dl_ipc::{read_frame, write_frame, AppEntry, AppInstance, IpcError, Message, PowerAction};
+
+#[derive(Clone, Debug)]
+pub struct SessionClient {
+    socket_path: PathBuf,
+    timeout: Duration,
+}
+
+impl SessionClient {
+    pub fn new(socket_path: impl Into<PathBuf>) -> Self {
+        Self {
+            socket_path: socket_path.into(),
+            timeout: Duration::from_secs(2),
+        }
+    }
+
+    pub fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+
+    fn call(&self, msg: &Message) -> Result<Message, String> {
+        let mut stream = UnixStream::connect(&self.socket_path)
+            .map_err(|e| format!("connect {}: {e}", self.socket_path.display()))?;
+        let _ = stream.set_read_timeout(Some(self.timeout));
+        let _ = stream.set_write_timeout(Some(self.timeout));
+        write_frame(&mut stream, msg).map_err(|e: IpcError| format!("write rpc: {e:?}"))?;
+        let resp = read_frame(&mut stream).map_err(|e: IpcError| format!("read rpc: {e:?}"))?;
+        if let Message::Error { code, message } = resp {
+            return Err(format!("dl-session error {code}: {message}"));
+        }
+        Ok(resp)
+    }
+
+    pub fn ping(&self) -> Result<(), String> {
+        match self.call(&Message::Ping)? {
+            Message::Pong => Ok(()),
+            other => Err(format!("unexpected ping reply: {other:?}")),
+        }
+    }
+
+    pub fn list_apps(&self) -> Result<Vec<AppEntry>, String> {
+        match self.call(&Message::ListApps)? {
+            Message::AppsList { apps } => Ok(apps),
+            other => Err(format!("unexpected list_apps reply: {other:?}")),
+        }
+    }
+
+    pub fn launch_app(&self, desktop_id: &str, args: Vec<String>) -> Result<(u64, u32), String> {
+        match self.call(&Message::LaunchApp { desktop_id: desktop_id.to_owned(), args })? {
+            Message::LaunchResult { instance_id, pid } => Ok((instance_id, pid)),
+            other => Err(format!("unexpected launch reply: {other:?}")),
+        }
+    }
+
+    pub fn open_path(&self, path: &str) -> Result<(), String> {
+        match self.call(&Message::OpenPath { path: path.to_owned() })? {
+            Message::Ok => Ok(()),
+            other => Err(format!("unexpected open_path reply: {other:?}")),
+        }
+    }
+
+    pub fn run_in_terminal(&self, command: &str) -> Result<(u64, u32), String> {
+        match self.call(&Message::RunInTerminal { command: command.to_owned() })? {
+            Message::LaunchResult { instance_id, pid } => Ok((instance_id, pid)),
+            other => Err(format!("unexpected run_in_terminal reply: {other:?}")),
+        }
+    }
+
+    pub fn list_instances(&self) -> Result<Vec<AppInstance>, String> {
+        match self.call(&Message::ListInstances)? {
+            Message::InstancesList { instances } => Ok(instances),
+            other => Err(format!("unexpected list_instances reply: {other:?}")),
+        }
+    }
+
+    pub fn terminate_instance(&self, instance_id: u64) -> Result<(), String> {
+        match self.call(&Message::TerminateInstance { instance_id })? {
+            Message::Ok => Ok(()),
+            other => Err(format!("unexpected terminate reply: {other:?}")),
+        }
+    }
+
+    pub fn request_power(&self, action: PowerAction) -> Result<(), String> {
+        match self.call(&Message::RequestPower { action })? {
+            Message::Ok => Ok(()),
+            other => Err(format!("unexpected power reply: {other:?}")),
+        }
+    }
+}
