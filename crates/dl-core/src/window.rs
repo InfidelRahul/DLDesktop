@@ -184,6 +184,15 @@ impl WindowManager {
         self.windows.get(&id)
     }
 
+    pub fn all_windows(&self) -> Vec<WindowRecord> {
+        self.windows.values().cloned().collect()
+    }
+
+    /// Stacking order bottom-to-top (index 0 = bottom, last = top).
+    pub fn z_order(&self) -> &[WindowId] {
+        &self.z_order
+    }
+
     pub fn windows_on_active_workspace(&self) -> Vec<&WindowRecord> {
         self.z_order
             .iter()
