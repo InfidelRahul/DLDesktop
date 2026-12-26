@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Browse and inspect real Linux directories
+Icon=system-file-manager
+Exec=dl-files %f
+Categories=System;FileManager;
+Terminal=false

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=System Monitor
+Comment=Inspect live CPU, memory, load, and processes
+Icon=utilities-system-monitor
+Exec=dl-monitor
+Categories=System;Monitor;
+Terminal=false

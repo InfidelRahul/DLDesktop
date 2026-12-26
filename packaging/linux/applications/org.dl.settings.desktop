@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Configure appearance, motion, contrast, and Dock
+Icon=preferences-system
+Exec=dl-settings
+Categories=Settings;DesktopSettings;
+Terminal=false

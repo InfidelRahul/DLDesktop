@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=DroidLinux Desktop
+Comment=Portable, touch-first, floating Wayland desktop environment
+Exec=dl-session --no-shell
+Type=Application
+DesktopNames=DL
