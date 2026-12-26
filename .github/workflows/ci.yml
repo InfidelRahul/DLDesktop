@@ -36,10 +36,14 @@ jobs:
         run: ./scripts/build-dl-session-linux.sh
       - name: Build full glibc built-in apps
         run: RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo build --release -p dl-files -p dl-terminal -p dl-settings -p dl-monitor
+      - name: Build Debian .deb packages
+        run: ./packaging/debian/build-deb.sh --arch arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: dl-linux-arm64-glibc
+          name: dl-linux-arm64-glibc-deb
           path: |
+            target/deb/dl-desktop_*.deb
+            target/deb/dl-desktop-deps_*.deb
             target/linux-deps/dl-session
             target/release/dl-files
             target/release/dl-terminal
