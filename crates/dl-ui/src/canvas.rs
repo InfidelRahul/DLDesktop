@@ -244,7 +244,7 @@ mod tests {
         argb.clear(ColorRgba::rgb(20, 100, 220));
         assert_eq!(&argb.as_bytes()[0..4], &[220, 100, 20, 255]);
         argb.draw_text_centered(Rect::new(0, 0, 120, 40), "dl", ColorRgba::rgb(255, 255, 255), 2);
-        let has_white = argb.as_bytes().as_chunks::<4>().0.iter().any(|p| *p == [255, 255, 255, 255]);
+        let has_white = argb.as_bytes().as_chunks::<4>().0.contains(&[255, 255, 255, 255]);
         assert!(has_white);
     }
 }
