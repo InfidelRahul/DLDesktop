@@ -1,0 +1,9 @@
+[package]
+name = "dl-platform-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Conventional Linux host capability discovery and XDG session adapter for DroidLinux Desktop"
+
+[dependencies]
+dl-core = { path = "../dl-core" }
