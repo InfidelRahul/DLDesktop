@@ -52,8 +52,9 @@ impl Canvas {
 
     pub fn clear(&mut self, color: ColorRgba) {
         let px = encode_premul(color, self.format, 1.0);
-        for chunk in self.pixels.as_chunks_mut::<4>().0 {
-            *chunk = px;
+        #[allow(clippy::chunks_exact_to_as_chunks)]
+        for chunk in self.pixels.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&px);
         }
     }
 
@@ -90,8 +91,9 @@ impl Canvas {
             for py in y0..y1 {
                 let start = (py as usize * self.width + x0 as usize) * 4;
                 let end = start + (x1 - x0) as usize * 4;
-                for chunk in self.pixels[start..end].as_chunks_mut::<4>().0 {
-                    *chunk = px;
+                #[allow(clippy::chunks_exact_to_as_chunks)]
+                for chunk in self.pixels[start..end].chunks_exact_mut(4) {
+                    chunk.copy_from_slice(&px);
                 }
             }
             return;
@@ -244,7 +246,8 @@ mod tests {
         argb.clear(ColorRgba::rgb(20, 100, 220));
         assert_eq!(&argb.as_bytes()[0..4], &[220, 100, 20, 255]);
         argb.draw_text_centered(Rect::new(0, 0, 120, 40), "dl", ColorRgba::rgb(255, 255, 255), 2);
-        let has_white = argb.as_bytes().as_chunks::<4>().0.contains(&[255, 255, 255, 255]);
+        #[allow(clippy::chunks_exact_to_as_chunks, clippy::manual_contains)]
+        let has_white = argb.as_bytes().chunks_exact(4).any(|p| p == [255, 255, 255, 255]);
         assert!(has_white);
     }
 }
