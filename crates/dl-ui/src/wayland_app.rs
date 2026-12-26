@@ -1,0 +1,320 @@
+//! Minimal Wayland SHM application runner shared by built-in `dl` apps.
+//!
+//! Connects to `$WAYLAND_DISPLAY` using `wayland-client 0.31`, honors
+//! `xdg_surface.configure` / `ack_configure`, renders `dl-ui::Canvas`
+//! (`PixelFormat::Argb8888`) into an anonymous SHM pool, and forwards
+//! pointer, touch, keyboard, resize, and close events cleanly to the app.
+
+use std::fs::OpenOptions;
+use std::os::unix::io::AsFd;
+use std::os::unix::net::UnixStream;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use wayland_client::protocol::{
+    wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface, wl_touch,
+};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+use crate::canvas::{Canvas, PixelFormat};
+
+#[derive(Clone, Debug)]
+pub enum AppEvent {
+    Resize { width: u32, height: u32 },
+    PointerDown { x: i32, y: i32, button: u32 },
+    PointerUp { x: i32, y: i32, button: u32 },
+    PointerMove { x: i32, y: i32 },
+    Scroll { dy: f64 },
+    TouchDown { slot: i32, x: i32, y: i32 },
+    TouchMotion { slot: i32, x: i32, y: i32 },
+    TouchUp { slot: i32 },
+    Key { keycode: u32, pressed: bool },
+    Tick,
+    CloseRequested,
+}
+
+pub trait WaylandApp {
+    fn app_id(&self) -> &str;
+    fn title(&self) -> &str;
+    fn on_event(&mut self, ev: AppEvent) -> bool;
+    fn render(&mut self, canvas: &mut Canvas);
+}
+
+struct State {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    wm_base: Option<xdg_wm_base::XdgWmBase>,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    touch: Option<wl_touch::WlTouch>,
+    configured: bool,
+    pending_size: (u32, u32),
+    close_requested: bool,
+    pointer_pos: (i32, i32),
+    pending_events: Vec<AppEvent>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            compositor: None,
+            shm: None,
+            wm_base: None,
+            seat: None,
+            pointer: None,
+            keyboard: None,
+            touch: None,
+            configured: false,
+            pending_size: (420, 560),
+            close_requested: false,
+            pointer_pos: (0, 0),
+            pending_events: Vec::new(),
+        }
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_shm" => state.shm = Some(registry.bind(name, version.min(1), qh, ())),
+                "xdg_wm_base" => state.wm_base = Some(registry.bind(name, version.min(3), qh, ())),
+                "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for State {
+    fn event(_: &mut Self, _: &wl_compositor::WlCompositor, _: wl_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_surface::WlSurface, ()> for State {
+    fn event(_: &mut Self, _: &wl_surface::WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm::WlShm, ()> for State {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for State {
+    fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for State {
+    fn event(_: &mut Self, _: &wl_buffer::WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
+    fn event(_: &mut Self, wm: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial);
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for State {
+    fn event(state: &mut Self, xs: &xdg_surface::XdgSurface, event: xdg_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xs.ack_configure(serial);
+            state.configured = true;
+            let (w, h) = state.pending_size;
+            state.pending_events.push(AppEvent::Resize { width: w, height: h });
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
+    fn event(state: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                if width > 0 && height > 0 {
+                    state.pending_size = (width as u32, height as u32);
+                }
+            }
+            xdg_toplevel::Event::Close => {
+                state.close_requested = true;
+                state.pending_events.push(AppEvent::CloseRequested);
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(state: &mut Self, seat: &wl_seat::WlSeat, event: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
+            if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                state.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Touch) && state.touch.is_none() {
+                state.touch = Some(seat.get_touch(qh, ()));
+            }
+        }
+    }
+}
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(state: &mut Self, _: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_pointer::Event::Enter { surface_x, surface_y, .. }
+            | wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+                state.pointer_pos = (surface_x as i32, surface_y as i32);
+                state.pending_events.push(AppEvent::PointerMove { x: surface_x as i32, y: surface_y as i32 });
+            }
+            wl_pointer::Event::Button { button, state: WEnum::Value(bs), .. } => {
+                let (x, y) = state.pointer_pos;
+                if bs == wl_pointer::ButtonState::Pressed {
+                    state.pending_events.push(AppEvent::PointerDown { x, y, button });
+                } else {
+                    state.pending_events.push(AppEvent::PointerUp { x, y, button });
+                }
+            }
+            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
+                state.pending_events.push(AppEvent::Scroll { dy: value });
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
+    fn event(state: &mut Self, _: &wl_keyboard::WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } = event {
+            state.pending_events.push(AppEvent::Key {
+                keycode: key,
+                pressed: ks == wl_keyboard::KeyState::Pressed,
+            });
+        }
+    }
+}
+impl Dispatch<wl_touch::WlTouch, ()> for State {
+    fn event(state: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_touch::Event::Down { id, x, y, .. } => {
+                state.pending_events.push(AppEvent::TouchDown { slot: id, x: x as i32, y: y as i32 });
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                state.pending_events.push(AppEvent::TouchMotion { slot: id, x: x as i32, y: y as i32 });
+            }
+            wl_touch::Event::Up { id, .. } => {
+                state.pending_events.push(AppEvent::TouchUp { slot: id });
+            }
+            _ => {}
+        }
+    }
+}
+
+fn connect_wayland() -> Result<Connection, String> {
+    if let Ok(disp) = std::env::var("WAYLAND_DISPLAY") {
+        if disp.starts_with('/') {
+            let stream = UnixStream::connect(&disp).map_err(|e| format!("connect {disp}: {e}"))?;
+            return Connection::from_socket(stream).map_err(|e| format!("wayland init: {e}"));
+        }
+    }
+    Connection::connect_to_env().map_err(|e| format!("connect WAYLAND_DISPLAY: {e}"))
+}
+
+fn create_shm_file(size: usize) -> Result<std::fs::File, String> {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let path = std::env::temp_dir().join(format!("dl_ui_shm_{}_{nanos}", std::process::id()));
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("create shm temp: {e}"))?;
+    let _ = std::fs::remove_file(&path);
+    f.set_len(size as u64).map_err(|e| format!("resize shm temp: {e}"))?;
+    Ok(f)
+}
+
+/// Runs `app` against `$WAYLAND_DISPLAY` until the compositor closes the window.
+pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> Result<(), String> {
+    let conn = connect_wayland()?;
+    let mut queue = conn.new_event_queue::<State>();
+    let qh = queue.handle();
+    let mut state = State::default();
+
+    let _registry = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut state).map_err(|e| format!("roundtrip 1: {e}"))?;
+    queue.roundtrip(&mut state).map_err(|e| format!("roundtrip 2: {e}"))?;
+
+    let comp = state.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let wm_base = state.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let shm = state.shm.as_ref().ok_or("missing wl_shm")?.clone();
+
+    let surface = comp.create_surface(&qh, ());
+    let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surface.get_toplevel(&qh, ());
+    toplevel.set_app_id(app.app_id().to_owned());
+    toplevel.set_title(app.title().to_owned());
+    surface.commit();
+
+    while !state.configured && !state.close_requested {
+        queue.blocking_dispatch(&mut state).map_err(|e| format!("wait configure: {e}"))?;
+    }
+
+    let mut canvas = Canvas::new(
+        state.pending_size.0.max(64) as usize,
+        state.pending_size.1.max(64) as usize,
+        PixelFormat::Argb8888,
+    );
+    let mut dirty = true;
+    let mut last_tick = std::time::Instant::now();
+
+    while !state.close_requested {
+        if dirty {
+            let (w, h) = (state.pending_size.0.max(64) as usize, state.pending_size.1.max(64) as usize);
+            if canvas.width() != w || canvas.height() != h {
+                canvas = Canvas::new(w, h, PixelFormat::Argb8888);
+            }
+            app.render(&mut canvas);
+            let bytes = canvas.as_bytes();
+            let f = create_shm_file(bytes.len())?;
+            use std::io::Write;
+            (&f).write_all(bytes).map_err(|e| format!("write shm: {e}"))?;
+            let pool = shm.create_pool(f.as_fd(), bytes.len() as i32, &qh, ());
+            let buf = pool.create_buffer(0, w as i32, h as i32, (w * 4) as i32, wl_shm::Format::Argb8888, &qh, ());
+            surface.attach(Some(&buf), 0, 0);
+            surface.damage_buffer(0, 0, w as i32, h as i32);
+            surface.commit();
+            let _ = conn.flush();
+            buf.destroy();
+            pool.destroy();
+            dirty = false;
+        }
+
+        let _ = queue.dispatch_pending(&mut state);
+        if let Some(guard) = conn.prepare_read() {
+            let _ = guard.read();
+            let _ = queue.dispatch_pending(&mut state);
+        }
+
+        for ev in state.pending_events.drain(..) {
+            if matches!(ev, AppEvent::CloseRequested) {
+                state.close_requested = true;
+                break;
+            }
+            if app.on_event(ev) {
+                dirty = true;
+            }
+        }
+        if let Some(interval) = tick_interval {
+            if last_tick.elapsed() >= interval {
+                last_tick = std::time::Instant::now();
+                if app.on_event(AppEvent::Tick) {
+                    dirty = true;
+                }
+            }
+        }
+        if !dirty && !state.close_requested {
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+    Ok(())
+}

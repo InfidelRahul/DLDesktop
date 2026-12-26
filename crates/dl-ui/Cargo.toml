@@ -1,0 +1,15 @@
+[package]
+name = "dl-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dep portable software canvas, bitmap font, rounded-rect SDF rasterizer, and optional Wayland SHM window helper for dl"
+
+[features]
+default = []
+wayland = ["dep:wayland-client", "dep:wayland-protocols"]
+
+[dependencies]
+dl-core = { path = "../dl-core" }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }

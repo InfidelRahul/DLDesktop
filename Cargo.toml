@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/dl-core",
     "crates/dl-ipc",
+    "crates/dl-ui",
     "crates/dl-compositor",
     "crates/dl-session",
     "crates/dl-shell",

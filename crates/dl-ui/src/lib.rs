@@ -1,0 +1,10 @@
+//! `dl-ui`: zero-dep portable software canvas, SDF rounded rects, built-in bitmap
+//! font, and optional Wayland SHM window loop shared by `dl-compositor` and built-in apps.
+
+pub mod canvas;
+pub mod font;
+#[cfg(feature = "wayland")]
+pub mod wayland_app;
+
+pub use canvas::{Canvas, PixelFormat};
+pub use font::{measure_text_width, ADVANCE_X, GLYPH_H, GLYPH_W, LINE_H};
