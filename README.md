@@ -1,22 +1,46 @@
-# `dl` Desktop Environment
+# `dl-desktop` (`dl`) — Portable Custom Linux Desktop Environment
 
-Portable, Rust-first, Wayland-native, portrait-first Linux desktop environment designed to run on both:
-- compatible Android-hosted Hybrid Linux runtimes (`../DL/`), and
-- conventional Linux computers (`DRM/KMS` + `libinput` + `XWayland`).
+`dl` is the standalone, Rust-first, Wayland-native, portrait-first, Golden Gate-inspired desktop environment built for both compatible Android hosts (`../DL/`) and conventional Linux desktops (`DRM/KMS` + `libinput` + rootless `XWayland`).
 
 ## Workspace Layout
 
-- `crates/dl-core` — Pure Rust, zero-dependency core: `PlatformCapabilities`, logical geometry, Golden Gate-inspired `DesignTokens`, event-driven `WindowManager`, and portrait-first floating `LayoutEngine`.
-- `crates/dl-ipc` — Versioned, length-framed, bounded typed RPC codec for `dl-launcher.sock` (zero arbitrary shell execution on launcher calls).
+- `crates/dl-core/` — Pure-Rust capabilities, geometry, `WindowManager`, portrait-first floating `LayoutEngine`, and `DesignTokens` / `MaterialPolicy`.
+- `crates/dl-ipc/` — Versioned, length-framed, bounded typed RPC codec (`DLIP` v1) for `dl-launcher.sock` (zero arbitrary shell execution on ordinary launch).
+- `crates/dl-ui/` — Zero-dep premultiplied SDF rounded-rect canvas, built-in 5×7 ASCII bitmap font, and optional `wayland` SHM app runner (`wayland-client 0.31`).
+- `crates/dl-shell/` — Portable pure-Rust shell state machine (Top Bar, Dock, floating window chrome, Overview, Launcher, capability-gated Quick Settings, grouped Notifications), declarative `SceneBuilder`, and `SessionClient`.
+- `crates/dl-compositor/` — Smithay `0.7.1` Wayland server with `SO_PEERCRED`, static `libxkbcommon.a` Android support, `dl-shell` integration, live XDG `app_id`/`title` sync, and cached `MemoryRenderBuffer` EGL/GLES2 presenter.
+- `crates/dl-session/` — Guest session daemon (`dbus-daemon`, `pipewire`/`wireplumber`, XDG `.desktop` scanner, tracked app supervisor, atomic `power_action`, `0600` `SO_PEERCRED` `dl-launcher.sock` server).
+- `crates/dl-platform-linux/` — Conventional Linux non-privileged host capability discovery (`DRM/KMS`, `libinput`, `XWayland`, `PipeWire`, `NetworkManager`, `BlueZ`, XDG config dirs).
+- `apps/dl-files/` — Real Linux filesystem manager Wayland client (`org.dl.files`).
+- `apps/dl-terminal/` — Real PTY (`posix_openpt`/`fork`/`exec`) Wayland terminal client (`org.dl.terminal`).
+- `apps/dl-settings/` — Versioned atomic `~/.config/dl/appearance.toml` Wayland client (`org.dl.settings`).
+- `apps/dl-monitor/` — Real `/proc` CPU/RAM/load/process Wayland monitor client (`org.dl.monitor`).
+- `packaging/linux/` — Wayland session entry (`dl.desktop`) and XDG `.desktop` manifests for built-in apps.
+- `scripts/build-libxkbcommon-android.sh` — Reproducible static PIC `libxkbcommon.a` build for Android.
+- `scripts/build-dl-session-linux.sh` — Full `glibc` (`aarch64-unknown-linux-gnu`) build script for guest `dl-session`.
 
-Planned next crates (added strictly as each vertical slice lands):
-- `crates/dl-compositor` — Multi-client Wayland compositor (pending Smithay Android spike).
-- `crates/dl-session` — Guest session daemon run from `/run/android-bridge/` with zero rootfs modifications.
-- `crates/dl-shell` — Workspace, Top Bar, Dock, floating chrome, Overview, Launcher, Quick Settings, Notifications.
-- `apps/` — `dl-terminal`, `dl-files`, `dl-settings`, `dl-monitor` (real Linux Wayland clients).
+## Implementation & Validation Status
 
-## Build & Test
+| Component | Status | Evidence in this Termux `aarch64-linux-android` environment |
+|---|---|---|
+| `dl-core`, `dl-ipc`, `dl-ui`, `dl-shell`, `dl-platform-linux` | Implemented & host-tested | Unit tests + `clippy --all-targets` pass (0 warnings) |
+| `dl-compositor` | Implemented & protocol-tested | Multi-client Wayland vertical slice (`wl_touch`, metadata sync, rotation clamp, shell close button, clean shutdown) passes; `EglPresenter` links dynamically against system `libEGL.so` |
+| `dl-session` | Implemented & socket-tested | Unit tests + live `0600` Unix-socket integration test pass; full `aarch64-unknown-linux-gnu` build requires a Linux/CI host with `rust-std` |
+| `dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor` | Implemented & unit/PTY-tested | Unit tests (including live PTY shell capture in `dl-terminal`), `clippy` (0 warnings), and `0x4000`-aligned release builds pass |
+| Live EGL rendering, `DRM/KMS` + `XWayland` backend, `zwp_linux_dmabuf_v1` zero-copy, real-device touch/rotation & 2nd distro | Pending CI / device | Requires Android APK build/install on device and conventional Linux host validation |
+
+## Building (Android ARM64 in Termux)
 
 ```bash
-cargo test --workspace
+./scripts/build-libxkbcommon-android.sh
+export DL_XKBCOMMON_LIB_DIR="$PWD/target/android-deps/lib"
+cargo test --workspace --target aarch64-linux-android
+cargo clippy --workspace --all-targets --target aarch64-linux-android
+RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo build --release --workspace --target aarch64-linux-android
+```
+
+## Building Guest `dl-session` (Full `glibc`, Linux/CI Host)
+
+```bash
+./scripts/build-dl-session-linux.sh
 ```
