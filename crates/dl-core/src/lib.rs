@@ -1,0 +1,141 @@
+//! `dl-core`: pure-Rust, platform-independent core for the `dl` desktop environment.
+
+pub mod capabilities;
+pub mod geometry;
+pub mod layout;
+pub mod tokens;
+pub mod window;
+
+pub use capabilities::{
+    DisplayCapabilities, GraphicsCapabilities, InputCapabilities, IntegrationCapabilities,
+    PlatformCapabilities, SystemCapabilities,
+};
+pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
+pub use layout::{LayoutEngine, LayoutInputs, LayoutPolicy};
+pub use tokens::{ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode};
+pub use window::{WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn phone_portrait() -> LayoutInputs {
+        LayoutInputs {
+            output: OutputInfo {
+                id: 1,
+                logical_size: Size::new(412, 915),
+                scale_120: 300, // 2.5x
+                refresh_mhz: 120_000,
+                rotation: Rotation::Normal,
+                safe_area: Insets::new(42, 0, 24, 0),
+            },
+            top_bar_height: 32,
+            dock_reserved_height: 76,
+            has_touch: true,
+            has_pointer: false,
+            has_keyboard: false,
+            window_count: 1,
+        }
+    }
+
+    #[test]
+    fn portrait_floating_keeps_background_and_respects_safe_area() {
+        let inputs = phone_portrait();
+        let work = inputs.work_area();
+        let rect = LayoutEngine::initial_floating_rect(&inputs, Size::new(200, 140), 0);
+
+        assert!(rect.width < work.width, "desktop margin should remain visible horizontally");
+        assert!(rect.height < work.height, "desktop margin should remain visible vertically");
+        assert!(rect.x >= work.x && rect.right() <= work.right());
+        assert!(rect.y >= work.y && rect.bottom() <= work.bottom());
+        assert_eq!(inputs.recommended_titlebar_height(&DesignTokens::for_mode(ThemeMode::Dark)), 44);
+    }
+
+    #[test]
+    fn rotation_clamps_window_without_losing_workspace_or_focus() {
+        let mut wm = WindowManager::new();
+        let ws2 = wm.add_workspace("Code");
+        let portrait = phone_portrait();
+        let r = LayoutEngine::initial_floating_rect(&portrait, Size::new(200, 140), 0);
+        let w1 = wm.create_window(WindowRole::Toplevel, "org.dl.terminal", "Terminal", r);
+        wm.map_window(w1).unwrap();
+        wm.move_to_workspace(w1, ws2).unwrap();
+        wm.switch_workspace(ws2).unwrap();
+
+        let landscape = LayoutInputs {
+            output: OutputInfo {
+                logical_size: Size::new(915, 412),
+                rotation: Rotation::Rotate90,
+                safe_area: Insets::new(0, 42, 16, 42),
+                ..portrait.output
+            },
+            ..portrait
+        };
+        let clamped = LayoutEngine::clamp_into(wm.window(w1).unwrap().geometry, landscape.work_area(), Size::new(200, 140));
+        wm.move_resize(w1, clamped).unwrap();
+
+        assert_eq!(wm.active_workspace(), ws2);
+        assert_eq!(wm.focused_window(), Some(w1));
+        assert!(clamped.bottom() <= landscape.work_area().bottom());
+        assert!(clamped.right() <= landscape.work_area().right());
+    }
+
+    #[test]
+    fn window_lifecycle_restores_focus_and_removes_popups() {
+        let mut wm = WindowManager::new();
+        let w1 = wm.create_window(WindowRole::Toplevel, "a", "One", Rect::new(10, 10, 300, 200));
+        let w2 = wm.create_window(WindowRole::Toplevel, "b", "Two", Rect::new(40, 40, 300, 200));
+        let pop = wm.create_window(WindowRole::Popup { parent: w2 }, "b", "Menu", Rect::new(50, 50, 120, 80));
+        wm.map_window(w1).unwrap();
+        wm.map_window(w2).unwrap();
+        wm.map_window(pop).unwrap();
+
+        let serial = wm.issue_configure(w2, Rect::new(0, 0, 400, 300)).unwrap();
+        assert_eq!(wm.window(w2).unwrap().pending_configure_serial, Some(serial));
+        wm.ack_configure(w2, serial).unwrap();
+        assert_eq!(wm.window(w2).unwrap().pending_configure_serial, None);
+
+        wm.minimize_window(pop).unwrap();
+        assert_eq!(wm.focused_window(), Some(w2));
+
+        let closed = wm.close_window(w2);
+        assert!(closed.contains(&w2) && closed.contains(&pop));
+        assert_eq!(wm.window(pop), None);
+        assert_eq!(wm.focused_window(), Some(w1));
+    }
+
+    #[test]
+    fn material_policy_degrades_gracefully() {
+        let sw = PlatformCapabilities::minimal();
+        assert_eq!(MaterialPolicy::resolve(sw, false, false).quality, MaterialQuality::Solid);
+
+        let mut gpu = sw;
+        gpu.graphics.hardware_acceleration = true;
+        assert_eq!(MaterialPolicy::resolve(gpu, false, false).quality, MaterialQuality::TranslucentFlat);
+
+        gpu.graphics.blur_supported = true;
+        assert_eq!(MaterialPolicy::resolve(gpu, false, false).quality, MaterialQuality::GlassBlur);
+        assert_eq!(MaterialPolicy::resolve(gpu, true, true).quality, MaterialQuality::Solid);
+        assert_eq!(DesignTokens::for_mode(ThemeMode::Dark).motion_duration_ms(MaterialPolicy::resolve(gpu, true, false)), 0);
+    }
+
+    #[test]
+    fn split_layout_stacks_vertically_in_portrait_and_horizontally_in_landscape() {
+        let portrait = phone_portrait();
+        let (p1, p2) = LayoutEngine::split_rects(&portrait, 8);
+        assert_eq!(p1.x, p2.x);
+        assert!(p2.y > p1.y);
+
+        let landscape = LayoutInputs {
+            output: OutputInfo {
+                logical_size: Size::new(1280, 720),
+                safe_area: Insets::zero(),
+                ..portrait.output
+            },
+            ..portrait
+        };
+        let (l1, l2) = LayoutEngine::split_rects(&landscape, 8);
+        assert_eq!(l1.y, l2.y);
+        assert!(l2.x > l1.x);
+    }
+}

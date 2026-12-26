@@ -1,0 +1,6 @@
+[package]
+name = "dl-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Portable pure-Rust desktop model, capabilities, window manager, layout engine, and design tokens for dl"
