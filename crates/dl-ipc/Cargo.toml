@@ -1,0 +1,6 @@
+[package]
+name = "dl-ipc"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Versioned, length-framed, bounded typed RPC protocol for dl-launcher.sock"
