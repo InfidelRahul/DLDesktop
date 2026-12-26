@@ -7,6 +7,10 @@ members = [
     "crates/dl-compositor",
     "crates/dl-session",
     "crates/dl-shell",
+    "apps/dl-files",
+    "apps/dl-terminal",
+    "apps/dl-settings",
+    "apps/dl-monitor",
 ]
 
 [workspace.package]
