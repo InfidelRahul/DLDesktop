@@ -214,12 +214,17 @@ impl DlCompositorServer {
                         if let Some(ref mut p) = presenter {
                             // Safety: contract enforced by `CompositorHandle::attach_native_window`
                             // paired with synchronous `DetachNativeWindow`.
-                            let res = unsafe {
+                            match unsafe {
                                 p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
                             }
-                            .and_then(|()| p.render_scene(st));
-                            if let Err(err) = res {
-                                st.emit(HostEvent::Error(err));
+                            .and_then(|()| p.render_scene(st))
+                            {
+                                Ok(true) => {
+                                    st.frames_committed += 1;
+                                    st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
+                                }
+                                Ok(false) => {}
+                                Err(err) => st.emit(HostEvent::Error(err)),
                             }
                         }
                     }
