@@ -1,0 +1,314 @@
+//! `dl-launcher.sock` Unix-domain socket server speaking `dl-ipc` v1 with
+//! `0600` socket permissions and `SO_PEERCRED` same-UID verification.
+
+use std::fs;
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use dl_ipc::{read_frame, write_frame, IpcError, Message};
+
+use crate::supervisor::{Supervisor, SupervisorConfig};
+
+const MAX_CONCURRENT_CLIENTS: usize = 16;
+
+pub struct SessionServer {
+    socket_path: PathBuf,
+    listener: UnixListener,
+    supervisor: Arc<Mutex<Supervisor>>,
+    stop: Arc<AtomicBool>,
+    active_clients: Arc<AtomicUsize>,
+}
+
+impl SessionServer {
+    pub fn bind(socket_path: PathBuf, cfg: SupervisorConfig) -> io::Result<Self> {
+        Self::bind_with_stop(socket_path, cfg, Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn bind_with_stop(
+        socket_path: PathBuf,
+        cfg: SupervisorConfig,
+        stop: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        if let Some(parent) = socket_path.parent() {
+            if !parent.exists() {
+                fs::create_dir_all(parent)?;
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        if socket_path.exists() {
+            let _ = fs::remove_file(&socket_path);
+        }
+        let listener = UnixListener::bind(&socket_path)?;
+        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+        let mut sup = Supervisor::new(cfg);
+        sup.start_session_daemons();
+        Ok(Self {
+            socket_path,
+            listener,
+            supervisor: Arc::new(Mutex::new(sup)),
+            stop,
+            active_clients: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    pub fn stop_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+
+    pub fn socket_path(&self) -> &PathBuf {
+        &self.socket_path
+    }
+
+    pub fn run(&self) -> io::Result<()> {
+        let fd = self.listener.as_raw_fd();
+        let mut workers = Vec::new();
+        while !self.stop.load(Ordering::Acquire) {
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: valid listener fd and single stack-allocated `pollfd`.
+            let rc = unsafe { libc::poll(&mut pfd, 1, 200) };
+            if rc < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            if rc == 0 {
+                if let Ok(mut sup) = self.supervisor.lock() {
+                    sup.reap_exited();
+                    if sup.power_requested().is_some() {
+                        self.stop.store(true, Ordering::Release);
+                    }
+                }
+                workers.retain(|h: &thread::JoinHandle<()>| !h.is_finished());
+                continue;
+            }
+            if (pfd.revents & libc::POLLIN) != 0 {
+                let (stream, _) = match self.listener.accept() {
+                    Ok(pair) => pair,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                };
+                if self.active_clients.load(Ordering::Acquire) >= MAX_CONCURRENT_CLIENTS {
+                    let _ = write_frame(
+                        &mut &stream,
+                        &Message::Error {
+                            code: 503,
+                            message: "too many concurrent clients".into(),
+                        },
+                    );
+                    continue;
+                }
+                let sup = Arc::clone(&self.supervisor);
+                let stop = Arc::clone(&self.stop);
+                let active = Arc::clone(&self.active_clients);
+                active.fetch_add(1, Ordering::AcqRel);
+                workers.push(thread::spawn(move || {
+                    handle_client(stream, &sup, &stop);
+                    active.fetch_sub(1, Ordering::AcqRel);
+                }));
+            }
+        }
+        for w in workers {
+            let _ = w.join();
+        }
+        if let Ok(mut sup) = self.supervisor.lock() {
+            sup.shutdown_all();
+        }
+        let _ = fs::remove_file(&self.socket_path);
+        Ok(())
+    }
+}
+
+impl Drop for SessionServer {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket_path);
+    }
+}
+
+fn verify_peer_same_uid(stream: &UnixStream) -> io::Result<bool> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `len` match `SO_PEERCRED`'s `struct ucred` output contract on Linux.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `geteuid()` and `getuid()` are always safe POSIX queries.
+    let euid = unsafe { libc::geteuid() };
+    let uid = unsafe { libc::getuid() };
+    Ok(cred.uid == euid || cred.uid == uid)
+}
+
+fn handle_client(mut stream: UnixStream, supervisor: &Arc<Mutex<Supervisor>>, stop: &Arc<AtomicBool>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    match verify_peer_same_uid(&stream) {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = write_frame(
+                &mut stream,
+                &Message::Error {
+                    code: 403,
+                    message: "peer uid mismatch".into(),
+                },
+            );
+            return;
+        }
+        Err(err) => {
+            let _ = write_frame(
+                &mut stream,
+                &Message::Error {
+                    code: 403,
+                    message: format!("peer credential check failed: {err}"),
+                },
+            );
+            return;
+        }
+    }
+
+    while !stop.load(Ordering::Acquire) {
+        let req = match read_frame(&mut stream) {
+            Ok(m) => m,
+            Err(IpcError::Io(
+                io::ErrorKind::UnexpectedEof
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::WouldBlock
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::BrokenPipe,
+            )) => {
+                break;
+            }
+            Err(err) => {
+                let _ = write_frame(
+                    &mut stream,
+                    &Message::Error {
+                        code: 400,
+                        message: format!("protocol error: {err:?}"),
+                    },
+                );
+                break;
+            }
+        };
+
+        let resp = dispatch_request(req, supervisor, stop);
+        if write_frame(&mut stream, &resp).is_err() {
+            break;
+        }
+    }
+}
+
+fn dispatch_request(
+    req: Message,
+    supervisor: &Arc<Mutex<Supervisor>>,
+    stop: &Arc<AtomicBool>,
+) -> Message {
+    match req {
+        Message::Ping => Message::Pong,
+        Message::ListApps => match supervisor.lock() {
+            Ok(mut sup) => Message::AppsList {
+                apps: sup.list_apps(),
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        Message::LaunchApp { desktop_id, args } => match supervisor.lock() {
+            Ok(mut sup) => match sup.launch_app(&desktop_id, &args) {
+                Ok(inst) => Message::LaunchResult {
+                    instance_id: inst.instance_id,
+                    pid: inst.pid,
+                },
+                Err((code, message)) => Message::Error { code, message },
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        Message::OpenPath { path } => match supervisor.lock() {
+            Ok(mut sup) => match sup.open_path(&path) {
+                Ok(()) => Message::Ok,
+                Err((code, message)) => Message::Error { code, message },
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        Message::RunInTerminal { command } => match supervisor.lock() {
+            Ok(mut sup) => match sup.run_in_terminal(&command) {
+                Ok(inst) => Message::LaunchResult {
+                    instance_id: inst.instance_id,
+                    pid: inst.pid,
+                },
+                Err((code, message)) => Message::Error { code, message },
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        Message::ListInstances => match supervisor.lock() {
+            Ok(mut sup) => Message::InstancesList {
+                instances: sup.list_instances(),
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        Message::TerminateInstance { instance_id } => match supervisor.lock() {
+            Ok(mut sup) => match sup.terminate_instance(instance_id) {
+                Ok(()) => Message::Ok,
+                Err((code, message)) => Message::Error { code, message },
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        Message::RequestPower { action } => match supervisor.lock() {
+            Ok(mut sup) => match sup.request_power(action) {
+                Ok(()) => {
+                    stop.store(true, Ordering::Release);
+                    Message::Ok
+                }
+                Err((code, message)) => Message::Error { code, message },
+            },
+            Err(_) => Message::Error {
+                code: 500,
+                message: "supervisor lock poisoned".into(),
+            },
+        },
+        _ => Message::Error {
+            code: 405,
+            message: "unsupported request".into(),
+        },
+    }
+}

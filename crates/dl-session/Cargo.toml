@@ -1,0 +1,18 @@
+[package]
+name = "dl-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust guest session daemon for DroidLinux Desktop (XDG discovery, supervisor, dl-launcher.sock)"
+
+[lib]
+name = "dl_session"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dl-session"
+path = "src/main.rs"
+
+[dependencies]
+dl-ipc = { path = "../dl-ipc" }
+libc = "0.2"
