@@ -542,6 +542,9 @@ impl DlCompositorState {
                     window.send_frame(&out, time, Some(Duration::ZERO), |_, _| Some(out.clone()));
                 }
             }
+            HostCommand::AttachNativeWindow { .. } | HostCommand::DetachNativeWindow { .. } => {
+                // Handled directly by the compositor loop thread owning the thread-local EGL context.
+            }
             HostCommand::Shutdown => {
                 self.should_stop = true;
             }

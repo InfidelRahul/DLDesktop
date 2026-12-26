@@ -18,6 +18,7 @@ use smithay::reexports::wayland_server::Display;
 
 use crate::events::{HostCommand, HostEvent};
 use crate::keymap::ensure_xkb_config_root;
+use crate::renderer::EglPresenter;
 use crate::state::{ClientState, DlCompositorState, EventCallback};
 
 const SOL_SOCKET: i32 = 1;
@@ -61,6 +62,23 @@ pub struct CompositorHandle {
 impl CompositorHandle {
     pub fn send(&self, cmd: HostCommand) -> Result<(), String> {
         self.tx.send(cmd).map_err(|e| format!("compositor channel closed: {e}"))
+    }
+
+    /// Attaches an opaque native window pointer (`ANativeWindow*` on Android).
+    ///
+    /// # Safety
+    ///
+    /// `native_window` must stay valid until `detach_native_window()` returns.
+    pub unsafe fn attach_native_window(&self, native_window: *mut core::ffi::c_void) -> Result<(), String> {
+        self.send(HostCommand::AttachNativeWindow { native_window_ptr: native_window as usize })
+    }
+
+    /// Synchronously detaches the active native window so the host may safely release it.
+    pub fn detach_native_window(&self) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        if self.tx.send(HostCommand::DetachNativeWindow { ack: tx }).is_ok() {
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+        }
     }
 
     pub fn notify_vsync(&self, timestamp_ms: u32) {
@@ -176,16 +194,64 @@ impl DlCompositorServer {
             )
             .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("insert display: {e}")))?;
 
-        // 3. Receive host commands (input, VSync, output resize, shutdown) instantly via channel.
+        // 3. Receive host commands (input, VSync, output resize, native surface, shutdown) instantly.
+        //    `EglPresenter` stays strictly local to this loop thread (thread-local GLES context).
+        let mut presenter: Option<EglPresenter> = None;
         let sig_cmd = signal.clone();
         loop_handle
             .insert_source(self.cmd_rx, move |event, _, st| match event {
-                ChannelEvent::Msg(cmd) => {
-                    st.handle_command(cmd);
-                    if st.should_stop {
+                ChannelEvent::Msg(cmd) => match cmd {
+                    HostCommand::AttachNativeWindow { native_window_ptr } => {
+                        if presenter.is_none() {
+                            match EglPresenter::new(&st.output, dl_core::ThemeMode::Dark) {
+                                Ok(p) => presenter = Some(p),
+                                Err(err) => {
+                                    st.emit(HostEvent::Error(err));
+                                    return;
+                                }
+                            }
+                        }
+                        if let Some(ref mut p) = presenter {
+                            // Safety: contract enforced by `CompositorHandle::attach_native_window`
+                            // paired with synchronous `DetachNativeWindow`.
+                            let res = unsafe {
+                                p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
+                            }
+                            .and_then(|()| p.render_frame(&st.output, &st.space));
+                            if let Err(err) = res {
+                                st.emit(HostEvent::Error(err));
+                            }
+                        }
+                    }
+                    HostCommand::DetachNativeWindow { ack } => {
+                        if let Some(ref mut p) = presenter {
+                            p.detach_surface();
+                        }
+                        let _ = ack.send(());
+                    }
+                    HostCommand::Vsync { timestamp_ms } => {
+                        if let Some(ref mut p) = presenter {
+                            match p.render_frame(&st.output, &st.space) {
+                                Ok(true) => {
+                                    st.frames_committed += 1;
+                                    st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
+                                }
+                                Err(err) => st.emit(HostEvent::Error(err)),
+                                Ok(false) => {}
+                            }
+                        }
+                        st.handle_command(HostCommand::Vsync { timestamp_ms });
+                    }
+                    HostCommand::Shutdown => {
+                        if let Some(ref mut p) = presenter {
+                            p.detach_surface();
+                        }
+                        presenter = None;
+                        st.handle_command(HostCommand::Shutdown);
                         sig_cmd.stop();
                     }
-                }
+                    other => st.handle_command(other),
+                },
                 ChannelEvent::Closed => sig_cmd.stop(),
             })
             .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("insert cmd channel: {e}")))?;

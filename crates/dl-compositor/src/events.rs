@@ -30,6 +30,11 @@ pub enum HostCommand {
     CloseWindow(WindowId),
     /// Signaled by host VSync (`AChoreographer` on Android, vblank on DRM).
     Vsync { timestamp_ms: u32 },
+    /// Attach an opaque host native window (`ANativeWindow*` on Android).
+    /// Safety: caller must keep the handle alive until `DetachNativeWindow` is acknowledged.
+    AttachNativeWindow { native_window_ptr: usize },
+    /// Detach and drop the `EGLSurface` synchronously without tearing down clients.
+    DetachNativeWindow { ack: std::sync::mpsc::SyncSender<()> },
     Shutdown,
 }
 
@@ -50,5 +55,6 @@ pub enum HostEvent {
     WindowClosed(WindowId),
     ClipboardUpdated(String),
     FrameCommitted { count: u64 },
+    Error(String),
     Stopped,
 }
