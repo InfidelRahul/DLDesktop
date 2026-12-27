@@ -42,6 +42,15 @@ pub enum IconGlyph {
     AppBadge(char),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlassSurface {
+    TopBar,
+    Dock,
+    ClockPill,
+    Panel,
+    Window,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SceneCommand {
     /// Original coastal suspension bridge wallpaper background.
@@ -66,6 +75,7 @@ pub enum SceneCommand {
     GlassBackdrop {
         rect: Rect,
         radius: u16,
+        surface: GlassSurface,
     },
     /// Multi-stop vertical gradient rounded rectangle with optional drop shadow and specular top rim.
     GradientRect {
@@ -121,10 +131,10 @@ impl SceneBuilder {
         let (panel_top, panel_bot) = match policy.quality {
             MaterialQuality::GlassBlur => {
                 if dark {
-                    // Luminous clear frosted glass — lets twilight sky and shimmering water breathe through.
-                    (ColorRgba::rgba(255, 255, 255, 48), ColorRgba::rgba(204, 218, 240, 26))
+                    // Subtle sheen only — the GLES2 GlassSurface shader supplies the calibrated tint.
+                    (ColorRgba::rgba(255, 255, 255, 18), ColorRgba::rgba(200, 218, 248, 8))
                 } else {
-                    (ColorRgba::rgba(255, 255, 255, 118), ColorRgba::rgba(232, 240, 252, 86))
+                    (ColorRgba::rgba(255, 255, 255, 56), ColorRgba::rgba(232, 240, 252, 28))
                 }
             }
             MaterialQuality::TranslucentFlat => (
@@ -134,14 +144,16 @@ impl SceneBuilder {
             MaterialQuality::Solid => (tokens.surface, tokens.surface),
         };
         let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 112)
+            ColorRgba::rgba(255, 255, 255, 92)
         } else {
-            ColorRgba::rgba(255, 255, 255, 215)
+            ColorRgba::rgba(255, 255, 255, 210)
         });
-        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 118 } else { 235 }));
+        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 88 } else { 224 }));
         let full = Rect::new(0, 0, shell.output.logical_size.width, shell.output.logical_size.height);
         let regions = shell.compute_regions(workspaces, all_windows, active_workspace);
-        let compact = shell.layout_inputs(all_windows.len()).is_compact_width();
+        let layout_class = shell.layout_inputs(all_windows.len()).layout_class();
+        let compact = matches!(layout_class, dl_core::LayoutClass::Compact);
+        let narrow = matches!(layout_class, dl_core::LayoutClass::Compact | dl_core::LayoutClass::Portrait);
 
         let mut cmds = Vec::new();
         cmds.push(SceneCommand::Wallpaper { rect: full, dark });
@@ -159,7 +171,7 @@ impl SceneBuilder {
                     ColorRgba::rgba(238, 243, 252, 92)
                 };
                 if blur {
-                    cmds.push(SceneCommand::GlassBackdrop { rect: work, radius: 0 });
+                    cmds.push(SceneCommand::GlassBackdrop { rect: work, radius: 0, surface: GlassSurface::Panel });
                 }
                 cmds.push(SceneCommand::RoundedRect {
                     rect: work,
@@ -176,7 +188,7 @@ impl SceneBuilder {
                 if cy + ch as i32 > work.y {
                     let clock_rect = Rect::new(cx, cy, cw, ch);
                     if blur {
-                        cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18 });
+                        cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18, surface: GlassSurface::ClockPill });
                     }
                     cmds.push(SceneCommand::ClockWidget {
                         rect: clock_rect,
@@ -261,19 +273,19 @@ impl SceneBuilder {
                     .iter()
                     .any(|w| w.workspace == active_workspace && w.state.is_visible());
                 if !has_visible_win {
-                    let clock_rect = if compact {
-                        let cw = 198u32.min(work.width.saturating_sub(36));
-                        let ch = 38u32;
+                    let clock_rect = if narrow {
+                        let cw = 200u32.min(work.width.saturating_sub(36));
+                        let ch = 36u32;
                         let cx = work.x + (work.width as i32 - cw as i32) / 2;
-                        Rect::new(cx, work.y + 84, cw, ch)
+                        Rect::new(cx, work.y + 72, cw, ch)
                     } else {
-                        let cw = 212u32.min(work.width.saturating_sub(36));
-                        let ch = 40u32;
+                        let cw = 200u32.min(work.width.saturating_sub(36));
+                        let ch = 36u32;
                         let cx = work.x + (work.width as i32 - cw as i32) / 2;
-                        Rect::new(cx, work.y + 28, cw, ch)
+                        Rect::new(cx, work.y + 24, cw, ch)
                     };
                     if blur {
-                        cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 20 });
+                        cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18, surface: GlassSurface::ClockPill });
                     }
                     cmds.push(SceneCommand::ClockWidget {
                         rect: clock_rect,
@@ -322,9 +334,9 @@ impl SceneBuilder {
                     border: win_border,
                     top_highlight: Some(ColorRgba::rgba(255, 255, 255, if dark { 54 } else { 180 })),
                     radius: tokens.radius_window,
-                    shadow_spread: if win.focused { 18 } else { 10 },
+                    shadow_spread: if win.focused { 22 } else { 12 },
                     shadow_offset_y: if win.focused { 8 } else { 4 },
-                    shadow_alpha: if win.focused { 136 } else { 88 },
+                    shadow_alpha: if win.focused { 132 } else { 82 },
                 });
                 cmds.push(SceneCommand::GradientRect {
                     rect: chrome.titlebar,
@@ -375,7 +387,7 @@ impl SceneBuilder {
                     dimmed: !win.focused,
                 });
 
-                // Refined 13px left-aligned macOS-style traffic-light dots inside generous touch hit rects.
+                // Refined 14px left-aligned traffic-light dots inside generous touch hit rects (23px pitch).
                 let controls = [
                     (
                         chrome.close_btn,
@@ -399,7 +411,7 @@ impl SceneBuilder {
                         IconGlyph::Plus,
                     ),
                 ];
-                let dot_d = 13u32;
+                let dot_d = 14u32;
                 for (btn, top_c, bot_c, glyph_c, glyph) in controls {
                     let dim_top = if win.focused { top_c } else { ColorRgba::rgba(128, 134, 148, 180) };
                     let dim_bot = if win.focused { bot_c } else { ColorRgba::rgba(110, 116, 128, 180) };
@@ -539,7 +551,7 @@ impl SceneBuilder {
             ShellMode::Launcher => {
                 if let Some(panel) = regions.overlay_panel {
                     if blur {
-                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: 22 });
+                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: 22, surface: GlassSurface::Panel });
                     }
                     cmds.push(SceneCommand::GradientRect {
                         rect: panel,
@@ -616,7 +628,7 @@ impl SceneBuilder {
             ShellMode::QuickSettings => {
                 if let Some(panel) = regions.overlay_panel {
                     if blur {
-                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: 22 });
+                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: 22, surface: GlassSurface::Panel });
                     }
                     cmds.push(SceneCommand::GradientRect {
                         rect: panel,
@@ -723,7 +735,7 @@ impl SceneBuilder {
             ShellMode::Notifications => {
                 if let Some(panel) = regions.overlay_panel {
                     if blur {
-                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: 22 });
+                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: 22, surface: GlassSurface::Panel });
                     }
                     cmds.push(SceneCommand::GradientRect {
                         rect: panel,
@@ -800,16 +812,16 @@ impl SceneBuilder {
             }
         }
 
-        // 3. Global Top Bar (ultra-translucent sky-tinted Liquid Glass strip).
+        // 3. Global Top Bar (full-width frosted Liquid Glass strip, interactive chrome safe-area aware).
         let (tb_top, tb_bot) = if dark {
             (
-                ColorRgba::rgba(255, 255, 255, if blur { 28 } else { 190 }),
-                ColorRgba::rgba(195, 212, 240, if blur { 14 } else { 172 }),
+                ColorRgba::rgba(12, 18, 42, if blur { 14 } else { 196 }),
+                ColorRgba::rgba(12, 18, 42, if blur { 22 } else { 182 }),
             )
         } else {
             (
-                ColorRgba::rgba(255, 255, 255, if blur { 112 } else { 224 }),
-                ColorRgba::rgba(232, 240, 252, if blur { 88 } else { 210 }),
+                ColorRgba::rgba(255, 255, 255, if blur { 28 } else { 228 }),
+                ColorRgba::rgba(244, 247, 255, if blur { 18 } else { 214 }),
             )
         };
         let top_fg = if dark {
@@ -817,11 +829,12 @@ impl SceneBuilder {
         } else {
             ColorRgba::rgb(18, 24, 38)
         };
+        let top_bar_bg = Rect::new(0, 0, full.width, regions.top_bar.bottom().max(0) as u32);
         if blur {
-            cmds.push(SceneCommand::GlassBackdrop { rect: regions.top_bar, radius: 0 });
+            cmds.push(SceneCommand::GlassBackdrop { rect: top_bar_bg, radius: 0, surface: GlassSurface::TopBar });
         }
         cmds.push(SceneCommand::GradientRect {
-            rect: regions.top_bar,
+            rect: top_bar_bg,
             top: tb_top,
             bottom: tb_bot,
             border: None,
@@ -833,11 +846,11 @@ impl SceneBuilder {
         });
         // Crisp 1px bottom hairline under Top Bar.
         cmds.push(SceneCommand::RoundedRect {
-            rect: Rect::new(regions.top_bar.x, regions.top_bar.bottom().saturating_sub(1), regions.top_bar.width, 1),
+            rect: Rect::new(0, top_bar_bg.bottom().saturating_sub(1), top_bar_bg.width, 1),
             color: if dark {
-                ColorRgba::rgba(255, 255, 255, 38)
+                ColorRgba::rgba(255, 255, 255, 56)
             } else {
-                ColorRgba::rgba(15, 23, 42, 28)
+                ColorRgba::rgba(15, 23, 42, 32)
             },
             border: None,
             radius: 0,
@@ -858,9 +871,9 @@ impl SceneBuilder {
         });
         cmds.push(SceneCommand::Text {
             rect: Rect::new(
-                regions.btn_overview_top.x + 21,
+                regions.btn_overview_top.x + 22,
                 regions.top_bar.y,
-                regions.btn_overview_top.width.saturating_sub(21),
+                regions.btn_overview_top.width.saturating_sub(22),
                 regions.top_bar.height,
             ),
             text: active_title.to_owned(),
@@ -869,7 +882,7 @@ impl SceneBuilder {
             dimmed: false,
         });
 
-        // Right status icons cluster: Bell (+ badge), Wifi, Bluetooth, Volume, Sliders, Clock.
+        // Right status icons cluster: Bell (+ badge), Wifi, Bluetooth, Volume, Sliders, Clock, Avatar.
         let notif_count = shell.notifications().len();
         let bell_x = regions.btn_notifications.x + ((regions.btn_notifications.width.saturating_sub(14)) / 2) as i32;
         cmds.push(SceneCommand::Icon {
@@ -886,6 +899,8 @@ impl SceneBuilder {
                 blur_hint: false,
             });
         }
+        let show_avatar = matches!(layout_class, dl_core::LayoutClass::WideDesktop);
+        let avatar_space = if show_avatar { 28i32 } else { 4i32 };
         let clock_w = if !compact && !shell.date_label.is_empty() { 132 } else { 52 };
         let clock_text = if !compact && !shell.date_label.is_empty() {
             format!("{}  {}", shell.date_label, shell.clock_label)
@@ -894,18 +909,18 @@ impl SceneBuilder {
         };
         let mut sx = regions.btn_quick_settings.x + 4;
         for g in [IconGlyph::Wifi, IconGlyph::Bluetooth, IconGlyph::Volume, IconGlyph::Sliders] {
-            if sx + 18 < regions.btn_quick_settings.right() - (clock_w + 6) as i32 {
+            if sx + 18 < regions.btn_quick_settings.right() - (clock_w as i32 + avatar_space + 6) {
                 cmds.push(SceneCommand::Icon {
-                    rect: Rect::new(sx, ty + 1, 13, 13),
+                    rect: Rect::new(sx, ty + 1, 14, 14),
                     glyph: g,
                     color: top_fg,
                 });
-                sx += 20;
+                sx += 21;
             }
         }
         cmds.push(SceneCommand::Text {
             rect: Rect::new(
-                regions.btn_quick_settings.right().saturating_sub(clock_w as i32 + 4),
+                regions.btn_quick_settings.right().saturating_sub(clock_w as i32 + avatar_space),
                 regions.top_bar.y,
                 clock_w,
                 regions.top_bar.height,
@@ -915,10 +930,38 @@ impl SceneBuilder {
             centered: true,
             dimmed: false,
         });
+        if show_avatar {
+            let av_d = 20u32;
+            let av_y = regions.top_bar.y + ((regions.top_bar.height.saturating_sub(av_d)) / 2) as i32;
+            let av_x = regions.btn_quick_settings.right().saturating_sub(av_d as i32 + 4);
+            cmds.push(SceneCommand::GradientRect {
+                rect: Rect::new(av_x, av_y, av_d, av_d),
+                top: tokens.accent,
+                bottom: ColorRgba::rgb(
+                    tokens.accent.r.saturating_sub(28),
+                    tokens.accent.g.saturating_sub(28),
+                    tokens.accent.b.saturating_sub(18),
+                ),
+                border: Some(ColorRgba::rgba(255, 255, 255, 118)),
+                top_highlight: None,
+                radius: 10,
+                shadow_spread: 0,
+                shadow_offset_y: 0,
+                shadow_alpha: 0,
+            });
+            cmds.push(SceneCommand::Text {
+                rect: Rect::new(av_x, av_y, av_d, av_d),
+                text: "A".into(),
+                color: ColorRgba::rgb(255, 255, 255),
+                centered: true,
+                dimmed: false,
+            });
+        }
 
-        // 4. Floating Liquid Glass Dock with ambient shadow, divider, and gradient squircles.
+        // 4. Floating Liquid Glass Dock (radius 19, exterior shadow only, clear prism backdrop).
+        let dock_rad = tokens.radius_panel;
         if blur {
-            cmds.push(SceneCommand::GlassBackdrop { rect: regions.dock, radius: 22 });
+            cmds.push(SceneCommand::GlassBackdrop { rect: regions.dock, radius: dock_rad, surface: GlassSurface::Dock });
         }
         cmds.push(SceneCommand::GradientRect {
             rect: regions.dock,
@@ -926,10 +969,10 @@ impl SceneBuilder {
             bottom: panel_bot,
             border,
             top_highlight: top_hl,
-            radius: 22,
+            radius: dock_rad,
             shadow_spread: 14,
             shadow_offset_y: 6,
-            shadow_alpha: 120,
+            shadow_alpha: 96,
         });
 
         // Launcher squircle.
@@ -947,10 +990,10 @@ impl SceneBuilder {
             },
             border: Some(ColorRgba::rgba(255, 255, 255, 86)),
             top_highlight: Some(ColorRgba::rgba(255, 255, 255, 118)),
-            radius: 13,
+            radius: 11,
             shadow_spread: 4,
             shadow_offset_y: 2,
-            shadow_alpha: 72,
+            shadow_alpha: 64,
         });
         cmds.push(SceneCommand::Icon {
             rect: Rect::new(
@@ -978,10 +1021,10 @@ impl SceneBuilder {
             },
             border: Some(ColorRgba::rgba(255, 255, 255, 76)),
             top_highlight: Some(ColorRgba::rgba(255, 255, 255, 108)),
-            radius: 13,
+            radius: 11,
             shadow_spread: 4,
             shadow_offset_y: 2,
-            shadow_alpha: 72,
+            shadow_alpha: 64,
         });
         cmds.push(SceneCommand::Icon {
             rect: Rect::new(
@@ -995,15 +1038,15 @@ impl SceneBuilder {
         });
 
         // Subtle vertical glass divider separating system buttons from apps.
+        let div_x = regions
+            .dock_slots
+            .first()
+            .map(|(r, _)| (regions.dock_overview_btn.right() + r.x) / 2)
+            .unwrap_or(regions.dock_overview_btn.right() + 9);
         cmds.push(SceneCommand::RoundedRect {
-            rect: Rect::new(
-                regions.dock_overview_btn.right() + 9,
-                regions.dock.y + 12,
-                1,
-                regions.dock.height.saturating_sub(24),
-            ),
+            rect: Rect::new(div_x, regions.dock.y + 13, 1, regions.dock.height.saturating_sub(26)),
             color: if dark {
-                ColorRgba::rgba(255, 255, 255, 64)
+                ColorRgba::rgba(255, 255, 255, 72)
             } else {
                 ColorRgba::rgba(15, 23, 42, 36)
             },
@@ -1024,10 +1067,10 @@ impl SceneBuilder {
                     ColorRgba::rgba(255, 255, 255, 96)
                 }),
                 top_highlight: Some(ColorRgba::rgba(255, 255, 255, 132)),
-                radius: 13,
+                radius: 11,
                 shadow_spread: 4,
                 shadow_offset_y: 2,
-                shadow_alpha: 76,
+                shadow_alpha: 68,
             });
             cmds.push(SceneCommand::Icon {
                 rect: Rect::new(

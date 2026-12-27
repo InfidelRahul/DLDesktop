@@ -130,16 +130,16 @@ pub(crate) fn rasterize_span_to_canvas(
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
                 let rad = (rh as f32) * 0.5;
-                // Luminous light-frosted single-line glass pill matching the approved portrait concept.
+                // Luminous light-frosted single-line glass pill over GlassSurface::ClockPill blur.
                 let (top_c, bot_c) = if *dark {
-                    (ColorRgba::rgba(248, 250, 255, 162), ColorRgba::rgba(220, 228, 244, 128))
+                    (ColorRgba::rgba(255, 255, 255, 48), ColorRgba::rgba(220, 228, 244, 24))
                 } else {
-                    (ColorRgba::rgba(255, 255, 255, 206), ColorRgba::rgba(232, 240, 252, 174))
+                    (ColorRgba::rgba(255, 255, 255, 86), ColorRgba::rgba(232, 240, 252, 52))
                 };
-                let border = ColorRgba::rgba(255, 255, 255, if *dark { 184 } else { 235 });
+                let border = ColorRgba::rgba(255, 255, 255, if *dark { 174 } else { 230 });
                 let fg = ColorRgba::rgb(20, 26, 38);
                 let sub = ColorRgba::rgba(36, 44, 62, 232);
-                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 6.0 * bs as f32, 2 * bs as i32, 64);
+                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 6.0 * bs as f32, 2 * bs as i32, 48);
                 canvas.fill_rounded_rect_gradient(
                     Rect::new(rx, ry, rw, rh),
                     rad,

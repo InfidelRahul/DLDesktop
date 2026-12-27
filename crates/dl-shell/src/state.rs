@@ -7,18 +7,18 @@
 use std::collections::VecDeque;
 
 use dl_core::{
-    AccentColor, DesignTokens, LayoutEngine, LayoutInputs, MaterialPolicy, MaterialQuality,
-    OutputInfo, PlatformCapabilities, Point, Rect, Size, ThemeMode, UiStyle, WindowId,
-    WindowRecord, WindowState, Workspace, WorkspaceId,
+    AccentColor, DesignTokens, LayoutClass, LayoutEngine, LayoutInputs, MaterialPolicy,
+    MaterialQuality, OutputInfo, PlatformCapabilities, Point, Rect, Size, ThemeMode, UiStyle,
+    WindowId, WindowRecord, WindowState, Workspace, WorkspaceId,
 };
 use dl_ipc::{AppEntry, PowerAction};
 
-pub const TOP_BAR_HEIGHT: u32 = 32;
-pub const DOCK_RESERVED_COMPACT: u32 = 76;
-pub const DOCK_RESERVED_WIDE: u32 = 72;
+pub const TOP_BAR_HEIGHT: u32 = 30;
+pub const DOCK_RESERVED_COMPACT: u32 = 80;
+pub const DOCK_RESERVED_WIDE: u32 = 80;
 pub const MAX_NOTIFICATIONS: usize = 64;
 const CONTROL_BTN_SIZE_TOUCH: u32 = 22;
-const CONTROL_BTN_SIZE_POINTER: u32 = 16;
+const CONTROL_BTN_SIZE_POINTER: u32 = 18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellMode {
@@ -200,14 +200,27 @@ impl ShellState {
     }
 
     pub(crate) fn mobile_grid_metrics(&self, work: Rect) -> (usize, u32, u32, u32, u32, i32, i32) {
-        let compact = work.width < 600;
-        let margin_x = if compact { 16u32 } else { 28u32 };
-        let gap_x = if compact { 10u32 } else { 16u32 };
-        let gap_y = if compact { 14u32 } else { 18u32 };
-        let cols = if compact {
-            4usize
-        } else {
-            ((work.width.saturating_sub(margin_x * 2)) / 108).clamp(5, 8) as usize
+        let layout_class = self.layout_inputs(0).layout_class();
+        let (margin_x, gap_x, gap_y, cols) = match layout_class {
+            LayoutClass::WideDesktop => (
+                32u32,
+                18u32,
+                20u32,
+                ((work.width.saturating_sub(64)) / 128).clamp(7, 8) as usize,
+            ),
+            LayoutClass::Tablet => (
+                24u32,
+                16u32,
+                18u32,
+                ((work.width.saturating_sub(48)) / 118).clamp(5, 6) as usize,
+            ),
+            LayoutClass::Portrait => (
+                20u32,
+                14u32,
+                18u32,
+                if work.width >= 680 { 5usize } else { 4usize },
+            ),
+            LayoutClass::Compact => (14u32, 10u32, 14u32, if work.width >= 420 { 4usize } else { 3usize }),
         };
         let inner_w = work.width.saturating_sub(margin_x * 2 + gap_x * (cols.saturating_sub(1) as u32));
         let tile_w = (inner_w / cols as u32).clamp(64, 112);
@@ -447,12 +460,25 @@ impl ShellState {
     ) -> ShellRegions {
         let safe = self.output.usable_bounds();
         let inputs = self.layout_inputs(all_windows.len());
-        let compact = inputs.is_compact_width();
+        let layout_class = inputs.layout_class();
+        let compact = matches!(layout_class, LayoutClass::Compact);
+        let narrow = matches!(layout_class, LayoutClass::Compact | LayoutClass::Portrait);
 
         let top_bar = Rect::new(safe.x, safe.y, safe.width, TOP_BAR_HEIGHT.min(safe.height));
         let top_btn_h = top_bar.height;
-        let btn_overview_top = Rect::new(top_bar.x + 8, top_bar.y, 116.min(top_bar.width / 2), top_btn_h);
-        let qs_w = if compact { 142 } else { 226 };
+        let ov_w = match layout_class {
+            LayoutClass::WideDesktop => 180u32,
+            LayoutClass::Tablet => 150u32,
+            LayoutClass::Portrait => 140u32,
+            LayoutClass::Compact => 104u32,
+        };
+        let btn_overview_top = Rect::new(top_bar.x + 10, top_bar.y, ov_w.min(top_bar.width / 2), top_btn_h);
+        let qs_w = match layout_class {
+            LayoutClass::WideDesktop => 268u32,
+            LayoutClass::Tablet => 224u32,
+            LayoutClass::Portrait => 204u32,
+            LayoutClass::Compact => 116u32,
+        };
         let btn_quick_settings = Rect::new(
             top_bar.right().saturating_sub(qs_w.min(top_bar.width / 2) as i32),
             top_bar.y,
@@ -466,25 +492,34 @@ impl ShellState {
             top_btn_h,
         );
 
-        let dock_h = if compact { 64 } else { 62 };
-        let dock_margin_bottom = 10i32;
+        let dock_h = if compact { 60u32 } else { 68u32 };
+        let dock_margin_bottom = 6u32;
         let dock_items = self.dock_items(all_windows);
-        let slot_size = if compact { 44u32 } else { 46u32 };
-        let slot_gap = 8u32;
-        let divider_extra = 12u32;
+        let (max_pct, slot_size, base_gap, min_gap, divider_extra, pad_x) = match layout_class {
+            LayoutClass::WideDesktop => (92u32, 46u32, 18u32, 6u32, 8u32, 12u32),
+            LayoutClass::Tablet => (94u32, 44u32, 14u32, 6u32, 8u32, 12u32),
+            LayoutClass::Portrait => (94u32, 46u32, 12u32, 6u32, 8u32, 10u32),
+            LayoutClass::Compact => (96u32, 40u32, 6u32, 4u32, 6u32, 8u32),
+        };
         let total_buttons = dock_items.len() + 2; // Launcher + Overview
-        let max_dock_w = safe.width.saturating_sub(16);
-        let desired_dock_w = (total_buttons as u32)
+        let max_dock_w = ((safe.width * max_pct) / 100).max(slot_size * 2 + pad_x * 2);
+        let fixed_w = (total_buttons as u32)
             .saturating_mul(slot_size)
-            .saturating_add((total_buttons.saturating_sub(1) as u32).saturating_mul(slot_gap))
-            .saturating_add(divider_extra + 24);
-        let dock_w = desired_dock_w.min(max_dock_w).max(slot_size * 2 + 24);
+            .saturating_add(divider_extra + pad_x * 2);
+        let gap_count = total_buttons.saturating_sub(1) as u32;
+        let slot_gap = if gap_count == 0 || fixed_w >= max_dock_w {
+            min_gap
+        } else {
+            ((max_dock_w - fixed_w) / gap_count).clamp(min_gap, base_gap)
+        };
+        let desired_dock_w = fixed_w.saturating_add(gap_count.saturating_mul(slot_gap));
+        let dock_w = desired_dock_w.min(max_dock_w).min(safe.width).max(slot_size * 2 + pad_x * 2);
         let dock_x = safe.x + (safe.width.saturating_sub(dock_w) as i32) / 2;
-        let dock_y = safe.bottom().saturating_sub((dock_h + dock_margin_bottom as u32) as i32);
+        let dock_y = safe.bottom().saturating_sub((dock_h + dock_margin_bottom) as i32);
         let dock = Rect::new(dock_x, dock_y, dock_w, dock_h);
 
         let inner_y = dock.y + ((dock.height.saturating_sub(slot_size)) as i32) / 2;
-        let mut cursor_x = dock.x + 12;
+        let mut cursor_x = dock.x + pad_x as i32;
         let step = (slot_size + slot_gap) as i32;
         let dock_launcher_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
         cursor_x += step;
@@ -493,7 +528,7 @@ impl ShellState {
 
         let mut dock_slots = Vec::new();
         for item in dock_items {
-            if cursor_x + slot_size as i32 > dock.right() - 8 {
+            if cursor_x + slot_size as i32 > dock.right() - pad_x as i32 + 2 {
                 break;
             }
             dock_slots.push((Rect::new(cursor_x, inner_y, slot_size, slot_size), item));
@@ -552,7 +587,7 @@ impl ShellState {
                     .filter(|w| w.workspace == active_workspace && w.state != WindowState::Closed)
                     .collect();
                 if !visible.is_empty() {
-                    let cols = if compact { 2usize } else { 3usize }.min(visible.len()).max(1);
+                    let cols = if narrow { 2usize } else { 3usize }.min(visible.len()).max(1);
                     let rows = visible.len().div_ceil(cols);
                     let grid_top = py + pill_h as i32 + 12;
                     let grid_h = panel.bottom().saturating_sub(grid_top + 12).max(1) as u32;
@@ -572,7 +607,7 @@ impl ShellState {
                 }
             }
             ShellMode::Launcher => {
-                let pw = if compact { work.width.saturating_sub(20) } else { 520.min(work.width.saturating_sub(32)) };
+                let pw = if narrow { work.width.saturating_sub(24) } else { 520.min(work.width.saturating_sub(32)) };
                 let ph = (work.height * 76 / 100).max(200).min(work.height.saturating_sub(16));
                 let px = work.x + (work.width.saturating_sub(pw) as i32) / 2;
                 let py = work.bottom().saturating_sub(ph as i32 + 8);
@@ -677,9 +712,8 @@ impl ShellState {
 
     pub fn window_chrome_rects(&self, win: &WindowRecord) -> WindowChrome {
         let tokens = self.tokens();
-        let compact = self.output.usable_bounds().width < 600;
         let bar_h = if self.capabilities.input.touch {
-            if compact { 38 } else { 32 }
+            tokens.titlebar_height_touch as u32
         } else {
             tokens.titlebar_height_pointer as u32
         };
@@ -691,9 +725,9 @@ impl ShellState {
             CONTROL_BTN_SIZE_POINTER
         };
         let btn_y = titlebar.y + ((titlebar.height.saturating_sub(btn)) as i32) / 2;
-        let gap = 2i32;
-        // Classic left-aligned traffic-light order: Close, Minimize, Maximize (generous touch hit target).
-        let close_btn = Rect::new(titlebar.x + 8, btn_y, btn, btn);
+        // 14px traffic-light dots at 23px pitch (16px left edge inset inside generous hit rects).
+        let (start_x, gap) = if self.capabilities.input.touch { (12, 1) } else { (12, 5) };
+        let close_btn = Rect::new(titlebar.x + start_x, btn_y, btn, btn);
         let min_btn = Rect::new(close_btn.right() + gap, btn_y, btn, btn);
         let max_btn = Rect::new(min_btn.right() + gap, btn_y, btn, btn);
         let grip = tokens.resize_handle_touch as u32;

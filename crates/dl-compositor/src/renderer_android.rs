@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int, c_uint, c_void};
 
 use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode, WindowId};
-use dl_shell::SceneCommand;
+use dl_shell::{GlassSurface, SceneCommand};
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::backend::ObjectId;
@@ -91,7 +91,7 @@ void main() {\n\
 //   0 = RGBA premul (dl-ui Canvas)
 //   1 = BGRA -> RGBA premul (wl_shm Argb8888)
 //   2 = BGRX -> RGB1 (wl_shm Xrgb8888)
-//   3 = Blurred Liquid Glass rounded-rect backdrop (saturated light-scattering frost + specular Fresnel rim)
+//   3 = Blurred Liquid Glass rounded-rect backdrop (1:1 natural blur + per-surface u_tint + 1px rim)
 //   4 = Gaussian blur pass (horizontal/vertical via u_blur_dir)
 //   5 = Wallpaper photo (subtle saturation/contrast lift for rich dusk vibrancy)
 //   6 = BGRA -> RGBA premul clipped to bottom-rounded window corners
@@ -106,6 +106,7 @@ uniform int u_swizzle;\n\
 uniform vec2 u_rect_size;\n\
 uniform float u_radius;\n\
 uniform vec2 u_blur_dir;\n\
+uniform vec4 u_tint;\n\
 float sdRoundBox(vec2 p, vec2 b, float r) {\n\
     vec2 q = abs(p) - b + vec2(r);\n\
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n\
@@ -135,12 +136,12 @@ void main() {\n\
         vec2 p = (v_local - 0.5) * u_rect_size;\n\
         float d = sdRoundBox(p, halfSz, r);\n\
         float cov = clamp(0.5 - d, 0.0, 1.0);\n\
-        vec3 col = texture2D(u_tex, vec2(v_screen.x, 1.0 - v_screen.y)).rgb;\n\
-        float luma = dot(col, vec3(0.299, 0.587, 0.114));\n\
-        col = clamp(mix(vec3(luma), col, 1.32) * 1.16 + vec3(0.06), 0.0, 1.0);\n\
-        float rim = smoothstep(-2.4, 0.0, d) * 0.24;\n\
-        float sheen = (1.0 - smoothstep(0.0, 0.45, v_local.y)) * 0.07;\n\
-        gl_FragColor = vec4(clamp(col + vec3(rim + sheen), 0.0, 1.0) * cov, cov);\n\
+        vec3 blurred = texture2D(u_tex, vec2(v_screen.x, 1.0 - v_screen.y)).rgb;\n\
+        float luma = dot(blurred, vec3(0.299, 0.587, 0.114));\n\
+        vec3 sat = clamp(mix(vec3(luma), blurred, 1.14), 0.0, 1.0);\n\
+        vec3 tinted = mix(sat, u_tint.rgb, u_tint.a);\n\
+        float rim = smoothstep(-1.4, 0.0, d) * 0.14;\n\
+        gl_FragColor = vec4(clamp(tinted + vec3(rim), 0.0, 1.0) * cov, cov);\n\
     } else if (u_swizzle == 4) {\n\
         vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;\n\
         sum += texture2D(u_tex, v_uv + u_blur_dir * 1.384615).rgb * 0.316216;\n\
@@ -151,7 +152,7 @@ void main() {\n\
     } else if (u_swizzle == 5) {\n\
         vec3 col = texture2D(u_tex, v_uv).rgb;\n\
         float luma = dot(col, vec3(0.299, 0.587, 0.114));\n\
-        col = clamp(mix(vec3(luma), col, 1.16) * 1.05, 0.0, 1.0);\n\
+        col = clamp(mix(vec3(luma), col, 1.12), 0.0, 1.0);\n\
         gl_FragColor = vec4(col, 1.0);\n\
     } else {\n\
         gl_FragColor = texture2D(u_tex, v_uv);\n\
@@ -352,6 +353,22 @@ struct GlProgram {
     u_rect_size: c_int,
     u_radius: c_int,
     u_blur_dir: c_int,
+    u_tint: c_int,
+}
+
+fn glass_surface_tint(surface: GlassSurface, dark: bool) -> (f32, f32, f32, f32) {
+    match (surface, dark) {
+        (GlassSurface::TopBar, true) => (12.0 / 255.0, 18.0 / 255.0, 42.0 / 255.0, 0.30),
+        (GlassSurface::TopBar, false) => (248.0 / 255.0, 250.0 / 255.0, 1.0, 0.42),
+        (GlassSurface::Dock, true) => (220.0 / 255.0, 232.0 / 255.0, 1.0, 0.16),
+        (GlassSurface::Dock, false) => (1.0, 1.0, 1.0, 0.36),
+        (GlassSurface::ClockPill, true) => (245.0 / 255.0, 248.0 / 255.0, 1.0, 0.58),
+        (GlassSurface::ClockPill, false) => (1.0, 1.0, 1.0, 0.72),
+        (GlassSurface::Panel, true) => (20.0 / 255.0, 26.0 / 255.0, 42.0 / 255.0, 0.56),
+        (GlassSurface::Panel, false) => (246.0 / 255.0, 248.0 / 255.0, 1.0, 0.68),
+        (GlassSurface::Window, true) => (26.0 / 255.0, 30.0 / 255.0, 42.0 / 255.0, 0.78),
+        (GlassSurface::Window, false) => (242.0 / 255.0, 240.0 / 255.0, 248.0 / 255.0, 0.84),
+    }
 }
 
 enum CachedLayer {
@@ -363,6 +380,7 @@ enum CachedLayer {
     GlassBackdrop {
         rect: Rect,
         radius: f32,
+        surface: GlassSurface,
     },
     Chrome {
         logical_pos: (i32, i32),
@@ -487,6 +505,7 @@ unsafe fn build_program(gl: &GlesApi) -> Result<GlProgram, String> {
         u_rect_size: (gl.get_uniform_location)(prog, b"u_rect_size\0".as_ptr() as *const c_char),
         u_radius: (gl.get_uniform_location)(prog, b"u_radius\0".as_ptr() as *const c_char),
         u_blur_dir: (gl.get_uniform_location)(prog, b"u_blur_dir\0".as_ptr() as *const c_char),
+        u_tint: (gl.get_uniform_location)(prog, b"u_tint\0".as_ptr() as *const c_char),
     })
 }
 
@@ -903,11 +922,12 @@ impl EglPresenter {
                         uv_rect,
                     });
                 }
-                SceneCommand::GlassBackdrop { rect, radius } => {
+                SceneCommand::GlassBackdrop { rect, radius, surface } => {
                     flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
                     layers.push(CachedLayer::GlassBackdrop {
                         rect: *rect,
                         radius: *radius as f32,
+                        surface: *surface,
                     });
                 }
                 SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
@@ -1131,7 +1151,7 @@ impl EglPresenter {
         for (tex_id, x, y, w, h, swizzle) in drawn {
             let rounded_swizzle = if (scale - 1.0).abs() < 0.01 && (swizzle == 1 || swizzle == 2) {
                 (self.gl.uniform_2f)(prog.u_rect_size, w, h);
-                (self.gl.uniform_1f)(prog.u_radius, 14.0);
+                (self.gl.uniform_1f)(prog.u_radius, 12.0);
                 swizzle + 5
             } else {
                 swizzle
@@ -1147,7 +1167,7 @@ impl EglPresenter {
             return Ok(false);
         }
         let scale = state.output.current_scale().fractional_scale() as f32;
-        let buf_scale = scale.round().clamp(1.0, 3.0) as i32;
+        let buf_scale = scale.ceil().clamp(1.0, 3.0) as i32;
         let scene = state.build_shell_scene();
         let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
         let surface_changed = state.surface_revision != self.last_surface_revision;
@@ -1219,15 +1239,17 @@ impl EglPresenter {
                         (self.gl.uniform_1i)(prog.u_swizzle, 5);
                         (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                     }
-                    CachedLayer::GlassBackdrop { rect, radius } => {
+                    CachedLayer::GlassBackdrop { rect, radius, surface } => {
                         if let Some(bt) = blur_tex {
                             let Some(ref prog) = self.program else { break };
+                            let tint = glass_surface_tint(surface, state.shell.theme_mode == ThemeMode::Dark);
                             (self.gl.active_texture)(GL_TEXTURE0);
                             (self.gl.bind_texture)(GL_TEXTURE_2D, bt);
                             (self.gl.uniform_4f)(prog.u_rect, rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
                             (self.gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
                             (self.gl.uniform_2f)(prog.u_rect_size, rect.width as f32, rect.height as f32);
                             (self.gl.uniform_1f)(prog.u_radius, radius);
+                            (self.gl.uniform_4f)(prog.u_tint, tint.0, tint.1, tint.2, tint.3);
                             (self.gl.uniform_1i)(prog.u_swizzle, 3);
                             (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                         }

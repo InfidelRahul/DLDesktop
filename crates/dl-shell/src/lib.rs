@@ -6,7 +6,7 @@ pub mod scene;
 pub mod state;
 
 pub use ipc_client::{AppearanceSnapshot, SessionClient};
-pub use scene::{IconGlyph, SceneBuilder, SceneCommand};
+pub use scene::{GlassSurface, IconGlyph, SceneBuilder, SceneCommand};
 pub use state::{
     DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,
     WindowChrome, DOCK_RESERVED_COMPACT, DOCK_RESERVED_WIDE, MAX_NOTIFICATIONS, TOP_BAR_HEIGHT,
@@ -76,7 +76,7 @@ mod tests {
         let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
         let all: Vec<_> = vec![wm.window(w1).unwrap().clone()];
         let chrome = shell.window_chrome_rects(&all[0]);
-        assert_eq!(chrome.titlebar.height, 38);
+        assert_eq!(chrome.titlebar.height, 40);
 
         // Dragging way off-screen from the center titlebar clamps into work area.
         let down = shell.on_pointer_down(
@@ -308,5 +308,71 @@ mod tests {
         let prev = shell.mobile_scroll_y;
         let _ = shell.on_scroll(Point { x: 100, y: 300 }, 80.0, &all, wm.active_workspace(), &[]);
         assert!(shell.mobile_scroll_y > prev);
+    }
+
+    #[test]
+    fn responsive_regions_never_overflow_across_all_ratios() {
+        let outputs = [
+            (1584, 720, 240, Insets::new(0, 50, 0, 75)),  // 3168x1440 @ 2.0x w/ cutout
+            (1584, 720, 180, Insets::zero()),              // 2376x1080 @ 1.5x
+            (1584, 720, 120, Insets::zero()),              // 1584x720 @ 1.0x
+            (720, 1584, 240, Insets::new(48, 0, 24, 0)),   // 1440x3168 @ 2.0x portrait
+            (1280, 720, 180, Insets::zero()),              // 1920x1080 16:9
+            (1152, 720, 267, Insets::zero()),              // 2560x1600 16:10
+            (960, 720, 256, Insets::zero()),               // 2048x1536 4:3
+            (720, 720, 300, Insets::zero()),               // 1800x1800 1:1
+            (1720, 720, 240, Insets::zero()),              // 3440x1440 21.5:9
+            (480, 800, 120, Insets::zero()),               // narrow compact split
+        ];
+        let mut apps = sample_apps();
+        for i in 0..10 {
+            apps.push(AppEntry {
+                desktop_id: format!("org.dl.extra{i}.desktop"),
+                name: format!("Extra {i}"),
+                comment: String::new(),
+                icon: String::new(),
+                categories: vec![],
+                terminal: false,
+            });
+        }
+        for (lw, lh, sc, safe_insets) in outputs {
+            let output = OutputInfo {
+                id: 1,
+                logical_size: Size::new(lw, lh),
+                scale_120: sc,
+                refresh_mhz: 120_000,
+                rotation: Rotation::Normal,
+                safe_area: safe_insets,
+            };
+            let wm = WindowManager::new();
+            let mut shell = ShellState::new(output, touch_caps());
+            shell.set_apps(apps.clone());
+            for a in &apps {
+                shell.pin_app(a.desktop_id.clone());
+            }
+            let safe = output.usable_bounds();
+            let r = shell.compute_regions(wm.workspaces(), &[], wm.active_workspace());
+            assert!(r.top_bar.x >= safe.x && r.top_bar.right() <= safe.right(), "{lw}x{lh} top_bar");
+            assert!(r.dock.x >= safe.x && r.dock.right() <= safe.right(), "{lw}x{lh} dock overflow");
+            assert!(r.dock.bottom() <= safe.bottom(), "{lw}x{lh} dock bottom");
+            for (slot, _) in &r.dock_slots {
+                assert!(slot.x >= r.dock.x && slot.right() <= r.dock.right(), "{lw}x{lh} slot overflow");
+            }
+            assert!(
+                r.btn_overview_top.right() <= r.btn_notifications.x,
+                "{lw}x{lh} topbar overlap: {:?} vs {:?}",
+                r.btn_overview_top,
+                r.btn_notifications
+            );
+            let scene = SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
+            assert!(
+                scene.iter().any(|c| matches!(c, SceneCommand::GlassBackdrop { surface: GlassSurface::Dock, .. })),
+                "{lw}x{lh} missing dock glass backdrop"
+            );
+            assert!(
+                scene.iter().any(|c| matches!(c, SceneCommand::GlassBackdrop { surface: GlassSurface::TopBar, .. })),
+                "{lw}x{lh} missing topbar glass backdrop"
+            );
+        }
     }
 }
