@@ -1,6 +1,7 @@
 //! `dl-core`: pure-Rust, platform-independent core for the `dl` desktop environment.
 
 pub mod capabilities;
+pub mod display;
 pub mod geometry;
 pub mod layout;
 pub mod tokens;
@@ -10,6 +11,7 @@ pub use capabilities::{
     DisplayCapabilities, GraphicsCapabilities, InputCapabilities, IntegrationCapabilities,
     PlatformCapabilities, SystemCapabilities,
 };
+pub use display::{DisplayMetrics, DisplayPreset};
 pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
 pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
