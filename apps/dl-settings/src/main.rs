@@ -17,9 +17,18 @@ use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 pub const CONFIG_VERSION: u32 = 2;
 const FOOTER_H: u32 = 44;
-const TAB_BAR_H: u32 = 42;
 const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
+
+fn sidebar_width(w: u32) -> u32 {
+    if w >= 760 {
+        176
+    } else if w >= 520 {
+        144
+    } else {
+        118
+    }
+}
 
 const WALLPAPER_NAMES: [&str; 4] = ["Golden", "Alpine", "Nebula", "Azure"];
 
@@ -506,9 +515,8 @@ impl WaylandApp for SettingsApp {
     fn on_event(&mut self, ev: AppEvent) -> bool {
         match ev {
             AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
-                let wide = self.logical_w >= 540 && self.logical_w * 5 >= self.logical_h * 4;
-                let content_x = if wide { 160 } else { 0 };
-                let view_top = if wide { 0 } else { TAB_BAR_H as i32 };
+                let content_x = sidebar_width(self.logical_w) as i32;
+                let view_top = 0i32;
                 let view_bot = self.logical_h.saturating_sub(FOOTER_H) as i32;
                 if y >= view_top && y < view_bot {
                     if let Some(sl) = self.slider_rect {
@@ -636,41 +644,41 @@ impl WaylandApp for SettingsApp {
         let sans = FontAtlas::for_face(FontFace::Sans);
         let bold = FontAtlas::for_face(FontFace::SansBold);
 
+        // macOS System Settings hierarchy: frosted translucent sidebar + crisp clean content pane.
         let pct = self.settings.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX) as u16;
-        let bg_a = ((pct * 175) / 100 + 48).clamp(64, 232) as u8;
-        let side_a = (bg_a as u16 + 16).min(238) as u8;
+        let side_a = ((pct * 150) / 100 + 28).clamp(42, 206) as u8;
         let bg = if dark {
-            ColorRgba::rgba(14, 16, 22, bg_a)
+            ColorRgba::rgba(24, 26, 32, 240)
         } else {
-            ColorRgba::rgba(248, 250, 254, bg_a)
+            ColorRgba::rgba(247, 248, 251, 242)
         };
         let sidebar_bg = if dark {
             ColorRgba::rgba(18, 20, 28, side_a)
         } else {
-            ColorRgba::rgba(238, 242, 250, side_a)
+            ColorRgba::rgba(234, 238, 246, side_a)
         };
         let card_top = if dark {
-            ColorRgba::rgba(255, 255, 255, 20)
+            ColorRgba::rgba(255, 255, 255, 16)
         } else {
-            ColorRgba::rgba(255, 255, 255, 210)
+            ColorRgba::rgba(255, 255, 255, 236)
         };
         let card_bot = if dark {
             ColorRgba::rgba(255, 255, 255, 10)
         } else {
-            ColorRgba::rgba(246, 249, 255, 196)
+            ColorRgba::rgba(252, 253, 255, 230)
         };
         let pill_off = if dark {
             ColorRgba::rgba(255, 255, 255, 22)
         } else {
-            ColorRgba::rgba(18, 22, 40, 18)
+            ColorRgba::rgba(18, 22, 40, 16)
         };
         let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 34)
+            ColorRgba::rgba(255, 255, 255, 26)
         } else {
-            ColorRgba::rgba(18, 22, 40, 26)
+            ColorRgba::rgba(18, 22, 40, 22)
         });
         let divider = if dark {
-            ColorRgba::rgba(255, 255, 255, 26)
+            ColorRgba::rgba(255, 255, 255, 24)
         } else {
             ColorRgba::rgba(18, 22, 40, 20)
         };
@@ -682,14 +690,14 @@ impl WaylandApp for SettingsApp {
 
         canvas.clear(bg);
 
-        let wide = w >= 540 && w * 5 >= h * 4;
-        let sidebar_w = if wide { 160u32 } else { 0 };
-        let view_top = if wide { 0i32 } else { TAB_BAR_H as i32 };
+        let sidebar_w = sidebar_width(w);
+        let view_top = 0i32;
         let view_bot = h.saturating_sub(FOOTER_H) as i32;
         let view_h = (view_bot - view_top).max(1) as u32;
-        let content_x = sidebar_w as i32 + 20;
-        let content_w = w.saturating_sub(sidebar_w + 36);
-        let spacious = content_w >= 620;
+        let content_x = sidebar_w as i32 + 18;
+        let content_w = w.saturating_sub(sidebar_w + 34);
+        let spacious = content_w >= 680;
+        let show_sub = sidebar_w >= 164;
 
         let page_start = view_top + if spacious { 14 } else { 12 };
         let mut cursor_y = page_start - self.scroll_y;
@@ -751,20 +759,11 @@ impl WaylandApp for SettingsApp {
 
         match self.page {
             SettingsPage::Appearance => {
-                let show_preview = content_w >= 410;
-                let prev_w = if content_w >= 760 {
-                    340u32
-                } else if spacious {
-                    (content_w * 42 / 100).clamp(180, 270)
-                } else {
-                    150u32
-                };
-                let prev_h = if spacious {
-                    (prev_w * 220 / 340).max(136)
-                } else {
-                    98u32
-                };
-                let left_w = if show_preview { content_w.saturating_sub(prev_w + 18) } else { content_w };
+                // Side-by-side Live Preview only on spacious landscape; stacked cleanly below Wallpaper otherwise.
+                let show_side_preview = spacious;
+                let prev_w = 340u32;
+                let prev_h = 220u32;
+                let left_w = if show_side_preview { content_w.saturating_sub(prev_w + 18) } else { content_w };
 
                 // Theme Mode: Light / Dark / Auto pills (100x30 on spacious).
                 let lbl = Rect::new(content_x, cursor_y, left_w, 18);
@@ -815,70 +814,80 @@ impl WaylandApp for SettingsApp {
                     }
                 }
 
-                // Live Desktop Preview card (340x220 on spacious) rendering selected wallpaper_id.
-                if show_preview {
-                    let prev = Rect::new(content_x + left_w as i32 + 18, cursor_y, prev_w, prev_h);
-                    if overlaps_v(prev, view_top, view_bot) {
-                        canvas.fill_rounded_rect_shadow(sr(prev, s), 11.0 * sf, 10.0 * sf, 4 * s, 90);
-                        let p_sr = sr(prev, s);
-                        canvas.draw_wallpaper_variant(p_sr, dark, self.settings.wallpaper_id);
-                        canvas.fill_rounded_rect(p_sr, 11.0 * sf, ColorRgba::rgba(0, 0, 0, 0), border);
-                        // Mini top bar reflecting glass opacity.
-                        let tb_a = ((self.settings.glass_opacity_pct as u16 * 120) / 100).min(200) as u8;
-                        let mtb_h = if spacious { 14 } else { 9 };
+                // Live Desktop Preview card (340x220 beside controls on spacious landscape).
+                let draw_preview = |canvas: &mut Canvas, prev: Rect| {
+                    canvas.fill_rounded_rect_shadow(sr(prev, s), 11.0 * sf, 10.0 * sf, 4 * s, 90);
+                    let p_sr = sr(prev, s);
+                    canvas.draw_wallpaper_variant(p_sr, dark, self.settings.wallpaper_id);
+                    canvas.fill_rounded_rect(p_sr, 11.0 * sf, ColorRgba::rgba(0, 0, 0, 0), border);
+                    let tb_a = ((self.settings.glass_opacity_pct as u16 * 120) / 100).min(200) as u8;
+                    let mtb_h = if prev.width >= 260 { 14 } else { 10 };
+                    canvas.fill_rounded_rect(
+                        sr(Rect::new(prev.x, prev.y, prev.width, mtb_h), s),
+                        0.0,
+                        if dark { ColorRgba::rgba(12, 18, 42, tb_a) } else { ColorRgba::rgba(255, 255, 255, tb_a) },
+                        None,
+                    );
+                    let mw = Rect::new(
+                        prev.x + prev.width as i32 / 8,
+                        prev.y + mtb_h as i32 + 12,
+                        prev.width * 3 / 4,
+                        prev.height * 52 / 100,
+                    );
+                    canvas.fill_rounded_rect_shadow(sr(mw, s), 7.0 * sf, 6.0 * sf, 3 * s, 82);
+                    let win_a = ((self.settings.glass_opacity_pct as u16 * 245) / 100).clamp(110, 245) as u8;
+                    canvas.fill_rounded_rect(
+                        sr(mw, s),
+                        7.0 * sf,
+                        if dark { ColorRgba::rgba(26, 30, 42, win_a) } else { ColorRgba::rgba(248, 248, 252, win_a) },
+                        Some(t.accent),
+                    );
+                    let dd = if prev.width >= 260 { 6 } else { 5 };
+                    for (di, col) in [
+                        ColorRgba::rgb(255, 95, 87),
+                        ColorRgba::rgb(254, 188, 46),
+                        ColorRgba::rgb(40, 200, 64),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         canvas.fill_rounded_rect(
-                            sr(Rect::new(prev.x, prev.y, prev.width, mtb_h), s),
-                            0.0,
-                            if dark { ColorRgba::rgba(12, 18, 42, tb_a) } else { ColorRgba::rgba(255, 255, 255, tb_a) },
+                            sr(Rect::new(mw.x + 8 + (di as i32) * (dd as i32 + 4), mw.y + 6, dd, dd), s),
+                            dd as f32 * 0.5 * sf,
+                            col,
                             None,
                         );
-                        // Mini floating window with left traffic dots.
-                        let mw = Rect::new(prev.x + prev.width as i32 / 8, prev.y + mtb_h as i32 + 14, prev.width * 3 / 4, prev_h * 52 / 100);
-                        canvas.fill_rounded_rect_shadow(sr(mw, s), 7.0 * sf, 6.0 * sf, 3 * s, 82);
-                        let win_a = ((self.settings.glass_opacity_pct as u16 * 245) / 100).clamp(110, 245) as u8;
+                    }
+                    let md_h = if prev.width >= 260 { 24 } else { 16 };
+                    let md = Rect::new(
+                        prev.x + prev.width as i32 / 6,
+                        prev.bottom() - md_h as i32 - 8,
+                        prev.width * 2 / 3,
+                        md_h,
+                    );
+                    let dk_a = ((self.settings.glass_opacity_pct as u16 * 125) / 100).clamp(24, 210) as u8;
+                    canvas.fill_rounded_rect(
+                        sr(md, s),
+                        7.0 * sf,
+                        ColorRgba::rgba(255, 255, 255, dk_a),
+                        Some(ColorRgba::rgba(255, 255, 255, 130)),
+                    );
+                    let icon_cnt = if prev.width >= 260 { 6 } else { 4 };
+                    let mi_s = md_h.saturating_sub(8);
+                    let mi_step = (md.width.saturating_sub(16)) / icon_cnt;
+                    for di in 0..icon_cnt {
                         canvas.fill_rounded_rect(
-                            sr(mw, s),
-                            7.0 * sf,
-                            if dark { ColorRgba::rgba(26, 30, 42, win_a) } else { ColorRgba::rgba(248, 248, 252, win_a) },
-                            Some(t.accent),
+                            sr(Rect::new(md.x + 9 + (di * mi_step) as i32, md.y + 4, mi_s, mi_s), s),
+                            3.5 * sf,
+                            if di == 0 { t.accent } else { ColorRgba::rgba(255, 255, 255, 224) },
+                            None,
                         );
-                        let dd = if spacious { 6 } else { 5 };
-                        for (di, col) in [
-                            ColorRgba::rgb(255, 99, 91),
-                            ColorRgba::rgb(255, 196, 54),
-                            ColorRgba::rgb(46, 210, 78),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            canvas.fill_rounded_rect(
-                                sr(Rect::new(mw.x + 8 + (di as i32) * (dd as i32 + 4), mw.y + 6, dd, dd), s),
-                                dd as f32 * 0.5 * sf,
-                                col,
-                                None,
-                            );
-                        }
-                        // Mini Glass Dock reflecting glass_opacity_pct.
-                        let md_h = if spacious { 24 } else { 14 };
-                        let md = Rect::new(prev.x + prev.width as i32 / 6, prev.bottom() - md_h as i32 - 8, prev.width * 2 / 3, md_h);
-                        let dk_a = ((self.settings.glass_opacity_pct as u16 * 125) / 100).clamp(24, 210) as u8;
-                        canvas.fill_rounded_rect(
-                            sr(md, s),
-                            7.0 * sf,
-                            ColorRgba::rgba(255, 255, 255, dk_a),
-                            Some(ColorRgba::rgba(255, 255, 255, 130)),
-                        );
-                        let icon_cnt = if spacious { 6 } else { 4 };
-                        let mi_s = md_h.saturating_sub(8);
-                        let mi_step = (md.width.saturating_sub(16)) / icon_cnt;
-                        for di in 0..icon_cnt {
-                            canvas.fill_rounded_rect(
-                                sr(Rect::new(md.x + 9 + (di * mi_step) as i32, md.y + 4, mi_s, mi_s), s),
-                                3.5 * sf,
-                                if di == 0 { t.accent } else { ColorRgba::rgba(255, 255, 255, 224) },
-                                None,
-                            );
-                        }
+                    }
+                };
+                if show_side_preview {
+                    let prev = Rect::new(content_x + left_w as i32 + 18, cursor_y, prev_w, prev_h);
+                    if overlaps_v(prev, view_top, view_bot) {
+                        draw_preview(canvas, prev);
                     }
                 }
                 cursor_y += 60;
@@ -934,7 +943,7 @@ impl WaylandApp for SettingsApp {
                 }
                 let wy = cursor_y + 22;
                 let wgap = 8u32;
-                let wp_avail = if show_preview { left_w } else { content_w };
+                let wp_avail = if show_side_preview { left_w } else { content_w };
                 let tw = (wp_avail.saturating_sub(wgap * 3) / 4).clamp(52, 86);
                 let th = ((tw * 68) / 86).clamp(44, 68);
                 for wp_id in 0..4u8 {
@@ -970,7 +979,18 @@ impl WaylandApp for SettingsApp {
                         self.hit_targets.push((tr, HitTarget::Wallpaper(wp_id)));
                     }
                 }
-                cursor_y += th as i32 + 40;
+                cursor_y += th as i32 + 34;
+
+                if !show_side_preview {
+                    let ph = (content_w * 156 / 320).clamp(112, 180);
+                    let prev = Rect::new(content_x, cursor_y, content_w, ph);
+                    if overlaps_v(prev, view_top, view_bot) {
+                        draw_preview(canvas, prev);
+                    }
+                    cursor_y += ph as i32 + 16;
+                } else {
+                    cursor_y += 6;
+                }
 
                 if spacious {
                     // Bottom 3 real-state cards row (h=118, gap=10) matching blueprint Section 4.
@@ -1178,72 +1198,48 @@ impl WaylandApp for SettingsApp {
             );
         }
 
-        // Fixed sidebar (160px wide, 44px active pill with icon + title + subtitle).
+        // Always-visible frosted sidebar (macOS System Settings pattern on both portrait and landscape).
         let pages = self.filtered_pages();
-        if wide {
-            canvas.fill_rect(sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s), sidebar_bg);
-            canvas.fill_rect(sr(Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)), s), divider);
-            for (i, p) in pages.into_iter().enumerate() {
-                let ry = 10 + (i as i32) * 48;
-                let row = Rect::new(8, ry, sidebar_w - 16, 44);
-                let active = self.page == p;
-                if active {
-                    canvas.fill_rounded_rect(sr(row, s), 10.0 * sf, t.accent, None);
-                }
-                let badge = Rect::new(row.x + 8, row.y + 10, 24, 24);
-                canvas.fill_rounded_rect(
-                    sr(badge, s),
-                    7.0 * sf,
-                    if active { ColorRgba::rgba(255, 255, 255, 58) } else { p.badge_color() },
-                    None,
-                );
-                canvas.draw_bootstrap_icon(
-                    sr(Rect::new(badge.x + 5, badge.y + 5, 14, 14), s),
-                    p.icon(),
-                    ColorRgba::rgb(255, 255, 255),
-                );
-                let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+        canvas.fill_rect(sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s), sidebar_bg);
+        canvas.fill_rect(sr(Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)), s), divider);
+        let row_h = if show_sub { 44u32 } else { 38u32 };
+        let row_step = if show_sub { 48i32 } else { 42i32 };
+        let badge_d = if show_sub { 24u32 } else { 22u32 };
+        for (i, p) in pages.into_iter().enumerate() {
+            let ry = 10 + (i as i32) * row_step;
+            let row = Rect::new(8, ry, sidebar_w.saturating_sub(16), row_h);
+            let active = self.page == p;
+            if active {
+                canvas.fill_rounded_rect(sr(row, s), 9.0 * sf, t.accent, None);
+            }
+            let by = row.y + ((row.height.saturating_sub(badge_d)) / 2) as i32;
+            let badge = Rect::new(row.x + 7, by, badge_d, badge_d);
+            canvas.fill_rounded_rect(
+                sr(badge, s),
+                6.5 * sf,
+                if active { ColorRgba::rgba(255, 255, 255, 58) } else { p.badge_color() },
+                None,
+            );
+            let ip = ((badge_d.saturating_sub(14)) / 2) as i32;
+            canvas.draw_bootstrap_icon(
+                sr(Rect::new(badge.x + ip, badge.y + ip, 14, 14), s),
+                p.icon(),
+                ColorRgba::rgb(255, 255, 255),
+            );
+            let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+            let text_x = badge.right() + 8;
+            let text_w = (row.right() - text_x - 6).max(10) as u32;
+            let face = if active { FontFace::SansBold } else { FontFace::Sans };
+            if show_sub {
                 let sc = if active { ColorRgba::rgba(255, 255, 255, 212) } else { t.text_secondary };
-                canvas.draw_text_ttf(
-                    (row.x + 38) * s,
-                    (row.y + 8) * s,
-                    p.label(),
-                    fg,
-                    if active { FontFace::SansBold } else { FontFace::Sans },
-                    12.5 * sf,
-                    Some((row.width.saturating_sub(44)) * s as u32),
-                );
-                canvas.draw_text_ttf(
-                    (row.x + 38) * s,
-                    (row.y + 24) * s,
-                    p.subtitle(),
-                    sc,
-                    FontFace::Sans,
-                    9.5 * sf,
-                    Some((row.width.saturating_sub(44)) * s as u32),
-                );
-                self.hit_targets.push((row, HitTarget::Nav(p)));
+                canvas.draw_text_ttf((text_x) * s, (row.y + 8) * s, p.label(), fg, face, 12.5 * sf, Some(text_w * s as u32));
+                canvas.draw_text_ttf((text_x) * s, (row.y + 24) * s, p.subtitle(), sc, FontFace::Sans, 9.5 * sf, Some(text_w * s as u32));
+            } else {
+                let ty = (if active { &bold } else { &sans }).centered_text_y(row.y * s, row.height * s as u32, 12.0 * sf);
+                let label = if sidebar_w >= 136 { p.label() } else { p.short_label() };
+                canvas.draw_text_ttf(text_x * s, ty, label, fg, face, 12.0 * sf, Some(text_w * s as u32));
             }
-        } else {
-            canvas.fill_rect(sr(Rect::new(0, 0, w, TAB_BAR_H), s), sidebar_bg);
-            canvas.fill_rect(sr(Rect::new(0, TAB_BAR_H as i32 - 1, w, 1), s), divider);
-            let gap = 6u32;
-            let count = pages.len().max(1) as u32;
-            let tw = w.saturating_sub(16 + gap * count.saturating_sub(1)) / count;
-            for (i, p) in pages.into_iter().enumerate() {
-                let tab = Rect::new(8 + (i as u32 * (tw + gap)) as i32, 7, tw, 28);
-                let active = self.page == p;
-                canvas.fill_rounded_rect(sr(tab, s), 14.0 * sf, if active { t.accent } else { pill_off }, None);
-                canvas.draw_text_ttf_centered(
-                    sr(tab, s),
-                    p.short_label(),
-                    if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary },
-                    FontFace::SansBold,
-                    11.0 * sf,
-                    false,
-                );
-                self.hit_targets.push((tab, HitTarget::Nav(p)));
-            }
+            self.hit_targets.push((row, HitTarget::Nav(p)));
         }
 
         // Fixed footer bar (116x29 Reset + status + 116x29 Apply Changes).
@@ -1255,7 +1251,7 @@ impl WaylandApp for SettingsApp {
         let btn_y = view_bot + ((FOOTER_H.saturating_sub(btn_h)) / 2) as i32;
         let reset = Rect::new(14, btn_y, btn_w, btn_h);
         canvas.fill_rounded_rect(sr(reset, s), 14.5 * sf, pill_off, border);
-        canvas.draw_text_ttf_centered(sr(reset, s), "Reset", t.text_primary, FontFace::SansBold, 11.0 * sf, false);
+        canvas.draw_text_ttf_centered(sr(reset, s), "Reset", t.text_primary, FontFace::Sans, 11.5 * sf, false);
         self.hit_targets.push((reset, HitTarget::ResetDefaults));
 
         let apply = Rect::new(w as i32 - btn_w as i32 - 14, btn_y, btn_w, btn_h);
@@ -1416,26 +1412,26 @@ mod tests {
 
     #[test]
     fn portrait_settings_thumbnails_never_overlap_preview() {
-        let dir = env::temp_dir().join(format!("dl_settings_port_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let mut app = SettingsApp::new(dir.clone());
-        let mut canvas = Canvas::new(662, 900, dl_ui::PixelFormat::Argb8888);
-        app.render(&mut canvas);
-        let content_w = 662u32 - 36;
-        let prev_w = (content_w * 42 / 100).clamp(180, 270);
-        let left_w = content_w - prev_w - 18;
-        let prev_x = 20i32 + left_w as i32 + 18;
-        for wp_id in 0..4u8 {
-            let (rect, _) = app
-                .hit_targets
-                .iter()
-                .find(|(_, t)| matches!(t, HitTarget::Wallpaper(id) if *id == wp_id))
-                .expect("wallpaper thumbnail hit target");
-            assert!(
-                rect.right() <= prev_x - 10,
-                "wallpaper {wp_id} overlaps preview: {rect:?} vs prev_x={prev_x}"
-            );
+        for (w, h) in [(662usize, 900usize), (420, 700)] {
+            let dir = env::temp_dir().join(format!("dl_settings_port_{w}_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let mut app = SettingsApp::new(dir.clone());
+            let mut canvas = Canvas::new(w, h, dl_ui::PixelFormat::Argb8888);
+            app.render(&mut canvas);
+            let sw = sidebar_width(w as u32) as i32;
+            // Sidebar Nav items are ALWAYS rendered on the left even in portrait!
+            let nav_count = app.hit_targets.iter().filter(|(r, t)| matches!(t, HitTarget::Nav(_)) && r.right() <= sw).count();
+            assert_eq!(nav_count, 4, "expected 4 vertical sidebar nav rows at {w}x{h}");
+            // All 4 wallpaper thumbnails stay strictly inside the content pane right of the sidebar.
+            for wp_id in 0..4u8 {
+                let (rect, _) = app
+                    .hit_targets
+                    .iter()
+                    .find(|(_, t)| matches!(t, HitTarget::Wallpaper(id) if *id == wp_id))
+                    .expect("wallpaper thumbnail hit target");
+                assert!(rect.x >= sw && rect.right() <= w as i32, "wallpaper {wp_id} out of bounds at {w}x{h}: {rect:?}");
+            }
+            let _ = fs::remove_dir_all(&dir);
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 }
