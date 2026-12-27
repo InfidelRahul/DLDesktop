@@ -5,10 +5,10 @@
 ## Workspace Layout
 
 - `crates/dl-core/` — Pure-Rust capabilities, geometry, `WindowManager`, portrait-first floating `LayoutEngine`, and `DesignTokens` / `MaterialPolicy`.
-- `crates/dl-ipc/` — Versioned, length-framed, bounded typed RPC codec (`DLIP` v1) for `dl-launcher.sock` (zero arbitrary shell execution on ordinary launch).
-- `crates/dl-ui/` — Zero-dep premultiplied SDF rounded-rect canvas, pre-baked **Inter** / **Inter Display** / **JetBrains Mono** glyph atlases (runtime `/usr/share/dl/fonts/` with embedded fallback), and optional `wayland` SHM app runner (`wayland-client 0.31`).
-- `crates/dl-shell/` — Portable pure-Rust shell state machine (Top Bar, Dock, floating window chrome, Overview, Launcher, capability-gated Quick Settings, grouped Notifications), declarative `SceneBuilder`, and `SessionClient`.
-- `crates/dl-compositor/` — Smithay `0.7.1` Wayland server with `SO_PEERCRED`, static `libxkbcommon.a` Android support, `dl-shell` integration, live XDG `app_id`/`title` sync, and cached `MemoryRenderBuffer` EGL/GLES2 presenter.
+- `crates/dl-ipc/` — Versioned, length-framed, bounded typed RPC codec (`DLIP` v4) for `dl-launcher.sock` (zero arbitrary shell execution on ordinary launch).
+- `crates/dl-ui/` — Zero-dep premultiplied SDF rounded-rect canvas, pre-baked **Inter** / **Inter Display** / **JetBrains Mono** glyph atlases (runtime `/usr/share/dl/fonts/` with embedded fallback), Bootstrap Icons `1.13.2` atlas, and `wayland` app runner binding `wp_fractional_scale_manager_v1` + `wp_viewporter` (`wayland-client 0.31`).
+- `crates/dl-shell/` — Portable pure-Rust shell state machine (Top Bar, Dock, floating window chrome with top-bar drag and left/right/bottom edge resize, Overview, Launcher, capability-gated Quick Settings, grouped Notifications), declarative `SceneBuilder`, and `SessionClient`.
+- `crates/dl-compositor/` — Authoritative Smithay `0.7.1` Wayland server with physical `Mode.size`, `OutputInfo::differs_from()` (handles same-aspect `3168×1440 ↔ 2376×1080` live reconfiguration), `wp_fractional_scale_v1`, `wp_viewporter`, Smithay `DmabufState`/`DmabufHandler` (v4 feedback gated on live EGL probing), `dmabuf_android.rs` (`EGLImageKHR`, `AHardwareBuffer`, `EGL_ANDROID_native_fence_sync`), `SO_PEERCRED`, static `libxkbcommon.a` Android support, and native-resolution EGL/GLES2 presenter.
 - `crates/dl-session/` — Guest session daemon (`dbus-daemon`, `pipewire`/`wireplumber`, XDG `.desktop` scanner, tracked app supervisor, atomic `power_action`, `0600` `SO_PEERCRED` `dl-launcher.sock` server).
 - `crates/dl-platform-linux/` — Conventional Linux non-privileged host capability discovery (`DRM/KMS`, `libinput`, `XWayland`, `PipeWire`, `NetworkManager`, `BlueZ`, XDG config dirs).
 - `apps/dl-files/` — Real Linux filesystem manager Wayland client (`org.dl.files`).
