@@ -335,6 +335,8 @@ fn read_appearance_config() -> Message {
     let mut dock_auto_hide = false;
     let mut blur_enabled = true;
     let mut accent: u8 = 0;
+    let mut glass_opacity_pct: u8 = 70;
+    let mut wallpaper_id: u8 = 0;
 
     let path = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -370,6 +372,16 @@ fn read_appearance_config() -> Message {
                     "high_contrast" => high_contrast = val.eq_ignore_ascii_case("true"),
                     "dock_auto_hide" => dock_auto_hide = val.eq_ignore_ascii_case("true"),
                     "blur_enabled" => blur_enabled = !val.eq_ignore_ascii_case("false"),
+                    "glass_opacity_pct" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            glass_opacity_pct = v.clamp(30, 100);
+                        }
+                    }
+                    "wallpaper_id" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            wallpaper_id = v.min(3);
+                        }
+                    }
                     "accent" => {
                         accent = match val.to_ascii_lowercase().as_str() {
                             "purple" => 1,
@@ -396,5 +408,7 @@ fn read_appearance_config() -> Message {
         dock_auto_hide,
         blur_enabled,
         accent,
+        glass_opacity_pct,
+        wallpaper_id,
     }
 }

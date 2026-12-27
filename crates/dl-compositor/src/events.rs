@@ -27,6 +27,8 @@ pub enum HostCommand {
     SetAccentColor(AccentColor),
     SetUiStyle(UiStyle),
     SetBlurEnabled(bool),
+    SetGlassOpacity(u8),
+    SetWallpaperVariant(u8),
     SetReducedMotion(bool),
     SetHighContrast(bool),
     SetApps(Vec<AppEntry>),

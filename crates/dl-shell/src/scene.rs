@@ -53,10 +53,11 @@ pub enum GlassSurface {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SceneCommand {
-    /// Original coastal suspension bridge wallpaper background.
+    /// Original coastal suspension bridge or built-in scenic wallpaper variant (`0..=3`).
     Wallpaper {
         rect: Rect,
         dark: bool,
+        variant: u8,
     },
     /// Crisp Bootstrap Icons vector glyph drawn inside `rect`.
     Icon {
@@ -156,7 +157,7 @@ impl SceneBuilder {
         let narrow = matches!(layout_class, dl_core::LayoutClass::Compact | dl_core::LayoutClass::Portrait);
 
         let mut cmds = Vec::new();
-        cmds.push(SceneCommand::Wallpaper { rect: full, dark });
+        cmds.push(SceneCommand::Wallpaper { rect: full, dark, variant: shell.wallpaper_id });
 
         // 0. Clock Widget (clean macOS-style desktop in Desktop mode;
         //    scrollable iPad-style all-apps grid in Mobile mode).
@@ -307,30 +308,58 @@ impl SceneBuilder {
                     continue;
                 };
                 let chrome = shell.window_chrome_rects(win);
+                let (win_top, win_bot) = if blur {
+                    if dark {
+                        (ColorRgba::rgba(26, 30, 42, 42), ColorRgba::rgba(22, 26, 36, 54))
+                    } else {
+                        (ColorRgba::rgba(255, 255, 255, 72), ColorRgba::rgba(242, 240, 248, 84))
+                    }
+                } else {
+                    (tokens.surface, tokens.surface)
+                };
                 let (tb_top, tb_bot) = if win.focused {
                     if dark {
-                        (ColorRgba::rgba(52, 60, 76, 248), ColorRgba::rgba(38, 44, 58, 246))
+                        (
+                            ColorRgba::rgba(52, 60, 76, if blur { 112 } else { 248 }),
+                            ColorRgba::rgba(38, 44, 58, if blur { 96 } else { 246 }),
+                        )
                     } else {
-                        (ColorRgba::rgba(255, 255, 255, 250), ColorRgba::rgba(236, 240, 248, 248))
+                        (
+                            ColorRgba::rgba(255, 255, 255, if blur { 144 } else { 250 }),
+                            ColorRgba::rgba(236, 240, 248, if blur { 128 } else { 248 }),
+                        )
                     }
                 } else if dark {
-                    (ColorRgba::rgba(36, 42, 54, 232), ColorRgba::rgba(30, 35, 46, 228))
+                    (
+                        ColorRgba::rgba(36, 42, 54, if blur { 96 } else { 232 }),
+                        ColorRgba::rgba(30, 35, 46, if blur { 84 } else { 228 }),
+                    )
                 } else {
-                    (ColorRgba::rgba(244, 246, 250, 236), ColorRgba::rgba(232, 236, 242, 234))
+                    (
+                        ColorRgba::rgba(244, 246, 250, if blur { 122 } else { 236 }),
+                        ColorRgba::rgba(232, 236, 242, if blur { 108 } else { 234 }),
+                    )
                 };
                 let win_border = if win.focused {
                     Some(if dark {
-                        ColorRgba::rgba(255, 255, 255, 72)
+                        ColorRgba::rgba(255, 255, 255, 78)
                     } else {
                         ColorRgba::rgba(15, 23, 42, 46)
                     })
                 } else {
                     Some(tokens.border_subtle)
                 };
+                if blur {
+                    cmds.push(SceneCommand::GlassBackdrop {
+                        rect: chrome.frame,
+                        radius: tokens.radius_window,
+                        surface: GlassSurface::Window,
+                    });
+                }
                 cmds.push(SceneCommand::GradientRect {
                     rect: chrome.frame,
-                    top: tokens.surface,
-                    bottom: tokens.surface,
+                    top: win_top,
+                    bottom: win_bot,
                     border: win_border,
                     top_highlight: Some(ColorRgba::rgba(255, 255, 255, if dark { 54 } else { 180 })),
                     radius: tokens.radius_window,
@@ -900,7 +929,7 @@ impl SceneBuilder {
             });
         }
         let show_avatar = matches!(layout_class, dl_core::LayoutClass::WideDesktop);
-        let avatar_space = if show_avatar { 28i32 } else { 4i32 };
+        let avatar_space = if show_avatar { 38i32 } else { 4i32 };
         let clock_w = if !compact && !shell.date_label.is_empty() { 132 } else { 52 };
         let clock_text = if !compact && !shell.date_label.is_empty() {
             format!("{}  {}", shell.date_label, shell.clock_label)
@@ -933,7 +962,7 @@ impl SceneBuilder {
         if show_avatar {
             let av_d = 20u32;
             let av_y = regions.top_bar.y + ((regions.top_bar.height.saturating_sub(av_d)) / 2) as i32;
-            let av_x = regions.btn_quick_settings.right().saturating_sub(av_d as i32 + 4);
+            let av_x = regions.btn_quick_settings.right().saturating_sub(av_d as i32 + 12);
             cmds.push(SceneCommand::GradientRect {
                 rect: Rect::new(av_x, av_y, av_d, av_d),
                 top: tokens.accent,
@@ -996,12 +1025,7 @@ impl SceneBuilder {
             shadow_alpha: 64,
         });
         cmds.push(SceneCommand::Icon {
-            rect: Rect::new(
-                regions.dock_launcher_btn.x + 8,
-                regions.dock_launcher_btn.y + 8,
-                regions.dock_launcher_btn.width.saturating_sub(16),
-                regions.dock_launcher_btn.height.saturating_sub(16),
-            ),
+            rect: dock_glyph_rect(regions.dock_launcher_btn),
             glyph: IconGlyph::Launcher,
             color: ColorRgba::rgb(255, 255, 255),
         });
@@ -1027,12 +1051,7 @@ impl SceneBuilder {
             shadow_alpha: 64,
         });
         cmds.push(SceneCommand::Icon {
-            rect: Rect::new(
-                regions.dock_overview_btn.x + 8,
-                regions.dock_overview_btn.y + 8,
-                regions.dock_overview_btn.width.saturating_sub(16),
-                regions.dock_overview_btn.height.saturating_sub(16),
-            ),
+            rect: dock_glyph_rect(regions.dock_overview_btn),
             glyph: IconGlyph::Overview,
             color: ColorRgba::rgb(255, 255, 255),
         });
@@ -1073,17 +1092,12 @@ impl SceneBuilder {
                 shadow_alpha: 68,
             });
             cmds.push(SceneCommand::Icon {
-                rect: Rect::new(
-                    rect.x + 8,
-                    rect.y + 8,
-                    rect.width.saturating_sub(16),
-                    rect.height.saturating_sub(16),
-                ),
+                rect: dock_glyph_rect(rect),
                 glyph,
                 color: fg,
             });
             if !item.running_windows.is_empty() {
-                let dw = if item.active { 12 } else { 5 };
+                let dw = if item.active { 12 } else { 4 };
                 cmds.push(SceneCommand::RoundedRect {
                     rect: Rect::new(
                         rect.x + ((rect.width as i32 - dw) / 2),
@@ -1105,6 +1119,16 @@ impl SceneBuilder {
 
         cmds
     }
+}
+
+fn dock_glyph_rect(slot: Rect) -> Rect {
+    let g = ((slot.width.min(slot.height) * 29) / 46).max(18);
+    Rect::new(
+        slot.x + ((slot.width.saturating_sub(g)) / 2) as i32,
+        slot.y + ((slot.height.saturating_sub(g)) / 2) as i32,
+        g,
+        g,
+    )
 }
 
 fn app_icon_style(

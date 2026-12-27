@@ -100,8 +100,8 @@ pub(crate) fn rasterize_span_to_canvas(
 
     for cmd in cmds {
         match cmd {
-            SceneCommand::Wallpaper { rect, dark } => {
-                canvas.draw_wallpaper(
+            SceneCommand::Wallpaper { rect, dark, variant } => {
+                canvas.draw_wallpaper_variant(
                     Rect::new(
                         (rect.x - min_x) * bs as i32,
                         (rect.y - min_y) * bs as i32,
@@ -109,6 +109,7 @@ pub(crate) fn rasterize_span_to_canvas(
                         rect.height * bs as u32,
                     ),
                     *dark,
+                    *variant,
                 );
             }
             SceneCommand::Icon { rect, glyph, color } => {

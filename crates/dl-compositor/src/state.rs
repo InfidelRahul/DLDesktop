@@ -688,6 +688,16 @@ impl DlCompositorState {
             HostCommand::SetBlurEnabled(v) => {
                 self.shell.blur_enabled = v;
             }
+            HostCommand::SetGlassOpacity(pct) => {
+                self.shell.glass_opacity_pct = pct.clamp(30, 100);
+            }
+            HostCommand::SetWallpaperVariant(variant) => {
+                let v = variant.min(3);
+                if self.shell.wallpaper_id != v {
+                    self.shell.wallpaper_id = v;
+                    self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
+                }
+            }
             HostCommand::SetReducedMotion(v) => {
                 self.shell.reduced_motion = v;
             }

@@ -398,6 +398,7 @@ struct WallpaperCache {
     logical_w: u32,
     logical_h: u32,
     dark: bool,
+    variant: u8,
     revision: u64,
     tex_id: c_uint,
     uv_rect: (f32, f32, f32, f32),
@@ -423,6 +424,7 @@ pub struct EglPresenter {
     clear_color: (f32, f32, f32, f32),
     last_scene: Vec<SceneCommand>,
     last_buf_scale: i32,
+    last_glass_opacity: u8,
     last_surface_revision: u64,
     last_wallpaper_revision: u64,
     force_redraw: bool,
@@ -591,6 +593,7 @@ impl EglPresenter {
                 clear_color: to_clear_rgba(bg),
                 last_scene: Vec::new(),
                 last_buf_scale: 0,
+                last_glass_opacity: 70,
                 last_surface_revision: u64::MAX,
                 last_wallpaper_revision: u64::MAX,
                 force_redraw: true,
@@ -779,11 +782,13 @@ impl EglPresenter {
         state: &DlCompositorState,
         rect: Rect,
         dark: bool,
+        variant: u8,
     ) -> (c_uint, (f32, f32, f32, f32)) {
         if let Some(ref wc) = self.wallpaper_cache {
             if wc.logical_w == rect.width
                 && wc.logical_h == rect.height
                 && wc.dark == dark
+                && wc.variant == variant
                 && wc.revision == state.wallpaper_revision
             {
                 return (wc.tex_id, wc.uv_rect);
@@ -798,10 +803,14 @@ impl EglPresenter {
             }
         }
 
-        let photo = if dark {
-            state.wallpaper_dark.as_ref()
+        let photo = if variant == 0 {
+            if dark {
+                state.wallpaper_dark.as_ref()
+            } else {
+                state.wallpaper_light.as_ref()
+            }
         } else {
-            state.wallpaper_light.as_ref()
+            None
         };
         let (tex_id, uv_rect) = if let Some((pw, ph, rgba)) = photo {
             let dst_aspect = rect.width.max(1) as f32 / rect.height.max(1) as f32;
@@ -831,12 +840,14 @@ impl EglPresenter {
             };
             (tex_id, uv)
         } else {
-            let mut canvas = dl_ui::Canvas::new(
-                rect.width.max(1) as usize,
-                rect.height.max(1) as usize,
-                dl_ui::PixelFormat::RgbaPremul,
-            );
-            canvas.draw_wallpaper(Rect::new(0, 0, rect.width, rect.height), dark);
+            let max_dim = 1280.0f32;
+            let rw = rect.width.max(1) as f32;
+            let rh = rect.height.max(1) as f32;
+            let factor = (max_dim / rw.max(rh)).min(1.0);
+            let cw = (rw * factor).round().max(64.0) as usize;
+            let ch = (rh * factor).round().max(64.0) as usize;
+            let mut canvas = dl_ui::Canvas::new(cw, ch, dl_ui::PixelFormat::RgbaPremul);
+            canvas.draw_wallpaper_variant(Rect::new(0, 0, cw as u32, ch as u32), dark, variant);
             let tex_id = unsafe {
                 let tex_id = create_configured_texture(&self.gl);
                 (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
@@ -863,6 +874,7 @@ impl EglPresenter {
             logical_w: rect.width,
             logical_h: rect.height,
             dark,
+            variant,
             revision: state.wallpaper_revision,
             tex_id,
             uv_rect,
@@ -913,9 +925,9 @@ impl EglPresenter {
 
         for cmd in scene {
             match cmd {
-                SceneCommand::Wallpaper { rect, dark } => {
+                SceneCommand::Wallpaper { rect, dark, variant } => {
                     flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
-                    let (tex_id, uv_rect) = self.ensure_wallpaper(state, *rect, *dark);
+                    let (tex_id, uv_rect) = self.ensure_wallpaper(state, *rect, *dark, *variant);
                     layers.push(CachedLayer::Wallpaper {
                         rect: *rect,
                         tex_id,
@@ -1170,9 +1182,10 @@ impl EglPresenter {
         let buf_scale = scale.ceil().clamp(1.0, 3.0) as i32;
         let scene = state.build_shell_scene();
         let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
+        let opacity_changed = state.shell.glass_opacity_pct != self.last_glass_opacity;
         let surface_changed = state.surface_revision != self.last_surface_revision;
         let wp_changed = state.wallpaper_revision != self.last_wallpaper_revision;
-        if !self.force_redraw && !scene_changed && !surface_changed && !wp_changed {
+        if !self.force_redraw && !scene_changed && !opacity_changed && !surface_changed && !wp_changed {
             return Ok(false);
         }
         if scene_changed || wp_changed {
@@ -1180,6 +1193,7 @@ impl EglPresenter {
             self.last_scene = scene;
             self.last_buf_scale = buf_scale;
         }
+        self.last_glass_opacity = state.shell.glass_opacity_pct;
         self.last_surface_revision = state.surface_revision;
         self.last_wallpaper_revision = state.wallpaper_revision;
         self.force_redraw = false;
@@ -1242,14 +1256,16 @@ impl EglPresenter {
                     CachedLayer::GlassBackdrop { rect, radius, surface } => {
                         if let Some(bt) = blur_tex {
                             let Some(ref prog) = self.program else { break };
-                            let tint = glass_surface_tint(surface, state.shell.theme_mode == ThemeMode::Dark);
+                            let raw_tint = glass_surface_tint(surface, state.shell.theme_mode == ThemeMode::Dark);
+                            let op_scale = (state.shell.glass_opacity_pct.clamp(30, 100) as f32) / 70.0;
+                            let tint_a = (raw_tint.3 * op_scale).clamp(0.06, 0.96);
                             (self.gl.active_texture)(GL_TEXTURE0);
                             (self.gl.bind_texture)(GL_TEXTURE_2D, bt);
                             (self.gl.uniform_4f)(prog.u_rect, rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
                             (self.gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
                             (self.gl.uniform_2f)(prog.u_rect_size, rect.width as f32, rect.height as f32);
                             (self.gl.uniform_1f)(prog.u_radius, radius);
-                            (self.gl.uniform_4f)(prog.u_tint, tint.0, tint.1, tint.2, tint.3);
+                            (self.gl.uniform_4f)(prog.u_tint, raw_tint.0, raw_tint.1, raw_tint.2, tint_a);
                             (self.gl.uniform_1i)(prog.u_swizzle, 3);
                             (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                         }
