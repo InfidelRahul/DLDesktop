@@ -110,6 +110,52 @@ mod tests {
         );
         assert!(close_hit.contains(&ShellAction::CloseWindow(w1)));
 
+        // Top bar strictly moves (never resizes).
+        let orig = chrome.frame;
+        let _ = shell.on_pointer_down(
+            Point { x: chrome.titlebar.x + chrome.titlebar.width as i32 / 2, y: chrome.titlebar.y + 8 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        let moved = shell.on_pointer_move(
+            Point { x: chrome.titlebar.x + chrome.titlebar.width as i32 / 2 + 20, y: chrome.titlebar.y + 18 },
+            &all,
+        );
+        match moved[0] {
+            ShellAction::MoveResizeWindow { rect, .. } => {
+                assert_eq!(rect.width, orig.width, "top bar drag must not change width");
+                assert_eq!(rect.height, orig.height, "top bar drag must not change height");
+            }
+            ref other => panic!("expected move, got {other:?}"),
+        }
+        let _ = shell.on_pointer_up();
+        // After pointer up, moving must NOT keep resizing or moving.
+        let after_up = shell.on_pointer_move(Point { x: 10, y: 10 }, &all);
+        assert_eq!(after_up, vec![ShellAction::ForwardToCompositor]);
+
+        // Left edge resizes width while keeping right edge anchored.
+        let _ = shell.on_pointer_down(
+            Point { x: chrome.resize_left.x + 12, y: chrome.resize_left.y + 12 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        let left_resized = shell.on_pointer_move(
+            Point { x: chrome.resize_left.x + 52, y: chrome.resize_left.y + 12 },
+            &all,
+        );
+        match left_resized[0] {
+            ShellAction::MoveResizeWindow { rect, .. } => {
+                assert_eq!(rect.right(), orig.right(), "left resize must anchor right edge");
+                assert!(rect.width <= orig.width);
+            }
+            ref other => panic!("expected left resize, got {other:?}"),
+        }
+        let _ = shell.on_pointer_up();
+
         // Bottom-right resize grip clamps to min_size (200x140).
         let _ = shell.on_pointer_down(
             Point { x: chrome.resize_br.x + 6, y: chrome.resize_br.y + 6 },
@@ -123,9 +169,16 @@ mod tests {
             ShellAction::MoveResizeWindow { rect, .. } => {
                 assert_eq!(rect.width, 200);
                 assert_eq!(rect.height, 140);
+                assert_eq!(rect.x, orig.x, "br resize must anchor left edge");
+                assert_eq!(rect.y, orig.y, "br resize must anchor top edge");
             }
             ref other => panic!("expected clamped resize, got {other:?}"),
         }
+        let _ = shell.on_pointer_up();
+        assert_eq!(
+            shell.on_pointer_move(Point { x: chrome.frame.right() + 50, y: chrome.frame.bottom() + 50 }, &all),
+            vec![ShellAction::ForwardToCompositor]
+        );
     }
 
     #[test]

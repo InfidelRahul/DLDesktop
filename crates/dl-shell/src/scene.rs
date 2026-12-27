@@ -466,24 +466,61 @@ impl SceneBuilder {
                     focused: win.focused,
                     in_overview: false,
                 });
-                // Double-hairline bottom-right resize grip on pointer hosts only (§9).
-                if shell.capabilities.input.pointer && win.state == dl_core::WindowState::Mapped {
-                    let gx = chrome.frame.right() - 16;
-                    let gy = chrome.frame.bottom() - 16;
-                    cmds.push(SceneCommand::RoundedRect {
-                        rect: Rect::new(gx + 5, gy + 11, 7, 1),
-                        color: tokens.text_tertiary,
-                        border: None,
-                        radius: 0,
-                        blur_hint: false,
-                    });
-                    cmds.push(SceneCommand::RoundedRect {
-                        rect: Rect::new(gx + 11, gy + 5, 1, 7),
-                        color: tokens.text_tertiary,
-                        border: None,
-                        radius: 0,
-                        blur_hint: false,
-                    });
+                // Subtle bottom-left, bottom-right, and bottom edge resize cues on focused floating windows.
+                if win.state == dl_core::WindowState::Mapped {
+                    let cue = if win.focused {
+                        tokens.text_tertiary
+                    } else {
+                        tokens.border_subtle
+                    };
+                    if shell.capabilities.input.pointer || win.focused {
+                        let gx = chrome.frame.right() - 16;
+                        let gy = chrome.frame.bottom() - 16;
+                        cmds.push(SceneCommand::RoundedRect {
+                            rect: Rect::new(gx + 5, gy + 11, 7, 1),
+                            color: cue,
+                            border: None,
+                            radius: 0,
+                            blur_hint: false,
+                        });
+                        cmds.push(SceneCommand::RoundedRect {
+                            rect: Rect::new(gx + 11, gy + 5, 1, 7),
+                            color: cue,
+                            border: None,
+                            radius: 0,
+                            blur_hint: false,
+                        });
+                        let lx = chrome.frame.x + 4;
+                        cmds.push(SceneCommand::RoundedRect {
+                            rect: Rect::new(lx, gy + 11, 7, 1),
+                            color: cue,
+                            border: None,
+                            radius: 0,
+                            blur_hint: false,
+                        });
+                        cmds.push(SceneCommand::RoundedRect {
+                            rect: Rect::new(lx, gy + 5, 1, 7),
+                            color: cue,
+                            border: None,
+                            radius: 0,
+                            blur_hint: false,
+                        });
+                    }
+                    if win.focused && chrome.frame.width >= 120 {
+                        let pw = 36u32;
+                        cmds.push(SceneCommand::RoundedRect {
+                            rect: Rect::new(
+                                chrome.frame.x + (chrome.frame.width as i32 - pw as i32) / 2,
+                                chrome.frame.bottom() - 4,
+                                pw,
+                                2,
+                            ),
+                            color: tokens.border_strong,
+                            border: None,
+                            radius: 1,
+                            blur_hint: false,
+                        });
+                    }
                 }
             }
         }

@@ -33,6 +33,10 @@ pub enum ShellMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragKind {
     Move { window: WindowId, start_pointer: Point, start_rect: Rect },
+    ResizeLeft { window: WindowId, start_pointer: Point, start_rect: Rect },
+    ResizeRight { window: WindowId, start_pointer: Point, start_rect: Rect },
+    ResizeBottom { window: WindowId, start_pointer: Point, start_rect: Rect },
+    ResizeBottomLeft { window: WindowId, start_pointer: Point, start_rect: Rect },
     ResizeBottomRight { window: WindowId, start_pointer: Point, start_rect: Rect },
     BrightnessSlider { track: Rect },
     VolumeSlider { track: Rect },
@@ -987,12 +991,37 @@ impl ShellState {
         let close_btn = Rect::new(titlebar.x + 12, btn_y, btn, btn);
         let min_btn = Rect::new(close_btn.right(), btn_y, btn, btn);
         let max_btn = Rect::new(min_btn.right(), btn_y, btn, btn);
-        let grip = tokens.resize_handle_touch as u32;
+
+        // Edge resize zones sit strictly below the titlebar so top-bar dragging never conflicts.
+        let out = 12i32;
+        let inn = 10i32;
+        let corner_in = (tokens.resize_handle_touch as i32).max(20).min((frame.width / 3) as i32);
+        let body_top = titlebar.bottom();
+        let body_h = frame.bottom().saturating_sub(body_top).max(0) as u32;
+        let corner_span_y = corner_in.min(body_h as i32);
+        let edge_h = body_h.saturating_sub(corner_span_y as u32);
+        let corner_y = frame.bottom().saturating_sub(corner_span_y);
+        let bottom_w = frame.width.saturating_sub((corner_in * 2) as u32);
+
+        let resize_left = Rect::new(frame.x - out, body_top, (out + inn) as u32, edge_h);
+        let resize_right = Rect::new(frame.right() - inn, body_top, (out + inn) as u32, edge_h);
+        let resize_bottom = Rect::new(
+            frame.x + corner_in,
+            frame.bottom() - inn,
+            bottom_w,
+            (out + inn) as u32,
+        );
+        let resize_bl = Rect::new(
+            frame.x - out,
+            corner_y,
+            (out + corner_in) as u32,
+            (corner_span_y + out) as u32,
+        );
         let resize_br = Rect::new(
-            frame.right().saturating_sub(grip as i32),
-            frame.bottom().saturating_sub(grip as i32),
-            grip,
-            grip,
+            frame.right() - corner_in,
+            corner_y,
+            (out + corner_in) as u32,
+            (corner_span_y + out) as u32,
         );
         let content = Rect::new(
             frame.x,
@@ -1006,6 +1035,10 @@ impl ShellState {
             close_btn,
             max_btn,
             min_btn,
+            resize_left,
+            resize_right,
+            resize_bottom,
+            resize_bl,
             resize_br,
             content,
         }
@@ -1217,16 +1250,26 @@ impl ShellState {
                 continue;
             };
             let chrome = self.window_chrome_rects(win);
-            if !chrome.frame.contains(pos) {
+            let mapped = win.state == WindowState::Mapped;
+            let hit_resize = mapped
+                && (chrome.resize_bl.contains(pos)
+                    || chrome.resize_br.contains(pos)
+                    || chrome.resize_left.contains(pos)
+                    || chrome.resize_right.contains(pos)
+                    || chrome.resize_bottom.contains(pos));
+            if !chrome.frame.contains(pos) && !hit_resize {
                 continue;
             }
             if chrome.close_btn.contains(pos) {
+                self.active_drag = None;
                 return vec![ShellAction::CloseWindow(wid), ShellAction::Redraw];
             }
             if chrome.min_btn.contains(pos) {
+                self.active_drag = None;
                 return vec![ShellAction::MinimizeWindow(wid), ShellAction::Redraw];
             }
             if chrome.max_btn.contains(pos) {
+                self.active_drag = None;
                 let act = if win.state == WindowState::Maximized {
                     ShellAction::RestoreWindow(wid)
                 } else {
@@ -1234,16 +1277,9 @@ impl ShellState {
                 };
                 return vec![act, ShellAction::Redraw];
             }
-            if win.state == WindowState::Mapped && chrome.resize_br.contains(pos) {
-                self.active_drag = Some(DragKind::ResizeBottomRight {
-                    window: wid,
-                    start_pointer: pos,
-                    start_rect: win.geometry,
-                });
-                return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
-            }
+            // Top bar strictly moves (drag); never triggers resize.
             if chrome.titlebar.contains(pos) {
-                if win.state == WindowState::Mapped {
+                if mapped {
                     self.active_drag = Some(DragKind::Move {
                         window: wid,
                         start_pointer: pos,
@@ -1251,6 +1287,25 @@ impl ShellState {
                     });
                 }
                 return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
+            }
+            if mapped {
+                let resize_kind = if chrome.resize_bl.contains(pos) {
+                    Some(DragKind::ResizeBottomLeft { window: wid, start_pointer: pos, start_rect: win.geometry })
+                } else if chrome.resize_br.contains(pos) {
+                    Some(DragKind::ResizeBottomRight { window: wid, start_pointer: pos, start_rect: win.geometry })
+                } else if chrome.resize_left.contains(pos) {
+                    Some(DragKind::ResizeLeft { window: wid, start_pointer: pos, start_rect: win.geometry })
+                } else if chrome.resize_right.contains(pos) {
+                    Some(DragKind::ResizeRight { window: wid, start_pointer: pos, start_rect: win.geometry })
+                } else if chrome.resize_bottom.contains(pos) {
+                    Some(DragKind::ResizeBottom { window: wid, start_pointer: pos, start_rect: win.geometry })
+                } else {
+                    None
+                };
+                if let Some(kind) = resize_kind {
+                    self.active_drag = Some(kind);
+                    return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
+                }
             }
             return vec![ShellAction::FocusWindow(wid), ShellAction::ForwardToCompositor];
         }
@@ -1335,34 +1390,72 @@ impl ShellState {
                 vec![ShellAction::Redraw]
             }
             DragKind::Move { window, start_pointer, start_rect } => {
+                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+                    self.active_drag = None;
+                    return vec![ShellAction::Redraw];
+                };
                 let dx = pos.x - start_pointer.x;
                 let dy = pos.y - start_pointer.y;
-                let min_size = all_windows
-                    .iter()
-                    .find(|w| w.id == window)
-                    .map(|w| w.min_size)
-                    .unwrap_or(Size::new(200, 140));
                 let next = LayoutEngine::clamp_into(
                     Rect::new(start_rect.x + dx, start_rect.y + dy, start_rect.width, start_rect.height),
                     work,
-                    min_size,
+                    win.min_size,
+                );
+                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+            }
+            DragKind::ResizeLeft { window, start_pointer, start_rect } => {
+                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+                    self.active_drag = None;
+                    return vec![ShellAction::Redraw];
+                };
+                let next = resize_rect_from_edges(start_rect, pos.x - start_pointer.x, 0, true, false, work, win.min_size);
+                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+            }
+            DragKind::ResizeRight { window, start_pointer, start_rect } => {
+                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+                    self.active_drag = None;
+                    return vec![ShellAction::Redraw];
+                };
+                let next = resize_rect_from_edges(start_rect, pos.x - start_pointer.x, 0, false, false, work, win.min_size);
+                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+            }
+            DragKind::ResizeBottom { window, start_pointer, start_rect } => {
+                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+                    self.active_drag = None;
+                    return vec![ShellAction::Redraw];
+                };
+                let next = resize_rect_from_edges(start_rect, 0, pos.y - start_pointer.y, false, true, work, win.min_size);
+                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+            }
+            DragKind::ResizeBottomLeft { window, start_pointer, start_rect } => {
+                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+                    self.active_drag = None;
+                    return vec![ShellAction::Redraw];
+                };
+                let next = resize_rect_from_edges(
+                    start_rect,
+                    pos.x - start_pointer.x,
+                    pos.y - start_pointer.y,
+                    true,
+                    true,
+                    work,
+                    win.min_size,
                 );
                 vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
             }
             DragKind::ResizeBottomRight { window, start_pointer, start_rect } => {
-                let dx = pos.x - start_pointer.x;
-                let dy = pos.y - start_pointer.y;
-                let min_size = all_windows
-                    .iter()
-                    .find(|w| w.id == window)
-                    .map(|w| w.min_size)
-                    .unwrap_or(Size::new(200, 140));
-                let raw_w = (start_rect.width as i32 + dx).max(min_size.width as i32) as u32;
-                let raw_h = (start_rect.height as i32 + dy).max(min_size.height as i32) as u32;
-                let next = LayoutEngine::clamp_into(
-                    Rect::new(start_rect.x, start_rect.y, raw_w, raw_h),
+                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+                    self.active_drag = None;
+                    return vec![ShellAction::Redraw];
+                };
+                let next = resize_rect_from_edges(
+                    start_rect,
+                    pos.x - start_pointer.x,
+                    pos.y - start_pointer.y,
+                    false,
+                    true,
                     work,
-                    min_size,
+                    win.min_size,
                 );
                 vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
             }
@@ -1489,8 +1582,48 @@ pub struct WindowChrome {
     pub close_btn: Rect,
     pub max_btn: Rect,
     pub min_btn: Rect,
+    pub resize_left: Rect,
+    pub resize_right: Rect,
+    pub resize_bottom: Rect,
+    pub resize_bl: Rect,
     pub resize_br: Rect,
     pub content: Rect,
+}
+
+/// Anchors the opposite edge while resizing so dragging past `min_size` or `work` never slides the window.
+fn resize_rect_from_edges(
+    start: Rect,
+    dx: i32,
+    dy: i32,
+    move_left: bool,
+    resize_bottom: bool,
+    work: Rect,
+    min_size: Size,
+) -> Rect {
+    let min_w = min_size.width.min(work.width).max(1) as i32;
+    let min_h = min_size.height.min(work.height).max(1) as i32;
+
+    let (x, w) = if move_left {
+        let right = start.right();
+        let max_w = (right - work.x).max(min_w);
+        let new_w = (start.width as i32 - dx).clamp(min_w, max_w);
+        (right - new_w, new_w as u32)
+    } else if dx != 0 {
+        let max_w = (work.right() - start.x).max(min_w);
+        let new_w = (start.width as i32 + dx).clamp(min_w, max_w);
+        (start.x, new_w as u32)
+    } else {
+        (start.x, start.width)
+    };
+
+    let h = if resize_bottom {
+        let max_h = (work.bottom() - start.y).max(min_h);
+        (start.height as i32 + dy).clamp(min_h, max_h) as u32
+    } else {
+        start.height
+    };
+
+    Rect::new(x, start.y, w, h)
 }
 
 fn matches_app(win_app_id: &str, desktop_id: &str) -> bool {
