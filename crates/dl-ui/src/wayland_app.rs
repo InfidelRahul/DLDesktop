@@ -11,8 +11,8 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface, wl_touch,
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -39,6 +39,11 @@ pub trait WaylandApp {
     fn title(&self) -> &str;
     fn on_event(&mut self, ev: AppEvent) -> bool;
     fn render(&mut self, canvas: &mut Canvas);
+    /// Opt into native HiDPI `wl_buffer` rendering (`wl_output.scale`).
+    fn wants_hidpi(&self) -> bool {
+        false
+    }
+    fn on_scale_changed(&mut self, _scale: i32) {}
 }
 
 struct State {
@@ -46,6 +51,8 @@ struct State {
     shm: Option<wl_shm::WlShm>,
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     seat: Option<wl_seat::WlSeat>,
+    output: Option<wl_output::WlOutput>,
+    output_scale: i32,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     touch: Option<wl_touch::WlTouch>,
@@ -63,6 +70,8 @@ impl Default for State {
             shm: None,
             wm_base: None,
             seat: None,
+            output: None,
+            output_scale: 1,
             pointer: None,
             keyboard: None,
             touch: None,
@@ -90,8 +99,19 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "wl_shm" => state.shm = Some(registry.bind(name, version.min(1), qh, ())),
                 "xdg_wm_base" => state.wm_base = Some(registry.bind(name, version.min(3), qh, ())),
                 "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
+                "wl_output" if state.output.is_none() => {
+                    state.output = Some(registry.bind(name, version.min(2), qh, ()));
+                }
                 _ => {}
             }
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for State {
+    fn event(state: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_output::Event::Scale { factor } = event {
+            state.output_scale = factor.clamp(1, 3);
         }
     }
 }
@@ -259,19 +279,35 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
         queue.blocking_dispatch(&mut state).map_err(|e| format!("wait configure: {e}"))?;
     }
 
+    let hidpi = app.wants_hidpi();
+    let mut last_scale = if hidpi { state.output_scale.clamp(1, 3) } else { 1 };
+    if hidpi {
+        app.on_scale_changed(last_scale);
+        surface.set_buffer_scale(last_scale);
+    }
     let mut canvas = Canvas::new(
-        state.pending_size.0.max(64) as usize,
-        state.pending_size.1.max(64) as usize,
+        (state.pending_size.0.max(64) * last_scale as u32) as usize,
+        (state.pending_size.1.max(64) * last_scale as u32) as usize,
         PixelFormat::Argb8888,
     );
     let mut dirty = true;
     let mut last_tick = std::time::Instant::now();
 
     while !state.close_requested {
+        let cur_scale = if hidpi { state.output_scale.clamp(1, 3) } else { 1 };
+        if cur_scale != last_scale {
+            last_scale = cur_scale;
+            app.on_scale_changed(last_scale);
+            surface.set_buffer_scale(last_scale);
+            dirty = true;
+        }
         if dirty {
-            let (w, h) = (state.pending_size.0.max(64) as usize, state.pending_size.1.max(64) as usize);
-            if canvas.width() != w || canvas.height() != h {
-                canvas = Canvas::new(w, h, PixelFormat::Argb8888);
+            let lw = state.pending_size.0.max(64) as usize;
+            let lh = state.pending_size.1.max(64) as usize;
+            let bw = lw * last_scale as usize;
+            let bh = lh * last_scale as usize;
+            if canvas.width() != bw || canvas.height() != bh {
+                canvas = Canvas::new(bw, bh, PixelFormat::Argb8888);
             }
             app.render(&mut canvas);
             let bytes = canvas.as_bytes();
@@ -279,9 +315,9 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             use std::io::Write;
             (&f).write_all(bytes).map_err(|e| format!("write shm: {e}"))?;
             let pool = shm.create_pool(f.as_fd(), bytes.len() as i32, &qh, ());
-            let buf = pool.create_buffer(0, w as i32, h as i32, (w * 4) as i32, wl_shm::Format::Argb8888, &qh, ());
+            let buf = pool.create_buffer(0, bw as i32, bh as i32, (bw * 4) as i32, wl_shm::Format::Argb8888, &qh, ());
             surface.attach(Some(&buf), 0, 0);
-            surface.damage_buffer(0, 0, w as i32, h as i32);
+            surface.damage_buffer(0, 0, bw as i32, bh as i32);
             surface.commit();
             let _ = conn.flush();
             buf.destroy();
