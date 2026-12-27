@@ -3,8 +3,10 @@
 
 pub mod canvas;
 pub mod font;
+pub mod font_atlas;
 #[cfg(feature = "wayland")]
 pub mod wayland_app;
 
 pub use canvas::{Canvas, PixelFormat, ShellIcon};
 pub use font::{measure_text_width, ADVANCE_X, GLYPH_H, GLYPH_W, LINE_H};
+pub use font_atlas::{FontAtlas, FontFace};

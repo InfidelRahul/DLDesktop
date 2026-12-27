@@ -5,7 +5,7 @@
 
 use dl_core::{ColorRgba, Rect};
 
-use crate::font::{glyph, measure_text_width, ADVANCE_X, GLYPH_H, GLYPH_W};
+use crate::font_atlas::{FontAtlas, FontFace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellIcon {
@@ -190,8 +190,8 @@ impl Canvas {
         }
     }
 
-    /// Draws single-line clipped text using the built-in 5×7 bitmap font.
-    /// At `scale >= 2`, applies subtle rounded stroke thickening for legibility on high-DPI displays.
+    /// Draws single-line clipped text using the pre-baked anti-aliased TrueType atlas.
+    /// `scale` maps cleanly to target glyph height (`~11 * scale` px) for drop-in compatibility.
     pub fn draw_text(
         &mut self,
         x: i32,
@@ -201,45 +201,103 @@ impl Canvas {
         scale: usize,
         max_width: Option<u32>,
     ) {
-        let s = scale.max(1);
-        let mut cursor_x = x;
-        let limit_x = max_width.map(|mw| x.saturating_add(mw as i32));
-        let soft = if s >= 2 {
-            Some(ColorRgba::rgba(color.r, color.g, color.b, color.a.saturating_mul(110) / 255))
-        } else {
-            None
-        };
+        let target_px = (12.0 * scale.max(1) as f32).clamp(10.0, 72.0);
+        self.draw_text_ttf(x, y, text, color, FontFace::Sans, target_px, max_width);
+    }
+
+    pub fn draw_text_ttf(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: ColorRgba,
+        face: FontFace,
+        target_px: f32,
+        max_width: Option<u32>,
+    ) {
+        let atlas = FontAtlas::for_face(face);
+        let ratio = target_px.max(6.0) / atlas.pixel_h.max(1) as f32;
+        let baseline_y = y as f32 + (atlas.ascent as f32) * ratio;
+        let limit_x = max_width.map(|mw| x as f32 + mw as f32);
+        let mut pen_x = x as f32;
+
         for ch in text.chars() {
-            let adv = (ADVANCE_X * s) as i32;
+            let Some((m, data)) = atlas.glyph(ch) else {
+                continue;
+            };
+            let adv = (m.adv as f32) * ratio;
             if let Some(lim) = limit_x {
-                if cursor_x + (GLYPH_W * s) as i32 > lim {
+                if pen_x + (m.w as f32) * ratio > lim + 1.0 && ch != ' ' {
                     break;
                 }
             }
-            let bits = glyph(ch);
-            for (row, &mask) in bits.iter().enumerate() {
-                for col in 0..GLYPH_W {
-                    if (mask & (1 << (GLYPH_W - 1 - col))) != 0 {
-                        let px = cursor_x + (col * s) as i32;
-                        let py = y + (row * s) as i32;
-                        self.fill_rect(Rect::new(px, py, s as u32, s as u32), color);
-                        // Gentle horizontal stroke weight boost when next pixel is empty.
-                        if let Some(sc) = soft {
-                            let next_set = col + 1 < GLYPH_W && (mask & (1 << (GLYPH_W - 2 - col))) != 0;
-                            if !next_set {
-                                self.blend_pixel(px + s as i32, py, sc, 0.75);
-                                if s >= 3 {
-                                    self.blend_pixel(px + s as i32, py + 1, sc, 0.75);
-                                    self.blend_pixel(px + s as i32, py + 2, sc, 0.55);
-                                } else {
-                                    self.blend_pixel(px + s as i32, py + 1, sc, 0.55);
-                                }
-                            }
+            if m.w > 0 && m.h > 0 {
+                let gx0 = pen_x + (m.left as f32) * ratio;
+                let gy0 = baseline_y - (m.top as f32) * ratio;
+                let gw = (m.w as f32) * ratio;
+                let gh = (m.h as f32) * ratio;
+                let ix0 = gx0.floor() as i32;
+                let iy0 = gy0.floor() as i32;
+                let ix1 = (gx0 + gw).ceil() as i32;
+                let iy1 = (gy0 + gh).ceil() as i32;
+                let inv_ratio = 1.0 / ratio;
+                for py in iy0..iy1 {
+                    let fy = (py as f32 + 0.5 - gy0) * inv_ratio - 0.5;
+                    for px in ix0..ix1 {
+                        let fx = (px as f32 + 0.5 - gx0) * inv_ratio - 0.5;
+                        let cov = FontAtlas::sample_alpha(m.w, m.h, data, fx, fy);
+                        if cov > 0.01 {
+                            self.blend_pixel(px, py, color, cov);
                         }
                     }
                 }
             }
-            cursor_x += adv;
+            pen_x += adv;
+        }
+    }
+
+    pub fn draw_text_ttf_shadow(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: ColorRgba,
+        face: FontFace,
+        target_px: f32,
+        max_width: Option<u32>,
+    ) {
+        let off = (target_px / 18.0).round().max(1.0) as i32;
+        self.draw_text_ttf(
+            x + off,
+            y + off,
+            text,
+            ColorRgba::rgba(0, 0, 0, color.a.saturating_mul(165) / 255),
+            face,
+            target_px,
+            max_width,
+        );
+        self.draw_text_ttf(x, y, text, color, face, target_px, max_width);
+    }
+
+    pub fn draw_text_ttf_centered(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        color: ColorRgba,
+        face: FontFace,
+        target_px: f32,
+        shadow: bool,
+    ) {
+        let atlas = FontAtlas::for_face(face);
+        let tw = atlas.measure_width(text, target_px);
+        let th = (atlas.ascent as f32) * (target_px / atlas.pixel_h.max(1) as f32);
+        let tx = rect.x + ((rect.width as f32 - tw) * 0.5).round() as i32;
+        // Visually center cap-height inside rect.
+        let ty = rect.y + ((rect.height as f32 - th * 1.15) * 0.5).round() as i32;
+        if shadow {
+            self.draw_text_ttf_shadow(tx, ty, text, color, face, target_px, Some(rect.width));
+        } else {
+            self.draw_text_ttf(tx, ty, text, color, face, target_px, Some(rect.width));
         }
     }
 
@@ -252,25 +310,13 @@ impl Canvas {
         scale: usize,
         max_width: Option<u32>,
     ) {
-        let off = (scale / 2).max(1) as i32;
-        self.draw_text(
-            x + off,
-            y + off,
-            text,
-            ColorRgba::rgba(0, 0, 0, color.a.saturating_mul(180) / 255),
-            scale,
-            max_width,
-        );
-        self.draw_text(x, y, text, color, scale, max_width);
+        let target_px = (12.0 * scale.max(1) as f32).clamp(10.0, 72.0);
+        self.draw_text_ttf_shadow(x, y, text, color, FontFace::Sans, target_px, max_width);
     }
 
     pub fn draw_text_centered(&mut self, rect: Rect, text: &str, color: ColorRgba, scale: usize) {
-        let s = scale.max(1);
-        let tw = measure_text_width(text, s) as u32;
-        let th = (GLYPH_H * s) as u32;
-        let tx = rect.x + (rect.width.saturating_sub(tw) as i32) / 2;
-        let ty = rect.y + (rect.height.saturating_sub(th) as i32) / 2;
-        self.draw_text(tx, ty, text, color, s, Some(rect.width));
+        let target_px = (12.0 * scale.max(1) as f32).clamp(10.0, 72.0);
+        self.draw_text_ttf_centered(rect, text, color, FontFace::Sans, target_px, false);
     }
 
     pub fn draw_text_centered_with_shadow(
@@ -280,12 +326,48 @@ impl Canvas {
         color: ColorRgba,
         scale: usize,
     ) {
-        let s = scale.max(1);
-        let tw = measure_text_width(text, s) as u32;
-        let th = (GLYPH_H * s) as u32;
-        let tx = rect.x + (rect.width.saturating_sub(tw) as i32) / 2;
-        let ty = rect.y + (rect.height.saturating_sub(th) as i32) / 2;
-        self.draw_text_with_shadow(tx, ty, text, color, s, Some(rect.width));
+        let target_px = (12.0 * scale.max(1) as f32).clamp(10.0, 72.0);
+        self.draw_text_ttf_centered(rect, text, color, FontFace::SansBold, target_px, true);
+    }
+
+    /// Blits an RGBA8 wallpaper image using aspect-fill center-crop so any photo stays sharp
+    /// and never stretches across portrait or landscape displays.
+    pub fn blit_image_cover(&mut self, rect: Rect, src_w: usize, src_h: usize, src_rgba: &[u8]) {
+        if src_w == 0 || src_h == 0 || src_rgba.len() < src_w * src_h * 4 {
+            return;
+        }
+        let x0 = rect.x.max(0);
+        let y0 = rect.y.max(0);
+        let x1 = rect.right().min(self.width as i32);
+        let y1 = rect.bottom().min(self.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let dw = (x1 - x0) as f32;
+        let dh = (y1 - y0) as f32;
+        let dst_aspect = dw / dh;
+        let src_aspect = src_w as f32 / src_h as f32;
+        let (crop_w, crop_h, off_x, off_y) = if src_aspect > dst_aspect {
+            let cw = src_h as f32 * dst_aspect;
+            (cw, src_h as f32, (src_w as f32 - cw) * 0.5, 0.0)
+        } else {
+            let ch = src_w as f32 / dst_aspect;
+            (src_w as f32, ch, 0.0, (src_h as f32 - ch) * 0.5)
+        };
+        for py in y0..y1 {
+            let sy = (off_y + ((py - y0) as f32 + 0.5) / dh * crop_h).clamp(0.0, (src_h - 1) as f32) as usize;
+            for px in x0..x1 {
+                let sx = (off_x + ((px - x0) as f32 + 0.5) / dw * crop_w).clamp(0.0, (src_w - 1) as f32) as usize;
+                let si = (sy * src_w + sx) * 4;
+                let di = (py as usize * self.width + px as usize) * 4;
+                let (r, g, b, a) = (src_rgba[si], src_rgba[si + 1], src_rgba[si + 2], src_rgba[si + 3]);
+                let dst = &mut self.pixels[di..di + 4];
+                match self.format {
+                    PixelFormat::RgbaPremul => dst.copy_from_slice(&[r, g, b, a]),
+                    PixelFormat::Argb8888 => dst.copy_from_slice(&[b, g, r, a]),
+                }
+            }
+        }
     }
 
     pub fn draw_progress_bar(&mut self, rect: Rect, frac: f32, track: ColorRgba, fill: ColorRgba) {
@@ -385,7 +467,7 @@ impl Canvas {
         }
     }
 
-    /// Draws a crisp original vector-style geometric shell icon inside `rect`.
+    /// Draws a crisp original glossy vector-style geometric shell icon inside `rect`.
     pub fn draw_icon(&mut self, rect: Rect, icon: ShellIcon, fg: ColorRgba) {
         let s = rect.width.min(rect.height).max(8) as f32;
         let x0 = rect.x as f32 + (rect.width as f32 - s) * 0.5;
@@ -396,112 +478,163 @@ impl Canvas {
 
         match icon {
             ShellIcon::Launcher => {
-                // 3x3 rounded app grid dots.
-                let dot = sz(0.16);
-                let rad = dot as f32 * 0.35;
+                // 3x3 glossy rounded app-grid tiles.
+                let dot = sz(0.18);
+                let rad = dot as f32 * 0.36;
+                let shadow = ColorRgba::rgba(0, 0, 0, 64);
                 for row in 0..3 {
                     for col in 0..3 {
-                        let fx = 0.20 + col as f32 * 0.22;
-                        let fy = 0.20 + row as f32 * 0.22;
+                        let fx = 0.16 + col as f32 * 0.25;
+                        let fy = 0.16 + row as f32 * 0.25;
+                        self.fill_rounded_rect(Rect::new(px(fx), py(fy) + 1, dot, dot), rad, shadow, None);
                         self.fill_rounded_rect(Rect::new(px(fx), py(fy), dot, dot), rad, fg, None);
                     }
                 }
             }
             ShellIcon::Overview => {
-                // Two layered floating window cards.
-                let back = Rect::new(px(0.18), py(0.20), sz(0.46), sz(0.38));
-                let front = Rect::new(px(0.36), py(0.40), sz(0.48), sz(0.40));
-                let mut dim = fg;
-                dim.a = dim.a.saturating_mul(160) / 255;
-                self.fill_rounded_rect(back, s * 0.08, ColorRgba::rgba(fg.r, fg.g, fg.b, 48), Some(dim));
-                self.fill_rounded_rect(front, s * 0.08, ColorRgba::rgba(fg.r, fg.g, fg.b, 110), Some(fg));
+                // Two layered frosted floating window cards with top sheen.
+                let back = Rect::new(px(0.14), py(0.18), sz(0.50), sz(0.40));
+                let front = Rect::new(px(0.34), py(0.40), sz(0.52), sz(0.42));
+                self.fill_rounded_rect(
+                    back,
+                    s * 0.09,
+                    ColorRgba::rgba(fg.r, fg.g, fg.b, 52),
+                    Some(ColorRgba::rgba(fg.r, fg.g, fg.b, 175)),
+                );
+                self.fill_rounded_rect(
+                    front,
+                    s * 0.09,
+                    ColorRgba::rgba(fg.r, fg.g, fg.b, 145),
+                    Some(fg),
+                );
+                self.fill_rounded_rect(
+                    Rect::new(px(0.40), py(0.46), sz(0.40), sz(0.07)),
+                    s * 0.03,
+                    ColorRgba::rgba(255, 255, 255, 190),
+                    None,
+                );
             }
             ShellIcon::Files => {
-                // Clean folder tab + body.
-                let tab = Rect::new(px(0.16), py(0.24), sz(0.30), sz(0.18));
-                let body = Rect::new(px(0.16), py(0.34), sz(0.68), sz(0.44));
-                let highlight = ColorRgba::rgba(255, 255, 255, 72);
-                self.fill_rounded_rect(tab, s * 0.06, fg, None);
-                self.fill_rounded_rect(body, s * 0.09, fg, None);
+                // Glossy layered folder with recessed shadow, crisp tab, and inner top highlight.
+                let tab = Rect::new(px(0.12), py(0.22), sz(0.34), sz(0.20));
+                let back = Rect::new(px(0.12), py(0.30), sz(0.76), sz(0.48));
+                let front = Rect::new(px(0.12), py(0.38), sz(0.76), sz(0.42));
+                let darker = ColorRgba::rgba(128, 196, 255, 235);
+                let bright = ColorRgba::rgb(255, 255, 255);
+                self.fill_rounded_rect(tab, s * 0.07, darker, None);
+                self.fill_rounded_rect(back, s * 0.09, darker, None);
                 self.fill_rounded_rect(
-                    Rect::new(px(0.20), py(0.42), sz(0.60), sz(0.08)),
-                    s * 0.04,
-                    highlight,
+                    Rect::new(px(0.12), py(0.41), sz(0.76), sz(0.41)),
+                    s * 0.09,
+                    ColorRgba::rgba(0, 0, 0, 55),
+                    None,
+                );
+                self.fill_rounded_rect(front, s * 0.09, bright, None);
+                self.fill_rounded_rect(
+                    Rect::new(px(0.16), py(0.43), sz(0.68), sz(0.07)),
+                    s * 0.035,
+                    ColorRgba::rgba(180, 224, 255, 160),
                     None,
                 );
             }
             ShellIcon::Terminal => {
-                // Crisp `>_` prompt.
-                let th = (s * 0.085).round().max(2.0);
-                for i in 0..10 {
-                    let t = i as f32 / 9.0;
-                    let cx1 = x0 + s * (0.24 + t * 0.19);
-                    let cy1 = y0 + s * (0.31 + t * 0.19);
-                    let cy2 = y0 + s * (0.69 - t * 0.19);
+                // Crisp luminous `>_` prompt with rounded caps and subtle glow.
+                let th = (s * 0.095).round().max(2.0);
+                let glow = ColorRgba::rgba(fg.r, fg.g, fg.b, 80);
+                for i in 0..11 {
+                    let t = i as f32 / 10.0;
+                    let cx = x0 + s * (0.20 + t * 0.22);
+                    let cy1 = y0 + s * (0.29 + t * 0.21);
+                    let cy2 = y0 + s * (0.71 - t * 0.21);
                     self.fill_rounded_rect(
-                        Rect::new(cx1.round() as i32, cy1.round() as i32, th as u32, th as u32),
-                        th * 0.4,
+                        Rect::new(cx.round() as i32 - 1, cy1.round() as i32 - 1, (th + 2.0) as u32, (th + 2.0) as u32),
+                        th * 0.5,
+                        glow,
+                        None,
+                    );
+                    self.fill_rounded_rect(
+                        Rect::new(cx.round() as i32, cy1.round() as i32, th as u32, th as u32),
+                        th * 0.45,
                         fg,
                         None,
                     );
                     self.fill_rounded_rect(
-                        Rect::new(cx1.round() as i32, cy2.round() as i32, th as u32, th as u32),
-                        th * 0.4,
+                        Rect::new(cx.round() as i32, cy2.round() as i32, th as u32, th as u32),
+                        th * 0.45,
                         fg,
                         None,
                     );
                 }
                 self.fill_rounded_rect(
-                    Rect::new(px(0.50), py(0.62), sz(0.28), sz(0.09)),
-                    th * 0.4,
+                    Rect::new(px(0.50), py(0.62), sz(0.30), sz(0.10)),
+                    th * 0.45,
                     fg,
                     None,
                 );
             }
             ShellIcon::Settings => {
-                // Three minimalist horizontal sliders with circular knobs.
-                let track_h = sz(0.07);
-                let knob = sz(0.18);
-                let rows = [(0.28f32, 0.34f32), (0.50, 0.60), (0.72, 0.40)];
-                let track_col = ColorRgba::rgba(fg.r, fg.g, fg.b, 120);
-                for (ry, kx) in rows {
-                    self.fill_rounded_rect(
-                        Rect::new(px(0.18), py(ry - 0.035), sz(0.64), track_h),
-                        track_h as f32 * 0.5,
-                        track_col,
-                        None,
-                    );
-                    self.fill_rounded_rect(
-                        Rect::new(px(kx - 0.09), py(ry - 0.09), knob, knob),
-                        knob as f32 * 0.5,
-                        fg,
-                        None,
-                    );
+                // Precision brushed gear ring with inner hub.
+                let cx = x0 + s * 0.5;
+                let cy = y0 + s * 0.5;
+                let outer_r = s * 0.31;
+                let tooth_w = sz(0.15);
+                let tooth_h = sz(0.15);
+                for k in 0..8 {
+                    let ang = (k as f32) * core::f32::consts::FRAC_PI_4;
+                    let tx = (cx + ang.cos() * (s * 0.30) - tooth_w as f32 * 0.5).round() as i32;
+                    let ty = (cy + ang.sin() * (s * 0.30) - tooth_h as f32 * 0.5).round() as i32;
+                    self.fill_rounded_rect(Rect::new(tx, ty, tooth_w, tooth_h), s * 0.04, fg, None);
                 }
+                let ring_d = (outer_r * 2.0).round() as u32;
+                self.fill_rounded_rect(
+                    Rect::new((cx - outer_r).round() as i32, (cy - outer_r).round() as i32, ring_d, ring_d),
+                    outer_r,
+                    fg,
+                    None,
+                );
+                let hole_r = s * 0.14;
+                let hole_d = (hole_r * 2.0).round() as u32;
+                self.fill_rounded_rect(
+                    Rect::new((cx - hole_r).round() as i32, (cy - hole_r).round() as i32, hole_d, hole_d),
+                    hole_r,
+                    ColorRgba::rgba(46, 58, 78, 255),
+                    Some(ColorRgba::rgba(255, 255, 255, 110)),
+                );
             }
             ShellIcon::Monitor => {
-                // Crisp ECG/pulse waveform inside subtle baseline frame.
+                // Glowing ECG pulse line over subtle chart grid.
+                let grid = ColorRgba::rgba(255, 255, 255, 42);
+                self.fill_rect(Rect::new(px(0.14), py(0.50), sz(0.72), 1), grid);
+                self.fill_rect(Rect::new(px(0.14), py(0.30), sz(0.72), 1), grid);
+                self.fill_rect(Rect::new(px(0.14), py(0.70), sz(0.72), 1), grid);
                 let pts = [
-                    (0.14f32, 0.54f32),
-                    (0.30, 0.54),
-                    (0.39, 0.30),
-                    (0.49, 0.72),
-                    (0.60, 0.40),
-                    (0.69, 0.54),
-                    (0.86, 0.54),
+                    (0.12f32, 0.54f32),
+                    (0.28, 0.54),
+                    (0.38, 0.24),
+                    (0.49, 0.76),
+                    (0.61, 0.36),
+                    (0.71, 0.54),
+                    (0.88, 0.54),
                 ];
-                let th = (s * 0.08).round().max(2.0) as u32;
+                let th = (s * 0.085).round().max(2.0) as u32;
+                let glow = ColorRgba::rgba(fg.r, fg.g, fg.b, 85);
                 for seg in pts.windows(2) {
                     let (ax, ay) = seg[0];
                     let (bx, by) = seg[1];
-                    let steps = 14;
+                    let steps = 16;
                     for k in 0..=steps {
                         let t = k as f32 / steps as f32;
                         let fx = lerp(ax, bx, t);
                         let fy = lerp(ay, by, t);
                         self.fill_rounded_rect(
+                            Rect::new(px(fx) - 1, py(fy) - (th / 2) as i32 - 1, th + 2, th + 2),
+                            (th + 2) as f32 * 0.5,
+                            glow,
+                            None,
+                        );
+                        self.fill_rounded_rect(
                             Rect::new(px(fx), py(fy) - (th / 2) as i32, th, th),
-                            th as f32 * 0.4,
+                            th as f32 * 0.45,
                             fg,
                             None,
                         );
@@ -510,8 +643,7 @@ impl Canvas {
             }
             ShellIcon::AppBadge(ch) => {
                 let txt = ch.to_ascii_uppercase().to_string();
-                let sc = ((s * 0.52) / GLYPH_H as f32).floor().max(1.0) as usize;
-                self.draw_text_centered(rect, &txt, fg, sc);
+                self.draw_text_ttf_centered(rect, &txt, fg, FontFace::SansBold, (s * 0.62).max(12.0), true);
             }
         }
     }
