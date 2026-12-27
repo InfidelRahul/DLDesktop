@@ -21,6 +21,30 @@ impl ColorRgba {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self::rgba(r, g, b, 255)
     }
+
+    pub const fn with_alpha(self, a: u8) -> Self {
+        Self { r: self.r, g: self.g, b: self.b, a }
+    }
+
+    /// Relative perceived luminance (0.0–1.0) using Rec. 709 coefficients.
+    pub fn luminance(self) -> f32 {
+        (0.2126 * self.r as f32 + 0.7152 * self.g as f32 + 0.0722 * self.b as f32) / 255.0
+    }
+
+    /// High-contrast foreground (`#1D1D1F` on bright accents > 0.62 luminance, else white).
+    pub fn on_color(self) -> Self {
+        if self.luminance() > 0.62 {
+            Self::rgb(0x1D, 0x1D, 0x1F)
+        } else {
+            Self::rgb(255, 255, 255)
+        }
+    }
+
+    /// Adjust brightness proportionally (−18% light / +25% dark for `accent_ink`).
+    pub fn scale_brightness(self, factor: f32) -> Self {
+        let ch = |v: u8| ((v as f32 * factor).round().clamp(0.0, 255.0)) as u8;
+        Self::rgba(ch(self.r), ch(self.g), ch(self.b), self.a)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -100,17 +124,17 @@ impl AccentColor {
         }
     }
 
-    pub const fn color(self, mode: ThemeMode) -> ColorRgba {
-        match (self, mode) {
-            (Self::Blue, ThemeMode::Dark) => ColorRgba::rgb(68, 148, 255),
-            (Self::Blue, ThemeMode::Light) => ColorRgba::rgb(24, 114, 240),
-            (Self::Purple, _) => ColorRgba::rgb(148, 92, 242),
-            (Self::Pink, _) => ColorRgba::rgb(236, 86, 148),
-            (Self::Coral, _) => ColorRgba::rgb(244, 92, 84),
-            (Self::Orange, _) => ColorRgba::rgb(248, 142, 48),
-            (Self::Amber, _) => ColorRgba::rgb(238, 184, 38),
-            (Self::Green, _) => ColorRgba::rgb(52, 198, 108),
-            (Self::Teal, _) => ColorRgba::rgb(26, 182, 188),
+    /// Exact spec system palette (`#0A84FF` default + 7 alternates).
+    pub const fn color(self, _mode: ThemeMode) -> ColorRgba {
+        match self {
+            Self::Blue => ColorRgba::rgb(0x0A, 0x84, 0xFF),
+            Self::Purple => ColorRgba::rgb(0xAF, 0x52, 0xDE),
+            Self::Pink => ColorRgba::rgb(0xFF, 0x2D, 0x92),
+            Self::Coral => ColorRgba::rgb(0xFF, 0x45, 0x3A),
+            Self::Orange => ColorRgba::rgb(0xFF, 0x9F, 0x0A),
+            Self::Amber => ColorRgba::rgb(0xFF, 0xD6, 0x0A),
+            Self::Green => ColorRgba::rgb(0x30, 0xD1, 0x58),
+            Self::Teal => ColorRgba::rgb(0x40, 0xC8, 0xE0),
         }
     }
 }
@@ -165,14 +189,34 @@ pub struct DesignTokens {
     pub mode: ThemeMode,
     pub background: ColorRgba,
     pub surface: ColorRgba,
+    pub sidebar: ColorRgba,
     pub surface_translucent: ColorRgba,
     pub surface_elevated: ColorRgba,
+    pub card: ColorRgba,
+    pub dock: ColorRgba,
     pub text_primary: ColorRgba,
     pub text_secondary: ColorRgba,
+    pub text_tertiary: ColorRgba,
     pub accent: ColorRgba,
+    pub accent_soft: ColorRgba,
+    pub accent_ink: ColorRgba,
+    pub on_accent: ColorRgba,
+    pub success: ColorRgba,
+    pub warning: ColorRgba,
+    pub danger: ColorRgba,
+    pub info: ColorRgba,
     pub border_subtle: ColorRgba,
+    pub border_strong: ColorRgba,
+    pub hover: ColorRgba,
+    pub scrim: ColorRgba,
     pub radius_window: u16,
     pub radius_panel: u16,
+    pub radius_dock: u16,
+    pub radius_menu: u16,
+    pub radius_card: u16,
+    pub radius_button: u16,
+    pub radius_pill: u16,
+    pub radius_input: u16,
     pub spacing_base: u16,
     pub titlebar_height_pointer: u16,
     pub titlebar_height_touch: u16,
@@ -185,51 +229,98 @@ impl DesignTokens {
         match mode {
             ThemeMode::Dark => Self {
                 mode,
-                background: ColorRgba::rgb(18, 22, 30),
-                surface: ColorRgba::rgb(30, 34, 42),
-                surface_translucent: ColorRgba::rgba(32, 36, 46, 204),
-                surface_elevated: ColorRgba::rgba(42, 47, 58, 232),
-                text_primary: ColorRgba::rgb(242, 244, 248),
-                text_secondary: ColorRgba::rgb(174, 182, 196),
-                accent: ColorRgba::rgb(82, 156, 255),
+                background: ColorRgba::rgb(19, 21, 29),
+                surface: ColorRgba::rgba(27, 29, 38, 224),
+                sidebar: ColorRgba::rgba(19, 21, 29, 214),
+                surface_translucent: ColorRgba::rgba(26, 28, 37, 229),
+                surface_elevated: ColorRgba::rgba(26, 28, 37, 236),
+                card: ColorRgba::rgba(255, 255, 255, 18),
+                dock: ColorRgba::rgba(30, 32, 44, 133),
+                text_primary: ColorRgba::rgb(0xF2, 0xF3, 0xF7),
+                text_secondary: ColorRgba::rgb(0xB7, 0xBB, 0xC6),
+                text_tertiary: ColorRgba::rgb(0x7D, 0x82, 0x8E),
+                accent: ColorRgba::rgb(0x0A, 0x84, 0xFF),
+                accent_soft: ColorRgba::rgba(0x0A, 0x84, 0xFF, 41),
+                accent_ink: ColorRgba::rgb(0x45, 0xA4, 0xFF),
+                on_accent: ColorRgba::rgb(255, 255, 255),
+                success: ColorRgba::rgb(0x30, 0xD1, 0x58),
+                warning: ColorRgba::rgb(0xFF, 0xD6, 0x0A),
+                danger: ColorRgba::rgb(0xFF, 0x45, 0x3A),
+                info: ColorRgba::rgb(0x64, 0xD2, 0xFF),
                 border_subtle: ColorRgba::rgba(255, 255, 255, 28),
-                radius_window: 12,
+                border_strong: ColorRgba::rgba(255, 255, 255, 51),
+                hover: ColorRgba::rgba(255, 255, 255, 20),
+                scrim: ColorRgba::rgba(0, 0, 0, 140),
+                radius_window: 14,
                 radius_panel: 19,
-                spacing_base: 8,
-                titlebar_height_pointer: 32,
+                radius_dock: 22,
+                radius_menu: 11,
+                radius_card: 13,
+                radius_button: 9,
+                radius_pill: 20,
+                radius_input: 9,
+                spacing_base: 4,
+                titlebar_height_pointer: 40,
                 titlebar_height_touch: 40,
                 resize_handle_touch: 24,
-                motion_standard_ms: 180,
+                motion_standard_ms: 220,
             },
             ThemeMode::Light => Self {
                 mode,
-                background: ColorRgba::rgb(232, 237, 245),
-                surface: ColorRgba::rgb(250, 251, 253),
-                surface_translucent: ColorRgba::rgba(248, 250, 253, 212),
-                surface_elevated: ColorRgba::rgba(255, 255, 255, 240),
-                text_primary: ColorRgba::rgb(20, 24, 32),
-                text_secondary: ColorRgba::rgb(90, 99, 114),
-                accent: ColorRgba::rgb(24, 114, 235),
-                border_subtle: ColorRgba::rgba(15, 23, 42, 24),
-                radius_window: 12,
+                background: ColorRgba::rgb(238, 240, 247),
+                surface: ColorRgba::rgba(245, 246, 251, 224),
+                sidebar: ColorRgba::rgba(238, 240, 247, 209),
+                surface_translucent: ColorRgba::rgba(250, 250, 253, 219),
+                surface_elevated: ColorRgba::rgba(250, 250, 253, 236),
+                card: ColorRgba::rgba(255, 255, 255, 153),
+                dock: ColorRgba::rgba(242, 244, 250, 128),
+                text_primary: ColorRgba::rgb(0x1D, 0x1D, 0x1F),
+                text_secondary: ColorRgba::rgb(0x5C, 0x60, 0x66),
+                text_tertiary: ColorRgba::rgb(0x9A, 0xA0, 0xA8),
+                accent: ColorRgba::rgb(0x0A, 0x84, 0xFF),
+                accent_soft: ColorRgba::rgba(0x0A, 0x84, 0xFF, 41),
+                accent_ink: ColorRgba::rgb(0x08, 0x6C, 0xD1),
+                on_accent: ColorRgba::rgb(255, 255, 255),
+                success: ColorRgba::rgb(0x30, 0xD1, 0x58),
+                warning: ColorRgba::rgb(0xFF, 0xD6, 0x0A),
+                danger: ColorRgba::rgb(0xFF, 0x45, 0x3A),
+                info: ColorRgba::rgb(0x64, 0xD2, 0xFF),
+                border_subtle: ColorRgba::rgba(18, 22, 40, 28),
+                border_strong: ColorRgba::rgba(18, 22, 40, 46),
+                hover: ColorRgba::rgba(18, 22, 40, 15),
+                scrim: ColorRgba::rgba(12, 14, 26, 97),
+                radius_window: 14,
                 radius_panel: 19,
-                spacing_base: 8,
-                titlebar_height_pointer: 32,
+                radius_dock: 22,
+                radius_menu: 11,
+                radius_card: 13,
+                radius_button: 9,
+                radius_pill: 20,
+                radius_input: 9,
+                spacing_base: 4,
+                titlebar_height_pointer: 40,
                 titlebar_height_touch: 40,
                 resize_handle_touch: 24,
-                motion_standard_ms: 180,
+                motion_standard_ms: 220,
             },
         }
     }
 
-    pub const fn with_accent(mut self, accent: AccentColor) -> Self {
-        self.accent = accent.color(self.mode);
+    pub fn with_accent(mut self, accent: AccentColor) -> Self {
+        let base = accent.color(self.mode);
+        self.accent = base;
+        self.accent_soft = base.with_alpha(41);
+        self.accent_ink = match self.mode {
+            ThemeMode::Light => base.scale_brightness(0.82),
+            ThemeMode::Dark => base.scale_brightness(1.25),
+        };
+        self.on_accent = base.on_color();
         self
     }
 
     pub const fn motion_duration_ms(self, policy: MaterialPolicy) -> u16 {
         if policy.reduced_motion {
-            0
+            60
         } else {
             self.motion_standard_ms
         }

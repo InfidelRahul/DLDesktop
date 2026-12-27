@@ -154,7 +154,7 @@ mod tests {
         gpu.graphics.blur_supported = true;
         assert_eq!(MaterialPolicy::resolve(gpu, false, false).quality, MaterialQuality::GlassBlur);
         assert_eq!(MaterialPolicy::resolve(gpu, true, true).quality, MaterialQuality::Solid);
-        assert_eq!(DesignTokens::for_mode(ThemeMode::Dark).motion_duration_ms(MaterialPolicy::resolve(gpu, true, false)), 0);
+        assert_eq!(DesignTokens::for_mode(ThemeMode::Dark).motion_duration_ms(MaterialPolicy::resolve(gpu, true, false)), 60);
     }
 
     #[test]
