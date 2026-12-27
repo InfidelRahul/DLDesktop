@@ -1,5 +1,7 @@
-//! `dl-ui`: zero-dep portable software canvas, SDF rounded rects, built-in bitmap
-//! font, and optional Wayland SHM window loop shared by `dl-compositor` and built-in apps.
+//! `dl-ui`: zero-dep portable software canvas, SDF rounded rects, pre-baked
+//! Inter / JetBrains Mono glyph atlases (runtime `/usr/share/dl/fonts/` with
+//! embedded fallback), and optional Wayland SHM window loop shared by
+//! `dl-compositor` and built-in apps.
 
 pub mod canvas;
 pub mod font;

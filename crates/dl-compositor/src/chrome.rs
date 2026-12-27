@@ -178,8 +178,7 @@ pub(crate) fn rasterize_span_to_canvas(
                 if *centered {
                     canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), text, col, face, px, true);
                 } else {
-                    let th = (atlas.ascent as f32) * (px / atlas.pixel_h.max(1) as f32);
-                    let ty = ry + ((rh as f32 - th * 1.15) * 0.5).round() as i32;
+                    let ty = atlas.centered_text_y(ry, rh, px);
                     canvas.draw_text_ttf_shadow(
                         rx + (4 * bs as i32),
                         ty,

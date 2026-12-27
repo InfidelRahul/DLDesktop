@@ -290,10 +290,9 @@ impl Canvas {
     ) {
         let atlas = FontAtlas::for_face(face);
         let tw = atlas.measure_width(text, target_px);
-        let th = (atlas.ascent as f32) * (target_px / atlas.pixel_h.max(1) as f32);
         let tx = rect.x + ((rect.width as f32 - tw) * 0.5).round() as i32;
-        // Visually center cap-height inside rect.
-        let ty = rect.y + ((rect.height as f32 - th * 1.15) * 0.5).round() as i32;
+        // Visually center cap-height inside rect across any font family.
+        let ty = atlas.centered_text_y(rect.y, rect.height, target_px);
         if shadow {
             self.draw_text_ttf_shadow(tx, ty, text, color, face, target_px, Some(rect.width));
         } else {
