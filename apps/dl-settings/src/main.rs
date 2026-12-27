@@ -15,10 +15,18 @@ use dl_core::{AccentColor, ColorRgba, DesignTokens, Point, Rect, ThemeMode, UiSt
 use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 const FOOTER_H: u32 = 44;
 const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
+
+const RESOLUTION_PRESETS: [(u8, &str, &str); 5] = [
+    (1, "Compact (540p)", "Larger text & touch targets"),
+    (0, "Standard (720p)", "Balanced desktop default"),
+    (2, "Large (900p)", "Extra workspace room"),
+    (3, "FHD (1080p)", "Spacious multi-window view"),
+    (4, "Native (1:1)", "Maximum display sharpness"),
+];
 
 fn sidebar_width(w: u32) -> u32 {
     if w >= 760 {
@@ -94,17 +102,25 @@ impl ThemePref {
 pub enum SettingsPage {
     #[default]
     Appearance,
+    Display,
     UiStyle,
     Accessibility,
     About,
 }
 
 impl SettingsPage {
-    const ALL: [Self; 4] = [Self::Appearance, Self::UiStyle, Self::Accessibility, Self::About];
+    const ALL: [Self; 5] = [
+        Self::Appearance,
+        Self::Display,
+        Self::UiStyle,
+        Self::Accessibility,
+        Self::About,
+    ];
 
     const fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
+            Self::Display => "Display",
             Self::UiStyle => "UI Style",
             Self::Accessibility => "Accessibility",
             Self::About => "About",
@@ -114,6 +130,7 @@ impl SettingsPage {
     const fn short_label(self) -> &'static str {
         match self {
             Self::Appearance => "Style",
+            Self::Display => "Display",
             Self::UiStyle => "Mode",
             Self::Accessibility => "Access",
             Self::About => "About",
@@ -123,6 +140,7 @@ impl SettingsPage {
     const fn subtitle(self) -> &'static str {
         match self {
             Self::Appearance => "Themes, wallpaper and style",
+            Self::Display => "Resolution and UI scaling",
             Self::UiStyle => "Clean desktop or app grid",
             Self::Accessibility => "Motion & contrast options",
             Self::About => "DroidLinux Desktop info",
@@ -132,6 +150,7 @@ impl SettingsPage {
     const fn search_keywords(self) -> &'static str {
         match self {
             Self::Appearance => "appearance theme light dark auto accent color wallpaper blur opacity transparency glass font icons",
+            Self::Display => "display resolution scale 540 720 900 1080 fhd native dpi",
             Self::UiStyle => "ui style desktop mobile grid dock auto hide workspace",
             Self::Accessibility => "accessibility reduced motion high contrast visual effects",
             Self::About => "about version droidlinux inter jetbrains bootstrap icons config",
@@ -141,15 +160,17 @@ impl SettingsPage {
     const fn icon(self) -> BootstrapIcon {
         match self {
             Self::Appearance => BootstrapIcon::Palette,
-            Self::UiStyle => BootstrapIcon::Display,
+            Self::Display => BootstrapIcon::Display,
+            Self::UiStyle => BootstrapIcon::Layers,
             Self::Accessibility => BootstrapIcon::Eye,
-            Self::About => BootstrapIcon::Layers,
+            Self::About => BootstrapIcon::Cpu,
         }
     }
 
     const fn badge_color(self) -> ColorRgba {
         match self {
             Self::Appearance => ColorRgba::rgb(52, 132, 248),
+            Self::Display => ColorRgba::rgb(28, 168, 224),
             Self::UiStyle => ColorRgba::rgb(132, 92, 242),
             Self::Accessibility => ColorRgba::rgb(246, 152, 42),
             Self::About => ColorRgba::rgb(24, 178, 152),
@@ -166,6 +187,7 @@ pub struct DlSettings {
     pub blur_enabled: bool,
     pub glass_opacity_pct: u8,
     pub wallpaper_id: u8,
+    pub resolution_preset: u8,
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub dock_auto_hide: bool,
@@ -181,6 +203,7 @@ impl Default for DlSettings {
             blur_enabled: true,
             glass_opacity_pct: 30,
             wallpaper_id: 0,
+            resolution_preset: 0,
             reduced_motion: false,
             high_contrast: false,
             dock_auto_hide: false,
@@ -208,7 +231,7 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
         UiStyle::Mobile => "mobile",
     };
     format!(
-        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nglass_opacity_pct = {}\nwallpaper_id = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
+        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nglass_opacity_pct = {}\nwallpaper_id = {}\nresolution_preset = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
         s.version,
         s.theme_pref.as_str(),
         s.accent.as_str(),
@@ -216,6 +239,7 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
         s.blur_enabled,
         s.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX),
         s.wallpaper_id.min(3),
+        s.resolution_preset.min(4),
         s.reduced_motion,
         s.high_contrast,
         s.dock_auto_hide
@@ -266,6 +290,11 @@ pub fn parse_settings(text: &str) -> DlSettings {
                     s.wallpaper_id = id.min(3);
                 }
             }
+            "resolution_preset" => {
+                if let Ok(id) = val.parse::<u8>() {
+                    s.resolution_preset = id.min(4);
+                }
+            }
             "reduced_motion" => s.reduced_motion = val.eq_ignore_ascii_case("true"),
             "high_contrast" => s.high_contrast = val.eq_ignore_ascii_case("true"),
             "dock_auto_hide" => s.dock_auto_hide = val.eq_ignore_ascii_case("true"),
@@ -298,6 +327,7 @@ enum HitTarget {
     Theme(ThemePref),
     Accent(AccentColor),
     Wallpaper(u8),
+    ResolutionPreset(u8),
     BlurToggle,
     UiStyle(UiStyle),
     DockAutoHide,
@@ -404,6 +434,10 @@ impl SettingsApp {
             HitTarget::Wallpaper(id) => {
                 self.settings.wallpaper_id = id.min(3);
                 self.save("Wallpaper updated");
+            }
+            HitTarget::ResolutionPreset(preset) => {
+                self.settings.resolution_preset = preset.min(4);
+                self.save("Resolution updated");
             }
             HitTarget::BlurToggle => {
                 self.settings.blur_enabled = !self.settings.blur_enabled;
@@ -1084,6 +1118,63 @@ impl WaylandApp for SettingsApp {
                     cursor_y += 94;
                 }
             }
+            SettingsPage::Display => {
+                for (preset, title, sub) in RESOLUTION_PRESETS {
+                    let card = Rect::new(content_x, cursor_y, content_w, 52);
+                    let sel = self.settings.resolution_preset == preset;
+                    if overlaps_v(card, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(
+                            sr(card, s),
+                            11.0 * sf,
+                            if sel { t.accent } else { card_top },
+                            if sel { t.accent } else { card_bot },
+                            if sel { Some(ColorRgba::rgba(255, 255, 255, 110)) } else { border },
+                            None,
+                        );
+                        let badge = Rect::new(card.x + 12, card.y + 12, 28, 28);
+                        canvas.fill_rounded_rect(
+                            sr(badge, s),
+                            7.0 * sf,
+                            if sel { ColorRgba::rgba(255, 255, 255, 58) } else { ColorRgba::rgb(28, 168, 224) },
+                            None,
+                        );
+                        canvas.draw_bootstrap_icon(
+                            sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s),
+                            BootstrapIcon::Display,
+                            ColorRgba::rgb(255, 255, 255),
+                        );
+                        let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+                        let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
+                        canvas.draw_text_ttf(
+                            (card.x + 50) * s,
+                            (card.y + 10) * s,
+                            title,
+                            fg,
+                            if sel { FontFace::SansBold } else { FontFace::Sans },
+                            12.5 * sf,
+                            Some((card.width.saturating_sub(86)) * s as u32),
+                        );
+                        canvas.draw_text_ttf(
+                            (card.x + 50) * s,
+                            (card.y + 28) * s,
+                            sub,
+                            sc,
+                            FontFace::Sans,
+                            10.5 * sf,
+                            Some((card.width.saturating_sub(86)) * s as u32),
+                        );
+                        if sel {
+                            canvas.draw_bootstrap_icon(
+                                sr(Rect::new(card.right() - 28, card.y + 18, 16, 16), s),
+                                BootstrapIcon::Check,
+                                ColorRgba::rgb(255, 255, 255),
+                            );
+                        }
+                        self.hit_targets.push((card, HitTarget::ResolutionPreset(preset)));
+                    }
+                    cursor_y += 60;
+                }
+            }
             SettingsPage::UiStyle => {
                 let gap = 12u32;
                 let half = content_w.saturating_sub(gap) / 2;
@@ -1319,6 +1410,7 @@ mod tests {
             blur_enabled: false,
             glass_opacity_pct: 55,
             wallpaper_id: 2,
+            resolution_preset: 3,
             reduced_motion: true,
             high_contrast: false,
             dock_auto_hide: true,
@@ -1421,7 +1513,7 @@ mod tests {
             let sw = sidebar_width(w as u32) as i32;
             // Sidebar Nav items are ALWAYS rendered on the left even in portrait!
             let nav_count = app.hit_targets.iter().filter(|(r, t)| matches!(t, HitTarget::Nav(_)) && r.right() <= sw).count();
-            assert_eq!(nav_count, 4, "expected 4 vertical sidebar nav rows at {w}x{h}");
+            assert_eq!(nav_count, 5, "expected 5 vertical sidebar nav rows at {w}x{h}");
             // All 4 wallpaper thumbnails stay strictly inside the content pane right of the sidebar.
             for wp_id in 0..4u8 {
                 let (rect, _) = app
