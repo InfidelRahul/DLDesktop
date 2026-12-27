@@ -337,6 +337,7 @@ fn read_appearance_config() -> Message {
     let mut accent: u8 = 0;
     let mut glass_opacity_pct: u8 = 30;
     let mut wallpaper_id: u8 = 0;
+    let mut resolution_preset: u8 = 0;
 
     let path = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -382,6 +383,11 @@ fn read_appearance_config() -> Message {
                             wallpaper_id = v.min(3);
                         }
                     }
+                    "resolution_preset" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            resolution_preset = v.min(4);
+                        }
+                    }
                     "accent" => {
                         accent = match val.to_ascii_lowercase().as_str() {
                             "purple" => 1,
@@ -410,5 +416,6 @@ fn read_appearance_config() -> Message {
         accent,
         glass_opacity_pct,
         wallpaper_id,
+        resolution_preset,
     }
 }

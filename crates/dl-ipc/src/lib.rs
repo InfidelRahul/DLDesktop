@@ -13,7 +13,7 @@
 use std::io::{self, Read, Write};
 
 pub const MAGIC: [u8; 4] = *b"DLIP";
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const HEADER_BYTES: usize = 12;
 pub const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
 pub const MAX_LIST_ITEMS: usize = 4096;
@@ -88,6 +88,7 @@ pub enum Message {
         accent: u8,
         glass_opacity_pct: u8,
         wallpaper_id: u8,
+        resolution_preset: u8,
     },
     EventInstanceStarted(AppInstance),
     EventInstanceExited { instance_id: u64, exit_code: i32 },
@@ -319,6 +320,7 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             accent,
             glass_opacity_pct,
             wallpaper_id,
+            resolution_preset,
         } => {
             enc.bool(*theme_dark);
             enc.bool(*ui_style_mobile);
@@ -329,6 +331,7 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             enc.u8(*accent);
             enc.u8(*glass_opacity_pct);
             enc.u8(*wallpaper_id);
+            enc.u8(*resolution_preset);
         }
         Message::EventInstanceStarted(inst) => {
             enc.u64(inst.instance_id);
@@ -416,6 +419,7 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             accent: dec.u8()?,
             glass_opacity_pct: dec.u8()?,
             wallpaper_id: dec.u8()?,
+            resolution_preset: dec.u8()?,
         },
         100 => Message::EventInstanceStarted(AppInstance {
             instance_id: dec.u64()?,
@@ -507,6 +511,7 @@ mod tests {
                 accent: 3,
                 glass_opacity_pct: 65,
                 wallpaper_id: 2,
+                resolution_preset: 3,
             },
             Message::EventInstanceStarted(AppInstance { instance_id: 9, pid: 5678, desktop_id: "a.desktop".into() }),
             Message::EventInstanceExited { instance_id: 9, exit_code: 0 },

@@ -17,6 +17,7 @@ pub struct AppearanceSnapshot {
     pub accent: u8,
     pub glass_opacity_pct: u8,
     pub wallpaper_id: u8,
+    pub resolution_preset: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +119,7 @@ impl SessionClient {
                 accent,
                 glass_opacity_pct,
                 wallpaper_id,
+                resolution_preset,
             } => Ok(AppearanceSnapshot {
                 theme_dark,
                 ui_style_mobile,
@@ -128,6 +130,7 @@ impl SessionClient {
                 accent,
                 glass_opacity_pct,
                 wallpaper_id,
+                resolution_preset,
             }),
             other => Err(format!("unexpected get_appearance reply: {other:?}")),
         }
