@@ -642,7 +642,7 @@ impl WaylandApp for TerminalApp {
     }
 
     fn on_scale_changed(&mut self, scale: i32) {
-        self.scale = scale.clamp(1, 3);
+        self.scale = scale.clamp(1, 4);
     }
 
     fn on_event(&mut self, ev: AppEvent) -> bool {

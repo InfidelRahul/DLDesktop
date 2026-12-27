@@ -11,7 +11,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dl_core::{AccentColor, ColorRgba, DesignTokens, Point, Rect, ThemeMode, UiStyle};
+use dl_core::{AccentColor, ColorRgba, DesignTokens, DisplayPreset, Point, Rect, ThemeMode, UiStyle};
 use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
@@ -19,14 +19,6 @@ pub const CONFIG_VERSION: u32 = 3;
 const FOOTER_H: u32 = 44;
 const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
-
-const RESOLUTION_PRESETS: [(u8, &str, &str); 5] = [
-    (1, "Compact (540p)", "Larger text & touch targets"),
-    (0, "Standard (720p)", "Balanced desktop default"),
-    (2, "Large (900p)", "Extra workspace room"),
-    (3, "FHD (1080p)", "Spacious multi-window view"),
-    (4, "Native (1:1)", "Maximum display sharpness"),
-];
 
 fn sidebar_width(w: u32) -> u32 {
     if w >= 760 {
@@ -239,7 +231,7 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
         s.blur_enabled,
         s.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX),
         s.wallpaper_id.min(3),
-        s.resolution_preset.min(4),
+        s.resolution_preset.min(DisplayPreset::MAX_ID),
         s.reduced_motion,
         s.high_contrast,
         s.dock_auto_hide
@@ -292,7 +284,7 @@ pub fn parse_settings(text: &str) -> DlSettings {
             }
             "resolution_preset" => {
                 if let Ok(id) = val.parse::<u8>() {
-                    s.resolution_preset = id.min(4);
+                    s.resolution_preset = id.min(DisplayPreset::MAX_ID);
                 }
             }
             "reduced_motion" => s.reduced_motion = val.eq_ignore_ascii_case("true"),
@@ -436,7 +428,7 @@ impl SettingsApp {
                 self.save("Wallpaper updated");
             }
             HitTarget::ResolutionPreset(preset) => {
-                self.settings.resolution_preset = preset.min(4);
+                self.settings.resolution_preset = preset.min(DisplayPreset::MAX_ID);
                 self.save("Resolution updated");
             }
             HitTarget::BlurToggle => {
@@ -543,7 +535,7 @@ impl WaylandApp for SettingsApp {
     }
 
     fn on_scale_changed(&mut self, scale: i32) {
-        self.scale = scale.clamp(1, 3);
+        self.scale = scale.clamp(1, 4);
     }
 
     fn on_event(&mut self, ev: AppEvent) -> bool {
@@ -1119,9 +1111,38 @@ impl WaylandApp for SettingsApp {
                 }
             }
             SettingsPage::Display => {
-                for (preset, title, sub) in RESOLUTION_PRESETS {
+                let active = DisplayPreset::from_id(self.settings.resolution_preset);
+                let info = Rect::new(content_x, cursor_y, content_w, 42);
+                if overlaps_v(info, view_top, view_bot) {
+                    canvas.fill_rounded_rect_gradient(sr(info, s), 10.0 * sf, card_top, card_bot, border, None);
+                    let m = active.metrics();
+                    let status = if active == DisplayPreset::Native {
+                        format!("Active: {} (physical 1:1 · window {}x{} @ {}x)", active.label(), self.logical_w, self.logical_h, self.scale)
+                    } else {
+                        format!(
+                            "Active: {} · {}% · Font {}px · Icon {}px · Term {}px",
+                            active.label(),
+                            (m.ui_scale * 100.0).round() as u32,
+                            m.font_px,
+                            m.dock_icon_compact_px,
+                            m.term_font_px
+                        )
+                    };
+                    canvas.draw_text_ttf(
+                        (info.x + 12) * s,
+                        sans.centered_text_y(info.y * s, info.height * s as u32, 11.0 * sf),
+                        &status,
+                        t.text_secondary,
+                        FontFace::SansBold,
+                        11.0 * sf,
+                        Some((info.width.saturating_sub(24)) * s as u32),
+                    );
+                }
+                cursor_y += 50;
+
+                for preset in DisplayPreset::ALL {
                     let card = Rect::new(content_x, cursor_y, content_w, 52);
-                    let sel = self.settings.resolution_preset == preset;
+                    let sel = self.settings.resolution_preset == preset.id();
                     if overlaps_v(card, view_top, view_bot) {
                         canvas.fill_rounded_rect_gradient(
                             sr(card, s),
@@ -1145,10 +1166,11 @@ impl WaylandApp for SettingsApp {
                         );
                         let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
                         let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
+                        let summary = preset.summary();
                         canvas.draw_text_ttf(
                             (card.x + 50) * s,
                             (card.y + 10) * s,
-                            title,
+                            preset.label(),
                             fg,
                             if sel { FontFace::SansBold } else { FontFace::Sans },
                             12.5 * sf,
@@ -1157,7 +1179,7 @@ impl WaylandApp for SettingsApp {
                         canvas.draw_text_ttf(
                             (card.x + 50) * s,
                             (card.y + 28) * s,
-                            sub,
+                            &summary,
                             sc,
                             FontFace::Sans,
                             10.5 * sf,
@@ -1170,7 +1192,7 @@ impl WaylandApp for SettingsApp {
                                 ColorRgba::rgb(255, 255, 255),
                             );
                         }
-                        self.hit_targets.push((card, HitTarget::ResolutionPreset(preset)));
+                        self.hit_targets.push((card, HitTarget::ResolutionPreset(preset.id())));
                     }
                     cursor_y += 60;
                 }

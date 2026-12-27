@@ -385,7 +385,8 @@ fn read_appearance_config() -> Message {
                     }
                     "resolution_preset" => {
                         if let Ok(v) = val.parse::<u8>() {
-                            resolution_preset = v.min(4);
+                            // Matches `dl_core::DisplayPreset::MAX_ID` (0..=10).
+                            resolution_preset = v.min(10);
                         }
                     }
                     "accent" => {

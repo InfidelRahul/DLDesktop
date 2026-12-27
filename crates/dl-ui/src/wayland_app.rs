@@ -111,7 +111,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
 impl Dispatch<wl_output::WlOutput, ()> for State {
     fn event(state: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let wl_output::Event::Scale { factor } = event {
-            state.output_scale = factor.clamp(1, 3);
+            state.output_scale = factor.clamp(1, 4);
         }
     }
 }
@@ -341,7 +341,7 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     }
 
     let hidpi = app.wants_hidpi();
-    let mut last_scale = if hidpi { state.output_scale.clamp(1, 3) } else { 1 };
+    let mut last_scale = if hidpi { state.output_scale.clamp(1, 4) } else { 1 };
     if hidpi {
         app.on_scale_changed(last_scale);
         surface.set_buffer_scale(last_scale);
@@ -356,7 +356,7 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     let mut shm_pool: Option<ShmPoolCache> = None;
 
     while !state.close_requested {
-        let cur_scale = if hidpi { state.output_scale.clamp(1, 3) } else { 1 };
+        let cur_scale = if hidpi { state.output_scale.clamp(1, 4) } else { 1 };
         if cur_scale != last_scale {
             last_scale = cur_scale;
             app.on_scale_changed(last_scale);
