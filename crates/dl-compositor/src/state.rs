@@ -100,6 +100,8 @@ pub struct DlCompositorState {
     pub output_info: OutputInfo,
     pub top_bar_height: u32,
     pub dock_reserved_height: u32,
+    /// Target logical short-edge resolution (`0` = native 1:1 physical pixels).
+    pub target_short_edge: u32,
     pub wm: WindowManager,
     pub shell: ShellState,
 
@@ -210,6 +212,7 @@ impl DlCompositorState {
             output_info,
             top_bar_height: init_inputs.top_bar_height,
             dock_reserved_height: init_inputs.dock_reserved_height,
+            target_short_edge: 720,
             wm: WindowManager::new(),
             shell,
             window_map: HashMap::new(),
@@ -796,6 +799,9 @@ impl DlCompositorState {
                     self.top_bar_height = self.shell.top_bar_height();
                 }
             }
+            HostCommand::SetTargetShortEdge(edge) => {
+                self.target_short_edge = edge;
+            }
             HostCommand::SetWallpaper { dark, width, height, rgba } => {
                 let expected = (width as usize)
                     .checked_mul(height as usize)
@@ -814,8 +820,18 @@ impl DlCompositorState {
                 let work = self.layout_inputs().work_area();
                 let min = self.wm.window(id).map(|w| w.min_size).unwrap_or(dl_core::Size::new(200, 140));
                 let clamped = LayoutEngine::clamp_into(rect, work, min);
+                let size_changed = self
+                    .wm
+                    .window(id)
+                    .is_some_and(|w| w.geometry.width != clamped.width || w.geometry.height != clamped.height);
                 if self.wm.move_resize(id, clamped).is_ok() {
-                    self.configure_toplevel(id, clamped);
+                    if size_changed {
+                        self.configure_toplevel(id, clamped);
+                    } else if let Some(window) = self.window_map.get(&id).cloned() {
+                        // Pure drag move: skip Wayland configure/ack roundtrip for silky 120Hz dragging.
+                        let content = self.client_content_rect(id, clamped);
+                        self.space.map_element(window, (content.x, content.y), false);
+                    }
                     if let Some(snap) = self.snapshot(id) {
                         self.emit(HostEvent::WindowUpdated(snap));
                     }

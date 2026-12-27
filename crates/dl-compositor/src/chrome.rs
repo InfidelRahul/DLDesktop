@@ -74,10 +74,7 @@ fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: Col
     canvas.draw_bootstrap_icon(rect, bi, color);
 }
 
-pub(crate) fn rasterize_span_to_canvas(
-    cmds: &[&SceneCommand],
-    buf_scale: i32,
-) -> Option<RasterizedSpan> {
+pub(crate) fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i32, i32), (i32, i32), u64)> {
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
@@ -96,8 +93,106 @@ pub(crate) fn rasterize_span_to_canvas(
     if min_x >= max_x || min_y >= max_y {
         return None;
     }
-    let lw = (max_x - min_x).max(1) as usize;
-    let lh = (max_y - min_y).max(1) as usize;
+    // Translation-invariant FNV-1a key so dragging a window hits the cached GPU texture
+    // with zero CPU SDF re-rasterization and zero glTexImage2D uploads.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fn mix(h: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    let hash_rect = |h: &mut u64, r: Rect| {
+        mix(h, &(r.x - min_x).to_le_bytes());
+        mix(h, &(r.y - min_y).to_le_bytes());
+        mix(h, &r.width.to_le_bytes());
+        mix(h, &r.height.to_le_bytes());
+    };
+    let hash_col = |h: &mut u64, c: ColorRgba| mix(h, &[c.r, c.g, c.b, c.a]);
+    mix(&mut h, &buf_scale.to_le_bytes());
+    for cmd in cmds {
+        match cmd {
+            SceneCommand::Wallpaper { rect, dark, variant } => {
+                mix(&mut h, &[1, u8::from(*dark), *variant]);
+                hash_rect(&mut h, *rect);
+            }
+            SceneCommand::Icon { rect, glyph, color } => {
+                mix(&mut h, &[2]);
+                hash_rect(&mut h, *rect);
+                hash_col(&mut h, *color);
+                mix(&mut h, format!("{glyph:?}").as_bytes());
+            }
+            SceneCommand::ClockWidget { rect, time, date, dark } => {
+                mix(&mut h, &[3, u8::from(*dark)]);
+                hash_rect(&mut h, *rect);
+                mix(&mut h, time.as_bytes());
+                mix(&mut h, &[0]);
+                mix(&mut h, date.as_bytes());
+            }
+            SceneCommand::GradientRect {
+                rect,
+                top,
+                bottom,
+                border,
+                top_highlight,
+                radius,
+                shadow_spread,
+                shadow_offset_y,
+                shadow_alpha,
+            } => {
+                mix(&mut h, &[4, *shadow_alpha]);
+                hash_rect(&mut h, *rect);
+                hash_col(&mut h, *top);
+                hash_col(&mut h, *bottom);
+                if let Some(b) = border {
+                    mix(&mut h, &[1]);
+                    hash_col(&mut h, *b);
+                } else {
+                    mix(&mut h, &[0]);
+                }
+                if let Some(hl) = top_highlight {
+                    mix(&mut h, &[1]);
+                    hash_col(&mut h, *hl);
+                } else {
+                    mix(&mut h, &[0]);
+                }
+                mix(&mut h, &radius.to_le_bytes());
+                mix(&mut h, &shadow_spread.to_le_bytes());
+                mix(&mut h, &shadow_offset_y.to_le_bytes());
+            }
+            SceneCommand::RoundedRect { rect, color, border, radius, blur_hint } => {
+                mix(&mut h, &[5, u8::from(*blur_hint)]);
+                hash_rect(&mut h, *rect);
+                hash_col(&mut h, *color);
+                if let Some(b) = border {
+                    mix(&mut h, &[1]);
+                    hash_col(&mut h, *b);
+                } else {
+                    mix(&mut h, &[0]);
+                }
+                mix(&mut h, &radius.to_le_bytes());
+            }
+            SceneCommand::Text { rect, text, color, centered, bold, dimmed } => {
+                mix(&mut h, &[6, u8::from(*centered), u8::from(*bold), u8::from(*dimmed)]);
+                hash_rect(&mut h, *rect);
+                hash_col(&mut h, *color);
+                mix(&mut h, text.as_bytes());
+            }
+            SceneCommand::GlassBackdrop { .. } | SceneCommand::WindowSurfaceSlot { .. } => {}
+        }
+    }
+    let lw = (max_x - min_x).max(1);
+    let lh = (max_y - min_y).max(1);
+    Some(((min_x, min_y), (lw, lh), h))
+}
+
+pub(crate) fn rasterize_span_to_canvas(
+    cmds: &[&SceneCommand],
+    buf_scale: i32,
+) -> Option<RasterizedSpan> {
+    let ((min_x, min_y), (lw_i, lh_i), _) = span_bounds_and_key(cmds, buf_scale)?;
+    let lw = lw_i as usize;
+    let lh = lh_i as usize;
     let bs = buf_scale.max(1) as usize;
     let mut canvas = Canvas::new(lw * bs, lh * bs, PixelFormat::RgbaPremul);
 
@@ -241,10 +336,10 @@ pub(crate) fn rasterize_span_to_canvas(
                     px = (px * (avail_w as f32 / w)).max(9.0 * bs as f32);
                 }
                 if *centered {
-                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), text, col, face, px, true);
+                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), text, col, face, px, false);
                 } else {
                     let ty = atlas.centered_text_y(ry, rh, px);
-                    canvas.draw_text_ttf_shadow(
+                    canvas.draw_text_ttf(
                         rx + (4 * bs as i32),
                         ty,
                         text,

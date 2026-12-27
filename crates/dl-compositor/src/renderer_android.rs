@@ -21,7 +21,7 @@ use smithay::wayland::compositor::{
 };
 use smithay::wayland::shm::with_buffer_contents;
 
-use crate::chrome::rasterize_span_to_canvas;
+use crate::chrome::{rasterize_span_to_canvas, span_bounds_and_key};
 use crate::state::DlCompositorState;
 
 const RTLD_LAZY: c_int = 1;
@@ -460,6 +460,12 @@ struct WallpaperCache {
     adaptive_tint: (f32, f32, f32, f32),
 }
 
+struct ChromeTex {
+    tex_id: c_uint,
+    logical_size: (i32, i32),
+    last_used_gen: u64,
+}
+
 struct WindowTex {
     tex_id: c_uint,
     revision: u64,
@@ -487,6 +493,8 @@ pub struct EglPresenter {
     force_redraw: bool,
     wallpaper_cache: Option<WallpaperCache>,
     cached_layers: Vec<CachedLayer>,
+    chrome_cache: HashMap<u64, ChromeTex>,
+    cache_gen: u64,
     window_textures: HashMap<ObjectId, WindowTex>,
     tight_scratch: Vec<u8>,
 }
@@ -663,6 +671,8 @@ impl EglPresenter {
                 force_redraw: true,
                 wallpaper_cache: None,
                 cached_layers: Vec::new(),
+                chrome_cache: HashMap::new(),
+                cache_gen: 0,
                 window_textures: HashMap::new(),
                 tight_scratch: Vec::new(),
             })
@@ -782,10 +792,9 @@ impl EglPresenter {
     }
 
     unsafe fn clear_chrome_textures(&mut self) {
-        for layer in self.cached_layers.drain(..) {
-            if let CachedLayer::Chrome { tex_id, .. } = layer {
-                (self.gl.delete_textures)(1, &tex_id);
-            }
+        self.cached_layers.clear();
+        for (_, ct) in self.chrome_cache.drain() {
+            (self.gl.delete_textures)(1, &ct.tex_id);
         }
     }
 
@@ -957,39 +966,56 @@ impl EglPresenter {
     }
 
     fn rebuild_layers(&mut self, state: &DlCompositorState, scene: &[SceneCommand], buf_scale: i32) {
-        unsafe {
-            self.clear_chrome_textures();
-        }
+        self.cache_gen = self.cache_gen.wrapping_add(1);
+        let cur_gen = self.cache_gen;
         let mut layers = Vec::new();
         let mut pending: Vec<&SceneCommand> = Vec::new();
         let mut pending_bbox: Option<Rect> = None;
         let flush_pending = |gl: &GlesApi,
+                             chrome_cache: &mut HashMap<u64, ChromeTex>,
                              pending: &mut Vec<&SceneCommand>,
                              pending_bbox: &mut Option<Rect>,
                              layers: &mut Vec<CachedLayer>| {
             if pending.is_empty() {
                 return;
             }
-            if let Some(span) = rasterize_span_to_canvas(pending, buf_scale) {
-                unsafe {
-                    let tex_id = create_configured_texture(gl);
-                    (gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
-                    (gl.tex_image_2d)(
-                        GL_TEXTURE_2D,
-                        0,
-                        GL_RGBA as c_int,
-                        span.canvas.width() as c_int,
-                        span.canvas.height() as c_int,
-                        0,
-                        GL_RGBA,
-                        GL_UNSIGNED_BYTE,
-                        span.canvas.as_bytes().as_ptr() as *const c_void,
-                    );
+            if let Some((logical_pos, _, key)) = span_bounds_and_key(pending, buf_scale) {
+                if let Some(hit) = chrome_cache.get_mut(&key) {
+                    hit.last_used_gen = cur_gen;
                     layers.push(CachedLayer::Chrome {
-                        logical_pos: span.logical_pos,
-                        logical_size: span.logical_size,
-                        tex_id,
+                        logical_pos,
+                        logical_size: hit.logical_size,
+                        tex_id: hit.tex_id,
                     });
+                } else if let Some(span) = rasterize_span_to_canvas(pending, buf_scale) {
+                    unsafe {
+                        let tex_id = create_configured_texture(gl);
+                        (gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+                        (gl.tex_image_2d)(
+                            GL_TEXTURE_2D,
+                            0,
+                            GL_RGBA as c_int,
+                            span.canvas.width() as c_int,
+                            span.canvas.height() as c_int,
+                            0,
+                            GL_RGBA,
+                            GL_UNSIGNED_BYTE,
+                            span.canvas.as_bytes().as_ptr() as *const c_void,
+                        );
+                        chrome_cache.insert(
+                            key,
+                            ChromeTex {
+                                tex_id,
+                                logical_size: span.logical_size,
+                                last_used_gen: cur_gen,
+                            },
+                        );
+                        layers.push(CachedLayer::Chrome {
+                            logical_pos: span.logical_pos,
+                            logical_size: span.logical_size,
+                            tex_id,
+                        });
+                    }
                 }
             }
             pending.clear();
@@ -999,7 +1025,7 @@ impl EglPresenter {
         for cmd in scene {
             match cmd {
                 SceneCommand::Wallpaper { rect, dark, variant } => {
-                    flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+                    flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
                     let (tex_id, uv_rect) = self.ensure_wallpaper(state, *rect, *dark, *variant);
                     layers.push(CachedLayer::Wallpaper {
                         rect: *rect,
@@ -1008,7 +1034,7 @@ impl EglPresenter {
                     });
                 }
                 SceneCommand::GlassBackdrop { rect, radius, surface } => {
-                    flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+                    flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
                     layers.push(CachedLayer::GlassBackdrop {
                         rect: *rect,
                         radius: *radius as f32,
@@ -1016,7 +1042,7 @@ impl EglPresenter {
                     });
                 }
                 SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
-                    flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+                    flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
                     layers.push(CachedLayer::WindowSlot {
                         window_id: *window_id,
                         dest: *dest,
@@ -1049,7 +1075,7 @@ impl EglPresenter {
                                 && cr.y <= bb.bottom() + pad
                                 && cr.bottom() >= bb.y - pad;
                             if !near {
-                                flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+                                flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
                             }
                         }
                         pending_bbox = Some(match pending_bbox {
@@ -1067,7 +1093,30 @@ impl EglPresenter {
                 }
             }
         }
-        flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+        flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
+        // Evict stale unused GPU chrome textures cleanly (keep recent spans for smooth drag/toggle).
+        let gl = &self.gl;
+        if self.chrome_cache.len() > 64 {
+            self.chrome_cache.retain(|_, ct| {
+                let keep = cur_gen.saturating_sub(ct.last_used_gen) <= 2;
+                if !keep {
+                    unsafe {
+                        (gl.delete_textures)(1, &ct.tex_id);
+                    }
+                }
+                keep
+            });
+        } else {
+            self.chrome_cache.retain(|_, ct| {
+                let keep = cur_gen.saturating_sub(ct.last_used_gen) <= 12;
+                if !keep {
+                    unsafe {
+                        (gl.delete_textures)(1, &ct.tex_id);
+                    }
+                }
+                keep
+            });
+        }
         self.cached_layers = layers;
     }
 

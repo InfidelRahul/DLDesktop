@@ -295,7 +295,11 @@ fn sync_output_to_surface(presenter: &EglPresenter, st: &mut DlCompositorState) 
     let out_aspect = lw as f32 / lh as f32;
     if (surf_aspect - out_aspect).abs() > 0.03 {
         let short_px = vw.min(vh).max(320) as f32;
-        let scale_f = (short_px / 720.0).clamp(0.75, 4.0);
+        let scale_f = if st.target_short_edge == 0 {
+            1.0
+        } else {
+            (short_px / st.target_short_edge.max(360) as f32).clamp(0.75, 4.0)
+        };
         let scale_120 = (scale_f * 120.0).round().max(90.0) as u32;
         let exact_scale = scale_120 as f32 / 120.0;
         let new_lw = ((vw as f32) / exact_scale).round().max(320.0) as u32;

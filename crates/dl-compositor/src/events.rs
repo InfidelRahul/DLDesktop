@@ -35,6 +35,7 @@ pub enum HostCommand {
     SetClock(String),
     SetDate(String),
     SetNotchRect(Option<Rect>),
+    SetTargetShortEdge(u32),
     SetWallpaper { dark: bool, width: u32, height: u32, rgba: Vec<u8> },
     FocusWindow(WindowId),
     MoveResizeWindow { id: WindowId, rect: Rect },
