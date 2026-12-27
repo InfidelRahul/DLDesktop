@@ -897,6 +897,16 @@ impl EglPresenter {
                         | SceneCommand::Text { rect, .. }
                         | SceneCommand::Icon { rect, .. }
                         | SceneCommand::ClockWidget { rect, .. } => Some(*rect),
+                        SceneCommand::GradientRect { rect, shadow_spread, shadow_offset_y, .. } => {
+                            let s = *shadow_spread as i32;
+                            let oy = *shadow_offset_y as i32;
+                            Some(Rect::new(
+                                rect.x - s,
+                                rect.y - s + oy.min(0),
+                                rect.width + (s * 2) as u32,
+                                rect.height + (s * 2 + oy.abs()) as u32,
+                            ))
+                        }
                         _ => None,
                     };
                     if let Some(cr) = r {
@@ -1103,7 +1113,7 @@ impl EglPresenter {
             return Ok(false);
         }
         let scale = state.output.current_scale().fractional_scale() as f32;
-        let buf_scale = if scale >= 1.75 { 2 } else { 1 };
+        let buf_scale = scale.round().clamp(1.0, 3.0) as i32;
         let scene = state.build_shell_scene();
         let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
         let surface_changed = state.surface_revision != self.last_surface_revision;
