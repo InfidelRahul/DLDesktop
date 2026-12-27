@@ -98,6 +98,7 @@ pub(crate) struct ShellRegions {
     pub dock_launcher_btn: Rect,
     pub dock_overview_btn: Rect,
     pub dock_slots: Vec<(Rect, DockItem)>,
+    pub desktop_icons: Vec<(Rect, String)>, // (rect, desktop_id)
     pub overlay_panel: Option<Rect>,
     pub overview_cards: Vec<(Rect, Rect, WindowId)>, // (card_rect, close_btn, window_id)
     pub workspace_pills: Vec<(Rect, WorkspaceId)>,
@@ -189,6 +190,30 @@ impl ShellState {
 
     pub fn set_apps(&mut self, apps: Vec<AppEntry>) {
         self.apps = apps;
+        if self.dock_pinned.is_empty() && !self.apps.is_empty() {
+            let preferred = [
+                "org.dl.files",
+                "org.dl.terminal",
+                "org.dl.settings",
+                "org.dl.monitor",
+            ];
+            for base in preferred {
+                if let Some(app) = self
+                    .apps
+                    .iter()
+                    .find(|a| a.desktop_id.trim_end_matches(".desktop") == base)
+                {
+                    if !self.dock_pinned.iter().any(|p| p == &app.desktop_id) {
+                        self.dock_pinned.push(app.desktop_id.clone());
+                    }
+                }
+            }
+            if self.dock_pinned.is_empty() {
+                for app in self.apps.iter().take(4) {
+                    self.dock_pinned.push(app.desktop_id.clone());
+                }
+            }
+        }
     }
 
     pub fn filtered_apps(&self) -> Vec<&AppEntry> {
@@ -405,6 +430,28 @@ impl ShellState {
         }
 
         let work = inputs.work_area();
+        let mut desktop_icons = Vec::new();
+        if self.mode == ShellMode::Desktop && !self.apps.is_empty() {
+            let tile_w = 72u32;
+            let tile_h = 78u32;
+            let gap_x = 12u32;
+            let gap_y = 14u32;
+            let start_x = work.x + 16;
+            let start_y = work.y + 18;
+            let mut ix = start_x;
+            let mut iy = start_y;
+            for app in self.apps.iter().take(8) {
+                if iy + tile_h as i32 > work.bottom() - 8 {
+                    iy = start_y;
+                    ix += (tile_w + gap_x) as i32;
+                }
+                if ix + tile_w as i32 > work.right() - 8 {
+                    break;
+                }
+                desktop_icons.push((Rect::new(ix, iy, tile_w, tile_h), app.desktop_id.clone()));
+                iy += (tile_h + gap_y) as i32;
+            }
+        }
         let mut overlay_panel = None;
         let mut overview_cards = Vec::new();
         let mut workspace_pills = Vec::new();
@@ -548,6 +595,7 @@ impl ShellState {
             dock_launcher_btn,
             dock_overview_btn,
             dock_slots,
+            desktop_icons,
             overlay_panel,
             overview_cards,
             workspace_pills,
@@ -770,6 +818,13 @@ impl ShellState {
                 return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
             }
             return vec![ShellAction::FocusWindow(wid), ShellAction::ForwardToCompositor];
+        }
+
+        // 5. Desktop shortcut icons (only hit when tap misses all windows).
+        for (rect, desktop_id) in regions.desktop_icons {
+            if rect.contains(pos) {
+                return vec![ShellAction::LaunchApp { desktop_id }, ShellAction::Redraw];
+            }
         }
 
         vec![ShellAction::ForwardToCompositor]

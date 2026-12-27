@@ -7,8 +7,30 @@ use dl_core::{ColorRgba, MaterialQuality, Rect, WindowId, WindowRecord, Workspac
 
 use crate::state::{QuickToggle, ShellMode, ShellState};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconGlyph {
+    Launcher,
+    Overview,
+    Files,
+    Terminal,
+    Settings,
+    Monitor,
+    AppBadge(char),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SceneCommand {
+    /// Original Golden Gate-inspired atmospheric wallpaper background.
+    Wallpaper {
+        rect: Rect,
+        dark: bool,
+    },
+    /// Crisp geometric icon primitive drawn inside `rect`.
+    Icon {
+        rect: Rect,
+        glyph: IconGlyph,
+        color: ColorRgba,
+    },
     /// Solid or translucent rounded rectangle; `blur_hint` is true only under `GlassBlur`.
     RoundedRect {
         rect: Rect,
@@ -61,13 +83,41 @@ impl SceneBuilder {
         let regions = shell.compute_regions(workspaces, all_windows, active_workspace);
 
         let mut cmds = Vec::new();
-        cmds.push(SceneCommand::RoundedRect {
+        cmds.push(SceneCommand::Wallpaper {
             rect: full,
-            color: tokens.background,
-            border: None,
-            radius: 0,
-            blur_hint: false,
+            dark: shell.theme_mode == dl_core::ThemeMode::Dark,
         });
+
+        // 0. Persistent desktop app shortcuts (behind floating windows).
+        if shell.mode == ShellMode::Desktop {
+            for (tile, desktop_id) in regions.desktop_icons {
+                let app = shell.apps.iter().find(|a| a.desktop_id == desktop_id);
+                let name = app.map(|a| a.name.as_str()).unwrap_or(desktop_id.as_str());
+                let icon_name = app.map(|a| a.icon.as_str()).unwrap_or("");
+                let (bg, fg, glyph) = app_icon_style(&desktop_id, icon_name, name);
+                let icon_box = Rect::new(tile.x + (tile.width as i32 - 46) / 2, tile.y + 4, 46, 46);
+                cmds.push(SceneCommand::RoundedRect {
+                    rect: icon_box,
+                    color: bg,
+                    border: Some(ColorRgba::rgba(255, 255, 255, 64)),
+                    radius: 13,
+                    blur_hint: false,
+                });
+                cmds.push(SceneCommand::Icon {
+                    rect: Rect::new(icon_box.x + 5, icon_box.y + 5, 36, 36),
+                    glyph,
+                    color: fg,
+                });
+                let short_label = if name.len() > 10 { &name[..10] } else { name };
+                cmds.push(SceneCommand::Text {
+                    rect: Rect::new(tile.x - 4, icon_box.bottom() + 4, tile.width + 8, 18),
+                    text: short_label.to_owned(),
+                    color: ColorRgba::rgba(244, 247, 252, 245),
+                    centered: true,
+                    dimmed: false,
+                });
+            }
+        }
 
         // 1. Floating real windows on Desktop (bottom-to-top).
         if shell.mode == ShellMode::Desktop {
@@ -255,12 +305,10 @@ impl SceneBuilder {
                     });
                 }
                 for (rect, desktop_id) in regions.launcher_slots {
-                    let name = shell
-                        .apps
-                        .iter()
-                        .find(|a| a.desktop_id == desktop_id)
-                        .map(|a| a.name.clone())
-                        .unwrap_or(desktop_id);
+                    let app = shell.apps.iter().find(|a| a.desktop_id == desktop_id);
+                    let name = app.map(|a| a.name.clone()).unwrap_or_else(|| desktop_id.clone());
+                    let icon_name = app.map(|a| a.icon.as_str()).unwrap_or("");
+                    let (bg, fg, glyph) = app_icon_style(&desktop_id, icon_name, &name);
                     cmds.push(SceneCommand::RoundedRect {
                         rect,
                         color: tokens.surface_elevated,
@@ -268,8 +316,21 @@ impl SceneBuilder {
                         radius: 12,
                         blur_hint: false,
                     });
+                    let icon_box = Rect::new(rect.x + (rect.width as i32 - 38) / 2, rect.y + 8, 38, 38);
+                    cmds.push(SceneCommand::RoundedRect {
+                        rect: icon_box,
+                        color: bg,
+                        border: Some(ColorRgba::rgba(255, 255, 255, 50)),
+                        radius: 11,
+                        blur_hint: false,
+                    });
+                    cmds.push(SceneCommand::Icon {
+                        rect: Rect::new(icon_box.x + 4, icon_box.y + 4, 30, 30),
+                        glyph,
+                        color: fg,
+                    });
                     cmds.push(SceneCommand::Text {
-                        rect,
+                        rect: Rect::new(rect.x + 2, icon_box.bottom() + 4, rect.width.saturating_sub(4), 20),
                         text: name,
                         color: tokens.text_primary,
                         centered: true,
@@ -460,24 +521,59 @@ impl SceneBuilder {
         cmds.push(SceneCommand::RoundedRect {
             rect: regions.dock_launcher_btn,
             color: if shell.mode == ShellMode::Launcher { tokens.accent } else { tokens.surface_elevated },
-            border,
+            border: Some(ColorRgba::rgba(255, 255, 255, 48)),
             radius: 12,
             blur_hint: false,
+        });
+        cmds.push(SceneCommand::Icon {
+            rect: Rect::new(
+                regions.dock_launcher_btn.x + 4,
+                regions.dock_launcher_btn.y + 4,
+                regions.dock_launcher_btn.width.saturating_sub(8),
+                regions.dock_launcher_btn.height.saturating_sub(8),
+            ),
+            glyph: IconGlyph::Launcher,
+            color: ColorRgba::rgb(240, 245, 255),
         });
         cmds.push(SceneCommand::RoundedRect {
             rect: regions.dock_overview_btn,
             color: if shell.mode == ShellMode::Overview { tokens.accent } else { tokens.surface_elevated },
-            border,
+            border: Some(ColorRgba::rgba(255, 255, 255, 48)),
             radius: 12,
             blur_hint: false,
         });
+        cmds.push(SceneCommand::Icon {
+            rect: Rect::new(
+                regions.dock_overview_btn.x + 4,
+                regions.dock_overview_btn.y + 4,
+                regions.dock_overview_btn.width.saturating_sub(8),
+                regions.dock_overview_btn.height.saturating_sub(8),
+            ),
+            glyph: IconGlyph::Overview,
+            color: ColorRgba::rgb(240, 245, 255),
+        });
         for (rect, item) in regions.dock_slots {
+            let (bg, fg, glyph) = app_icon_style(&item.id, &item.icon, &item.label);
             cmds.push(SceneCommand::RoundedRect {
                 rect,
-                color: if item.active { tokens.accent } else { tokens.surface_elevated },
-                border,
+                color: bg,
+                border: Some(if item.active {
+                    ColorRgba::rgb(255, 255, 255)
+                } else {
+                    ColorRgba::rgba(255, 255, 255, 56)
+                }),
                 radius: 12,
                 blur_hint: false,
+            });
+            cmds.push(SceneCommand::Icon {
+                rect: Rect::new(
+                    rect.x + 5,
+                    rect.y + 5,
+                    rect.width.saturating_sub(10),
+                    rect.height.saturating_sub(10),
+                ),
+                glyph,
+                color: fg,
             });
             if !item.running_windows.is_empty() {
                 cmds.push(SceneCommand::RoundedRect {
@@ -491,5 +587,21 @@ impl SceneBuilder {
         }
 
         cmds
+    }
+}
+
+fn app_icon_style(desktop_id: &str, icon_name: &str, label: &str) -> (ColorRgba, ColorRgba, IconGlyph) {
+    let key = format!("{} {}", desktop_id.to_ascii_lowercase(), icon_name.to_ascii_lowercase());
+    if key.contains("files") || key.contains("file-manager") {
+        (ColorRgba::rgb(47, 129, 247), ColorRgba::rgb(242, 248, 255), IconGlyph::Files)
+    } else if key.contains("terminal") {
+        (ColorRgba::rgb(26, 34, 52), ColorRgba::rgb(96, 228, 168), IconGlyph::Terminal)
+    } else if key.contains("settings") || key.contains("preferences") {
+        (ColorRgba::rgb(78, 96, 124), ColorRgba::rgb(238, 244, 255), IconGlyph::Settings)
+    } else if key.contains("monitor") {
+        (ColorRgba::rgb(18, 152, 118), ColorRgba::rgb(236, 255, 248), IconGlyph::Monitor)
+    } else {
+        let ch = label.chars().find(|c| c.is_ascii_alphanumeric()).unwrap_or('A');
+        (ColorRgba::rgb(110, 86, 207), ColorRgba::rgb(246, 244, 255), IconGlyph::AppBadge(ch))
     }
 }

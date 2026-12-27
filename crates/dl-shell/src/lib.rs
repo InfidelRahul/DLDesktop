@@ -6,7 +6,7 @@ pub mod scene;
 pub mod state;
 
 pub use ipc_client::SessionClient;
-pub use scene::{SceneBuilder, SceneCommand};
+pub use scene::{IconGlyph, SceneBuilder, SceneCommand};
 pub use state::{
     DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,
     WindowChrome, DOCK_RESERVED_COMPACT, DOCK_RESERVED_WIDE, MAX_NOTIFICATIONS, TOP_BAR_HEIGHT,
@@ -171,8 +171,8 @@ mod tests {
     #[test]
     fn rotation_preserves_shell_mode_search_and_theme() {
         let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
-        shell.set_apps(sample_apps());
         shell.pin_app("org.dl.files.desktop");
+        shell.set_apps(sample_apps());
         shell.mode = ShellMode::Launcher;
         shell.search_query = "term".into();
         shell.theme_mode = ThemeMode::Light;
