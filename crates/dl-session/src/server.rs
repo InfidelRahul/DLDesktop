@@ -338,6 +338,7 @@ fn read_appearance_config() -> Message {
     let mut glass_opacity_pct: u8 = 30;
     let mut wallpaper_id: u8 = 0;
     let mut resolution_preset: u8 = 0;
+    let mut scale_override: u8 = 0;
 
     let path = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -389,6 +390,12 @@ fn read_appearance_config() -> Message {
                             resolution_preset = v.min(9);
                         }
                     }
+                    "scale_override" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            // Matches `dl_core::DisplayScaleOverride::MAX_ID` (0..=7).
+                            scale_override = v.min(7);
+                        }
+                    }
                     "accent" => {
                         accent = match val.to_ascii_lowercase().as_str() {
                             "purple" => 1,
@@ -418,5 +425,6 @@ fn read_appearance_config() -> Message {
         glass_opacity_pct,
         wallpaper_id,
         resolution_preset,
+        scale_override,
     }
 }

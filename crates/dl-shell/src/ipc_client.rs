@@ -18,6 +18,7 @@ pub struct AppearanceSnapshot {
     pub glass_opacity_pct: u8,
     pub wallpaper_id: u8,
     pub resolution_preset: u8,
+    pub scale_override: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +121,7 @@ impl SessionClient {
                 glass_opacity_pct,
                 wallpaper_id,
                 resolution_preset,
+                scale_override,
             } => Ok(AppearanceSnapshot {
                 theme_dark,
                 ui_style_mobile,
@@ -131,6 +133,7 @@ impl SessionClient {
                 glass_opacity_pct,
                 wallpaper_id,
                 resolution_preset,
+                scale_override,
             }),
             other => Err(format!("unexpected get_appearance reply: {other:?}")),
         }

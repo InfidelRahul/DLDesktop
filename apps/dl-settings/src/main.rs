@@ -11,11 +11,14 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dl_core::{AccentColor, ColorRgba, DesignTokens, DisplayPreset, Point, Rect, ThemeMode, UiStyle};
+use dl_core::{
+    AccentColor, ColorRgba, DesignTokens, DisplayPreset, DisplayScaleOverride, Point, Rect,
+    ThemeMode, UiStyle,
+};
 use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 const FOOTER_H: u32 = 44;
 const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
@@ -180,6 +183,7 @@ pub struct DlSettings {
     pub glass_opacity_pct: u8,
     pub wallpaper_id: u8,
     pub resolution_preset: u8,
+    pub scale_override: u8,
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub dock_auto_hide: bool,
@@ -196,6 +200,7 @@ impl Default for DlSettings {
             glass_opacity_pct: 30,
             wallpaper_id: 0,
             resolution_preset: 0,
+            scale_override: 0,
             reduced_motion: false,
             high_contrast: false,
             dock_auto_hide: false,
@@ -223,7 +228,7 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
         UiStyle::Mobile => "mobile",
     };
     format!(
-        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nglass_opacity_pct = {}\nwallpaper_id = {}\nresolution_preset = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
+        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nglass_opacity_pct = {}\nwallpaper_id = {}\nresolution_preset = {}\nscale_override = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
         s.version,
         s.theme_pref.as_str(),
         s.accent.as_str(),
@@ -232,6 +237,7 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
         s.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX),
         s.wallpaper_id.min(3),
         s.resolution_preset.min(DisplayPreset::MAX_ID),
+        s.scale_override.min(DisplayScaleOverride::MAX_ID),
         s.reduced_motion,
         s.high_contrast,
         s.dock_auto_hide
@@ -287,6 +293,11 @@ pub fn parse_settings(text: &str) -> DlSettings {
                     s.resolution_preset = id.min(DisplayPreset::MAX_ID);
                 }
             }
+            "scale_override" => {
+                if let Ok(id) = val.parse::<u8>() {
+                    s.scale_override = id.min(DisplayScaleOverride::MAX_ID);
+                }
+            }
             "reduced_motion" => s.reduced_motion = val.eq_ignore_ascii_case("true"),
             "high_contrast" => s.high_contrast = val.eq_ignore_ascii_case("true"),
             "dock_auto_hide" => s.dock_auto_hide = val.eq_ignore_ascii_case("true"),
@@ -320,6 +331,7 @@ enum HitTarget {
     Accent(AccentColor),
     Wallpaper(u8),
     ResolutionPreset(u8),
+    ScaleOverride(u8),
     BlurToggle,
     UiStyle(UiStyle),
     DockAutoHide,
@@ -430,6 +442,10 @@ impl SettingsApp {
             HitTarget::ResolutionPreset(preset) => {
                 self.settings.resolution_preset = preset.min(DisplayPreset::MAX_ID);
                 self.save("Resolution updated");
+            }
+            HitTarget::ScaleOverride(ov) => {
+                self.settings.scale_override = ov.min(DisplayScaleOverride::MAX_ID);
+                self.save("Scale profile updated");
             }
             HitTarget::BlurToggle => {
                 self.settings.blur_enabled = !self.settings.blur_enabled;
@@ -1145,6 +1161,47 @@ impl WaylandApp for SettingsApp {
                 }
                 cursor_y += 50;
 
+                // HiDPI Scale Profile pills (Auto + explicit 1.0x..3.0x overrides).
+                let sc_card = Rect::new(content_x, cursor_y, content_w, 56);
+                if overlaps_v(sc_card, view_top, view_bot) {
+                    canvas.fill_rounded_rect_gradient(sr(sc_card, s), 10.0 * sf, card_top, card_bot, border, None);
+                    canvas.draw_text_ttf(
+                        (sc_card.x + 12) * s,
+                        (sc_card.y + 7) * s,
+                        "Scale Profile (HiDPI)",
+                        t.text_primary,
+                        FontFace::SansBold,
+                        11.0 * sf,
+                        Some((sc_card.width.saturating_sub(24)) * s as u32),
+                    );
+                    let gap = 4u32;
+                    let n = DisplayScaleOverride::ALL.len() as u32;
+                    let avail = sc_card.width.saturating_sub(24 + gap * (n - 1));
+                    let pw = (avail / n).max(32);
+                    let py = sc_card.y + 26;
+                    for (i, ov) in DisplayScaleOverride::ALL.into_iter().enumerate() {
+                        let px = sc_card.x + 12 + (i as u32 * (pw + gap)) as i32;
+                        let pill = Rect::new(px, py, pw, 22);
+                        let active_ov = self.settings.scale_override == ov.id();
+                        canvas.fill_rounded_rect(
+                            sr(pill, s),
+                            11.0 * sf,
+                            if active_ov { t.accent } else { pill_off },
+                            if active_ov { None } else { border },
+                        );
+                        canvas.draw_text_ttf_centered(
+                            sr(pill, s),
+                            ov.label(),
+                            if active_ov { ColorRgba::rgb(255, 255, 255) } else { t.text_primary },
+                            if active_ov { FontFace::SansBold } else { FontFace::Sans },
+                            9.5 * sf,
+                            false,
+                        );
+                        self.hit_targets.push((pill, HitTarget::ScaleOverride(ov.id())));
+                    }
+                }
+                cursor_y += 64;
+
                 for preset in DisplayPreset::ALL {
                     let card = Rect::new(content_x, cursor_y, content_w, 52);
                     let sel = self.settings.resolution_preset == preset.id();
@@ -1437,6 +1494,7 @@ mod tests {
             glass_opacity_pct: 55,
             wallpaper_id: 2,
             resolution_preset: 3,
+            scale_override: 5,
             reduced_motion: true,
             high_contrast: false,
             dock_auto_hide: true,
