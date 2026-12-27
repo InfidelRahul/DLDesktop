@@ -4,7 +4,7 @@ Section: metapackages
 Priority: optional
 Architecture: all
 Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
-Depends: dl-session (>= @VERSION@), dl-fonts (>= @VERSION@), dl-files (>= @VERSION@), dl-terminal (>= @VERSION@), dl-settings (>= @VERSION@), dl-monitor (>= @VERSION@), fonts-inter, fonts-jetbrains-mono
+Depends: dl-session (>= @VERSION@), dl-fonts (>= @VERSION@), dl-icons, dl-files (>= @VERSION@), dl-terminal (>= @VERSION@), dl-settings (>= @VERSION@), dl-monitor (>= @VERSION@), fonts-inter, fonts-jetbrains-mono
 Recommends: libvulkan1, libgl1-mesa-dri, libdrm2, libxcb-dri3-0, libxcb-present0, libxcb-xfixes0, libxcb-sync1 | libxcb-sync0, libxcb-randr0, libxcb-shm0, libx11-xcb1, libxshmfence1, libexpat1, libzstd1, xwayland
 Conflicts: dl-desktop-deps
 Replaces: dl-desktop-deps

@@ -4,7 +4,7 @@ Section: x11
 Priority: optional
 Architecture: @ARCH@
 Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
-Depends: libc6 (>= 2.38), libwayland-client0, libxkbcommon0, dl-fonts (>= @VERSION@)
+Depends: libc6 (>= 2.38), libwayland-client0, libxkbcommon0, dl-fonts (>= @VERSION@), dl-icons
 Breaks: dl-desktop (<< 0.2.0~)
 Replaces: dl-desktop (<< 0.2.0~)
 Description: @SUMMARY@

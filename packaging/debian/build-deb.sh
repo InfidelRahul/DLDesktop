@@ -2,14 +2,16 @@
 # Builds modular Debian `.deb` packages for DroidLinux Desktop (`dl`).
 #
 # Usage:
-#   ./packaging/debian/build-deb.sh --deps-only
+#   ./packaging/debian/build-deb.sh --deps-only [--icons-svg-dir DIR]
 #       Builds binary-independent runtime packages:
 #         - target/deb/dl-fonts_<ver>_all.deb
+#         - target/deb/dl-icons_<icons_ver>_all.deb
 #         - target/deb/dl-desktop-deps_<ver>_all.deb
 #
-#   ./packaging/debian/build-deb.sh [--bin-dir DIR] [--arch arm64]
+#   ./packaging/debian/build-deb.sh [--bin-dir DIR] [--icons-svg-dir DIR] [--arch arm64]
 #       Builds the modular package suite (refuses Android Bionic `[libc.so]` binaries):
 #         - target/deb/dl-fonts_<ver>_all.deb
+#         - target/deb/dl-icons_<icons_ver>_all.deb
 #         - target/deb/dl-session_<ver>_<arch>.deb
 #         - target/deb/dl-files_<ver>_<arch>.deb
 #         - target/deb/dl-terminal_<ver>_<arch>.deb
@@ -21,9 +23,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
+ICONS_VERSION="$(tr -d '[:space:]' < "$ROOT/crates/dl-ui/assets/icons/VERSION")"
 ARCH="arm64"
 DEPS_ONLY=0
 BIN_DIR=""
+ICONS_SVG_DIR=""
 OUT_DIR="$ROOT/target/deb"
 
 while [[ $# -gt 0 ]]; do
@@ -31,9 +35,10 @@ while [[ $# -gt 0 ]]; do
         --deps-only) DEPS_ONLY=1; shift ;;
         --arch) ARCH="${2:?missing --arch value}"; shift 2 ;;
         --bin-dir) BIN_DIR="${2:?missing --bin-dir value}"; shift 2 ;;
+        --icons-svg-dir) ICONS_SVG_DIR="${2:?missing --icons-svg-dir value}"; shift 2 ;;
         --out-dir) OUT_DIR="${2:?missing --out-dir value}"; shift 2 ;;
         -h|--help)
-            sed -n '2,18p' "$0"
+            sed -n '2,20p' "$0"
             exit 0
             ;;
         *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
@@ -84,6 +89,29 @@ build_fonts_pkg() {
     ln -sf /usr/share/fontconfig/conf.avail/60-dl-fonts.conf \
         "$pkg_root/etc/fonts/conf.d/60-dl-fonts.conf"
     pack_deb "$pkg_root" "$OUT_DIR/dl-fonts_${VERSION}_all.deb"
+}
+
+build_icons_pkg() {
+    local pkg_root="$STAGE/dl-icons"
+    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/share/dl/icons" "$pkg_root/usr/share/icons/bootstrap"
+    sed "s|@ICONS_VERSION@|$ICONS_VERSION|g" "$ROOT/packaging/debian/control.icons.in" > "$pkg_root/DEBIAN/control"
+    for f in bootstrap_64.dlia VERSION BOOTSTRAP_ICONS_LICENSE.txt; do
+        install -m 0644 "$ROOT/crates/dl-ui/assets/icons/$f" "$pkg_root/usr/share/dl/icons/$f"
+    done
+    install -m 0644 "$ROOT/packaging/linux/icons/bootstrap-index.theme" \
+        "$pkg_root/usr/share/icons/bootstrap/index.theme"
+    if [[ -n "$ICONS_SVG_DIR" ]]; then
+        [[ -d "$ICONS_SVG_DIR" ]] || { echo "ERROR: missing --icons-svg-dir: $ICONS_SVG_DIR" >&2; exit 1; }
+        mkdir -p "$pkg_root/usr/share/icons/bootstrap/scalable/actions"
+        local count=0
+        for svg in "$ICONS_SVG_DIR"/*.svg; do
+            [[ -f "$svg" ]] || continue
+            install -m 0644 "$svg" "$pkg_root/usr/share/icons/bootstrap/scalable/actions/$(basename "$svg")"
+            count=$((count + 1))
+        done
+        echo "==> Bundled $count Bootstrap Icons $ICONS_VERSION SVGs in dl-icons"
+    fi
+    pack_deb "$pkg_root" "$OUT_DIR/dl-icons_${ICONS_VERSION}_all.deb"
 }
 
 build_deps_pkg() {
@@ -140,6 +168,7 @@ build_meta_pkg() {
 }
 
 build_fonts_pkg
+build_icons_pkg
 if [[ "$DEPS_ONLY" -eq 1 ]]; then
     build_deps_pkg
     exit 0

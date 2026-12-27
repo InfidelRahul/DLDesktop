@@ -1,0 +1,12 @@
+Package: dl-icons
+Version: @ICONS_VERSION@
+Section: graphics
+Priority: optional
+Architecture: all
+Provides: bootstrap-icons
+Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
+Description: Bootstrap Icons (@ICONS_VERSION@) shared icon pack for DroidLinux Desktop
+ Installs the pre-baked supersampled 64x64 anti-aliased DLIA icon atlas to
+ /usr/share/dl/icons/ (for dl-ui, dl-compositor, and built-in apps) and the
+ upstream Bootstrap Icons MIT SVG set + freedesktop index.theme to
+ /usr/share/icons/bootstrap/ when packaged with --icons-svg-dir.
