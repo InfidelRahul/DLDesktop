@@ -467,7 +467,8 @@ impl Canvas {
         }
     }
 
-    /// Draws a smooth SDF ambient drop shadow around `rect`.
+    /// Draws a smooth SDF ambient drop shadow strictly outside `rect` (`dist > 0.0`)
+    /// so translucent glass interiors remain completely clear and un-darkened.
     pub fn fill_rounded_rect_shadow(
         &mut self,
         rect: Rect,
@@ -480,36 +481,40 @@ impl Canvas {
             return;
         }
         let s = spread.ceil() as i32;
-        let x0 = (rect.x - s).max(0);
-        let y0 = (rect.y + offset_y - s).max(0);
-        let x1 = (rect.right() + s).min(self.width as i32);
-        let y1 = (rect.bottom() + offset_y + s).min(self.height as i32);
+        let x0 = (rect.x - s).min(rect.x).max(0);
+        let y0 = (rect.y + offset_y - s).min(rect.y - s).max(0);
+        let x1 = (rect.right() + s).max(rect.right()).min(self.width as i32);
+        let y1 = (rect.bottom() + offset_y + s).max(rect.bottom() + s).min(self.height as i32);
         if x0 >= x1 || y0 >= y1 {
             return;
         }
         let hw = rect.width as f32 * 0.5;
         let hh = rect.height as f32 * 0.5;
         let cx = rect.x as f32 + hw;
-        let cy = (rect.y + offset_y) as f32 + hh;
+        let cy_rect = rect.y as f32 + hh;
+        let cy_shadow = (rect.y + offset_y) as f32 + hh;
         let r = radius.clamp(0.0, hw.min(hh));
         let shadow_rgb = ColorRgba::rgba(4, 8, 18, max_alpha);
 
         for py in y0..y1 {
-            let dy = (py as f32 + 0.5 - cy).abs() - (hh - r);
+            let py_f = py as f32 + 0.5;
+            let dy_rect = (py_f - cy_rect).abs() - (hh - r);
+            let dy_shadow = (py_f - cy_shadow).abs() - (hh - r);
             for px in x0..x1 {
                 let dx = (px as f32 + 0.5 - cx).abs() - (hw - r);
                 let qx = dx.max(0.0);
-                let qy = dy.max(0.0);
-                let dist = (qx * qx + qy * qy).sqrt() + dx.max(dy).min(0.0) - r;
-                if dist >= spread {
+                let qy_rect = dy_rect.max(0.0);
+                let dist_rect = (qx * qx + qy_rect * qy_rect).sqrt() + dx.max(dy_rect).min(0.0) - r;
+                if dist_rect <= 0.0 {
                     continue;
                 }
-                let falloff = if dist <= 0.0 {
-                    1.0
-                } else {
-                    let t = 1.0 - (dist / spread);
-                    t * t
-                };
+                let qy_shadow = dy_shadow.max(0.0);
+                let dist_shadow = (qx * qx + qy_shadow * qy_shadow).sqrt() + dx.max(dy_shadow).min(0.0) - r;
+                if dist_shadow >= spread {
+                    continue;
+                }
+                let t = 1.0 - (dist_shadow.max(0.0) / spread);
+                let falloff = t * t;
                 self.blend_pixel(px, py, shadow_rgb, falloff);
             }
         }
@@ -738,5 +743,19 @@ mod tests {
         #[allow(clippy::chunks_exact_to_as_chunks, clippy::manual_contains)]
         let has_white = argb.as_bytes().chunks_exact(4).any(|p| p == [255, 255, 255, 255]);
         assert!(has_white);
+    }
+
+    #[test]
+    fn drop_shadow_renders_strictly_outside_rounded_rect() {
+        let mut canvas = Canvas::new(160, 100, PixelFormat::RgbaPremul);
+        canvas.fill_rounded_rect_shadow(Rect::new(40, 20, 80, 50), 16.0, 14.0, 6, 140);
+        // Center and interior pixels must stay completely transparent so glass blur is un-darkened.
+        let center = ((45 * 160) + 80) * 4;
+        assert_eq!(&canvas.as_bytes()[center..center + 4], &[0, 0, 0, 0]);
+        let inner_top = ((25 * 160) + 80) * 4;
+        assert_eq!(&canvas.as_bytes()[inner_top..inner_top + 4], &[0, 0, 0, 0]);
+        // Exterior pixel directly below the rect must receive non-zero shadow alpha.
+        let below = ((74 * 160) + 80) * 4;
+        assert!(canvas.as_bytes()[below + 3] > 0, "expected exterior shadow below rect");
     }
 }
