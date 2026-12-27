@@ -318,6 +318,9 @@ impl DlCompositorState {
                 ShellAction::SetThemeMode(mode) => {
                     self.shell.theme_mode = mode;
                 }
+                ShellAction::SetUiStyle(style) => {
+                    self.shell.set_ui_style(style);
+                }
                 ShellAction::SetReducedMotion(v) => {
                     self.shell.reduced_motion = v;
                 }
@@ -520,6 +523,19 @@ impl DlCompositorState {
                 }
             }
             HostCommand::PointerAxis { horizontal, vertical, discrete_h, discrete_v, time_ms } => {
+                let all = self.wm.all_windows();
+                let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
+                let scroll_delta = if vertical.abs() > 0.01 { vertical } else { (discrete_v * 36) as f64 };
+                let actions = self.shell.on_scroll(
+                    DlPoint { x: self.pointer_pos.x as i32, y: self.pointer_pos.y as i32 },
+                    scroll_delta,
+                    &all,
+                    self.wm.active_workspace(),
+                    &top_first,
+                );
+                if !self.apply_shell_actions(actions) {
+                    return;
+                }
                 if let Some(ptr) = self.seat.get_pointer() {
                     let mut frame = AxisFrame::new(time_ms)
                         .value(smithay::backend::input::Axis::Horizontal, horizontal)
@@ -662,6 +678,15 @@ impl DlCompositorState {
             }
             HostCommand::SetThemeMode(mode) => {
                 self.shell.theme_mode = mode;
+            }
+            HostCommand::SetUiStyle(style) => {
+                self.shell.set_ui_style(style);
+            }
+            HostCommand::SetReducedMotion(v) => {
+                self.shell.reduced_motion = v;
+            }
+            HostCommand::SetHighContrast(v) => {
+                self.shell.high_contrast = v;
             }
             HostCommand::SetApps(apps) => {
                 self.shell.set_apps(apps);

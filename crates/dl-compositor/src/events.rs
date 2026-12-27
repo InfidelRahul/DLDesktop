@@ -1,6 +1,6 @@
 //! Host-to-compositor commands and compositor-to-host events.
 
-use dl_core::{Insets, Rect, Rotation, Size, ThemeMode, WindowId};
+use dl_core::{Insets, Rect, Rotation, Size, ThemeMode, UiStyle, WindowId};
 use dl_ipc::{AppEntry, PowerAction};
 
 #[derive(Clone, Debug)]
@@ -24,6 +24,9 @@ pub enum HostCommand {
     TextCommit { text: String },
     SetClipboard { text: String },
     SetThemeMode(ThemeMode),
+    SetUiStyle(UiStyle),
+    SetReducedMotion(bool),
+    SetHighContrast(bool),
     SetApps(Vec<AppEntry>),
     SetClock(String),
     SetDate(String),
