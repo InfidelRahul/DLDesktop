@@ -271,10 +271,11 @@ mod tests {
             assert!(m.w > 0 && m.h > 0 && data.iter().any(|&v| v > 200));
             assert!(atlas.measure_width("05:50", 24.0) > 40.0);
         }
-        // JetBrains Mono at 20px has advance 12 -> exactly 6.0px at 10.0px (matches dl-terminal).
+        // JetBrains Mono keeps a 0.60em advance (e.g. 24px at 40px -> exactly 6.0px at 10.0px).
         let mono = FontAtlas::for_face(FontFace::Mono);
         let (m, _) = mono.glyph('M').expect("glyph M");
-        assert_eq!(m.adv, 12);
+        let ratio = m.adv as f32 / mono.pixel_h as f32;
+        assert!((ratio - 0.6).abs() < 0.02, "mono adv ratio={ratio}");
     }
 
     #[test]
