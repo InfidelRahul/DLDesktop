@@ -253,6 +253,67 @@ fn create_shm_file(size: usize) -> Result<std::fs::File, String> {
     Ok(f)
 }
 
+/// Reusable double-buffered anonymous SHM pool eliminating per-frame `open`/`ftruncate`/`unlink` churn.
+struct ShmPoolCache {
+    file: std::fs::File,
+    pool: wl_shm_pool::WlShmPool,
+    capacity: usize,
+    slot_toggle: bool,
+}
+
+impl ShmPoolCache {
+    fn ensure<'a>(
+        slot: &'a mut Option<Self>,
+        shm: &wl_shm::WlShm,
+        qh: &QueueHandle<State>,
+        frame_bytes: usize,
+    ) -> Result<&'a mut Self, String> {
+        let needed = frame_bytes.checked_mul(2).ok_or("shm buffer size overflow")?;
+        let grow = slot.as_ref().is_none_or(|p| p.capacity < needed);
+        if grow {
+            if let Some(old) = slot.take() {
+                old.pool.destroy();
+            }
+            let padded = frame_bytes
+                .checked_add(frame_bytes / 4)
+                .and_then(|v| v.checked_add(4095))
+                .ok_or("shm buffer size overflow")?;
+            let half = (padded & !4095).max(512 * 1024);
+            let cap = half.checked_mul(2).ok_or("shm buffer size overflow")?;
+            let file = create_shm_file(cap)?;
+            let pool = shm.create_pool(file.as_fd(), cap as i32, qh, ());
+            *slot = Some(Self { file, pool, capacity: cap, slot_toggle: false });
+        }
+        Ok(slot.as_mut().unwrap())
+    }
+
+    fn write_and_create_buffer(
+        &mut self,
+        bytes: &[u8],
+        w: i32,
+        h: i32,
+        qh: &QueueHandle<State>,
+    ) -> Result<wl_buffer::WlBuffer, String> {
+        use std::io::{Seek, SeekFrom, Write};
+        let half = self.capacity / 2;
+        let offset = if self.slot_toggle { half } else { 0 };
+        self.slot_toggle = !self.slot_toggle;
+        self.file
+            .seek(SeekFrom::Start(offset as u64))
+            .map_err(|e| format!("seek shm: {e}"))?;
+        self.file
+            .write_all(bytes)
+            .map_err(|e| format!("write shm: {e}"))?;
+        Ok(self.pool.create_buffer(offset as i32, w, h, w * 4, wl_shm::Format::Argb8888, qh, ()))
+    }
+}
+
+impl Drop for ShmPoolCache {
+    fn drop(&mut self) {
+        self.pool.destroy();
+    }
+}
+
 /// Runs `app` against `$WAYLAND_DISPLAY` until the compositor closes the window.
 pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> Result<(), String> {
     let conn = connect_wayland()?;
@@ -292,6 +353,7 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     );
     let mut dirty = true;
     let mut last_tick = std::time::Instant::now();
+    let mut shm_pool: Option<ShmPoolCache> = None;
 
     while !state.close_requested {
         let cur_scale = if hidpi { state.output_scale.clamp(1, 3) } else { 1 };
@@ -311,17 +373,13 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             }
             app.render(&mut canvas);
             let bytes = canvas.as_bytes();
-            let f = create_shm_file(bytes.len())?;
-            use std::io::Write;
-            (&f).write_all(bytes).map_err(|e| format!("write shm: {e}"))?;
-            let pool = shm.create_pool(f.as_fd(), bytes.len() as i32, &qh, ());
-            let buf = pool.create_buffer(0, bw as i32, bh as i32, (bw * 4) as i32, wl_shm::Format::Argb8888, &qh, ());
+            let pool = ShmPoolCache::ensure(&mut shm_pool, &shm, &qh, bytes.len())?;
+            let buf = pool.write_and_create_buffer(bytes, bw as i32, bh as i32, &qh)?;
             surface.attach(Some(&buf), 0, 0);
             surface.damage_buffer(0, 0, bw as i32, bh as i32);
             surface.commit();
             let _ = conn.flush();
             buf.destroy();
-            pool.destroy();
             dirty = false;
         }
 

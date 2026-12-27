@@ -218,7 +218,7 @@ impl Canvas {
     ) {
         let atlas = FontAtlas::for_face(face);
         let ratio = target_px.max(6.0) / atlas.pixel_h.max(1) as f32;
-        let baseline_y = y as f32 + (atlas.ascent as f32) * ratio;
+        let baseline_y = (y as f32 + (atlas.ascent as f32) * ratio).round();
         let limit_x = max_width.map(|mw| x as f32 + mw as f32);
         let mut pen_x = x as f32;
 
@@ -233,8 +233,8 @@ impl Canvas {
                 }
             }
             if m.w > 0 && m.h > 0 {
-                let gx0 = pen_x + (m.left as f32) * ratio;
-                let gy0 = baseline_y - (m.top as f32) * ratio;
+                let gx0 = (pen_x + (m.left as f32) * ratio).round();
+                let gy0 = (baseline_y - (m.top as f32) * ratio).round();
                 let gw = (m.w as f32) * ratio;
                 let gh = (m.h as f32) * ratio;
                 let ix0 = gx0.floor() as i32;
@@ -246,7 +246,9 @@ impl Canvas {
                     let fy = (py as f32 + 0.5 - gy0) * inv_ratio - 0.5;
                     for px in ix0..ix1 {
                         let fx = (px as f32 + 0.5 - gx0) * inv_ratio - 0.5;
-                        let cov = FontAtlas::sample_alpha(m.w, m.h, data, fx, fy);
+                        let raw = FontAtlas::sample_alpha(m.w, m.h, data, fx, fy);
+                        // Gentle stem-contrast curve eliminates soft bilinear grey halos around strokes.
+                        let cov = ((raw - 0.05) / 0.86).clamp(0.0, 1.0);
                         if cov > 0.01 {
                             self.blend_pixel(px, py, color, cov);
                         }
