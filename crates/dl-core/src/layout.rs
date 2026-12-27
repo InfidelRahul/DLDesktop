@@ -63,13 +63,13 @@ impl LayoutEngine {
 
         let (width_pct, height_pct, margin) = if inputs.is_compact_width() {
             // Portrait phone desktop: generous floating window with visible wallpaper margin.
-            (92u32, 72u32, 12i32)
+            (94u32, 78u32, 10i32)
         } else if area.width < 1100 {
-            // Landscape phone or compact tablet.
-            (68u32, 78u32, 20i32)
+            // Landscape phone or compact tablet: roomy height while keeping wallpaper margins.
+            (84u32, 90u32, 10i32)
         } else {
             // Tablet landscape, laptop, or external display.
-            (56u32, 72u32, 28i32)
+            (72u32, 82u32, 20i32)
         };
 
         let target_w = ((area.width * width_pct) / 100).max(min_size.width).min(area.width);

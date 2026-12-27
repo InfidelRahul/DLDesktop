@@ -23,6 +23,98 @@ impl ColorRgba {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AccentColor {
+    #[default]
+    Blue,
+    Purple,
+    Pink,
+    Coral,
+    Orange,
+    Amber,
+    Green,
+    Teal,
+}
+
+impl AccentColor {
+    pub const ALL: [Self; 8] = [
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+        Self::Coral,
+        Self::Orange,
+        Self::Amber,
+        Self::Green,
+        Self::Teal,
+    ];
+
+    pub const fn id(self) -> u8 {
+        match self {
+            Self::Blue => 0,
+            Self::Purple => 1,
+            Self::Pink => 2,
+            Self::Coral => 3,
+            Self::Orange => 4,
+            Self::Amber => 5,
+            Self::Green => 6,
+            Self::Teal => 7,
+        }
+    }
+
+    pub const fn from_id(id: u8) -> Self {
+        match id {
+            1 => Self::Purple,
+            2 => Self::Pink,
+            3 => Self::Coral,
+            4 => Self::Orange,
+            5 => Self::Amber,
+            6 => Self::Green,
+            7 => Self::Teal,
+            _ => Self::Blue,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+            Self::Pink => "pink",
+            Self::Coral => "coral",
+            Self::Orange => "orange",
+            Self::Amber => "amber",
+            Self::Green => "green",
+            Self::Teal => "teal",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "purple" => Self::Purple,
+            "pink" => Self::Pink,
+            "coral" | "red" => Self::Coral,
+            "orange" => Self::Orange,
+            "amber" | "yellow" => Self::Amber,
+            "green" => Self::Green,
+            "teal" | "cyan" => Self::Teal,
+            _ => Self::Blue,
+        }
+    }
+
+    pub const fn color(self, mode: ThemeMode) -> ColorRgba {
+        match (self, mode) {
+            (Self::Blue, ThemeMode::Dark) => ColorRgba::rgb(68, 148, 255),
+            (Self::Blue, ThemeMode::Light) => ColorRgba::rgb(24, 114, 240),
+            (Self::Purple, _) => ColorRgba::rgb(148, 92, 242),
+            (Self::Pink, _) => ColorRgba::rgb(236, 86, 148),
+            (Self::Coral, _) => ColorRgba::rgb(244, 92, 84),
+            (Self::Orange, _) => ColorRgba::rgb(248, 142, 48),
+            (Self::Amber, _) => ColorRgba::rgb(238, 184, 38),
+            (Self::Green, _) => ColorRgba::rgb(52, 198, 108),
+            (Self::Teal, _) => ColorRgba::rgb(26, 182, 188),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
     Light,
@@ -128,6 +220,11 @@ impl DesignTokens {
                 motion_standard_ms: 180,
             },
         }
+    }
+
+    pub const fn with_accent(mut self, accent: AccentColor) -> Self {
+        self.accent = accent.color(self.mode);
+        self
     }
 
     pub const fn motion_duration_ms(self, policy: MaterialPolicy) -> u16 {

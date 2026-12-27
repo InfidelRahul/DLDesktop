@@ -12,7 +12,7 @@ pub use capabilities::{
 };
 pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
 pub use layout::{LayoutEngine, LayoutInputs, LayoutPolicy};
-pub use tokens::{ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
+pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
 pub use window::{WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId};
 
 #[cfg(test)]
