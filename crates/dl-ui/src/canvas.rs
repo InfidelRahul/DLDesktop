@@ -8,6 +8,17 @@ use dl_core::{ColorRgba, Rect};
 use crate::font::{glyph, measure_text_width, ADVANCE_X, GLYPH_H, GLYPH_W};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellIcon {
+    Launcher,
+    Overview,
+    Files,
+    Terminal,
+    Settings,
+    Monitor,
+    AppBadge(char),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
     /// `[R, G, B, A]` premultiplied (matches DRM `Fourcc::Abgr8888` on LE).
     RgbaPremul,
@@ -207,6 +218,255 @@ impl Canvas {
         if fw > 0 {
             self.fill_rounded_rect(Rect::new(rect.x, rect.y, fw, rect.height), r, fill, None);
         }
+    }
+
+    /// Draws an original atmospheric Golden Gate-inspired coastal twilight or daylight wallpaper
+    /// with smooth vertical gradient, horizon sun/glow, and layered coastal ridge silhouettes.
+    pub fn draw_wallpaper(&mut self, rect: Rect, dark: bool) {
+        let x0 = rect.x.max(0);
+        let y0 = rect.y.max(0);
+        let x1 = rect.right().min(self.width as i32);
+        let y1 = rect.bottom().min(self.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let w = (x1 - x0).max(1) as f32;
+        let h = (y1 - y0).max(1) as f32;
+        let glow_cx = 0.62f32;
+        let glow_cy = 0.60f32;
+
+        for py in y0..y1 {
+            let v = (py - y0) as f32 / h;
+            let (br, bg, bb) = if dark {
+                sky_gradient_dark(v)
+            } else {
+                sky_gradient_light(v)
+            };
+            for px in x0..x1 {
+                let u = (px - x0) as f32 / w;
+                let mut r = br;
+                let mut g = bg;
+                let mut b = bb;
+
+                // Soft horizon glow orb.
+                let dx = (u - glow_cx) * 1.15;
+                let dy = (v - glow_cy) * (h / w).max(0.75) * 0.72;
+                let d2 = dx * dx + dy * dy;
+                let halo = (-d2 * 5.2).exp();
+                let core = (-d2 * 24.0).exp();
+                if dark {
+                    r += halo * 96.0 + core * 115.0;
+                    g += halo * 46.0 + core * 88.0;
+                    b += halo * 52.0 + core * 54.0;
+                } else {
+                    r += halo * 48.0 + core * 60.0;
+                    g += halo * 38.0 + core * 48.0;
+                    b += halo * 16.0 + core * 28.0;
+                }
+
+                // Subtle layered coastal ridges for spatial depth.
+                let r1 = 0.66 - 0.055 * (u * 5.1 + 0.4).sin() - 0.025 * (u * 11.3).cos();
+                let r2 = 0.76 - 0.045 * (u * 4.2 + 2.2).sin() - 0.020 * (u * 9.7 + 1.1).cos();
+                let r3 = 0.87 - 0.032 * (u * 3.4 + 4.0).sin() - 0.015 * (u * 8.1 + 0.5).cos();
+                if v > r1 {
+                    let t = ((v - r1) * 14.0).clamp(0.0, 1.0);
+                    let (cr, cg, cb) = if dark { (28.0, 34.0, 58.0) } else { (112.0, 148.0, 192.0) };
+                    r = lerp(r, cr, t * 0.78);
+                    g = lerp(g, cg, t * 0.78);
+                    b = lerp(b, cb, t * 0.78);
+                }
+                if v > r2 {
+                    let t = ((v - r2) * 16.0).clamp(0.0, 1.0);
+                    let (cr, cg, cb) = if dark { (17.0, 24.0, 44.0) } else { (78.0, 114.0, 160.0) };
+                    r = lerp(r, cr, t * 0.88);
+                    g = lerp(g, cg, t * 0.88);
+                    b = lerp(b, cb, t * 0.88);
+                }
+                if v > r3 {
+                    let t = ((v - r3) * 18.0).clamp(0.0, 1.0);
+                    let (cr, cg, cb) = if dark { (10.0, 15.0, 29.0) } else { (52.0, 82.0, 126.0) };
+                    r = lerp(r, cr, t * 0.94);
+                    g = lerp(g, cg, t * 0.94);
+                    b = lerp(b, cb, t * 0.94);
+                }
+
+                // Micro-dither to prevent 8-bit gradient banding.
+                let dither = (((px * 73 + py * 151) & 15) as f32 / 15.0 - 0.5) * 1.4;
+                let idx = (py as usize * self.width + px as usize) * 4;
+                let px_out = [
+                    (r + dither).round().clamp(0.0, 255.0) as u8,
+                    (g + dither).round().clamp(0.0, 255.0) as u8,
+                    (b + dither).round().clamp(0.0, 255.0) as u8,
+                    255,
+                ];
+                let dst = &mut self.pixels[idx..idx + 4];
+                match self.format {
+                    PixelFormat::RgbaPremul => dst.copy_from_slice(&px_out),
+                    PixelFormat::Argb8888 => dst.copy_from_slice(&[px_out[2], px_out[1], px_out[0], 255]),
+                }
+            }
+        }
+    }
+
+    /// Draws a crisp original vector-style geometric shell icon inside `rect`.
+    pub fn draw_icon(&mut self, rect: Rect, icon: ShellIcon, fg: ColorRgba) {
+        let s = rect.width.min(rect.height).max(8) as f32;
+        let x0 = rect.x as f32 + (rect.width as f32 - s) * 0.5;
+        let y0 = rect.y as f32 + (rect.height as f32 - s) * 0.5;
+        let px = |f: f32| (x0 + s * f).round() as i32;
+        let py = |f: f32| (y0 + s * f).round() as i32;
+        let sz = |f: f32| (s * f).round().max(1.0) as u32;
+
+        match icon {
+            ShellIcon::Launcher => {
+                // 3x3 rounded app grid dots.
+                let dot = sz(0.16);
+                let rad = dot as f32 * 0.35;
+                for row in 0..3 {
+                    for col in 0..3 {
+                        let fx = 0.20 + col as f32 * 0.22;
+                        let fy = 0.20 + row as f32 * 0.22;
+                        self.fill_rounded_rect(Rect::new(px(fx), py(fy), dot, dot), rad, fg, None);
+                    }
+                }
+            }
+            ShellIcon::Overview => {
+                // Two layered floating window cards.
+                let back = Rect::new(px(0.18), py(0.20), sz(0.46), sz(0.38));
+                let front = Rect::new(px(0.36), py(0.40), sz(0.48), sz(0.40));
+                let mut dim = fg;
+                dim.a = dim.a.saturating_mul(160) / 255;
+                self.fill_rounded_rect(back, s * 0.08, ColorRgba::rgba(fg.r, fg.g, fg.b, 48), Some(dim));
+                self.fill_rounded_rect(front, s * 0.08, ColorRgba::rgba(fg.r, fg.g, fg.b, 110), Some(fg));
+            }
+            ShellIcon::Files => {
+                // Clean folder tab + body.
+                let tab = Rect::new(px(0.16), py(0.24), sz(0.30), sz(0.18));
+                let body = Rect::new(px(0.16), py(0.34), sz(0.68), sz(0.44));
+                let highlight = ColorRgba::rgba(255, 255, 255, 72);
+                self.fill_rounded_rect(tab, s * 0.06, fg, None);
+                self.fill_rounded_rect(body, s * 0.09, fg, None);
+                self.fill_rounded_rect(
+                    Rect::new(px(0.20), py(0.42), sz(0.60), sz(0.08)),
+                    s * 0.04,
+                    highlight,
+                    None,
+                );
+            }
+            ShellIcon::Terminal => {
+                // Crisp `>_` prompt.
+                let th = (s * 0.085).round().max(2.0);
+                for i in 0..10 {
+                    let t = i as f32 / 9.0;
+                    let cx1 = x0 + s * (0.24 + t * 0.19);
+                    let cy1 = y0 + s * (0.31 + t * 0.19);
+                    let cy2 = y0 + s * (0.69 - t * 0.19);
+                    self.fill_rounded_rect(
+                        Rect::new(cx1.round() as i32, cy1.round() as i32, th as u32, th as u32),
+                        th * 0.4,
+                        fg,
+                        None,
+                    );
+                    self.fill_rounded_rect(
+                        Rect::new(cx1.round() as i32, cy2.round() as i32, th as u32, th as u32),
+                        th * 0.4,
+                        fg,
+                        None,
+                    );
+                }
+                self.fill_rounded_rect(
+                    Rect::new(px(0.50), py(0.62), sz(0.28), sz(0.09)),
+                    th * 0.4,
+                    fg,
+                    None,
+                );
+            }
+            ShellIcon::Settings => {
+                // Three minimalist horizontal sliders with circular knobs.
+                let track_h = sz(0.07);
+                let knob = sz(0.18);
+                let rows = [(0.28f32, 0.34f32), (0.50, 0.60), (0.72, 0.40)];
+                let track_col = ColorRgba::rgba(fg.r, fg.g, fg.b, 120);
+                for (ry, kx) in rows {
+                    self.fill_rounded_rect(
+                        Rect::new(px(0.18), py(ry - 0.035), sz(0.64), track_h),
+                        track_h as f32 * 0.5,
+                        track_col,
+                        None,
+                    );
+                    self.fill_rounded_rect(
+                        Rect::new(px(kx - 0.09), py(ry - 0.09), knob, knob),
+                        knob as f32 * 0.5,
+                        fg,
+                        None,
+                    );
+                }
+            }
+            ShellIcon::Monitor => {
+                // Crisp ECG/pulse waveform inside subtle baseline frame.
+                let pts = [
+                    (0.14f32, 0.54f32),
+                    (0.30, 0.54),
+                    (0.39, 0.30),
+                    (0.49, 0.72),
+                    (0.60, 0.40),
+                    (0.69, 0.54),
+                    (0.86, 0.54),
+                ];
+                let th = (s * 0.08).round().max(2.0) as u32;
+                for seg in pts.windows(2) {
+                    let (ax, ay) = seg[0];
+                    let (bx, by) = seg[1];
+                    let steps = 14;
+                    for k in 0..=steps {
+                        let t = k as f32 / steps as f32;
+                        let fx = lerp(ax, bx, t);
+                        let fy = lerp(ay, by, t);
+                        self.fill_rounded_rect(
+                            Rect::new(px(fx), py(fy) - (th / 2) as i32, th, th),
+                            th as f32 * 0.4,
+                            fg,
+                            None,
+                        );
+                    }
+                }
+            }
+            ShellIcon::AppBadge(ch) => {
+                let txt = ch.to_ascii_uppercase().to_string();
+                let sc = ((s * 0.52) / GLYPH_H as f32).floor().max(1.0) as usize;
+                self.draw_text_centered(rect, &txt, fg, sc);
+            }
+        }
+    }
+}
+
+#[inline]
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+fn sky_gradient_dark(v: f32) -> (f32, f32, f32) {
+    if v < 0.36 {
+        let t = v / 0.36;
+        (lerp(11.0, 24.0, t), lerp(18.0, 38.0, t), lerp(42.0, 78.0, t))
+    } else if v < 0.64 {
+        let t = (v - 0.36) / 0.28;
+        (lerp(24.0, 78.0, t), lerp(38.0, 56.0, t), lerp(78.0, 96.0, t))
+    } else {
+        let t = ((v - 0.64) / 0.36).clamp(0.0, 1.0);
+        (lerp(78.0, 18.0, t), lerp(56.0, 22.0, t), lerp(96.0, 42.0, t))
+    }
+}
+
+#[inline]
+fn sky_gradient_light(v: f32) -> (f32, f32, f32) {
+    if v < 0.50 {
+        let t = v / 0.50;
+        (lerp(66.0, 140.0, t), lerp(128.0, 188.0, t), lerp(214.0, 238.0, t))
+    } else {
+        let t = ((v - 0.50) / 0.50).clamp(0.0, 1.0);
+        (lerp(140.0, 240.0, t), lerp(188.0, 206.0, t), lerp(238.0, 178.0, t))
     }
 }
 

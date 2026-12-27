@@ -6,5 +6,5 @@ pub mod font;
 #[cfg(feature = "wayland")]
 pub mod wayland_app;
 
-pub use canvas::{Canvas, PixelFormat};
+pub use canvas::{Canvas, PixelFormat, ShellIcon};
 pub use font::{measure_text_width, ADVANCE_X, GLYPH_H, GLYPH_W, LINE_H};
