@@ -235,22 +235,37 @@ impl Canvas {
             if m.w > 0 && m.h > 0 {
                 let gx0 = (pen_x + (m.left as f32) * ratio).round();
                 let gy0 = (baseline_y - (m.top as f32) * ratio).round();
-                let gw = (m.w as f32) * ratio;
-                let gh = (m.h as f32) * ratio;
-                let ix0 = gx0.floor() as i32;
-                let iy0 = gy0.floor() as i32;
-                let ix1 = (gx0 + gw).ceil() as i32;
-                let iy1 = (gy0 + gh).ceil() as i32;
-                let inv_ratio = 1.0 / ratio;
-                for py in iy0..iy1 {
-                    let fy = (py as f32 + 0.5 - gy0) * inv_ratio - 0.5;
-                    for px in ix0..ix1 {
-                        let fx = (px as f32 + 0.5 - gx0) * inv_ratio - 0.5;
-                        let raw = FontAtlas::sample_alpha(m.w, m.h, data, fx, fy);
-                        // Gentle stem-contrast curve eliminates soft bilinear grey halos around strokes.
-                        let cov = ((raw - 0.05) / 0.86).clamp(0.0, 1.0);
-                        if cov > 0.01 {
-                            self.blend_pixel(px, py, color, cov);
+                if (ratio - 1.0).abs() < 0.02 {
+                    // Exact 1:1 atlas-to-pixel blit: zero bilinear softening.
+                    let ix0 = gx0 as i32;
+                    let iy0 = gy0 as i32;
+                    for dy in 0..m.h {
+                        let row = dy * m.w;
+                        for dx in 0..m.w {
+                            let cov = data[row + dx] as f32 / 255.0;
+                            if cov > 0.01 {
+                                self.blend_pixel(ix0 + dx as i32, iy0 + dy as i32, color, cov);
+                            }
+                        }
+                    }
+                } else {
+                    let gw = (m.w as f32) * ratio;
+                    let gh = (m.h as f32) * ratio;
+                    let ix0 = gx0.floor() as i32;
+                    let iy0 = gy0.floor() as i32;
+                    let ix1 = (gx0 + gw).ceil() as i32;
+                    let iy1 = (gy0 + gh).ceil() as i32;
+                    let inv_ratio = 1.0 / ratio;
+                    for py in iy0..iy1 {
+                        let fy = (py as f32 + 0.5 - gy0) * inv_ratio - 0.5;
+                        for px in ix0..ix1 {
+                            let fx = (px as f32 + 0.5 - gx0) * inv_ratio - 0.5;
+                            let raw = FontAtlas::sample_alpha(m.w, m.h, data, fx, fy);
+                            // Tighter stem-contrast curve eliminates grey bilinear halos around strokes.
+                            let cov = ((raw - 0.08) / 0.80).clamp(0.0, 1.0);
+                            if cov > 0.01 {
+                                self.blend_pixel(px, py, color, cov);
+                            }
                         }
                     }
                 }

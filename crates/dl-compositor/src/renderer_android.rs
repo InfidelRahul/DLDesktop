@@ -153,8 +153,8 @@ void main() {\n\
         sat = clamp((sat - 0.5) * 1.06 + 0.5, 0.0, 1.0);\n\
         vec3 tinted = mix(sat, u_adaptive_tint.rgb, u_adaptive_tint.a);\n\
         tinted = mix(tinted, u_tint.rgb, u_tint.a);\n\
-        float top_edge = (1.0 - smoothstep(0.0, 1.4, v_local.y * u_rect_size.y)) * u_top_hl;\n\
-        float rim = smoothstep(-1.1, 0.0, d) * 0.18;\n\
+        float top_edge = (1.0 - smoothstep(0.0, 1.0, v_local.y * u_rect_size.y)) * u_top_hl;\n\
+        float rim = smoothstep(-1.0, 0.0, d) * 0.20;\n\
         gl_FragColor = vec4(clamp(tinted + vec3(top_edge + rim), 0.0, 1.0) * cov, cov);\n\
     } else if (u_swizzle == 4) {\n\
         vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;\n\
@@ -1359,6 +1359,8 @@ impl EglPresenter {
 
         let logical_w = state.output_info.logical_size.width.max(1) as f32;
         let logical_h = state.output_info.logical_size.height.max(1) as f32;
+        let px_scale_x = vw as f32 / logical_w;
+        let px_scale_y = vh as f32 / logical_h;
 
         unsafe {
             (self.gl.viewport)(0, 0, vw, vh);
@@ -1442,12 +1444,15 @@ impl EglPresenter {
                     }
                     CachedLayer::Chrome { logical_pos, logical_size, tex_id } => {
                         let Some(ref prog) = self.program else { break };
+                        // Snap chrome textures to exact physical pixels to prevent fractional subpixel blur.
+                        let sx = (logical_pos.0 as f32 * px_scale_x).round() / px_scale_x;
+                        let sy = (logical_pos.1 as f32 * px_scale_y).round() / px_scale_y;
                         Self::draw_quad(
                             &self.gl,
                             prog,
                             tex_id,
-                            logical_pos.0 as f32,
-                            logical_pos.1 as f32,
+                            sx,
+                            sy,
                             logical_size.0 as f32,
                             logical_size.1 as f32,
                             0,
@@ -1477,10 +1482,13 @@ impl EglPresenter {
                                 };
                                 let wl_surf = top.wl_surface().clone();
                                 let radius = state.shell.tokens().radius_window as f32;
+                                // Snap client surface origin to physical pixels for razor-sharp glyphs & 1px lines.
+                                let wx = (dest.x as f32 * px_scale_x).round() / px_scale_x;
+                                let wy = (dest.y as f32 * px_scale_y).round() / px_scale_y;
                                 self.upload_and_draw_surface(
                                     &wl_surf,
-                                    dest.x as f32,
-                                    dest.y as f32,
+                                    wx,
+                                    wy,
                                     draw_scale,
                                     radius,
                                     if in_overview { None } else { Some(dest) },
