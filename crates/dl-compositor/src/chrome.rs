@@ -15,9 +15,11 @@ fn cmd_rect(cmd: &SceneCommand) -> Option<Rect> {
     match cmd {
         SceneCommand::Wallpaper { rect, .. }
         | SceneCommand::Icon { rect, .. }
-        | SceneCommand::ClockWidget { rect, .. }
         | SceneCommand::RoundedRect { rect, .. }
         | SceneCommand::Text { rect, .. } => Some(*rect),
+        SceneCommand::ClockWidget { rect, .. } => {
+            Some(Rect::new(rect.x - 8, rect.y - 6, rect.width + 16, rect.height + 16))
+        }
         SceneCommand::GradientRect { rect, shadow_spread, shadow_offset_y, .. } => {
             let s = *shadow_spread as i32;
             let oy = *shadow_offset_y as i32;
@@ -127,60 +129,51 @@ pub(crate) fn rasterize_span_to_canvas(
                 let ry = (rect.y - min_y) * bs as i32;
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
+                let rad = (rh as f32) * 0.5;
+                // Luminous light-frosted single-line glass pill matching the approved portrait concept.
                 let (top_c, bot_c) = if *dark {
-                    (ColorRgba::rgba(26, 34, 52, 148), ColorRgba::rgba(14, 20, 32, 134))
+                    (ColorRgba::rgba(248, 250, 255, 162), ColorRgba::rgba(220, 228, 244, 128))
                 } else {
-                    (ColorRgba::rgba(255, 255, 255, 172), ColorRgba::rgba(238, 244, 252, 146))
+                    (ColorRgba::rgba(255, 255, 255, 206), ColorRgba::rgba(232, 240, 252, 174))
                 };
-                let border = if *dark {
-                    ColorRgba::rgba(255, 255, 255, 68)
-                } else {
-                    ColorRgba::rgba(255, 255, 255, 210)
-                };
-                let fg = if *dark {
-                    ColorRgba::rgb(252, 253, 255)
-                } else {
-                    ColorRgba::rgb(16, 22, 34)
-                };
-                let sub = if *dark {
-                    ColorRgba::rgba(226, 234, 248, 238)
-                } else {
-                    ColorRgba::rgba(44, 54, 72, 232)
-                };
+                let border = ColorRgba::rgba(255, 255, 255, if *dark { 184 } else { 235 });
+                let fg = ColorRgba::rgb(20, 26, 38);
+                let sub = ColorRgba::rgba(36, 44, 62, 232);
+                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 6.0 * bs as f32, 2 * bs as i32, 64);
                 canvas.fill_rounded_rect_gradient(
                     Rect::new(rx, ry, rw, rh),
-                    20.0 * bs as f32,
+                    rad,
                     top_c,
                     bot_c,
                     Some(border),
-                    Some(ColorRgba::rgba(255, 255, 255, if *dark { 86 } else { 230 })),
+                    Some(ColorRgba::rgba(255, 255, 255, 228)),
                 );
+                let px = (13.0 * bs as f32).min(rh as f32 * 0.42);
                 if date.is_empty() {
-                    canvas.draw_text_ttf_centered(
-                        Rect::new(rx, ry, rw, rh),
-                        time,
-                        fg,
-                        FontFace::Clock,
-                        (30.0 * bs as f32).min(rh as f32 * 0.62),
-                        *dark,
-                    );
+                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), time, fg, FontFace::SansBold, px, false);
                 } else {
-                    let top_h = (rh * 58) / 100;
-                    canvas.draw_text_ttf_centered(
-                        Rect::new(rx, ry + (4 * bs as i32), rw, top_h),
-                        time,
-                        fg,
-                        FontFace::Clock,
-                        (26.0 * bs as f32).min(top_h as f32 * 0.85),
-                        *dark,
-                    );
-                    canvas.draw_text_ttf_centered(
-                        Rect::new(rx, ry + top_h as i32 - (2 * bs as i32), rw, rh.saturating_sub(top_h)),
+                    let bold = FontAtlas::for_face(FontFace::SansBold);
+                    let sans = FontAtlas::for_face(FontFace::Sans);
+                    let tw = bold.measure_width(time, px);
+                    let dw = sans.measure_width(date, px);
+                    let sep_gap = 18.0 * bs as f32;
+                    let total_w = tw + sep_gap + dw;
+                    let start_x = rx as f32 + (rw as f32 - total_w) * 0.5;
+                    let ty_time = bold.centered_text_y(ry, rh, px);
+                    let ty_date = sans.centered_text_y(ry, rh, px);
+                    canvas.draw_text_ttf(start_x.round() as i32, ty_time, time, fg, FontFace::SansBold, px, None);
+                    let dot_d = (3.0 * bs as f32).round().max(2.0) as u32;
+                    let dot_x = (start_x + tw + sep_gap * 0.5 - dot_d as f32 * 0.5).round() as i32;
+                    let dot_y = ry + ((rh.saturating_sub(dot_d)) / 2) as i32;
+                    canvas.fill_rounded_rect(Rect::new(dot_x, dot_y, dot_d, dot_d), dot_d as f32 * 0.5, sub, None);
+                    canvas.draw_text_ttf(
+                        (start_x + tw + sep_gap).round() as i32,
+                        ty_date,
                         date,
                         sub,
-                        FontFace::SansBold,
-                        11.5 * bs as f32,
-                        *dark,
+                        FontFace::Sans,
+                        px,
+                        None,
                     );
                 }
             }

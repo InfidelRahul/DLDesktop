@@ -91,8 +91,9 @@ void main() {\n\
 //   0 = RGBA premul (dl-ui Canvas)
 //   1 = BGRA -> RGBA premul (wl_shm Argb8888)
 //   2 = BGRX -> RGB1 (wl_shm Xrgb8888)
-//   3 = Blurred Liquid Glass rounded-rect backdrop (samples u_tex at screen UV, SDF mask + subtle rim)
+//   3 = Blurred Liquid Glass rounded-rect backdrop (saturated light-scattering frost + specular Fresnel rim)
 //   4 = Gaussian blur pass (horizontal/vertical via u_blur_dir)
+//   5 = Wallpaper photo (subtle saturation/contrast lift for rich dusk vibrancy)
 const FRAG_SRC: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
@@ -121,8 +122,11 @@ void main() {\n\
         float d = sdRoundBox(p, halfSz, r);\n\
         float cov = clamp(0.5 - d, 0.0, 1.0);\n\
         vec3 col = texture2D(u_tex, vec2(v_screen.x, 1.0 - v_screen.y)).rgb;\n\
-        float rim = smoothstep(-2.0, 0.0, d) * 0.09;\n\
-        gl_FragColor = vec4((col + vec3(rim)) * cov, cov);\n\
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));\n\
+        col = clamp(mix(vec3(luma), col, 1.32) * 1.16 + vec3(0.06), 0.0, 1.0);\n\
+        float rim = smoothstep(-2.4, 0.0, d) * 0.24;\n\
+        float sheen = (1.0 - smoothstep(0.0, 0.45, v_local.y)) * 0.07;\n\
+        gl_FragColor = vec4(clamp(col + vec3(rim + sheen), 0.0, 1.0) * cov, cov);\n\
     } else if (u_swizzle == 4) {\n\
         vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;\n\
         sum += texture2D(u_tex, v_uv + u_blur_dir * 1.384615).rgb * 0.316216;\n\
@@ -130,6 +134,11 @@ void main() {\n\
         sum += texture2D(u_tex, v_uv + u_blur_dir * 3.230769).rgb * 0.070270;\n\
         sum += texture2D(u_tex, v_uv - u_blur_dir * 3.230769).rgb * 0.070270;\n\
         gl_FragColor = vec4(sum, 1.0);\n\
+    } else if (u_swizzle == 5) {\n\
+        vec3 col = texture2D(u_tex, v_uv).rgb;\n\
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));\n\
+        col = clamp(mix(vec3(luma), col, 1.16) * 1.05, 0.0, 1.0);\n\
+        gl_FragColor = vec4(col, 1.0);\n\
     } else {\n\
         gl_FragColor = texture2D(u_tex, v_uv);\n\
     }\n\
@@ -244,6 +253,7 @@ struct GlesApi {
     clear_color: unsafe extern "C" fn(f32, f32, f32, f32),
     clear: unsafe extern "C" fn(c_uint),
     enable: unsafe extern "C" fn(c_uint),
+    disable: unsafe extern "C" fn(c_uint),
     blend_func: unsafe extern "C" fn(c_uint, c_uint),
     gen_textures: unsafe extern "C" fn(c_int, *mut c_uint),
     delete_textures: unsafe extern "C" fn(c_int, *const c_uint),
@@ -302,6 +312,7 @@ impl GlesApi {
             clear_color: sym(h, b"glClearColor\0")?,
             clear: sym(h, b"glClear\0")?,
             enable: sym(h, b"glEnable\0")?,
+            disable: sym(h, b"glDisable\0")?,
             blend_func: sym(h, b"glBlendFunc\0")?,
             gen_textures: sym(h, b"glGenTextures\0")?,
             delete_textures: sym(h, b"glDeleteTextures\0")?,
@@ -679,6 +690,7 @@ impl EglPresenter {
 
         const QUAD: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         (gl.use_program)(prog.id);
+        (gl.disable)(GL_BLEND);
         (gl.uniform_1i)(prog.u_tex, 0);
         (gl.uniform_2f)(prog.u_viewport, 1.0, 1.0);
         (gl.uniform_4f)(prog.u_rect, 0.0, 0.0, 1.0, 1.0);
@@ -725,6 +737,7 @@ impl EglPresenter {
         (gl.bind_framebuffer)(GL_FRAMEBUFFER, 0);
         (gl.delete_framebuffers)(1, &fbo);
         (gl.delete_textures)(1, &tex_a);
+        (gl.enable)(GL_BLEND);
         Some(tex_b)
     }
 
@@ -1182,7 +1195,7 @@ impl EglPresenter {
                         (self.gl.bind_texture)(GL_TEXTURE_2D, tex_id);
                         (self.gl.uniform_4f)(prog.u_rect, rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
                         (self.gl.uniform_4f)(prog.u_uv_rect, uv_rect.0, uv_rect.1, uv_rect.2, uv_rect.3);
-                        (self.gl.uniform_1i)(prog.u_swizzle, 0);
+                        (self.gl.uniform_1i)(prog.u_swizzle, 5);
                         (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                     }
                     CachedLayer::GlassBackdrop { rect, radius } => {
