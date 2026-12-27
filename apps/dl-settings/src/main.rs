@@ -637,44 +637,42 @@ impl WaylandApp for SettingsApp {
         let bold = FontAtlas::for_face(FontFace::SansBold);
 
         let pct = self.settings.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX) as u16;
-        let bg_a = ((pct * 155) / 100).clamp(18, 198) as u8;
-        let side_a = (bg_a as u16 + 22).min(220) as u8;
-        let card_top_a = ((pct * 135) / 100 + 26).clamp(32, 212) as u8;
-        let card_bot_a = ((pct * 120) / 100 + 18).clamp(24, 196) as u8;
+        let bg_a = ((pct * 175) / 100 + 48).clamp(64, 232) as u8;
+        let side_a = (bg_a as u16 + 16).min(238) as u8;
         let bg = if dark {
-            ColorRgba::rgba(18, 22, 34, bg_a)
+            ColorRgba::rgba(14, 16, 22, bg_a)
         } else {
-            ColorRgba::rgba(242, 244, 250, bg_a)
+            ColorRgba::rgba(248, 250, 254, bg_a)
         };
         let sidebar_bg = if dark {
-            ColorRgba::rgba(22, 27, 40, side_a)
+            ColorRgba::rgba(18, 20, 28, side_a)
         } else {
-            ColorRgba::rgba(232, 236, 246, side_a)
+            ColorRgba::rgba(238, 242, 250, side_a)
         };
         let card_top = if dark {
-            ColorRgba::rgba(46, 54, 72, card_top_a)
+            ColorRgba::rgba(255, 255, 255, 20)
         } else {
-            ColorRgba::rgba(255, 255, 255, card_top_a)
+            ColorRgba::rgba(255, 255, 255, 210)
         };
         let card_bot = if dark {
-            ColorRgba::rgba(32, 38, 52, card_bot_a)
+            ColorRgba::rgba(255, 255, 255, 10)
         } else {
-            ColorRgba::rgba(246, 249, 254, card_bot_a)
+            ColorRgba::rgba(246, 249, 255, 196)
         };
         let pill_off = if dark {
-            ColorRgba::rgba(52, 60, 78, ((pct * 130) / 100 + 36).clamp(44, 210) as u8)
+            ColorRgba::rgba(255, 255, 255, 22)
         } else {
-            ColorRgba::rgba(226, 232, 242, ((pct * 120) / 100 + 60).clamp(72, 226) as u8)
+            ColorRgba::rgba(18, 22, 40, 18)
         };
         let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 58)
+            ColorRgba::rgba(255, 255, 255, 34)
         } else {
-            ColorRgba::rgba(15, 23, 42, 28)
+            ColorRgba::rgba(18, 22, 40, 26)
         });
         let divider = if dark {
-            ColorRgba::rgba(255, 255, 255, 36)
+            ColorRgba::rgba(255, 255, 255, 26)
         } else {
-            ColorRgba::rgba(15, 23, 42, 22)
+            ColorRgba::rgba(18, 22, 40, 20)
         };
         let off_track = if dark {
             ColorRgba::rgb(68, 74, 90)
@@ -754,8 +752,18 @@ impl WaylandApp for SettingsApp {
         match self.page {
             SettingsPage::Appearance => {
                 let show_preview = content_w >= 410;
-                let prev_w = if spacious { 340u32 } else { 150u32 };
-                let prev_h = if spacious { 220u32 } else { 98u32 };
+                let prev_w = if content_w >= 760 {
+                    340u32
+                } else if spacious {
+                    (content_w * 42 / 100).clamp(180, 270)
+                } else {
+                    150u32
+                };
+                let prev_h = if spacious {
+                    (prev_w * 220 / 340).max(136)
+                } else {
+                    98u32
+                };
                 let left_w = if show_preview { content_w.saturating_sub(prev_w + 18) } else { content_w };
 
                 // Theme Mode: Light / Dark / Auto pills (100x30 on spacious).
@@ -926,8 +934,9 @@ impl WaylandApp for SettingsApp {
                 }
                 let wy = cursor_y + 22;
                 let wgap = 8u32;
-                let tw = if spacious { 86u32 } else { (content_w.saturating_sub(wgap * 3) / 4).clamp(62, 86) };
-                let th = if spacious { 68u32 } else { 52u32 };
+                let wp_avail = if show_preview { left_w } else { content_w };
+                let tw = (wp_avail.saturating_sub(wgap * 3) / 4).clamp(52, 86);
+                let th = ((tw * 68) / 86).clamp(44, 68);
                 for wp_id in 0..4u8 {
                     let tr = Rect::new(content_x + (wp_id as u32 * (tw + wgap)) as i32, wy, tw, th);
                     if overlaps_v(tr, view_top, view_bot) {
@@ -1402,6 +1411,31 @@ mod tests {
         assert!(!app.on_event(AppEvent::TouchDown { slot: 0, x: wp_rect.x + 10, y: wp_rect.y + 10 }));
         assert!(app.on_event(AppEvent::TouchUp { slot: 0 }));
         assert_eq!(load_settings(&dir).wallpaper_id, 2, "touch tap must switch wallpaper");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn portrait_settings_thumbnails_never_overlap_preview() {
+        let dir = env::temp_dir().join(format!("dl_settings_port_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut app = SettingsApp::new(dir.clone());
+        let mut canvas = Canvas::new(662, 900, dl_ui::PixelFormat::Argb8888);
+        app.render(&mut canvas);
+        let content_w = 662u32 - 36;
+        let prev_w = (content_w * 42 / 100).clamp(180, 270);
+        let left_w = content_w - prev_w - 18;
+        let prev_x = 20i32 + left_w as i32 + 18;
+        for wp_id in 0..4u8 {
+            let (rect, _) = app
+                .hit_targets
+                .iter()
+                .find(|(_, t)| matches!(t, HitTarget::Wallpaper(id) if *id == wp_id))
+                .expect("wallpaper thumbnail hit target");
+            assert!(
+                rect.right() <= prev_x - 10,
+                "wallpaper {wp_id} overlaps preview: {rect:?} vs prev_x={prev_x}"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
