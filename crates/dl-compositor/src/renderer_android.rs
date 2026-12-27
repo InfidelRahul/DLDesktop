@@ -25,7 +25,7 @@ use smithay::wayland::shm::with_buffer_contents;
 use smithay::wayland::viewporter::ViewportCachedState;
 
 use crate::chrome::{rasterize_span_to_canvas, span_bounds_and_key};
-use crate::dmabuf_android::{AndroidZeroCopyCaps, DmabufAndroidApi};
+use crate::dmabuf_android::{AndroidZeroCopyCaps, DmabufAndroidApi, RawAhbTex};
 use crate::state::DlCompositorState;
 
 const RTLD_LAZY: c_int = 1;
@@ -515,6 +515,7 @@ pub struct EglPresenter {
     chrome_cache: HashMap<u64, ChromeTex>,
     cache_gen: u64,
     window_textures: HashMap<ObjectId, WindowTex>,
+    ahb_textures: HashMap<WindowId, RawAhbTex>,
     tight_scratch: Vec<u8>,
 }
 
@@ -694,6 +695,7 @@ impl EglPresenter {
                 chrome_cache: HashMap::new(),
                 cache_gen: 0,
                 window_textures: HashMap::new(),
+                ahb_textures: HashMap::new(),
                 tight_scratch: Vec::new(),
             })
         }
@@ -778,6 +780,43 @@ impl EglPresenter {
         unsafe { self.dmabuf_api.as_ref()?.export_release_fence(self.display) }
     }
 
+    /// Receives an `AHardwareBuffer` handle (+ optional acquire fence FD) from `sock_fd`
+    /// and binds it zero-copy to `window_id` for direct GPU compositing.
+    pub fn import_ahb_frame_from_socket(
+        &mut self,
+        window_id: WindowId,
+        sock_fd: std::os::unix::io::RawFd,
+        has_acquire_fence: bool,
+    ) -> Result<bool, String> {
+        if self.surface == EGL_NO_SURFACE {
+            return Err("no active EGL surface".into());
+        }
+        let Some(ref api) = self.dmabuf_api else {
+            return Err("dmabuf/AHB API not probed".into());
+        };
+        let (tex, acquire_waited) = unsafe {
+            let (tex, waited) = api.import_ahb_raw(
+                self.display,
+                sock_fd,
+                has_acquire_fence,
+                self.gl.gen_textures,
+                self.gl.bind_texture,
+            )?;
+            (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            (self.gl.tex_parameter_i)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            (tex, waited)
+        };
+        if let Some(old) = self.ahb_textures.insert(window_id, tex) {
+            unsafe {
+                api.destroy_ahb_raw(self.display, old, self.gl.delete_textures);
+            }
+        }
+        self.force_redraw = true;
+        Ok(acquire_waited)
+    }
+
     /// Releases cached zero-copy `EGLImageKHR` + textures for Wayland buffers destroyed by clients.
     pub fn destroy_buffers(&mut self, destroyed_ids: Vec<ObjectId>) {
         if destroyed_ids.is_empty() {
@@ -819,6 +858,13 @@ impl EglPresenter {
                         }
                     }
                     (self.gl.delete_textures)(1, &wt.tex_id);
+                }
+                if let Some(ref api) = self.dmabuf_api {
+                    for (_, ahb) in self.ahb_textures.drain() {
+                        api.destroy_ahb_raw(self.display, ahb, self.gl.delete_textures);
+                    }
+                } else {
+                    self.ahb_textures.clear();
                 }
                 if let Some(prog) = self.program.take() {
                     (self.gl.delete_program)(prog.id);
@@ -1485,6 +1531,23 @@ impl EglPresenter {
         if self.surface == EGL_NO_SURFACE {
             return Ok(false);
         }
+        if !self.ahb_textures.is_empty() {
+            let dead: Vec<WindowId> = self
+                .ahb_textures
+                .keys()
+                .copied()
+                .filter(|wid| state.wm.window(*wid).is_none())
+                .collect();
+            if let Some(ref api) = self.dmabuf_api {
+                for wid in dead {
+                    if let Some(old) = self.ahb_textures.remove(&wid) {
+                        unsafe {
+                            api.destroy_ahb_raw(self.display, old, self.gl.delete_textures);
+                        }
+                    }
+                }
+            }
+        }
         let (vw, vh) = unsafe {
             let mut surf_w: c_int = 0;
             let mut surf_h: c_int = 0;
@@ -1620,7 +1683,36 @@ impl EglPresenter {
                         );
                     }
                     CachedLayer::WindowSlot { window_id, dest, in_overview } => {
-                        if let Some(win) = state.window_element(window_id) {
+                        let radius = if in_overview {
+                            0.0
+                        } else {
+                            state.shell.tokens().radius_window as f32
+                        };
+                        // Snap client surface origin to physical pixels for razor-sharp glyphs & 1px lines.
+                        let wx = (dest.x as f32 * px_scale_x).round() / px_scale_x;
+                        let wy = (dest.y as f32 * px_scale_y).round() / px_scale_y;
+                        // Priority 1: zero-copy AHardwareBuffer imported over `ahb-bridge.sock`.
+                        if let Some(tex) = self.ahb_textures.get(&window_id) {
+                            if let Some(ref prog) = self.program {
+                                let dw = dest.width.max(1) as f32;
+                                let dh = dest.height.max(1) as f32;
+                                (self.gl.uniform_2f)(prog.u_rect_size, dw, dh);
+                                (self.gl.uniform_1f)(prog.u_radius, radius);
+                                let swizzle = if tex.opaque { 9 } else { 8 };
+                                Self::draw_quad_uv(
+                                    &self.gl,
+                                    prog,
+                                    tex.tex_id,
+                                    wx,
+                                    wy,
+                                    dw,
+                                    dh,
+                                    1.0,
+                                    1.0,
+                                    swizzle,
+                                );
+                            }
+                        } else if let Some(win) = state.window_element(window_id) {
                             if let Some(top) = win.toplevel() {
                                 let draw_scale = if in_overview {
                                     let base_w = state
@@ -1642,10 +1734,6 @@ impl EglPresenter {
                                     1.0
                                 };
                                 let wl_surf = top.wl_surface().clone();
-                                let radius = state.shell.tokens().radius_window as f32;
-                                // Snap client surface origin to physical pixels for razor-sharp glyphs & 1px lines.
-                                let wx = (dest.x as f32 * px_scale_x).round() / px_scale_x;
-                                let wy = (dest.y as f32 * px_scale_y).round() / px_scale_y;
                                 self.upload_and_draw_surface(
                                     &wl_surf,
                                     wx,
@@ -1825,5 +1913,190 @@ mod tests {
         }
         let non_zero = pixels.chunks_exact(4).filter(|p| p[0] | p[1] | p[2] != 0).count();
         assert!(non_zero > 1000, "expected rendered shell pixels, got {non_zero}");
+    }
+
+    #[test]
+    fn ahb_zero_copy_round_trip_with_native_fences_on_device() {
+        use std::io::{Read, Write};
+        use std::os::unix::io::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use crate::dmabuf_android::{
+            send_fd_with_tag, wait_fence_fd, AhbFrameHeader, AhbProducer,
+            AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN,
+            AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, AHB_HEADER_BYTES,
+        };
+
+        static TEST_XKB_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        let xkb_root = TEST_XKB_DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("dl-gles-xkb-shared-{}", std::process::id()));
+            crate::keymap::ensure_xkb_config_root(&dir).expect("ensure xkb").expect("xkb root")
+        });
+        if std::env::var_os("XKB_CONFIG_ROOT").is_none() {
+            std::env::set_var("XKB_CONFIG_ROOT", xkb_root);
+        }
+
+        let mut presenter =
+            EglPresenter::new_with_surface_type(EGL_PBUFFER_BIT, ThemeMode::Dark)
+                .expect("init Android libEGL.so + libGLESv2.so");
+        presenter.attach_pbuffer(360, 640).expect("attach pbuffer");
+        let caps = presenter.zero_copy_caps();
+        if !caps.ahb_interop {
+            eprintln!("skipping AHB E2E: ahb_interop=false on this device");
+            return;
+        }
+
+        let display: Display<DlCompositorState> = Display::new().unwrap();
+        let output_info = OutputInfo::from_physical(
+            1,
+            Size::new(360, 640),
+            120,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let dl_caps = PlatformCapabilities {
+            graphics: GraphicsCapabilities {
+                hardware_acceleration: true,
+                dmabuf_import: false,
+                explicit_sync: caps.explicit_sync,
+                blur_supported: true,
+            },
+            display: DisplayCapabilities {
+                rotation: true,
+                multiple_outputs: false,
+                refresh_rate_control: false,
+                safe_area_insets: true,
+            },
+            input: InputCapabilities { touch: true, pointer: true, keyboard: true, stylus: false },
+            system: SystemCapabilities {
+                audio: false,
+                networking: false,
+                battery: false,
+                notifications: false,
+            },
+            integration: IntegrationCapabilities {
+                clipboard: false,
+                ime: false,
+                file_portal: false,
+            },
+        };
+        let mut state = DlCompositorState::new(&display.handle(), output_info, dl_caps, None)
+            .expect("create DlCompositorState");
+        let w1 = state.wm.create_window(
+            dl_core::WindowRole::Toplevel,
+            "org.dl.ahb.test",
+            "AHB Zero-Copy",
+            Rect::new(20, 60, 220, 220),
+        );
+        state.wm.map_window(w1).expect("map window");
+        state.wm.focus_window(w1).expect("focus window");
+
+        let slot_rect = state
+            .build_shell_scene()
+            .into_iter()
+            .find_map(|c| match c {
+                SceneCommand::WindowSurfaceSlot { window_id, dest, .. } if window_id == w1 => Some(dest),
+                _ => None,
+            })
+            .expect("WindowSurfaceSlot emitted for mapped window");
+
+        let (mut prod_sock, mut cons_sock) = UnixStream::pair().expect("UnixStream::pair");
+        let timeout = Some(std::time::Duration::from_secs(3));
+        prod_sock.set_read_timeout(timeout).unwrap();
+        prod_sock.set_write_timeout(timeout).unwrap();
+        cons_sock.set_read_timeout(timeout).unwrap();
+        cons_sock.set_write_timeout(timeout).unwrap();
+
+        let (expected_r, expected_g, expected_b) = (0x22u8, 0xCCu8, 0xFFu8);
+        let prod_thread = std::thread::spawn(move || {
+            let prod = AhbProducer::allocate(
+                128,
+                128,
+                AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+                AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE,
+            )
+            .expect("AhbProducer::allocate");
+            let mut rgba = Vec::with_capacity(128 * 128 * 4);
+            for _ in 0..(128 * 128) {
+                rgba.extend_from_slice(&[expected_r, expected_g, expected_b, 0xFF]);
+            }
+            let acq_fence = prod.write_rgba_and_unlock(&rgba).expect("write_rgba_and_unlock");
+            let had_acq = acq_fence.is_some();
+            let rel_fence = prod
+                .send_frame(&mut prod_sock, w1.0, acq_fence)
+                .expect("AhbProducer::send_frame");
+            let rel_info = rel_fence.map(|fd| wait_fence_fd(fd.as_raw_fd(), 2000));
+            (prod.desc.stride, had_acq, rel_info)
+        });
+
+        let mut hdr_buf = [0u8; AHB_HEADER_BYTES];
+        cons_sock.read_exact(&mut hdr_buf).expect("read DLAH header");
+        let hdr = AhbFrameHeader::decode(&hdr_buf).expect("decode DLAH header");
+        assert_eq!(hdr.window_id, w1.0);
+        let acq_waited = presenter
+            .import_ahb_frame_from_socket(
+                WindowId(hdr.window_id),
+                cons_sock.as_raw_fd(),
+                hdr.has_acquire_fence,
+            )
+            .expect("import_ahb_frame_from_socket");
+        let rendered = presenter.render_scene(&state).expect("render AHB scene");
+        assert!(rendered, "AHB import must trigger compositor redraw");
+        let rel_fence = presenter.export_release_fence();
+        if caps.explicit_sync {
+            assert!(rel_fence.is_some(), "expected EGL_ANDROID_native_fence_sync release fence FD");
+        }
+        let reply = [1u8, rel_fence.is_some() as u8, 0u8, 0u8];
+        cons_sock.write_all(&reply).expect("write AHB reply");
+        if let Some(ref rf) = rel_fence {
+            send_fd_with_tag(cons_sock.as_raw_fd(), 1, rf.as_raw_fd()).expect("send release fence");
+        }
+
+        let (stride, had_acq, rel_info) = prod_thread.join().expect("producer thread join");
+
+        let sample_x = (slot_rect.x + slot_rect.width as i32 / 2).clamp(0, 359);
+        let sample_y_top = (slot_rect.y + slot_rect.height as i32 / 2).clamp(0, 639);
+        let gl_y = 639 - sample_y_top;
+        let mut px = [0u8; 4];
+        unsafe {
+            (presenter.gl.read_pixels)(
+                sample_x,
+                gl_y,
+                1,
+                1,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                px.as_mut_ptr() as *mut c_void,
+            );
+        }
+        eprintln!(
+            "live AHB E2E: stride={} acquire_fd={} acquire_waited={} release_fence={:?} slot=({},{},{}x{}) sample=({},{}) rgba=({},{},{},{})",
+            stride,
+            had_acq,
+            acq_waited,
+            rel_info,
+            slot_rect.x,
+            slot_rect.y,
+            slot_rect.width,
+            slot_rect.height,
+            sample_x,
+            sample_y_top,
+            px[0],
+            px[1],
+            px[2],
+            px[3]
+        );
+        if let Some(signaled) = rel_info {
+            assert!(signaled, "native release fence FD did not signal within 2000ms");
+        }
+        assert!(
+            (px[0] as i32 - expected_r as i32).abs() <= 4
+                && (px[1] as i32 - expected_g as i32).abs() <= 4
+                && (px[2] as i32 - expected_b as i32).abs() <= 4,
+            "expected zero-copy AHB RGB near ({expected_r},{expected_g},{expected_b}), got ({},{},{})",
+            px[0],
+            px[1],
+            px[2]
+        );
     }
 }
