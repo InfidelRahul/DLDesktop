@@ -18,7 +18,7 @@ use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 pub const CONFIG_VERSION: u32 = 2;
 const FOOTER_H: u32 = 44;
 const TAB_BAR_H: u32 = 42;
-const OPACITY_MIN: u8 = 30;
+const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
 
 const WALLPAPER_NAMES: [&str; 4] = ["Golden", "Alpine", "Nebula", "Azure"];
@@ -170,7 +170,7 @@ impl Default for DlSettings {
             accent: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
             blur_enabled: true,
-            glass_opacity_pct: 70,
+            glass_opacity_pct: 30,
             wallpaper_id: 0,
             reduced_motion: false,
             high_contrast: false,
@@ -632,20 +632,45 @@ impl WaylandApp for SettingsApp {
         let sans = FontAtlas::for_face(FontFace::Sans);
         let bold = FontAtlas::for_face(FontFace::SansBold);
 
-        let bg = if dark { ColorRgba::rgb(26, 30, 40) } else { ColorRgba::rgb(242, 244, 250) };
-        let sidebar_bg = if dark { ColorRgba::rgb(32, 36, 48) } else { ColorRgba::rgb(232, 236, 246) };
-        let card_top = if dark { ColorRgba::rgb(42, 48, 62) } else { ColorRgba::rgb(255, 255, 255) };
-        let card_bot = if dark { ColorRgba::rgb(34, 39, 52) } else { ColorRgba::rgb(248, 250, 254) };
-        let pill_off = if dark { ColorRgba::rgb(52, 58, 74) } else { ColorRgba::rgb(226, 232, 242) };
-        let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 34)
+        let pct = self.settings.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX) as u16;
+        let bg_a = ((pct * 155) / 100).clamp(18, 198) as u8;
+        let side_a = (bg_a as u16 + 22).min(220) as u8;
+        let card_top_a = ((pct * 135) / 100 + 26).clamp(32, 212) as u8;
+        let card_bot_a = ((pct * 120) / 100 + 18).clamp(24, 196) as u8;
+        let bg = if dark {
+            ColorRgba::rgba(18, 22, 34, bg_a)
         } else {
-            ColorRgba::rgba(15, 23, 42, 24)
+            ColorRgba::rgba(242, 244, 250, bg_a)
+        };
+        let sidebar_bg = if dark {
+            ColorRgba::rgba(22, 27, 40, side_a)
+        } else {
+            ColorRgba::rgba(232, 236, 246, side_a)
+        };
+        let card_top = if dark {
+            ColorRgba::rgba(46, 54, 72, card_top_a)
+        } else {
+            ColorRgba::rgba(255, 255, 255, card_top_a)
+        };
+        let card_bot = if dark {
+            ColorRgba::rgba(32, 38, 52, card_bot_a)
+        } else {
+            ColorRgba::rgba(246, 249, 254, card_bot_a)
+        };
+        let pill_off = if dark {
+            ColorRgba::rgba(52, 60, 78, ((pct * 130) / 100 + 36).clamp(44, 210) as u8)
+        } else {
+            ColorRgba::rgba(226, 232, 242, ((pct * 120) / 100 + 60).clamp(72, 226) as u8)
+        };
+        let border = Some(if dark {
+            ColorRgba::rgba(255, 255, 255, 58)
+        } else {
+            ColorRgba::rgba(15, 23, 42, 28)
         });
         let divider = if dark {
-            ColorRgba::rgba(255, 255, 255, 24)
+            ColorRgba::rgba(255, 255, 255, 36)
         } else {
-            ColorRgba::rgba(15, 23, 42, 20)
+            ColorRgba::rgba(15, 23, 42, 22)
         };
         let off_track = if dark {
             ColorRgba::rgb(68, 74, 90)
@@ -940,11 +965,11 @@ impl WaylandApp for SettingsApp {
                     let cw = content_w.saturating_sub(cgap * 2) / 3;
                     let ch = 118u32;
 
-                    // Card 1: Transparency & Blur (interactive opacity slider + live blur toggle!)
+                    // Card 1: Transparency & Blur (interactive opacity/blur slider + live blur toggle!)
                     let c1 = Rect::new(content_x, cursor_y, cw, ch);
                     if overlaps_v(c1, view_top, view_bot) {
                         canvas.fill_rounded_rect_gradient(sr(c1, s), 12.0 * sf, card_top, card_bot, border, None);
-                        canvas.draw_text_ttf((c1.x + 14) * s, (c1.y + 12) * s, "Transparency & Blur", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(62)) * s as u32));
+                        canvas.draw_text_ttf((c1.x + 14) * s, (c1.y + 12) * s, "Blur & Transparency", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(62)) * s as u32));
                         let pct_lbl = format!("{}%", self.settings.glass_opacity_pct);
                         canvas.draw_text_ttf((c1.right() - 46) * s, (c1.y + 12) * s, &pct_lbl, t.text_secondary, FontFace::SansBold, 11.5 * sf, Some(38 * s as u32));
                         let sl = Rect::new(c1.x + 14, c1.y + 42, cw.saturating_sub(28), 22);
