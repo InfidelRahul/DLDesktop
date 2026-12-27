@@ -8,7 +8,7 @@
 - `crates/dl-ipc/` — Versioned, length-framed, bounded typed RPC codec (`DLIP` v4) for `dl-launcher.sock` (zero arbitrary shell execution on ordinary launch).
 - `crates/dl-ui/` — Zero-dep premultiplied SDF rounded-rect canvas, pre-baked **Inter** / **Inter Display** / **JetBrains Mono** glyph atlases (runtime `/usr/share/dl/fonts/` with embedded fallback), Bootstrap Icons `1.13.2` atlas, and `wayland` app runner binding `wp_fractional_scale_manager_v1` + `wp_viewporter` (`wayland-client 0.31`).
 - `crates/dl-shell/` — Portable pure-Rust shell state machine (Top Bar, Dock, floating window chrome with top-bar drag and left/right/bottom edge resize, Overview, Launcher, capability-gated Quick Settings, grouped Notifications), declarative `SceneBuilder`, and `SessionClient`.
-- `crates/dl-compositor/` — Authoritative Smithay `0.7.1` Wayland server with physical `Mode.size`, `OutputInfo::differs_from()` (handles same-aspect `3168×1440 ↔ 2376×1080` live reconfiguration), `wp_fractional_scale_v1`, `wp_viewporter`, Smithay `DmabufState`/`DmabufHandler` (v4 feedback gated on live EGL probing), `dmabuf_android.rs` (`EGLImageKHR`, `AHardwareBuffer`, `EGL_ANDROID_native_fence_sync`), `SO_PEERCRED`, static `libxkbcommon.a` Android support, and native-resolution EGL/GLES2 presenter.
+- `crates/dl-compositor/` — Authoritative Smithay `0.7.1` Wayland server with physical `Mode.size`, `OutputInfo::differs_from()` (handles same-aspect `3168×1440 ↔ 2376×1080` live reconfiguration), `wp_fractional_scale_v1`, `wp_viewporter`, Smithay `DmabufState`/`DmabufHandler` (v4 feedback gated on live EGL probing), `dmabuf_android.rs` (`EGLImageKHR`, `AhbProducer` + `DLAH` v1 `ahb-bridge.sock` zero-copy `AHardwareBuffer` import, `EGL_ANDROID_native_fence_sync`), `SO_PEERCRED`, static `libxkbcommon.a` Android support, and native-resolution EGL/GLES2 presenter.
 - `crates/dl-session/` — Guest session daemon (`dbus-daemon`, `pipewire`/`wireplumber`, XDG `.desktop` scanner, tracked app supervisor, atomic `power_action`, `0600` `SO_PEERCRED` `dl-launcher.sock` server).
 - `crates/dl-platform-linux/` — Conventional Linux non-privileged host capability discovery (`DRM/KMS`, `libinput`, `XWayland`, `PipeWire`, `NetworkManager`, `BlueZ`, XDG config dirs).
 - `apps/dl-files/` — Real Linux filesystem manager Wayland client (`org.dl.files`).
@@ -26,10 +26,10 @@
 | Component | Status | Evidence in this Termux `aarch64-linux-android` environment |
 |---|---|---|
 | `dl-core`, `dl-ipc`, `dl-ui`, `dl-shell`, `dl-platform-linux` | Implemented & host-tested | Unit tests + `clippy --all-targets` pass (0 warnings) |
-| `dl-compositor` | Implemented & protocol-tested | Multi-client Wayland vertical slice (`wl_touch`, metadata sync, rotation clamp, shell close button, clean shutdown) passes; `EglPresenter` links dynamically against system `libEGL.so` |
+| `dl-compositor` | Implemented & device-tested | Multi-client Wayland vertical slice, `ahb-bridge.sock` (`0600`, `SO_PEERCRED`) lifecycle test, and live Adreno 830 `AHardwareBuffer` zero-copy + `EGL_ANDROID_native_fence_sync` E2E (`rgba=(34,204,255,255)`, `release_fence=Some(true)`) pass; pure `glibc` guest 2D apps stay on `wl_shm` since they cannot link Bionic `libandroid.so` directly |
 | `dl-session` | Implemented & socket-tested | Unit tests + live `0600` Unix-socket integration test pass; full `aarch64-unknown-linux-gnu` build requires a Linux/CI host with `rust-std` |
 | `dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor` | Implemented & E2E-tested | Unit tests (including live PTY shell capture in `dl-terminal`), `clippy` (0 warnings), `0x4000`-aligned release builds, and multi-process `apps_e2e` against `DlCompositorServer` pass |
-| Live EGL rendering, `DRM/KMS` + `XWayland` backend, `zwp_linux_dmabuf_v1` zero-copy, real-device touch/rotation & 2nd distro | Pending CI / device | `../DL/android` `app-debug.apk` packages cleanly via Gradle 9.7.1; interactive device install & conventional Linux host validation remain |
+| Interactive APK install, `DRM/KMS` + `XWayland` backend, guest Bionic Turnip/Zink `ahb-bridge.sock` producer, & 2nd distro | Pending CI / device | `../DL/android` `app-debug.apk` packages cleanly via Gradle 9.7.1; interactive device install, sustained GPU producer traffic & conventional Linux host validation remain |
 
 ## Building (Android ARM64 in Termux)
 
