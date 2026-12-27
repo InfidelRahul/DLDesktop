@@ -5,7 +5,7 @@ pub mod ipc_client;
 pub mod scene;
 pub mod state;
 
-pub use ipc_client::SessionClient;
+pub use ipc_client::{AppearanceSnapshot, SessionClient};
 pub use scene::{IconGlyph, SceneBuilder, SceneCommand};
 pub use state::{
     DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,
@@ -250,5 +250,63 @@ mod tests {
         );
         assert!(focus.contains(&ShellAction::FocusWindow(w1)));
         assert_eq!(shell.mode, ShellMode::Desktop);
+    }
+
+    #[test]
+    fn desktop_is_clean_and_mobile_grid_scrolls_and_launches() {
+        let wm = WindowManager::new();
+        let all = Vec::new();
+        let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
+        let mut apps = sample_apps();
+        for i in 0..34 {
+            apps.push(AppEntry {
+                desktop_id: format!("org.test.app{i:02}.desktop"),
+                name: format!("App {i:02}"),
+                comment: String::new(),
+                icon: String::new(),
+                categories: vec![],
+                terminal: false,
+            });
+        }
+        shell.set_apps(apps);
+
+        // Desktop mode (default): clean macOS-style wallpaper with zero icons.
+        let desktop_regions = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        assert_eq!(shell.ui_style, dl_core::UiStyle::Desktop);
+        assert!(desktop_regions.desktop_icons.is_empty());
+
+        // Mobile mode: all non-helper apps rendered in scrollable grid.
+        shell.set_ui_style(dl_core::UiStyle::Mobile);
+        let r0 = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        assert!(!r0.desktop_icons.is_empty());
+        let (first_rect, first_id) = r0.desktop_icons[0].clone();
+        assert_eq!(first_id, "org.dl.files.desktop");
+
+        // Dragging >= 10px scrolls without launching the touched app.
+        let start = Point { x: first_rect.x + 12, y: first_rect.y + 12 };
+        let _ = shell.on_pointer_down(start, wm.workspaces(), &all, wm.active_workspace(), &[]);
+        let _ = shell.on_pointer_move(Point { x: start.x, y: start.y - 120 }, &all);
+        let up = shell.on_pointer_up();
+        assert!(!up.iter().any(|a| matches!(a, ShellAction::LaunchApp { .. })));
+        assert!(shell.mobile_scroll_y > 0);
+
+        // Clean tap (< 10px) on a visible icon inside the work area launches the real app.
+        let work = shell.layout_inputs(0).work_area();
+        let r1 = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let (tap_rect, tap_id) = r1
+            .desktop_icons
+            .iter()
+            .find(|(r, _)| work.contains(Point { x: r.x + 12, y: r.y + (r.height / 2) as i32 }))
+            .cloned()
+            .expect("visible icon after scroll");
+        let tp = Point { x: tap_rect.x + 12, y: tap_rect.y + (tap_rect.height / 2) as i32 };
+        let _ = shell.on_pointer_down(tp, wm.workspaces(), &all, wm.active_workspace(), &[]);
+        let tap_up = shell.on_pointer_up();
+        assert!(tap_up.contains(&ShellAction::LaunchApp { desktop_id: tap_id }));
+
+        // Wheel scroll adjusts mobile_scroll_y cleanly.
+        let prev = shell.mobile_scroll_y;
+        let _ = shell.on_scroll(Point { x: 100, y: 300 }, 80.0, &all, wm.active_workspace(), &[]);
+        assert!(shell.mobile_scroll_y > prev);
     }
 }

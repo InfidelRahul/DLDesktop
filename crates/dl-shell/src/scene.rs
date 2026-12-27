@@ -107,60 +107,127 @@ impl SceneBuilder {
             dark: shell.theme_mode == dl_core::ThemeMode::Dark,
         });
 
-        // 0. Translucent Liquid Glass Clock Widget + Desktop app shortcuts (behind floating windows).
+        // 0. Translucent Liquid Glass Clock Widget (clean desktop in Desktop mode;
+        //    scrollable iPad-style all-apps grid in Mobile mode).
         if shell.mode == ShellMode::Desktop {
             let work = shell.layout_inputs(all_windows.len()).work_area();
-            let clock_rect = if compact {
-                let cw = 216u32.min(work.width.saturating_sub(28));
-                let ch = 64u32;
-                let cx = work.x + (work.width as i32 - cw as i32) / 2;
-                Rect::new(cx, work.y + 18, cw, ch)
-            } else {
-                Rect::new(work.x + 18, work.bottom().saturating_sub(92), 186, 74)
-            };
-            if blur {
-                cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18 });
-            }
-            cmds.push(SceneCommand::ClockWidget {
-                rect: clock_rect,
-                time: shell.clock_label.clone(),
-                date: shell.date_label.clone(),
-                dark: shell.theme_mode == dl_core::ThemeMode::Dark,
-            });
+            if shell.ui_style == dl_core::UiStyle::Mobile {
+                let (_, _, _, _, _, _, max_scroll) = shell.mobile_grid_metrics(work);
+                let scroll_y = shell.mobile_scroll_y.clamp(0, max_scroll);
+                // Soft backdrop scrim keeps squircle icons and labels crisp over any wallpaper.
+                let scrim = if shell.theme_mode == dl_core::ThemeMode::Dark {
+                    ColorRgba::rgba(10, 14, 24, 88)
+                } else {
+                    ColorRgba::rgba(238, 243, 252, 84)
+                };
+                if blur {
+                    cmds.push(SceneCommand::GlassBackdrop { rect: work, radius: 0 });
+                }
+                cmds.push(SceneCommand::RoundedRect {
+                    rect: work,
+                    color: scrim,
+                    border: None,
+                    radius: 0,
+                    blur_hint: blur,
+                });
 
-            for (tile, desktop_id) in regions.desktop_icons {
-                let app = shell.apps.iter().find(|a| a.desktop_id == desktop_id);
-                let name = app.map(|a| a.name.as_str()).unwrap_or(desktop_id.as_str());
-                let icon_name = app.map(|a| a.icon.as_str()).unwrap_or("");
-                let (bg, fg, glyph) = app_icon_style(&desktop_id, icon_name, name);
-                let icon_box = Rect::new(tile.x + (tile.width as i32 - 48) / 2, tile.y + 4, 48, 48);
-                cmds.push(SceneCommand::RoundedRect {
-                    rect: icon_box,
-                    color: bg,
-                    border: Some(ColorRgba::rgba(255, 255, 255, 86)),
-                    radius: 14,
-                    blur_hint: false,
-                });
-                cmds.push(SceneCommand::Icon {
-                    rect: Rect::new(icon_box.x + 5, icon_box.y + 5, 38, 38),
-                    glyph,
-                    color: fg,
-                });
-                let short_label = if name.len() > 11 { &name[..11] } else { name };
-                let pill_rect = Rect::new(tile.x - 2, icon_box.bottom() + 4, tile.width + 4, 20);
-                cmds.push(SceneCommand::RoundedRect {
-                    rect: pill_rect,
-                    color: ColorRgba::rgba(10, 14, 24, 165),
-                    border: Some(ColorRgba::rgba(255, 255, 255, 32)),
-                    radius: 7,
-                    blur_hint: false,
-                });
-                cmds.push(SceneCommand::Text {
-                    rect: pill_rect,
-                    text: short_label.to_owned(),
-                    color: ColorRgba::rgb(255, 255, 255),
-                    centered: true,
-                    dimmed: false,
+                let cw = 216u32.min(work.width.saturating_sub(28));
+                let ch = 60u32;
+                let cx = work.x + (work.width as i32 - cw as i32) / 2;
+                let cy = work.y + 12 - scroll_y;
+                if cy + ch as i32 > work.y {
+                    let clock_rect = Rect::new(cx, cy, cw, ch);
+                    if blur {
+                        cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18 });
+                    }
+                    cmds.push(SceneCommand::ClockWidget {
+                        rect: clock_rect,
+                        time: shell.clock_label.clone(),
+                        date: shell.date_label.clone(),
+                        dark: shell.theme_mode == dl_core::ThemeMode::Dark,
+                    });
+                }
+
+                for (tile, desktop_id) in regions.desktop_icons {
+                    let app = shell.apps.iter().find(|a| a.desktop_id == desktop_id);
+                    let name = app.map(|a| a.name.as_str()).unwrap_or(desktop_id.as_str());
+                    let icon_name = app.map(|a| a.icon.as_str()).unwrap_or("");
+                    let (bg, fg, glyph) = app_icon_style(&desktop_id, icon_name, name);
+                    let icon_sz = 54u32.min(tile.width.saturating_sub(10));
+                    let icon_box = Rect::new(
+                        tile.x + (tile.width as i32 - icon_sz as i32) / 2,
+                        tile.y + 4,
+                        icon_sz,
+                        icon_sz,
+                    );
+                    cmds.push(SceneCommand::RoundedRect {
+                        rect: icon_box,
+                        color: bg,
+                        border: Some(ColorRgba::rgba(255, 255, 255, 90)),
+                        radius: 14,
+                        blur_hint: false,
+                    });
+                    cmds.push(SceneCommand::Icon {
+                        rect: Rect::new(
+                            icon_box.x + 6,
+                            icon_box.y + 6,
+                            icon_sz.saturating_sub(12),
+                            icon_sz.saturating_sub(12),
+                        ),
+                        glyph,
+                        color: fg,
+                    });
+                    let short_label = if name.chars().count() > 11 {
+                        name.chars().take(10).collect::<String>()
+                    } else {
+                        name.to_owned()
+                    };
+                    cmds.push(SceneCommand::Text {
+                        rect: Rect::new(tile.x, icon_box.bottom() + 4, tile.width, 22),
+                        text: short_label,
+                        color: if shell.theme_mode == dl_core::ThemeMode::Dark {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else {
+                            ColorRgba::rgb(18, 24, 38)
+                        },
+                        centered: true,
+                        dimmed: false,
+                    });
+                }
+
+                if max_scroll > 0 {
+                    let track_h = work.height.saturating_sub(24);
+                    let total_h = (work.height as i32 + max_scroll) as u32;
+                    let thumb_h = ((track_h as u64 * work.height as u64) / total_h.max(1) as u64)
+                        .max(28)
+                        .min(track_h as u64) as u32;
+                    let travel = track_h.saturating_sub(thumb_h) as i32;
+                    let thumb_y = work.y + 12 + (scroll_y * travel) / max_scroll.max(1);
+                    cmds.push(SceneCommand::RoundedRect {
+                        rect: Rect::new(work.right().saturating_sub(8), thumb_y, 4, thumb_h),
+                        color: ColorRgba::rgba(255, 255, 255, 130),
+                        border: None,
+                        radius: 2,
+                        blur_hint: false,
+                    });
+                }
+            } else {
+                let clock_rect = if compact {
+                    let cw = 216u32.min(work.width.saturating_sub(28));
+                    let ch = 64u32;
+                    let cx = work.x + (work.width as i32 - cw as i32) / 2;
+                    Rect::new(cx, work.y + 18, cw, ch)
+                } else {
+                    Rect::new(work.x + 18, work.bottom().saturating_sub(92), 186, 74)
+                };
+                if blur {
+                    cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18 });
+                }
+                cmds.push(SceneCommand::ClockWidget {
+                    rect: clock_rect,
+                    time: shell.clock_label.clone(),
+                    date: shell.date_label.clone(),
+                    dark: shell.theme_mode == dl_core::ThemeMode::Dark,
                 });
             }
         }

@@ -6,6 +6,15 @@ use std::time::Duration;
 
 use dl_ipc::{read_frame, write_frame, AppEntry, AppInstance, IpcError, Message, PowerAction};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppearanceSnapshot {
+    pub theme_dark: bool,
+    pub ui_style_mobile: bool,
+    pub reduced_motion: bool,
+    pub high_contrast: bool,
+    pub dock_auto_hide: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionClient {
     socket_path: PathBuf,
@@ -90,6 +99,25 @@ impl SessionClient {
         match self.call(&Message::RequestPower { action })? {
             Message::Ok => Ok(()),
             other => Err(format!("unexpected power reply: {other:?}")),
+        }
+    }
+
+    pub fn get_appearance(&self) -> Result<AppearanceSnapshot, String> {
+        match self.call(&Message::GetAppearance)? {
+            Message::AppearanceState {
+                theme_dark,
+                ui_style_mobile,
+                reduced_motion,
+                high_contrast,
+                dock_auto_hide,
+            } => Ok(AppearanceSnapshot {
+                theme_dark,
+                ui_style_mobile,
+                reduced_motion,
+                high_contrast,
+                dock_auto_hide,
+            }),
+            other => Err(format!("unexpected get_appearance reply: {other:?}")),
         }
     }
 }

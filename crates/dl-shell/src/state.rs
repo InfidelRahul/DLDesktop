@@ -8,7 +8,8 @@ use std::collections::VecDeque;
 
 use dl_core::{
     DesignTokens, LayoutEngine, LayoutInputs, MaterialPolicy, OutputInfo, PlatformCapabilities,
-    Point, Rect, Size, ThemeMode, WindowId, WindowRecord, WindowState, Workspace, WorkspaceId,
+    Point, Rect, Size, ThemeMode, UiStyle, WindowId, WindowRecord, WindowState, Workspace,
+    WorkspaceId,
 };
 use dl_ipc::{AppEntry, PowerAction};
 
@@ -81,6 +82,7 @@ pub enum ShellAction {
     RunInTerminal { command: String },
     RequestPower(PowerAction),
     SetThemeMode(ThemeMode),
+    SetUiStyle(UiStyle),
     SetReducedMotion(bool),
     SetHighContrast(bool),
     ForwardToCompositor,
@@ -125,6 +127,7 @@ pub struct ShellState {
     pub output: OutputInfo,
     pub capabilities: PlatformCapabilities,
     pub theme_mode: ThemeMode,
+    pub ui_style: UiStyle,
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub mode: ShellMode,
@@ -135,9 +138,11 @@ pub struct ShellState {
     pub dock_pinned: Vec<String>,
     pub search_query: String,
     pub quick_settings: QuickSettingsState,
+    pub mobile_scroll_y: i32,
     notifications: VecDeque<Notification>,
     next_notif_id: u64,
     active_drag: Option<DragKind>,
+    mobile_grid_drag: Option<(i32, i32, bool, Option<String>)>,
 }
 
 impl ShellState {
@@ -146,6 +151,7 @@ impl ShellState {
             output,
             capabilities,
             theme_mode: ThemeMode::Dark,
+            ui_style: UiStyle::Desktop,
             reduced_motion: false,
             high_contrast: false,
             mode: ShellMode::Desktop,
@@ -156,10 +162,59 @@ impl ShellState {
             dock_pinned: Vec::new(),
             search_query: String::new(),
             quick_settings: QuickSettingsState::default(),
+            mobile_scroll_y: 0,
             notifications: VecDeque::new(),
             next_notif_id: 1,
             active_drag: None,
+            mobile_grid_drag: None,
         }
+    }
+
+    pub fn set_ui_style(&mut self, style: UiStyle) {
+        if self.ui_style != style {
+            self.ui_style = style;
+            self.mobile_scroll_y = 0;
+            self.mobile_grid_drag = None;
+        }
+    }
+
+    pub(crate) fn mobile_apps(&self) -> Vec<&AppEntry> {
+        let mut ordered: Vec<&AppEntry> = self
+            .apps
+            .iter()
+            .filter(|a| {
+                let id = a.desktop_id.to_ascii_lowercase();
+                !id.contains("xwayland") && id != "zutty.desktop"
+            })
+            .collect();
+        ordered.sort_by(|a, b| {
+            let a_dl = !a.desktop_id.starts_with("org.dl.");
+            let b_dl = !b.desktop_id.starts_with("org.dl.");
+            a_dl.cmp(&b_dl).then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        ordered
+    }
+
+    pub(crate) fn mobile_grid_metrics(&self, work: Rect) -> (usize, u32, u32, u32, u32, i32, i32) {
+        let compact = work.width < 600;
+        let margin_x = if compact { 16u32 } else { 28u32 };
+        let gap_x = if compact { 10u32 } else { 16u32 };
+        let gap_y = if compact { 14u32 } else { 18u32 };
+        let cols = if compact {
+            4usize
+        } else {
+            ((work.width.saturating_sub(margin_x * 2)) / 108).clamp(5, 8) as usize
+        };
+        let inner_w = work.width.saturating_sub(margin_x * 2 + gap_x * (cols.saturating_sub(1) as u32));
+        let tile_w = (inner_w / cols as u32).clamp(64, 112);
+        let tile_h = 88u32;
+        let used_w = tile_w * cols as u32 + gap_x * (cols.saturating_sub(1) as u32);
+        let start_x = work.x + (work.width.saturating_sub(used_w) as i32) / 2;
+        let header_h = 84i32;
+        let rows = self.mobile_apps().len().div_ceil(cols) as i32;
+        let total_h = header_h + rows * (tile_h + gap_y) as i32 + 12;
+        let max_scroll = (total_h - work.height as i32).max(0);
+        (cols, tile_w, tile_h, gap_x, gap_y, start_x, max_scroll)
     }
 
     pub fn tokens(&self) -> DesignTokens {
@@ -188,6 +243,10 @@ impl ShellState {
     pub fn on_output_changed(&mut self, output: OutputInfo) {
         self.output = output;
         self.active_drag = None;
+        self.mobile_grid_drag = None;
+        let work = self.layout_inputs(0).work_area();
+        let (_, _, _, _, _, _, max_scroll) = self.mobile_grid_metrics(work);
+        self.mobile_scroll_y = self.mobile_scroll_y.clamp(0, max_scroll);
     }
 
     pub fn set_apps(&mut self, apps: Vec<AppEntry>) {
@@ -433,35 +492,22 @@ impl ShellState {
 
         let work = inputs.work_area();
         let mut desktop_icons = Vec::new();
-        if self.mode == ShellMode::Desktop && !self.apps.is_empty() {
-            let tile_w = 78u32;
-            let tile_h = 80u32;
-            let gap_x = 12u32;
-            let gap_y = 14u32;
-            let start_x = work.x + 14;
-            let start_y = work.y + 18;
-            let mut ix = start_x;
-            let mut iy = start_y;
-            // Prioritize native Wayland `org.dl.*` apps on the desktop and skip helper/X11-only entries.
-            let mut ordered: Vec<&AppEntry> = self
-                .apps
-                .iter()
-                .filter(|a| {
-                    let id = a.desktop_id.to_ascii_lowercase();
-                    !id.contains("xwayland") && id != "zutty.desktop"
-                })
-                .collect();
-            ordered.sort_by_key(|a| !a.desktop_id.starts_with("org.dl."));
-            for app in ordered.into_iter().take(6) {
-                if iy + tile_h as i32 > work.bottom() - 8 {
-                    iy = start_y;
-                    ix += (tile_w + gap_x) as i32;
-                }
-                if ix + tile_w as i32 > work.right() - 8 {
-                    break;
+        // Clean macOS-style Desktop mode keeps the wallpaper uncluttered (zero desktop icons).
+        // Tablet/Mobile mode displays all installed apps in a scrollable squircle grid.
+        if self.mode == ShellMode::Desktop && self.ui_style == UiStyle::Mobile && !self.apps.is_empty() {
+            let ordered = self.mobile_apps();
+            let (cols, tile_w, tile_h, gap_x, gap_y, start_x, max_scroll) = self.mobile_grid_metrics(work);
+            let scroll_y = self.mobile_scroll_y.clamp(0, max_scroll);
+            let grid_top = work.y + 84 - scroll_y;
+            for (idx, app) in ordered.into_iter().enumerate() {
+                let col = (idx % cols) as i32;
+                let row = (idx / cols) as i32;
+                let ix = start_x + col * (tile_w + gap_x) as i32;
+                let iy = grid_top + row * (tile_h + gap_y) as i32;
+                if iy + tile_h as i32 <= work.y || iy >= work.bottom() {
+                    continue;
                 }
                 desktop_icons.push((Rect::new(ix, iy, tile_w, tile_h), app.desktop_id.clone()));
-                iy += (tile_h + gap_y) as i32;
             }
         }
         let mut overlay_panel = None;
@@ -832,17 +878,68 @@ impl ShellState {
             return vec![ShellAction::FocusWindow(wid), ShellAction::ForwardToCompositor];
         }
 
-        // 5. Desktop shortcut icons (only hit when tap misses all windows).
-        for (rect, desktop_id) in regions.desktop_icons {
-            if rect.contains(pos) {
-                return vec![ShellAction::LaunchApp { desktop_id }, ShellAction::Redraw];
+        // 5. Tablet/Mobile app grid: drag to scroll, tap to launch.
+        if self.ui_style == UiStyle::Mobile && !self.apps.is_empty() {
+            let work = self.layout_inputs(all_windows.len()).work_area();
+            if work.contains(pos) {
+                let hit_id = regions
+                    .desktop_icons
+                    .into_iter()
+                    .find(|(rect, _)| rect.contains(pos))
+                    .map(|(_, id)| id);
+                self.mobile_grid_drag = Some((pos.y, self.mobile_scroll_y, false, hit_id));
+                return vec![ShellAction::Redraw];
             }
         }
 
         vec![ShellAction::ForwardToCompositor]
     }
 
+    pub fn on_scroll(
+        &mut self,
+        pos: Point,
+        delta_y: f64,
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+        z_order_top_first: &[WindowId],
+    ) -> Vec<ShellAction> {
+        if self.mode != ShellMode::Desktop || self.ui_style != UiStyle::Mobile {
+            return vec![ShellAction::ForwardToCompositor];
+        }
+        // Let visible windows under pointer handle their own scrolling first.
+        for &wid in z_order_top_first {
+            if let Some(win) = all_windows
+                .iter()
+                .find(|w| w.id == wid && w.workspace == active_workspace && w.state.is_visible())
+            {
+                if win.geometry.contains(pos) {
+                    return vec![ShellAction::ForwardToCompositor];
+                }
+            }
+        }
+        let work = self.layout_inputs(all_windows.len()).work_area();
+        let (_, _, _, _, _, _, max_scroll) = self.mobile_grid_metrics(work);
+        let next = (self.mobile_scroll_y + delta_y.round() as i32).clamp(0, max_scroll);
+        if next != self.mobile_scroll_y {
+            self.mobile_scroll_y = next;
+            return vec![ShellAction::Redraw];
+        }
+        vec![ShellAction::Redraw]
+    }
+
     pub fn on_pointer_move(&mut self, pos: Point, all_windows: &[WindowRecord]) -> Vec<ShellAction> {
+        if let Some((start_y, start_scroll, ref mut moved, _)) = self.mobile_grid_drag {
+            let dy = pos.y - start_y;
+            if dy.abs() >= 10 {
+                *moved = true;
+            }
+            if *moved {
+                let work = self.layout_inputs(all_windows.len()).work_area();
+                let (_, _, _, _, _, _, max_scroll) = self.mobile_grid_metrics(work);
+                self.mobile_scroll_y = (start_scroll - dy).clamp(0, max_scroll);
+            }
+            return vec![ShellAction::Redraw];
+        }
         let Some(drag) = self.active_drag else {
             return vec![ShellAction::ForwardToCompositor];
         };
@@ -884,6 +981,14 @@ impl ShellState {
     }
 
     pub fn on_pointer_up(&mut self) -> Vec<ShellAction> {
+        if let Some((_, _, moved, pending_id)) = self.mobile_grid_drag.take() {
+            if !moved {
+                if let Some(desktop_id) = pending_id {
+                    return vec![ShellAction::LaunchApp { desktop_id }, ShellAction::Redraw];
+                }
+            }
+            return vec![ShellAction::Redraw];
+        }
         if self.active_drag.take().is_some() {
             vec![ShellAction::Redraw]
         } else {
