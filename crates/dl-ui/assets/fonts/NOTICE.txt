@@ -1,0 +1,21 @@
+DroidLinux Desktop (dl) Pre-baked Font Atlases (.dlfa)
+========================================================
+
+Generated reproducibly via `scripts/bake-fonts.sh` (`scripts/bake-fonts.c` + FreeType2)
+from official Debian Trixie font packages:
+
+1. `sans_24.dlfa`      <- `Inter-Regular.otf` (24px)
+   `sans_bold_24.dlfa` <- `Inter-SemiBold.otf` (24px)
+   `clock_56.dlfa`     <- `InterDisplay-SemiBold.otf` (56px)
+   Source package: `fonts-inter` 4.1+ds-1 (https://github.com/rsms/inter)
+   Copyright: 2016-2023 The Inter Project Authors <rasmus@notion.se>
+   License: SIL Open Font License 1.1 (OFL-1.1) and Apache-2.0
+
+2. `mono_20.dlfa`      <- `JetBrainsMono-Regular.ttf` (20px)
+   Source package: `fonts-jetbrains-mono` 2.304+ds-5 (https://github.com/JetBrains/JetBrainsMono)
+   Copyright: 2020 JetBrains s.r.o.
+   License: Apache-2.0
+
+On Debian systems, full font families are installed separately via the
+`fonts-inter` and `fonts-jetbrains-mono` packages (pulled in by `dl-fonts`),
+and these pre-baked atlases are installed to `/usr/share/dl/fonts/`.
