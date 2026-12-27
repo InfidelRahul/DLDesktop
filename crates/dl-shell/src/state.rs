@@ -7,9 +7,9 @@
 use std::collections::VecDeque;
 
 use dl_core::{
-    DesignTokens, LayoutEngine, LayoutInputs, MaterialPolicy, OutputInfo, PlatformCapabilities,
-    Point, Rect, Size, ThemeMode, UiStyle, WindowId, WindowRecord, WindowState, Workspace,
-    WorkspaceId,
+    AccentColor, DesignTokens, LayoutEngine, LayoutInputs, MaterialPolicy, MaterialQuality,
+    OutputInfo, PlatformCapabilities, Point, Rect, Size, ThemeMode, UiStyle, WindowId,
+    WindowRecord, WindowState, Workspace, WorkspaceId,
 };
 use dl_ipc::{AppEntry, PowerAction};
 
@@ -17,7 +17,7 @@ pub const TOP_BAR_HEIGHT: u32 = 32;
 pub const DOCK_RESERVED_COMPACT: u32 = 76;
 pub const DOCK_RESERVED_WIDE: u32 = 72;
 pub const MAX_NOTIFICATIONS: usize = 64;
-const CONTROL_BTN_SIZE_TOUCH: u32 = 28;
+const CONTROL_BTN_SIZE_TOUCH: u32 = 22;
 const CONTROL_BTN_SIZE_POINTER: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +127,9 @@ pub struct ShellState {
     pub output: OutputInfo,
     pub capabilities: PlatformCapabilities,
     pub theme_mode: ThemeMode,
+    pub accent_color: AccentColor,
     pub ui_style: UiStyle,
+    pub blur_enabled: bool,
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub mode: ShellMode,
@@ -151,7 +153,9 @@ impl ShellState {
             output,
             capabilities,
             theme_mode: ThemeMode::Dark,
+            accent_color: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
+            blur_enabled: true,
             reduced_motion: false,
             high_contrast: false,
             mode: ShellMode::Desktop,
@@ -218,11 +222,15 @@ impl ShellState {
     }
 
     pub fn tokens(&self) -> DesignTokens {
-        DesignTokens::for_mode(self.theme_mode)
+        DesignTokens::for_mode(self.theme_mode).with_accent(self.accent_color)
     }
 
     pub fn material_policy(&self) -> MaterialPolicy {
-        MaterialPolicy::resolve(self.capabilities, self.reduced_motion, self.high_contrast)
+        let mut policy = MaterialPolicy::resolve(self.capabilities, self.reduced_motion, self.high_contrast);
+        if !self.blur_enabled && policy.quality == MaterialQuality::GlassBlur {
+            policy.quality = MaterialQuality::TranslucentFlat;
+        }
+        policy
     }
 
     pub fn layout_inputs(&self, window_count: usize) -> LayoutInputs {
@@ -444,10 +452,11 @@ impl ShellState {
         let top_bar = Rect::new(safe.x, safe.y, safe.width, TOP_BAR_HEIGHT.min(safe.height));
         let top_btn_h = top_bar.height;
         let btn_overview_top = Rect::new(top_bar.x + 8, top_bar.y, 116.min(top_bar.width / 2), top_btn_h);
+        let qs_w = if compact { 142 } else { 226 };
         let btn_quick_settings = Rect::new(
-            top_bar.right().saturating_sub(148.min(top_bar.width / 2) as i32),
+            top_bar.right().saturating_sub(qs_w.min(top_bar.width / 2) as i32),
             top_bar.y,
-            142.min(top_bar.width / 2),
+            qs_w.min(top_bar.width / 2),
             top_btn_h,
         );
         let btn_notifications = Rect::new(
@@ -668,8 +677,9 @@ impl ShellState {
 
     pub fn window_chrome_rects(&self, win: &WindowRecord) -> WindowChrome {
         let tokens = self.tokens();
+        let compact = self.output.usable_bounds().width < 600;
         let bar_h = if self.capabilities.input.touch {
-            tokens.titlebar_height_touch as u32
+            if compact { 38 } else { 32 }
         } else {
             tokens.titlebar_height_pointer as u32
         };
@@ -681,10 +691,11 @@ impl ShellState {
             CONTROL_BTN_SIZE_POINTER
         };
         let btn_y = titlebar.y + ((titlebar.height.saturating_sub(btn)) as i32) / 2;
-        let gap = 8i32;
-        let close_btn = Rect::new(titlebar.right().saturating_sub(btn as i32 + 8), btn_y, btn, btn);
-        let max_btn = Rect::new(close_btn.x.saturating_sub(btn as i32 + gap), btn_y, btn, btn);
-        let min_btn = Rect::new(max_btn.x.saturating_sub(btn as i32 + gap), btn_y, btn, btn);
+        let gap = 2i32;
+        // Classic left-aligned traffic-light order: Close, Minimize, Maximize (generous touch hit target).
+        let close_btn = Rect::new(titlebar.x + 8, btn_y, btn, btn);
+        let min_btn = Rect::new(close_btn.right() + gap, btn_y, btn, btn);
+        let max_btn = Rect::new(min_btn.right() + gap, btn_y, btn, btn);
         let grip = tokens.resize_handle_touch as u32;
         let resize_br = Rect::new(
             frame.right().saturating_sub(grip as i32),

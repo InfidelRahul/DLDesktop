@@ -13,6 +13,8 @@ pub struct AppearanceSnapshot {
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub dock_auto_hide: bool,
+    pub blur_enabled: bool,
+    pub accent: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -110,12 +112,16 @@ impl SessionClient {
                 reduced_motion,
                 high_contrast,
                 dock_auto_hide,
+                blur_enabled,
+                accent,
             } => Ok(AppearanceSnapshot {
                 theme_dark,
                 ui_style_mobile,
                 reduced_motion,
                 high_contrast,
                 dock_auto_hide,
+                blur_enabled,
+                accent,
             }),
             other => Err(format!("unexpected get_appearance reply: {other:?}")),
         }

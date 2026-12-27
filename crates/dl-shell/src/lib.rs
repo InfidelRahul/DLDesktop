@@ -76,11 +76,11 @@ mod tests {
         let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
         let all: Vec<_> = vec![wm.window(w1).unwrap().clone()];
         let chrome = shell.window_chrome_rects(&all[0]);
-        assert_eq!(chrome.titlebar.height, 44);
+        assert_eq!(chrome.titlebar.height, 38);
 
-        // Dragging way off-screen clamps into work area.
+        // Dragging way off-screen from the center titlebar clamps into work area.
         let down = shell.on_pointer_down(
-            Point { x: chrome.titlebar.x + 20, y: chrome.titlebar.y + 18 },
+            Point { x: chrome.titlebar.x + 160, y: chrome.titlebar.y + 18 },
             wm.workspaces(),
             &all,
             wm.active_workspace(),

@@ -255,24 +255,33 @@ impl SceneBuilder {
                     });
                 }
             } else {
-                // Sleek single-line frosted Liquid Glass clock pill matching portrait/landscape concept.
-                let clock_rect = if compact {
-                    let cw = 198u32.min(work.width.saturating_sub(36));
-                    let ch = 38u32;
-                    let cx = work.x + (work.width as i32 - cw as i32) / 2;
-                    Rect::new(cx, work.y + 84, cw, ch)
-                } else {
-                    Rect::new(work.x + 18, work.bottom().saturating_sub(62), 204, 40)
-                };
-                if blur {
-                    cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 19 });
+                // Show the frosted single-line Clock Pill on the empty desktop only so it
+                // never peeks out awkwardly behind open floating windows.
+                let has_visible_win = all_windows
+                    .iter()
+                    .any(|w| w.workspace == active_workspace && w.state.is_visible());
+                if !has_visible_win {
+                    let clock_rect = if compact {
+                        let cw = 198u32.min(work.width.saturating_sub(36));
+                        let ch = 38u32;
+                        let cx = work.x + (work.width as i32 - cw as i32) / 2;
+                        Rect::new(cx, work.y + 84, cw, ch)
+                    } else {
+                        let cw = 212u32.min(work.width.saturating_sub(36));
+                        let ch = 40u32;
+                        let cx = work.x + (work.width as i32 - cw as i32) / 2;
+                        Rect::new(cx, work.y + 28, cw, ch)
+                    };
+                    if blur {
+                        cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 20 });
+                    }
+                    cmds.push(SceneCommand::ClockWidget {
+                        rect: clock_rect,
+                        time: shell.clock_label.clone(),
+                        date: shell.date_label.clone(),
+                        dark,
+                    });
                 }
-                cmds.push(SceneCommand::ClockWidget {
-                    rect: clock_rect,
-                    time: shell.clock_label.clone(),
-                    date: shell.date_label.clone(),
-                    dark,
-                });
             }
         }
 
@@ -351,25 +360,13 @@ impl SceneBuilder {
                 } else {
                     win.title.clone()
                 };
-                let title_x = chrome.titlebar.x + 12;
-                let title_w = chrome.min_btn.x.saturating_sub(title_x + 10).max(0) as u32;
-                let (_, _, _, app_g) = app_icon_style(&win.app_id, "", &title_str);
-                let ic_sz = 16u32.min(chrome.titlebar.height.saturating_sub(10));
-                cmds.push(SceneCommand::Icon {
-                    rect: Rect::new(
-                        title_x,
-                        chrome.titlebar.y + ((chrome.titlebar.height.saturating_sub(ic_sz)) / 2) as i32,
-                        ic_sz,
-                        ic_sz,
-                    ),
-                    glyph: app_g,
-                    color: if win.focused { tokens.accent } else { tokens.text_secondary },
-                });
+                let left_end = chrome.max_btn.right() + 10;
+                let title_w = chrome.titlebar.right().saturating_sub(left_end + 12).max(0) as u32;
                 cmds.push(SceneCommand::Text {
                     rect: Rect::new(
-                        title_x + ic_sz as i32 + 6,
+                        chrome.titlebar.x + 78,
                         chrome.titlebar.y,
-                        title_w.saturating_sub(ic_sz + 6),
+                        chrome.titlebar.width.saturating_sub(156).max(title_w.min(60)),
                         chrome.titlebar.height,
                     ),
                     text: title_str,
@@ -378,54 +375,54 @@ impl SceneBuilder {
                     dimmed: !win.focused,
                 });
 
-                // Glossy macOS-inspired window control dots with Bootstrap Icons glyphs when focused.
+                // Refined 13px left-aligned macOS-style traffic-light dots inside generous touch hit rects.
                 let controls = [
                     (
+                        chrome.close_btn,
+                        ColorRgba::rgb(255, 99, 91),
+                        ColorRgba::rgb(232, 66, 58),
+                        ColorRgba::rgba(116, 18, 16, 200),
+                        IconGlyph::Close,
+                    ),
+                    (
                         chrome.min_btn,
-                        ColorRgba::rgb(255, 200, 62),
-                        ColorRgba::rgb(232, 166, 26),
-                        ColorRgba::rgba(120, 74, 0, 180),
+                        ColorRgba::rgb(255, 196, 54),
+                        ColorRgba::rgb(232, 162, 22),
+                        ColorRgba::rgba(118, 72, 0, 200),
                         IconGlyph::Dash,
                     ),
                     (
                         chrome.max_btn,
-                        ColorRgba::rgb(52, 212, 82),
-                        ColorRgba::rgb(32, 174, 58),
-                        ColorRgba::rgba(12, 96, 28, 180),
+                        ColorRgba::rgb(46, 210, 78),
+                        ColorRgba::rgb(30, 172, 54),
+                        ColorRgba::rgba(10, 92, 26, 200),
                         IconGlyph::Plus,
                     ),
-                    (
-                        chrome.close_btn,
-                        ColorRgba::rgb(255, 102, 94),
-                        ColorRgba::rgb(232, 68, 60),
-                        ColorRgba::rgba(118, 22, 18, 180),
-                        IconGlyph::Close,
-                    ),
                 ];
+                let dot_d = 13u32;
                 for (btn, top_c, bot_c, glyph_c, glyph) in controls {
                     let dim_top = if win.focused { top_c } else { ColorRgba::rgba(128, 134, 148, 180) };
                     let dim_bot = if win.focused { bot_c } else { ColorRgba::rgba(110, 116, 128, 180) };
-                    let r = (btn.height / 2) as u16;
+                    let dot = Rect::new(
+                        btn.x + ((btn.width.saturating_sub(dot_d)) / 2) as i32,
+                        btn.y + ((btn.height.saturating_sub(dot_d)) / 2) as i32,
+                        dot_d,
+                        dot_d,
+                    );
                     cmds.push(SceneCommand::GradientRect {
-                        rect: btn,
+                        rect: dot,
                         top: dim_top,
                         bottom: dim_bot,
-                        border: Some(ColorRgba::rgba(0, 0, 0, 48)),
-                        top_highlight: Some(ColorRgba::rgba(255, 255, 255, 96)),
-                        radius: r,
+                        border: Some(ColorRgba::rgba(0, 0, 0, 52)),
+                        top_highlight: Some(ColorRgba::rgba(255, 255, 255, 92)),
+                        radius: (dot_d / 2) as u16,
                         shadow_spread: 0,
                         shadow_offset_y: 0,
                         shadow_alpha: 0,
                     });
                     if win.focused {
-                        let pad = (btn.width / 4) as i32;
                         cmds.push(SceneCommand::Icon {
-                            rect: Rect::new(
-                                btn.x + pad,
-                                btn.y + pad,
-                                btn.width.saturating_sub((pad * 2) as u32),
-                                btn.height.saturating_sub((pad * 2) as u32),
-                            ),
+                            rect: Rect::new(dot.x + 2, dot.y + 2, dot_d.saturating_sub(4), dot_d.saturating_sub(4)),
                             glyph,
                             color: glyph_c,
                         });
@@ -889,9 +886,15 @@ impl SceneBuilder {
                 blur_hint: false,
             });
         }
+        let clock_w = if !compact && !shell.date_label.is_empty() { 132 } else { 52 };
+        let clock_text = if !compact && !shell.date_label.is_empty() {
+            format!("{}  {}", shell.date_label, shell.clock_label)
+        } else {
+            shell.clock_label.clone()
+        };
         let mut sx = regions.btn_quick_settings.x + 4;
         for g in [IconGlyph::Wifi, IconGlyph::Bluetooth, IconGlyph::Volume, IconGlyph::Sliders] {
-            if sx + 18 < regions.btn_quick_settings.right() - 56 {
+            if sx + 18 < regions.btn_quick_settings.right() - (clock_w + 6) as i32 {
                 cmds.push(SceneCommand::Icon {
                     rect: Rect::new(sx, ty + 1, 13, 13),
                     glyph: g,
@@ -902,12 +905,12 @@ impl SceneBuilder {
         }
         cmds.push(SceneCommand::Text {
             rect: Rect::new(
-                regions.btn_quick_settings.right().saturating_sub(56),
+                regions.btn_quick_settings.right().saturating_sub(clock_w as i32 + 4),
                 regions.top_bar.y,
-                52,
+                clock_w,
                 regions.top_bar.height,
             ),
-            text: shell.clock_label.clone(),
+            text: clock_text,
             color: top_fg,
             centered: true,
             dimmed: false,
