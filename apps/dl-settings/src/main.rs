@@ -142,7 +142,7 @@ impl SettingsPage {
     const fn search_keywords(self) -> &'static str {
         match self {
             Self::Appearance => "appearance theme light dark auto accent color wallpaper blur opacity transparency glass font icons",
-            Self::Display => "display resolution scale 540 720 900 1080 fhd native dpi",
+            Self::Display => "display resolution scale 540 720 900 1080 fhd 1.5k 2k 2.5k 3k 4k qhd uhd native dpi",
             Self::UiStyle => "ui style desktop mobile grid dock auto hide workspace",
             Self::Accessibility => "accessibility reduced motion high contrast visual effects",
             Self::About => "about version droidlinux inter jetbrains bootstrap icons config",
@@ -1115,17 +1115,22 @@ impl WaylandApp for SettingsApp {
                 let info = Rect::new(content_x, cursor_y, content_w, 42);
                 if overlaps_v(info, view_top, view_bot) {
                     canvas.fill_rounded_rect_gradient(sr(info, s), 10.0 * sf, card_top, card_bot, border, None);
-                    let m = active.metrics();
                     let status = if active == DisplayPreset::Native {
-                        format!("Active: {} (physical 1:1 · window {}x{} @ {}x)", active.label(), self.logical_w, self.logical_h, self.scale)
+                        format!(
+                            "Active: {} · settings pane {}x{} @ {}x",
+                            active.label(),
+                            self.logical_w,
+                            self.logical_h,
+                            self.scale
+                        )
                     } else {
                         format!(
-                            "Active: {} · {}% · Font {}px · Icon {}px · Term {}px",
+                            "Active: {} · {}p logical short edge · pane {}x{} @ {}x",
                             active.label(),
-                            (m.ui_scale * 100.0).round() as u32,
-                            m.font_px,
-                            m.dock_icon_compact_px,
-                            m.term_font_px
+                            active.target_short_edge(),
+                            self.logical_w,
+                            self.logical_h,
+                            self.scale
                         )
                     };
                     canvas.draw_text_ttf(
@@ -1166,7 +1171,6 @@ impl WaylandApp for SettingsApp {
                         );
                         let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
                         let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
-                        let summary = preset.summary();
                         canvas.draw_text_ttf(
                             (card.x + 50) * s,
                             (card.y + 10) * s,
@@ -1179,7 +1183,7 @@ impl WaylandApp for SettingsApp {
                         canvas.draw_text_ttf(
                             (card.x + 50) * s,
                             (card.y + 28) * s,
-                            &summary,
+                            preset.summary(),
                             sc,
                             FontFace::Sans,
                             10.5 * sf,
