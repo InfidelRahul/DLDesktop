@@ -216,14 +216,18 @@ impl DlCompositorServer {
                             // paired with synchronous `DetachNativeWindow`.
                             match unsafe {
                                 p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
-                            }
-                            .and_then(|()| p.render_scene(st))
-                            {
-                                Ok(true) => {
-                                    st.frames_committed += 1;
-                                    st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
+                            } {
+                                Ok(()) => {
+                                    sync_output_to_surface(p, st);
+                                    match p.render_scene(st) {
+                                        Ok(true) => {
+                                            st.frames_committed += 1;
+                                            st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
+                                        }
+                                        Ok(false) => {}
+                                        Err(err) => st.emit(HostEvent::Error(err)),
+                                    }
                                 }
-                                Ok(false) => {}
                                 Err(err) => st.emit(HostEvent::Error(err)),
                             }
                         }
@@ -236,6 +240,7 @@ impl DlCompositorServer {
                     }
                     HostCommand::Vsync { timestamp_ms } => {
                         if let Some(ref mut p) = presenter {
+                            sync_output_to_surface(p, st);
                             match p.render_scene(st) {
                                 Ok(true) => {
                                     st.frames_committed += 1;
@@ -274,6 +279,34 @@ impl DlCompositorServer {
         let _ = &self.run_dir;
         self.state.emit(HostEvent::Stopped);
         Ok(())
+    }
+}
+
+/// Keeps compositor logical output aspect strictly locked to the real EGL surface
+/// so rotation frames never stretch horizontally or vertically.
+fn sync_output_to_surface(presenter: &EglPresenter, st: &mut DlCompositorState) {
+    let Some((vw, vh)) = presenter.query_surface_size() else { return };
+    if vw < 320 || vh < 240 {
+        return;
+    }
+    let lw = st.output_info.logical_size.width.max(1);
+    let lh = st.output_info.logical_size.height.max(1);
+    let surf_aspect = vw as f32 / vh as f32;
+    let out_aspect = lw as f32 / lh as f32;
+    if (surf_aspect - out_aspect).abs() > 0.03 {
+        let short_px = vw.min(vh).max(320) as f32;
+        let scale_f = (short_px / 720.0).clamp(0.75, 4.0);
+        let scale_120 = (scale_f * 120.0).round().max(90.0) as u32;
+        let exact_scale = scale_120 as f32 / 120.0;
+        let new_lw = ((vw as f32) / exact_scale).round().max(320.0) as u32;
+        let new_lh = ((vh as f32) / exact_scale).round().max(240.0) as u32;
+        st.handle_command(HostCommand::UpdateOutput {
+            size: dl_core::Size::new(new_lw, new_lh),
+            scale_120,
+            refresh_mhz: st.output_info.refresh_mhz,
+            rotation: st.output_info.rotation,
+            safe_area: st.output_info.safe_area,
+        });
     }
 }
 

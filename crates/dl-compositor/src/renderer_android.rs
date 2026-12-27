@@ -483,6 +483,7 @@ pub struct EglPresenter {
     last_blur_enabled: bool,
     last_surface_revision: u64,
     last_wallpaper_revision: u64,
+    last_surf_size: (c_int, c_int),
     force_redraw: bool,
     wallpaper_cache: Option<WallpaperCache>,
     cached_layers: Vec<CachedLayer>,
@@ -658,6 +659,7 @@ impl EglPresenter {
                 last_blur_enabled: true,
                 last_surface_revision: u64::MAX,
                 last_wallpaper_revision: u64::MAX,
+                last_surf_size: (0, 0),
                 force_redraw: true,
                 wallpaper_cache: None,
                 cached_layers: Vec::new(),
@@ -759,6 +761,24 @@ impl EglPresenter {
 
     pub fn has_surface(&self) -> bool {
         self.surface != EGL_NO_SURFACE
+    }
+
+    /// Queries the real physical EGL surface dimensions `(width, height)`.
+    pub fn query_surface_size(&self) -> Option<(u32, u32)> {
+        if self.surface == EGL_NO_SURFACE {
+            return None;
+        }
+        unsafe {
+            let mut w: c_int = 0;
+            let mut h: c_int = 0;
+            (self.egl.query_surface)(self.display, self.surface, EGL_WIDTH, &mut w);
+            (self.egl.query_surface)(self.display, self.surface, EGL_HEIGHT, &mut h);
+            if w > 0 && h > 0 {
+                Some((w as u32, h as u32))
+            } else {
+                None
+            }
+        }
     }
 
     unsafe fn clear_chrome_textures(&mut self) {
@@ -1061,10 +1081,25 @@ impl EglPresenter {
         h: f32,
         swizzle: c_int,
     ) {
+        Self::draw_quad_uv(gl, prog, tex_id, x, y, w, h, 1.0, 1.0, swizzle);
+    }
+
+    unsafe fn draw_quad_uv(
+        gl: &GlesApi,
+        prog: &GlProgram,
+        tex_id: c_uint,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        u1: f32,
+        v1: f32,
+        swizzle: c_int,
+    ) {
         (gl.active_texture)(GL_TEXTURE0);
         (gl.bind_texture)(GL_TEXTURE_2D, tex_id);
         (gl.uniform_4f)(prog.u_rect, x, y, w, h);
-        (gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+        (gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, u1, v1);
         (gl.uniform_1i)(prog.u_swizzle, swizzle);
         (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -1076,6 +1111,7 @@ impl EglPresenter {
         base_y: f32,
         scale: f32,
         corner_radius: f32,
+        clip_dest: Option<Rect>,
         revisions: &HashMap<ObjectId, u64>,
         seen: &mut HashSet<ObjectId>,
     ) {
@@ -1215,14 +1251,21 @@ impl EglPresenter {
         }
 
         for (tex_id, x, y, w, h, swizzle) in drawn {
+            let (dw, dh, u1, v1) = if let Some(clip) = clip_dest {
+                let cw = w.min(clip.width as f32).max(1.0);
+                let ch = h.min(clip.height as f32).max(1.0);
+                (cw, ch, (cw / w.max(1.0)).clamp(0.0, 1.0), (ch / h.max(1.0)).clamp(0.0, 1.0))
+            } else {
+                (w, h, 1.0, 1.0)
+            };
             let rounded_swizzle = if (scale - 1.0).abs() < 0.01 && (swizzle == 1 || swizzle == 2) {
-                (self.gl.uniform_2f)(prog.u_rect_size, w, h);
+                (self.gl.uniform_2f)(prog.u_rect_size, dw, dh);
                 (self.gl.uniform_1f)(prog.u_radius, corner_radius);
                 swizzle + 5
             } else {
                 swizzle
             };
-            Self::draw_quad(&self.gl, prog, tex_id, x, y, w, h, rounded_swizzle);
+            Self::draw_quad_uv(&self.gl, prog, tex_id, x, y, dw, dh, u1, v1, rounded_swizzle);
         }
     }
 
@@ -1232,6 +1275,14 @@ impl EglPresenter {
         if self.surface == EGL_NO_SURFACE {
             return Ok(false);
         }
+        let (vw, vh) = unsafe {
+            let mut surf_w: c_int = 0;
+            let mut surf_h: c_int = 0;
+            (self.egl.query_surface)(self.display, self.surface, EGL_WIDTH, &mut surf_w);
+            (self.egl.query_surface)(self.display, self.surface, EGL_HEIGHT, &mut surf_h);
+            (surf_w.max(1), surf_h.max(1))
+        };
+        let surf_resized = (vw, vh) != self.last_surf_size;
         let scale = state.output.current_scale().fractional_scale() as f32;
         let buf_scale = scale.ceil().clamp(1.0, 3.0) as i32;
         let scene = state.build_shell_scene();
@@ -1241,7 +1292,7 @@ impl EglPresenter {
             || effective_blur != self.last_blur_enabled;
         let surface_changed = state.surface_revision != self.last_surface_revision;
         let wp_changed = state.wallpaper_revision != self.last_wallpaper_revision;
-        if !self.force_redraw && !scene_changed && !opacity_changed && !surface_changed && !wp_changed {
+        if !self.force_redraw && !surf_resized && !scene_changed && !opacity_changed && !surface_changed && !wp_changed {
             return Ok(false);
         }
         if scene_changed || wp_changed {
@@ -1253,6 +1304,7 @@ impl EglPresenter {
         self.last_blur_enabled = effective_blur;
         self.last_surface_revision = state.surface_revision;
         self.last_wallpaper_revision = state.wallpaper_revision;
+        self.last_surf_size = (vw, vh);
         self.force_redraw = false;
         self.clear_color = to_clear_rgba(state.shell.tokens().background);
 
@@ -1260,13 +1312,6 @@ impl EglPresenter {
         let logical_h = state.output_info.logical_size.height.max(1) as f32;
 
         unsafe {
-            let mut surf_w: c_int = 0;
-            let mut surf_h: c_int = 0;
-            (self.egl.query_surface)(self.display, self.surface, EGL_WIDTH, &mut surf_w);
-            (self.egl.query_surface)(self.display, self.surface, EGL_HEIGHT, &mut surf_h);
-            let vw = surf_w.max(1);
-            let vh = surf_h.max(1);
-
             (self.gl.viewport)(0, 0, vw, vh);
             (self.gl.clear_color)(
                 self.clear_color.0,
@@ -1389,6 +1434,7 @@ impl EglPresenter {
                                     dest.y as f32,
                                     draw_scale,
                                     radius,
+                                    if in_overview { None } else { Some(dest) },
                                     &state.surface_revisions,
                                     &mut seen_surfaces,
                                 );

@@ -446,6 +446,9 @@ impl DlCompositorState {
     pub fn handle_command(&mut self, cmd: HostCommand) {
         match cmd {
             HostCommand::UpdateOutput { size, scale_120, refresh_mhz, rotation, safe_area } => {
+                let prev_landscape = self.output_info.logical_size.width >= self.output_info.logical_size.height;
+                let new_landscape = size.width >= size.height;
+                let orientation_flipped = prev_landscape != new_landscape;
                 self.output_info.logical_size = size;
                 self.output_info.scale_120 = scale_120;
                 self.output_info.refresh_mhz = refresh_mhz;
@@ -468,12 +471,15 @@ impl DlCompositorState {
                 self.output.set_preferred(mode);
                 let work = inputs.work_area();
                 let ids: Vec<WindowId> = self.window_map.keys().copied().collect();
-                for id in ids {
+                for (idx, id) in ids.into_iter().enumerate() {
                     let Some(rec) = self.wm.window(id).cloned() else { continue };
                     let next = match rec.state {
                         dl_core::WindowState::Maximized => work,
                         dl_core::WindowState::Fullscreen => {
                             Rect::new(0, 0, size.width, size.height)
+                        }
+                        dl_core::WindowState::Mapped if orientation_flipped => {
+                            LayoutEngine::initial_floating_rect(&inputs, rec.min_size, idx)
                         }
                         _ => LayoutEngine::clamp_into(rec.geometry, work, rec.min_size),
                     };
@@ -783,6 +789,12 @@ impl DlCompositorState {
             }
             HostCommand::SetDate(date) => {
                 self.shell.date_label = date;
+            }
+            HostCommand::SetNotchRect(notch) => {
+                if self.shell.top_notch != notch {
+                    self.shell.top_notch = notch;
+                    self.top_bar_height = self.shell.top_bar_height();
+                }
             }
             HostCommand::SetWallpaper { dark, width, height, rgba } => {
                 let expected = (width as usize)

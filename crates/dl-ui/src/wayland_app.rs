@@ -336,7 +336,8 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
                 state.close_requested = true;
                 break;
             }
-            if app.on_event(ev) {
+            let force_dirty = matches!(ev, AppEvent::Resize { .. });
+            if app.on_event(ev) || force_dirty {
                 dirty = true;
             }
         }
