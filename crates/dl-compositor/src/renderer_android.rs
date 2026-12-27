@@ -66,32 +66,72 @@ const GL_VERTEX_SHADER: c_uint = 0x8B31;
 const GL_FRAGMENT_SHADER: c_uint = 0x8B30;
 const GL_COMPILE_STATUS: c_uint = 0x8B81;
 const GL_LINK_STATUS: c_uint = 0x8B82;
+const GL_FRAMEBUFFER: c_uint = 0x8D40;
+const GL_COLOR_ATTACHMENT0: c_uint = 0x8CE0;
+const GL_FRAMEBUFFER_COMPLETE: c_uint = 0x8CD5;
 
 const VERT_SRC: &[u8] = b"\
 attribute vec2 a_pos;\n\
 uniform vec4 u_rect;\n\
 uniform vec2 u_viewport;\n\
+uniform vec4 u_uv_rect;\n\
 varying vec2 v_uv;\n\
+varying vec2 v_local;\n\
+varying vec2 v_screen;\n\
 void main() {\n\
-    v_uv = a_pos;\n\
+    v_local = a_pos;\n\
+    v_uv = u_uv_rect.xy + a_pos * u_uv_rect.zw;\n\
     vec2 px = u_rect.xy + a_pos * u_rect.zw;\n\
-    vec2 ndc = vec2((px.x / u_viewport.x) * 2.0 - 1.0, 1.0 - (px.y / u_viewport.y) * 2.0);\n\
+    v_screen = vec2(px.x / u_viewport.x, px.y / u_viewport.y);\n\
+    vec2 ndc = vec2(v_screen.x * 2.0 - 1.0, 1.0 - v_screen.y * 2.0);\n\
     gl_Position = vec4(ndc, 0.0, 1.0);\n\
 }\n\0";
 
+// u_swizzle:
+//   0 = RGBA premul (dl-ui Canvas)
+//   1 = BGRA -> RGBA premul (wl_shm Argb8888)
+//   2 = BGRX -> RGB1 (wl_shm Xrgb8888)
+//   3 = Blurred Liquid Glass rounded-rect backdrop (samples u_tex at screen UV, SDF mask + subtle rim)
+//   4 = Gaussian blur pass (horizontal/vertical via u_blur_dir)
 const FRAG_SRC: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
+varying vec2 v_local;\n\
+varying vec2 v_screen;\n\
 uniform sampler2D u_tex;\n\
 uniform int u_swizzle;\n\
+uniform vec2 u_rect_size;\n\
+uniform float u_radius;\n\
+uniform vec2 u_blur_dir;\n\
+float sdRoundBox(vec2 p, vec2 b, float r) {\n\
+    vec2 q = abs(p) - b + vec2(r);\n\
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n\
+}\n\
 void main() {\n\
-    vec4 c = texture2D(u_tex, v_uv);\n\
     if (u_swizzle == 1) {\n\
+        vec4 c = texture2D(u_tex, v_uv);\n\
         gl_FragColor = vec4(c.b, c.g, c.r, c.a);\n\
     } else if (u_swizzle == 2) {\n\
+        vec4 c = texture2D(u_tex, v_uv);\n\
         gl_FragColor = vec4(c.b, c.g, c.r, 1.0);\n\
+    } else if (u_swizzle == 3) {\n\
+        vec2 halfSz = u_rect_size * 0.5;\n\
+        float r = min(u_radius, min(halfSz.x, halfSz.y));\n\
+        vec2 p = (v_local - 0.5) * u_rect_size;\n\
+        float d = sdRoundBox(p, halfSz, r);\n\
+        float cov = clamp(0.5 - d, 0.0, 1.0);\n\
+        vec3 col = texture2D(u_tex, vec2(v_screen.x, 1.0 - v_screen.y)).rgb;\n\
+        float rim = smoothstep(-2.0, 0.0, d) * 0.09;\n\
+        gl_FragColor = vec4((col + vec3(rim)) * cov, cov);\n\
+    } else if (u_swizzle == 4) {\n\
+        vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;\n\
+        sum += texture2D(u_tex, v_uv + u_blur_dir * 1.384615).rgb * 0.316216;\n\
+        sum += texture2D(u_tex, v_uv - u_blur_dir * 1.384615).rgb * 0.316216;\n\
+        sum += texture2D(u_tex, v_uv + u_blur_dir * 3.230769).rgb * 0.070270;\n\
+        sum += texture2D(u_tex, v_uv - u_blur_dir * 3.230769).rgb * 0.070270;\n\
+        gl_FragColor = vec4(sum, 1.0);\n\
     } else {\n\
-        gl_FragColor = c;\n\
+        gl_FragColor = texture2D(u_tex, v_uv);\n\
     }\n\
 }\n\0";
 
@@ -187,9 +227,15 @@ struct GlesApi {
     use_program: unsafe extern "C" fn(c_uint),
     get_attrib_location: unsafe extern "C" fn(c_uint, *const c_char) -> c_int,
     get_uniform_location: unsafe extern "C" fn(c_uint, *const c_char) -> c_int,
+    uniform_1f: unsafe extern "C" fn(c_int, f32),
     uniform_2f: unsafe extern "C" fn(c_int, f32, f32),
     uniform_4f: unsafe extern "C" fn(c_int, f32, f32, f32, f32),
     uniform_1i: unsafe extern "C" fn(c_int, c_int),
+    gen_framebuffers: unsafe extern "C" fn(c_int, *mut c_uint),
+    delete_framebuffers: unsafe extern "C" fn(c_int, *const c_uint),
+    bind_framebuffer: unsafe extern "C" fn(c_uint, c_uint),
+    framebuffer_texture_2d: unsafe extern "C" fn(c_uint, c_uint, c_uint, c_uint, c_int),
+    check_framebuffer_status: unsafe extern "C" fn(c_uint) -> c_uint,
     enable_vertex_attrib_array: unsafe extern "C" fn(c_uint),
     vertex_attrib_pointer:
         unsafe extern "C" fn(c_uint, c_int, c_uint, u8, c_int, *const c_void),
@@ -240,9 +286,15 @@ impl GlesApi {
             use_program: sym(h, b"glUseProgram\0")?,
             get_attrib_location: sym(h, b"glGetAttribLocation\0")?,
             get_uniform_location: sym(h, b"glGetUniformLocation\0")?,
+            uniform_1f: sym(h, b"glUniform1f\0")?,
             uniform_2f: sym(h, b"glUniform2f\0")?,
             uniform_4f: sym(h, b"glUniform4f\0")?,
             uniform_1i: sym(h, b"glUniform1i\0")?,
+            gen_framebuffers: sym(h, b"glGenFramebuffers\0")?,
+            delete_framebuffers: sym(h, b"glDeleteFramebuffers\0")?,
+            bind_framebuffer: sym(h, b"glBindFramebuffer\0")?,
+            framebuffer_texture_2d: sym(h, b"glFramebufferTexture2D\0")?,
+            check_framebuffer_status: sym(h, b"glCheckFramebufferStatus\0")?,
             enable_vertex_attrib_array: sym(h, b"glEnableVertexAttribArray\0")?,
             vertex_attrib_pointer: sym(h, b"glVertexAttribPointer\0")?,
             draw_arrays: sym(h, b"glDrawArrays\0")?,
@@ -269,11 +321,24 @@ struct GlProgram {
     a_pos: c_int,
     u_rect: c_int,
     u_viewport: c_int,
+    u_uv_rect: c_int,
     u_tex: c_int,
     u_swizzle: c_int,
+    u_rect_size: c_int,
+    u_radius: c_int,
+    u_blur_dir: c_int,
 }
 
 enum CachedLayer {
+    Wallpaper {
+        rect: Rect,
+        tex_id: c_uint,
+        uv_rect: (f32, f32, f32, f32),
+    },
+    GlassBackdrop {
+        rect: Rect,
+        radius: f32,
+    },
     Chrome {
         logical_pos: (i32, i32),
         logical_size: (i32, i32),
@@ -284,6 +349,16 @@ enum CachedLayer {
         dest: Rect,
         in_overview: bool,
     },
+}
+
+struct WallpaperCache {
+    logical_w: u32,
+    logical_h: u32,
+    dark: bool,
+    revision: u64,
+    tex_id: c_uint,
+    uv_rect: (f32, f32, f32, f32),
+    blur_tex_id: Option<c_uint>,
 }
 
 struct WindowTex {
@@ -306,8 +381,9 @@ pub struct EglPresenter {
     last_scene: Vec<SceneCommand>,
     last_buf_scale: i32,
     last_surface_revision: u64,
+    last_wallpaper_revision: u64,
     force_redraw: bool,
-    wallpaper_cache: Option<(u32, u32, bool, i32, c_uint)>,
+    wallpaper_cache: Option<WallpaperCache>,
     cached_layers: Vec<CachedLayer>,
     window_textures: HashMap<ObjectId, WindowTex>,
     tight_scratch: Vec<u8>,
@@ -380,8 +456,12 @@ unsafe fn build_program(gl: &GlesApi) -> Result<GlProgram, String> {
         a_pos: (gl.get_attrib_location)(prog, b"a_pos\0".as_ptr() as *const c_char),
         u_rect: (gl.get_uniform_location)(prog, b"u_rect\0".as_ptr() as *const c_char),
         u_viewport: (gl.get_uniform_location)(prog, b"u_viewport\0".as_ptr() as *const c_char),
+        u_uv_rect: (gl.get_uniform_location)(prog, b"u_uv_rect\0".as_ptr() as *const c_char),
         u_tex: (gl.get_uniform_location)(prog, b"u_tex\0".as_ptr() as *const c_char),
         u_swizzle: (gl.get_uniform_location)(prog, b"u_swizzle\0".as_ptr() as *const c_char),
+        u_rect_size: (gl.get_uniform_location)(prog, b"u_rect_size\0".as_ptr() as *const c_char),
+        u_radius: (gl.get_uniform_location)(prog, b"u_radius\0".as_ptr() as *const c_char),
+        u_blur_dir: (gl.get_uniform_location)(prog, b"u_blur_dir\0".as_ptr() as *const c_char),
     })
 }
 
@@ -468,6 +548,7 @@ impl EglPresenter {
                 last_scene: Vec::new(),
                 last_buf_scale: 0,
                 last_surface_revision: u64::MAX,
+                last_wallpaper_revision: u64::MAX,
                 force_redraw: true,
                 wallpaper_cache: None,
                 cached_layers: Vec::new(),
@@ -542,8 +623,11 @@ impl EglPresenter {
         if self.surface != EGL_NO_SURFACE {
             unsafe {
                 self.clear_chrome_textures();
-                if let Some((_, _, _, _, tex_id)) = self.wallpaper_cache.take() {
-                    (self.gl.delete_textures)(1, &tex_id);
+                if let Some(wc) = self.wallpaper_cache.take() {
+                    (self.gl.delete_textures)(1, &wc.tex_id);
+                    if let Some(bt) = wc.blur_tex_id {
+                        (self.gl.delete_textures)(1, &bt);
+                    }
                 }
                 for (_, wt) in self.window_textures.drain() {
                     (self.gl.delete_textures)(1, &wt.tex_id);
@@ -569,56 +653,179 @@ impl EglPresenter {
     }
 
     unsafe fn clear_chrome_textures(&mut self) {
-        let wp_tex = self.wallpaper_cache.map(|(_, _, _, _, id)| id);
         for layer in self.cached_layers.drain(..) {
             if let CachedLayer::Chrome { tex_id, .. } = layer {
-                if Some(tex_id) != wp_tex {
-                    (self.gl.delete_textures)(1, &tex_id);
+                (self.gl.delete_textures)(1, &tex_id);
+            }
+        }
+    }
+
+    unsafe fn build_blurred_backdrop(
+        gl: &GlesApi,
+        prog: &GlProgram,
+        src_tex: c_uint,
+        src_uv: (f32, f32, f32, f32),
+        logical_w: u32,
+        logical_h: u32,
+    ) -> Option<c_uint> {
+        let bw = (logical_w / 4).max(64) as c_int;
+        let bh = (logical_h / 4).max(64) as c_int;
+        let mut fbo: c_uint = 0;
+        (gl.gen_framebuffers)(1, &mut fbo);
+        let tex_a = create_configured_texture(gl);
+        (gl.tex_image_2d)(GL_TEXTURE_2D, 0, GL_RGBA as c_int, bw, bh, 0, GL_RGBA, GL_UNSIGNED_BYTE, core::ptr::null());
+        let tex_b = create_configured_texture(gl);
+        (gl.tex_image_2d)(GL_TEXTURE_2D, 0, GL_RGBA as c_int, bw, bh, 0, GL_RGBA, GL_UNSIGNED_BYTE, core::ptr::null());
+
+        const QUAD: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        (gl.use_program)(prog.id);
+        (gl.uniform_1i)(prog.u_tex, 0);
+        (gl.uniform_2f)(prog.u_viewport, 1.0, 1.0);
+        (gl.uniform_4f)(prog.u_rect, 0.0, 0.0, 1.0, 1.0);
+        (gl.enable_vertex_attrib_array)(prog.a_pos as c_uint);
+        (gl.vertex_attrib_pointer)(prog.a_pos as c_uint, 2, GL_FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
+        (gl.viewport)(0, 0, bw, bh);
+
+        // Pass 1: Downsample + horizontal blur (flipped Y for FBO orientation compatibility).
+        (gl.bind_framebuffer)(GL_FRAMEBUFFER, fbo);
+        (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_a, 0);
+        if (gl.check_framebuffer_status)(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE {
+            (gl.bind_framebuffer)(GL_FRAMEBUFFER, 0);
+            (gl.delete_framebuffers)(1, &fbo);
+            (gl.delete_textures)(1, &tex_a);
+            (gl.delete_textures)(1, &tex_b);
+            return None;
+        }
+        (gl.active_texture)(GL_TEXTURE0);
+        (gl.bind_texture)(GL_TEXTURE_2D, src_tex);
+        (gl.uniform_4f)(prog.u_uv_rect, src_uv.0, src_uv.1, src_uv.2, src_uv.3);
+        (gl.uniform_2f)(prog.u_blur_dir, 1.6 / bw as f32, 0.0);
+        (gl.uniform_1i)(prog.u_swizzle, 4);
+        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+
+        // Pass 2: Vertical blur -> tex_b.
+        (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_b, 0);
+        (gl.bind_texture)(GL_TEXTURE_2D, tex_a);
+        (gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+        (gl.uniform_2f)(prog.u_blur_dir, 0.0, 1.6 / bh as f32);
+        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+
+        // Pass 3: Soft secondary horizontal polish -> tex_a.
+        (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_a, 0);
+        (gl.bind_texture)(GL_TEXTURE_2D, tex_b);
+        (gl.uniform_2f)(prog.u_blur_dir, 2.2 / bw as f32, 0.0);
+        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+
+        // Pass 4: Soft secondary vertical polish -> tex_b.
+        (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_b, 0);
+        (gl.bind_texture)(GL_TEXTURE_2D, tex_a);
+        (gl.uniform_2f)(prog.u_blur_dir, 0.0, 2.2 / bh as f32);
+        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+
+        (gl.bind_framebuffer)(GL_FRAMEBUFFER, 0);
+        (gl.delete_framebuffers)(1, &fbo);
+        (gl.delete_textures)(1, &tex_a);
+        Some(tex_b)
+    }
+
+    fn ensure_wallpaper(
+        &mut self,
+        state: &DlCompositorState,
+        rect: Rect,
+        dark: bool,
+    ) -> (c_uint, (f32, f32, f32, f32)) {
+        if let Some(ref wc) = self.wallpaper_cache {
+            if wc.logical_w == rect.width
+                && wc.logical_h == rect.height
+                && wc.dark == dark
+                && wc.revision == state.wallpaper_revision
+            {
+                return (wc.tex_id, wc.uv_rect);
+            }
+        }
+        if let Some(old) = self.wallpaper_cache.take() {
+            unsafe {
+                (self.gl.delete_textures)(1, &old.tex_id);
+                if let Some(bt) = old.blur_tex_id {
+                    (self.gl.delete_textures)(1, &bt);
                 }
             }
         }
-    }
 
-    fn upload_wallpaper(&mut self, rect: Rect, dark: bool, buf_scale: i32) -> c_uint {
-        let key = (rect.width, rect.height, dark, buf_scale);
-        if let Some((w, h, d, s, tex_id)) = self.wallpaper_cache {
-            if (w, h, d, s) == key {
-                return tex_id;
-            }
-            unsafe {
-                (self.gl.delete_textures)(1, &tex_id);
-            }
-            self.wallpaper_cache = None;
-        }
-        // Rasterize wallpaper at 1x logical scale with linear GL filtering so gradient stays silky smooth
-        // and builds instantaneously even on 144Hz phones.
-        let mut canvas = dl_ui::Canvas::new(
-            rect.width.max(1) as usize,
-            rect.height.max(1) as usize,
-            dl_ui::PixelFormat::RgbaPremul,
-        );
-        canvas.draw_wallpaper(Rect::new(0, 0, rect.width, rect.height), dark);
-        let tex_id = unsafe {
-            let tex_id = create_configured_texture(&self.gl);
-            (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
-            (self.gl.tex_image_2d)(
-                GL_TEXTURE_2D,
-                0,
-                GL_RGBA as c_int,
-                canvas.width() as c_int,
-                canvas.height() as c_int,
-                0,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                canvas.as_bytes().as_ptr() as *const c_void,
-            );
-            tex_id
+        let photo = if dark {
+            state.wallpaper_dark.as_ref()
+        } else {
+            state.wallpaper_light.as_ref()
         };
-        self.wallpaper_cache = Some((rect.width, rect.height, dark, buf_scale, tex_id));
-        tex_id
+        let (tex_id, uv_rect) = if let Some((pw, ph, rgba)) = photo {
+            let dst_aspect = rect.width.max(1) as f32 / rect.height.max(1) as f32;
+            let src_aspect = (*pw).max(1) as f32 / (*ph).max(1) as f32;
+            let uv = if src_aspect > dst_aspect {
+                let uw = dst_aspect / src_aspect;
+                ((1.0 - uw) * 0.5, 0.0, uw, 1.0)
+            } else {
+                let vh = src_aspect / dst_aspect;
+                (0.0, (1.0 - vh) * 0.5, 1.0, vh)
+            };
+            let tex_id = unsafe {
+                let tex_id = create_configured_texture(&self.gl);
+                (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+                (self.gl.tex_image_2d)(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA as c_int,
+                    *pw as c_int,
+                    *ph as c_int,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    rgba.as_ptr() as *const c_void,
+                );
+                tex_id
+            };
+            (tex_id, uv)
+        } else {
+            let mut canvas = dl_ui::Canvas::new(
+                rect.width.max(1) as usize,
+                rect.height.max(1) as usize,
+                dl_ui::PixelFormat::RgbaPremul,
+            );
+            canvas.draw_wallpaper(Rect::new(0, 0, rect.width, rect.height), dark);
+            let tex_id = unsafe {
+                let tex_id = create_configured_texture(&self.gl);
+                (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+                (self.gl.tex_image_2d)(
+                    GL_TEXTURE_2D,
+                    0,
+                    GL_RGBA as c_int,
+                    canvas.width() as c_int,
+                    canvas.height() as c_int,
+                    0,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    canvas.as_bytes().as_ptr() as *const c_void,
+                );
+                tex_id
+            };
+            (tex_id, (0.0, 0.0, 1.0, 1.0))
+        };
+
+        let blur_tex_id = self.program.as_ref().and_then(|prog| unsafe {
+            Self::build_blurred_backdrop(&self.gl, prog, tex_id, uv_rect, rect.width, rect.height)
+        });
+        self.wallpaper_cache = Some(WallpaperCache {
+            logical_w: rect.width,
+            logical_h: rect.height,
+            dark,
+            revision: state.wallpaper_revision,
+            tex_id,
+            uv_rect,
+            blur_tex_id,
+        });
+        (tex_id, uv_rect)
     }
 
-    fn rebuild_layers(&mut self, scene: &[SceneCommand], buf_scale: i32) {
+    fn rebuild_layers(&mut self, state: &DlCompositorState, scene: &[SceneCommand], buf_scale: i32) {
         unsafe {
             self.clear_chrome_textures();
         }
@@ -662,11 +869,18 @@ impl EglPresenter {
             match cmd {
                 SceneCommand::Wallpaper { rect, dark } => {
                     flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
-                    let tex_id = self.upload_wallpaper(*rect, *dark, buf_scale);
-                    layers.push(CachedLayer::Chrome {
-                        logical_pos: (rect.x, rect.y),
-                        logical_size: (rect.width as i32, rect.height as i32),
+                    let (tex_id, uv_rect) = self.ensure_wallpaper(state, *rect, *dark);
+                    layers.push(CachedLayer::Wallpaper {
+                        rect: *rect,
                         tex_id,
+                        uv_rect,
+                    });
+                }
+                SceneCommand::GlassBackdrop { rect, radius } => {
+                    flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+                    layers.push(CachedLayer::GlassBackdrop {
+                        rect: *rect,
+                        radius: *radius as f32,
                     });
                 }
                 SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
@@ -681,7 +895,8 @@ impl EglPresenter {
                     let r = match other {
                         SceneCommand::RoundedRect { rect, .. }
                         | SceneCommand::Text { rect, .. }
-                        | SceneCommand::Icon { rect, .. } => Some(*rect),
+                        | SceneCommand::Icon { rect, .. }
+                        | SceneCommand::ClockWidget { rect, .. } => Some(*rect),
                         _ => None,
                     };
                     if let Some(cr) = r {
@@ -727,6 +942,7 @@ impl EglPresenter {
         (gl.active_texture)(GL_TEXTURE0);
         (gl.bind_texture)(GL_TEXTURE_2D, tex_id);
         (gl.uniform_4f)(prog.u_rect, x, y, w, h);
+        (gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
         (gl.uniform_1i)(prog.u_swizzle, swizzle);
         (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -891,15 +1107,17 @@ impl EglPresenter {
         let scene = state.build_shell_scene();
         let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
         let surface_changed = state.surface_revision != self.last_surface_revision;
-        if !self.force_redraw && !scene_changed && !surface_changed {
+        let wp_changed = state.wallpaper_revision != self.last_wallpaper_revision;
+        if !self.force_redraw && !scene_changed && !surface_changed && !wp_changed {
             return Ok(false);
         }
-        if scene_changed {
-            self.rebuild_layers(&scene, buf_scale);
+        if scene_changed || wp_changed {
+            self.rebuild_layers(state, &scene, buf_scale);
             self.last_scene = scene;
             self.last_buf_scale = buf_scale;
         }
         self.last_surface_revision = state.surface_revision;
+        self.last_wallpaper_revision = state.wallpaper_revision;
         self.force_redraw = false;
         self.clear_color = to_clear_rgba(state.shell.tokens().background);
 
@@ -943,10 +1161,33 @@ impl EglPresenter {
                 QUAD.as_ptr() as *const c_void,
             );
 
+            let blur_tex = self.wallpaper_cache.as_ref().and_then(|wc| wc.blur_tex_id);
             let mut seen_surfaces: HashSet<ObjectId> = HashSet::new();
             let layer_count = self.cached_layers.len();
             for i in 0..layer_count {
                 match self.cached_layers[i] {
+                    CachedLayer::Wallpaper { rect, tex_id, uv_rect } => {
+                        let Some(ref prog) = self.program else { break };
+                        (self.gl.active_texture)(GL_TEXTURE0);
+                        (self.gl.bind_texture)(GL_TEXTURE_2D, tex_id);
+                        (self.gl.uniform_4f)(prog.u_rect, rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+                        (self.gl.uniform_4f)(prog.u_uv_rect, uv_rect.0, uv_rect.1, uv_rect.2, uv_rect.3);
+                        (self.gl.uniform_1i)(prog.u_swizzle, 0);
+                        (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+                    }
+                    CachedLayer::GlassBackdrop { rect, radius } => {
+                        if let Some(bt) = blur_tex {
+                            let Some(ref prog) = self.program else { break };
+                            (self.gl.active_texture)(GL_TEXTURE0);
+                            (self.gl.bind_texture)(GL_TEXTURE_2D, bt);
+                            (self.gl.uniform_4f)(prog.u_rect, rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+                            (self.gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+                            (self.gl.uniform_2f)(prog.u_rect_size, rect.width as f32, rect.height as f32);
+                            (self.gl.uniform_1f)(prog.u_radius, radius);
+                            (self.gl.uniform_1i)(prog.u_swizzle, 3);
+                            (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+                        }
+                    }
                     CachedLayer::Chrome { logical_pos, logical_size, tex_id } => {
                         let Some(ref prog) = self.program else { break };
                         Self::draw_quad(
@@ -1058,7 +1299,7 @@ mod tests {
             rotation: Rotation::Normal,
             safe_area: Insets::zero(),
         };
-        let caps = PlatformCapabilities {
+        let mut caps = PlatformCapabilities {
             graphics: GraphicsCapabilities {
                 hardware_acceleration: true,
                 dmabuf_import: false,
@@ -1089,6 +1330,7 @@ mod tests {
                 file_portal: false,
             },
         };
+        caps.graphics.blur_supported = true;
         let mut state = DlCompositorState::new(&display.handle(), output_info, caps, None)
             .expect("create DlCompositorState");
         state.shell.set_apps(vec![
@@ -1109,10 +1351,21 @@ mod tests {
                 terminal: false,
             },
         ]);
-        state.shell.clock_label = "05:30".into();
+        state.shell.clock_label = "05:50".into();
+        state.shell.date_label = "Sat, Dec 27".into();
+        state.wallpaper_dark = Some((16, 16, vec![64u8; 16 * 16 * 4]));
+        state.wallpaper_revision = 1;
 
         let rendered = presenter.render_scene(&state).expect("render shell scene");
         assert!(rendered);
+        assert!(
+            presenter
+                .wallpaper_cache
+                .as_ref()
+                .and_then(|wc| wc.blur_tex_id)
+                .is_some(),
+            "expected quarter-res GLES2 Gaussian blur backdrop FBO texture"
+        );
         let idle = presenter.render_scene(&state).expect("idle redraw skipped");
         assert!(!idle, "idle VSync must skip redundant GL/EGL redraws");
 

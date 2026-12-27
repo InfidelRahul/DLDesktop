@@ -112,6 +112,9 @@ pub struct DlCompositorState {
     pub frames_committed: u64,
     pub surface_revision: u64,
     pub surface_revisions: HashMap<smithay::reexports::wayland_server::backend::ObjectId, u64>,
+    pub wallpaper_revision: u64,
+    pub wallpaper_dark: Option<(u32, u32, Vec<u8>)>,
+    pub wallpaper_light: Option<(u32, u32, Vec<u8>)>,
     pub should_stop: bool,
     on_event: Option<EventCallback>,
 }
@@ -218,6 +221,9 @@ impl DlCompositorState {
             frames_committed: 0,
             surface_revision: 0,
             surface_revisions: HashMap::new(),
+            wallpaper_revision: 0,
+            wallpaper_dark: None,
+            wallpaper_light: None,
             should_stop: false,
             on_event,
         })
@@ -662,6 +668,22 @@ impl DlCompositorState {
             }
             HostCommand::SetClock(clock) => {
                 self.shell.clock_label = clock;
+            }
+            HostCommand::SetDate(date) => {
+                self.shell.date_label = date;
+            }
+            HostCommand::SetWallpaper { dark, width, height, rgba } => {
+                let expected = (width as usize)
+                    .checked_mul(height as usize)
+                    .and_then(|p| p.checked_mul(4));
+                if width > 0 && height > 0 && expected == Some(rgba.len()) {
+                    if dark {
+                        self.wallpaper_dark = Some((width, height, rgba));
+                    } else {
+                        self.wallpaper_light = Some((width, height, rgba));
+                    }
+                    self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
+                }
             }
             HostCommand::FocusWindow(id) => self.focus_window(id),
             HostCommand::MoveResizeWindow { id, rect } => {

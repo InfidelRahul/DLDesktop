@@ -26,6 +26,8 @@ pub enum HostCommand {
     SetThemeMode(ThemeMode),
     SetApps(Vec<AppEntry>),
     SetClock(String),
+    SetDate(String),
+    SetWallpaper { dark: bool, width: u32, height: u32, rgba: Vec<u8> },
     FocusWindow(WindowId),
     MoveResizeWindow { id: WindowId, rect: Rect },
     MinimizeWindow(WindowId),

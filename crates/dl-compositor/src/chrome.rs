@@ -1,8 +1,9 @@
-//! Shared CPU SDF rasterizer for contiguous `dl-shell` chrome spans.
+//! Shared CPU SDF rasterizer for contiguous `dl-shell` chrome spans
+//! using real pre-baked anti-aliased TrueType glyph atlases.
 
-use dl_core::Rect;
+use dl_core::{ColorRgba, Rect};
 use dl_shell::{IconGlyph, SceneCommand};
-use dl_ui::{Canvas, PixelFormat, ShellIcon};
+use dl_ui::{Canvas, FontAtlas, FontFace, PixelFormat, ShellIcon};
 
 pub(crate) struct RasterizedSpan {
     pub logical_pos: (i32, i32),
@@ -14,9 +15,10 @@ fn cmd_rect(cmd: &SceneCommand) -> Option<Rect> {
     match cmd {
         SceneCommand::Wallpaper { rect, .. }
         | SceneCommand::Icon { rect, .. }
+        | SceneCommand::ClockWidget { rect, .. }
         | SceneCommand::RoundedRect { rect, .. }
         | SceneCommand::Text { rect, .. } => Some(*rect),
-        SceneCommand::WindowSurfaceSlot { .. } => None,
+        SceneCommand::GlassBackdrop { .. } | SceneCommand::WindowSurfaceSlot { .. } => None,
     }
 }
 
@@ -84,6 +86,61 @@ pub(crate) fn rasterize_span_to_canvas(
                     *color,
                 );
             }
+            SceneCommand::ClockWidget { rect, time, date, dark } => {
+                let rx = (rect.x - min_x) * bs as i32;
+                let ry = (rect.y - min_y) * bs as i32;
+                let rw = rect.width * bs as u32;
+                let rh = rect.height * bs as u32;
+                let bg = if *dark {
+                    ColorRgba::rgba(16, 22, 36, 132)
+                } else {
+                    ColorRgba::rgba(248, 250, 255, 148)
+                };
+                let border = if *dark {
+                    ColorRgba::rgba(255, 255, 255, 58)
+                } else {
+                    ColorRgba::rgba(255, 255, 255, 185)
+                };
+                let fg = if *dark {
+                    ColorRgba::rgb(250, 252, 255)
+                } else {
+                    ColorRgba::rgb(16, 22, 34)
+                };
+                let sub = if *dark {
+                    ColorRgba::rgba(222, 230, 244, 235)
+                } else {
+                    ColorRgba::rgba(44, 54, 72, 230)
+                };
+                canvas.fill_rounded_rect(Rect::new(rx, ry, rw, rh), 18.0 * bs as f32, bg, Some(border));
+                if date.is_empty() {
+                    canvas.draw_text_ttf_centered(
+                        Rect::new(rx, ry, rw, rh),
+                        time,
+                        fg,
+                        FontFace::Clock,
+                        (30.0 * bs as f32).min(rh as f32 * 0.62),
+                        *dark,
+                    );
+                } else {
+                    let top_h = (rh * 58) / 100;
+                    canvas.draw_text_ttf_centered(
+                        Rect::new(rx, ry + (3 * bs as i32), rw, top_h),
+                        time,
+                        fg,
+                        FontFace::Clock,
+                        (26.0 * bs as f32).min(top_h as f32 * 0.85),
+                        *dark,
+                    );
+                    canvas.draw_text_ttf_centered(
+                        Rect::new(rx, ry + top_h as i32 - (2 * bs as i32), rw, rh.saturating_sub(top_h)),
+                        date,
+                        sub,
+                        FontFace::Sans,
+                        12.0 * bs as f32,
+                        *dark,
+                    );
+                }
+            }
             SceneCommand::RoundedRect { rect, color, border, radius, .. } => {
                 canvas.fill_rounded_rect(
                     Rect::new(
@@ -100,37 +157,41 @@ pub(crate) fn rasterize_span_to_canvas(
             SceneCommand::Text { rect, text, color, centered, dimmed } => {
                 let mut col = *color;
                 if *dimmed {
-                    col.a = col.a.saturating_mul(2) / 3;
+                    col.a = col.a.saturating_mul(3) / 4;
                 }
                 let rx = (rect.x - min_x) * bs as i32;
                 let ry = (rect.y - min_y) * bs as i32;
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
-                // Render shell labels 50% larger when they fit cleanly, for sharp readability on high-DPI phones.
-                let preferred = (bs * 3 / 2).max(bs);
-                let avail_w = if *centered { rw } else { rw.saturating_sub(8 * bs as u32) };
-                let text_scale = if dl_ui::measure_text_width(text, preferred) as u32 <= avail_w
-                    && (dl_ui::GLYPH_H * preferred) as u32 <= rh
-                {
-                    preferred
+                let face = if *centered { FontFace::SansBold } else { FontFace::Sans };
+                let avail_w = if *centered {
+                    rw.saturating_sub(2 * bs as u32)
                 } else {
-                    bs
+                    rw.saturating_sub(8 * bs as u32)
                 };
+                let mut px = (13.0 * bs as f32).min(rh as f32 * 0.65);
+                let atlas = FontAtlas::for_face(face);
+                let w = atlas.measure_width(text, px);
+                if w > avail_w as f32 && w > 1.0 {
+                    px = (px * (avail_w as f32 / w)).max(9.0 * bs as f32);
+                }
                 if *centered {
-                    canvas.draw_text_centered_with_shadow(Rect::new(rx, ry, rw, rh), text, col, text_scale);
+                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), text, col, face, px, true);
                 } else {
-                    let ty = ry + (rh.saturating_sub((dl_ui::GLYPH_H * text_scale) as u32) as i32) / 2;
-                    canvas.draw_text_with_shadow(
+                    let th = (atlas.ascent as f32) * (px / atlas.pixel_h.max(1) as f32);
+                    let ty = ry + ((rh as f32 - th * 1.15) * 0.5).round() as i32;
+                    canvas.draw_text_ttf_shadow(
                         rx + (4 * bs as i32),
                         ty,
                         text,
                         col,
-                        text_scale,
+                        face,
+                        px,
                         Some(avail_w),
                     );
                 }
             }
-            SceneCommand::WindowSurfaceSlot { .. } => {}
+            SceneCommand::GlassBackdrop { .. } | SceneCommand::WindowSurfaceSlot { .. } => {}
         }
     }
 
