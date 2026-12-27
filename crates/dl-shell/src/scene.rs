@@ -31,6 +31,18 @@ pub enum SceneCommand {
         glyph: IconGlyph,
         color: ColorRgba,
     },
+    /// Translucent Liquid Glass Clock Widget displayed on the empty desktop workspace.
+    ClockWidget {
+        rect: Rect,
+        time: String,
+        date: String,
+        dark: bool,
+    },
+    /// Backdrop blur hint region clipped to a rounded rect in GPU shaders (drawn underneath glass chrome).
+    GlassBackdrop {
+        rect: Rect,
+        radius: u16,
+    },
     /// Solid or translucent rounded rectangle; `blur_hint` is true only under `GlassBlur`.
     RoundedRect {
         rect: Rect,
@@ -69,7 +81,10 @@ impl SceneBuilder {
         let policy = shell.material_policy();
         let blur = policy.quality == MaterialQuality::GlassBlur;
         let panel_bg = match policy.quality {
-            MaterialQuality::GlassBlur => tokens.surface_translucent,
+            MaterialQuality::GlassBlur => match shell.theme_mode {
+                dl_core::ThemeMode::Dark => ColorRgba::rgba(20, 26, 40, 152),
+                dl_core::ThemeMode::Light => ColorRgba::rgba(246, 249, 255, 168),
+            },
             MaterialQuality::TranslucentFlat => ColorRgba::rgba(
                 tokens.surface.r,
                 tokens.surface.g,
@@ -78,9 +93,13 @@ impl SceneBuilder {
             ),
             MaterialQuality::Solid => tokens.surface,
         };
-        let border = Some(tokens.border_subtle);
+        let border = Some(match shell.theme_mode {
+            dl_core::ThemeMode::Dark => ColorRgba::rgba(255, 255, 255, 48),
+            dl_core::ThemeMode::Light => ColorRgba::rgba(255, 255, 255, 165),
+        });
         let full = Rect::new(0, 0, shell.output.logical_size.width, shell.output.logical_size.height);
         let regions = shell.compute_regions(workspaces, all_windows, active_workspace);
+        let compact = shell.layout_inputs(all_windows.len()).is_compact_width();
 
         let mut cmds = Vec::new();
         cmds.push(SceneCommand::Wallpaper {
@@ -88,23 +107,42 @@ impl SceneBuilder {
             dark: shell.theme_mode == dl_core::ThemeMode::Dark,
         });
 
-        // 0. Persistent desktop app shortcuts (behind floating windows).
+        // 0. Translucent Liquid Glass Clock Widget + Desktop app shortcuts (behind floating windows).
         if shell.mode == ShellMode::Desktop {
+            let work = shell.layout_inputs(all_windows.len()).work_area();
+            let clock_rect = if compact {
+                let cw = 216u32.min(work.width.saturating_sub(28));
+                let ch = 64u32;
+                let cx = work.x + (work.width as i32 - cw as i32) / 2;
+                Rect::new(cx, work.y + 18, cw, ch)
+            } else {
+                Rect::new(work.x + 18, work.bottom().saturating_sub(92), 186, 74)
+            };
+            if blur {
+                cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 18 });
+            }
+            cmds.push(SceneCommand::ClockWidget {
+                rect: clock_rect,
+                time: shell.clock_label.clone(),
+                date: shell.date_label.clone(),
+                dark: shell.theme_mode == dl_core::ThemeMode::Dark,
+            });
+
             for (tile, desktop_id) in regions.desktop_icons {
                 let app = shell.apps.iter().find(|a| a.desktop_id == desktop_id);
                 let name = app.map(|a| a.name.as_str()).unwrap_or(desktop_id.as_str());
                 let icon_name = app.map(|a| a.icon.as_str()).unwrap_or("");
                 let (bg, fg, glyph) = app_icon_style(&desktop_id, icon_name, name);
-                let icon_box = Rect::new(tile.x + (tile.width as i32 - 46) / 2, tile.y + 4, 46, 46);
+                let icon_box = Rect::new(tile.x + (tile.width as i32 - 48) / 2, tile.y + 4, 48, 48);
                 cmds.push(SceneCommand::RoundedRect {
                     rect: icon_box,
                     color: bg,
-                    border: Some(ColorRgba::rgba(255, 255, 255, 64)),
-                    radius: 13,
+                    border: Some(ColorRgba::rgba(255, 255, 255, 86)),
+                    radius: 14,
                     blur_hint: false,
                 });
                 cmds.push(SceneCommand::Icon {
-                    rect: Rect::new(icon_box.x + 5, icon_box.y + 5, 36, 36),
+                    rect: Rect::new(icon_box.x + 5, icon_box.y + 5, 38, 38),
                     glyph,
                     color: fg,
                 });
@@ -112,9 +150,9 @@ impl SceneBuilder {
                 let pill_rect = Rect::new(tile.x - 2, icon_box.bottom() + 4, tile.width + 4, 20);
                 cmds.push(SceneCommand::RoundedRect {
                     rect: pill_rect,
-                    color: ColorRgba::rgba(10, 14, 24, 175),
-                    border: None,
-                    radius: 6,
+                    color: ColorRgba::rgba(10, 14, 24, 165),
+                    border: Some(ColorRgba::rgba(255, 255, 255, 32)),
+                    radius: 7,
                     blur_hint: false,
                 });
                 cmds.push(SceneCommand::Text {
@@ -284,6 +322,9 @@ impl SceneBuilder {
             }
             ShellMode::Launcher => {
                 if let Some(panel) = regions.overlay_panel {
+                    if blur {
+                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: tokens.radius_panel });
+                    }
                     cmds.push(SceneCommand::RoundedRect {
                         rect: panel,
                         color: panel_bg,
@@ -348,6 +389,9 @@ impl SceneBuilder {
             }
             ShellMode::QuickSettings => {
                 if let Some(panel) = regions.overlay_panel {
+                    if blur {
+                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: tokens.radius_panel });
+                    }
                     cmds.push(SceneCommand::RoundedRect {
                         rect: panel,
                         color: panel_bg,
@@ -410,6 +454,9 @@ impl SceneBuilder {
             }
             ShellMode::Notifications => {
                 if let Some(panel) = regions.overlay_panel {
+                    if blur {
+                        cmds.push(SceneCommand::GlassBackdrop { rect: panel, radius: tokens.radius_panel });
+                    }
                     cmds.push(SceneCommand::RoundedRect {
                         rect: panel,
                         color: panel_bg,
@@ -473,17 +520,20 @@ impl SceneBuilder {
 
         // 3. Global Top Bar & Floating Dock always visible.
         let top_bar_bg = match shell.theme_mode {
-            dl_core::ThemeMode::Dark => ColorRgba::rgba(14, 19, 30, 224),
-            dl_core::ThemeMode::Light => ColorRgba::rgba(244, 247, 252, 228),
+            dl_core::ThemeMode::Dark => ColorRgba::rgba(14, 20, 34, if blur { 156 } else { 224 }),
+            dl_core::ThemeMode::Light => ColorRgba::rgba(244, 247, 252, if blur { 166 } else { 228 }),
         };
         let top_fg = match shell.theme_mode {
             dl_core::ThemeMode::Dark => ColorRgba::rgb(255, 255, 255),
             dl_core::ThemeMode::Light => ColorRgba::rgb(16, 22, 34),
         };
+        if blur {
+            cmds.push(SceneCommand::GlassBackdrop { rect: regions.top_bar, radius: 0 });
+        }
         cmds.push(SceneCommand::RoundedRect {
             rect: regions.top_bar,
             color: top_bar_bg,
-            border: Some(tokens.border_subtle),
+            border: Some(ColorRgba::rgba(255, 255, 255, 36)),
             radius: 0,
             blur_hint: blur,
         });
@@ -492,10 +542,10 @@ impl SceneBuilder {
             .find(|w| w.focused)
             .map(|w| if w.title.is_empty() { w.app_id.as_str() } else { w.title.as_str() })
             .filter(|s| !s.is_empty())
-            .unwrap_or("dl");
+            .unwrap_or("DroidLinux");
         cmds.push(SceneCommand::Text {
             rect: regions.btn_overview_top,
-            text: "dl".into(),
+            text: "DL".into(),
             color: top_fg,
             centered: true,
             dimmed: false,
@@ -527,6 +577,9 @@ impl SceneBuilder {
             dimmed: false,
         });
 
+        if blur {
+            cmds.push(SceneCommand::GlassBackdrop { rect: regions.dock, radius: tokens.radius_panel });
+        }
         cmds.push(SceneCommand::RoundedRect {
             rect: regions.dock,
             color: panel_bg,
