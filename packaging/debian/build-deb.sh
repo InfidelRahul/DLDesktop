@@ -120,11 +120,11 @@ build_app_pkg() {
     verify_linux_elf "$bin"
     local pkg_root="$STAGE/$pkg"
     mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/bin" "$pkg_root/usr/share/applications"
-    sed -e "s/@PKG@/$pkg/g" \
-        -e "s/@VERSION@/$VERSION/g" \
-        -e "s/@ARCH@/$ARCH/g" \
-        -e "s/@SUMMARY@/$summary/g" \
-        -e "s/@DESC@/$desc/g" \
+    sed -e "s|@PKG@|$pkg|g" \
+        -e "s|@VERSION@|$VERSION|g" \
+        -e "s|@ARCH@|$ARCH|g" \
+        -e "s|@SUMMARY@|$summary|g" \
+        -e "s|@DESC@|$desc|g" \
         "$ROOT/packaging/debian/control.app.in" > "$pkg_root/DEBIAN/control"
     install -m 0755 "$bin" "$pkg_root/usr/bin/$pkg"
     install -m 0644 "$ROOT/packaging/linux/applications/$desktop_file" \
