@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bakes Bootstrap Icons 1.11.3 SVGs (16x16 viewBox <path>) into a crisp
+"""Bakes Bootstrap Icons 1.13.2 outline SVGs (16x16 viewBox <path>) into a crisp
 supersampled 64x64 anti-aliased alpha atlas (`DLIA` format) using Cairo.
 
 Usage:
@@ -21,25 +21,25 @@ import tempfile
 ICON_FILES = [
     "wifi.svg",
     "bluetooth.svg",
-    "volume-up-fill.svg",
+    "volume-up.svg",
     "battery-full.svg",
     "battery-charging.svg",
-    "bell-fill.svg",
+    "bell.svg",
     "sliders.svg",
-    "grid-3x3-gap-fill.svg",
+    "grid-3x3-gap.svg",
     "window-stack.svg",
-    "folder-fill.svg",
-    "terminal-fill.svg",
-    "gear-fill.svg",
+    "folder.svg",
+    "terminal.svg",
+    "gear.svg",
     "activity.svg",
     "display.svg",
     "phone.svg",
-    "moon-stars-fill.svg",
-    "sun-fill.svg",
-    "brightness-high-fill.svg",
-    "palette-fill.svg",
-    "lock-fill.svg",
-    "eye-fill.svg",
+    "moon-stars.svg",
+    "sun.svg",
+    "brightness-high.svg",
+    "palette.svg",
+    "lock.svg",
+    "eye.svg",
     "power.svg",
     "search.svg",
     "x.svg",
@@ -49,14 +49,14 @@ ICON_FILES = [
     "chevron-right.svg",
     "shield-check.svg",
     "globe.svg",
-    "file-earmark-text-fill.svg",
-    "image-fill.svg",
+    "file-earmark-text.svg",
+    "image.svg",
     "music-note-beamed.svg",
-    "play-btn-fill.svg",
-    "cpu-fill.svg",
-    "hdd-fill.svg",
-    "house-fill.svg",
-    "layers-fill.svg",
+    "play-btn.svg",
+    "cpu.svg",
+    "hdd.svg",
+    "house.svg",
+    "layers.svg",
 ]
 
 TOKEN_RE = re.compile(
