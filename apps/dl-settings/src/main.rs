@@ -306,7 +306,7 @@ struct SettingsApp {
     search_focused: bool,
     scroll_y: i32,
     max_scroll: i32,
-    drag: Option<(i32, i32, bool)>,
+    drag: Option<(i32, i32, i32, bool)>,
     slider_rect: Option<Rect>,
     slider_dragging: bool,
     status: String,
@@ -519,7 +519,7 @@ impl WaylandApp for SettingsApp {
                         }
                     }
                     if x >= content_x {
-                        self.drag = Some((y, self.scroll_y, false));
+                        self.drag = Some((x, y, self.scroll_y, false));
                         return false;
                     }
                 }
@@ -529,7 +529,7 @@ impl WaylandApp for SettingsApp {
                 if self.slider_dragging {
                     return self.update_opacity_from_x(x, false);
                 }
-                if let Some((sy, start_scroll, ref mut moved)) = self.drag {
+                if let Some((_sx, sy, start_scroll, ref mut moved)) = self.drag {
                     let dy = y - sy;
                     if dy.abs() >= 8 {
                         *moved = true;
@@ -546,7 +546,7 @@ impl WaylandApp for SettingsApp {
                     self.slider_dragging = false;
                     return self.update_opacity_from_x(x, true);
                 }
-                if let Some((_, _, moved)) = self.drag.take() {
+                if let Some((_, _, _, moved)) = self.drag.take() {
                     if !moved {
                         return self.handle_tap(x, y);
                     }
@@ -559,7 +559,11 @@ impl WaylandApp for SettingsApp {
                     self.save("Opacity updated");
                     return true;
                 }
-                self.drag = None;
+                if let Some((sx, sy, _, moved)) = self.drag.take() {
+                    if !moved {
+                        return self.handle_tap(sx, sy);
+                    }
+                }
                 false
             }
             AppEvent::Key { keycode, pressed: true } => {
@@ -1366,6 +1370,38 @@ mod tests {
         app.search_query = "contrast".into();
         assert_eq!(app.filtered_pages(), vec![SettingsPage::Accessibility]);
         app.search_query.clear();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn touch_tap_inside_content_activates_controls() {
+        let dir = env::temp_dir().join(format!("dl_settings_touch_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut app = SettingsApp::new(dir.clone());
+        let mut canvas = Canvas::new(1180, 524, dl_ui::PixelFormat::Argb8888);
+        app.render(&mut canvas);
+
+        let (blur_rect, _) = app
+            .hit_targets
+            .iter()
+            .find(|(_, t)| matches!(t, HitTarget::BlurToggle))
+            .cloned()
+            .expect("BlurToggle hit target");
+        let tx = blur_rect.x + 12;
+        let ty = blur_rect.y + 10;
+        assert!(!app.on_event(AppEvent::TouchDown { slot: 0, x: tx, y: ty }));
+        assert!(app.on_event(AppEvent::TouchUp { slot: 0 }));
+        assert!(!load_settings(&dir).blur_enabled, "touch tap must toggle blur_enabled");
+
+        let (wp_rect, _) = app
+            .hit_targets
+            .iter()
+            .find(|(_, t)| matches!(t, HitTarget::Wallpaper(2)))
+            .cloned()
+            .expect("Wallpaper(2) hit target");
+        assert!(!app.on_event(AppEvent::TouchDown { slot: 0, x: wp_rect.x + 10, y: wp_rect.y + 10 }));
+        assert!(app.on_event(AppEvent::TouchUp { slot: 0 }));
+        assert_eq!(load_settings(&dir).wallpaper_id, 2, "touch tap must switch wallpaper");
         let _ = fs::remove_dir_all(&dir);
     }
 }
