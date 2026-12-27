@@ -328,23 +328,23 @@ impl SceneBuilder {
                 } else {
                     (tokens.surface, tokens.surface)
                 };
-                let tb_a = ((shell.glass_opacity_pct.clamp(10, 100) as u16 * 130) / 100).clamp(18, 180) as u8;
+                let tb_a = ((shell.glass_opacity_pct.clamp(10, 100) as u16 * 145) / 100).clamp(24, 210) as u8;
                 let (tb_top, tb_bot) = if win.focused {
                     if dark {
                         (
-                            ColorRgba::rgba(38, 42, 54, if blur { tb_a } else { 248 }),
-                            ColorRgba::rgba(27, 29, 38, if blur { tb_a.saturating_sub(12) } else { 246 }),
+                            ColorRgba::rgba(22, 24, 34, if blur { tb_a } else { 248 }),
+                            ColorRgba::rgba(14, 16, 24, if blur { tb_a.saturating_sub(10) } else { 246 }),
                         )
                     } else {
                         (
                             ColorRgba::rgba(255, 255, 255, if blur { tb_a.saturating_add(24) } else { 250 }),
-                            ColorRgba::rgba(245, 246, 251, if blur { tb_a.saturating_add(10) } else { 248 }),
+                            ColorRgba::rgba(244, 246, 251, if blur { tb_a.saturating_add(10) } else { 248 }),
                         )
                     }
                 } else if dark {
                     (
-                        ColorRgba::rgba(30, 33, 44, if blur { tb_a.saturating_sub(10) } else { 232 }),
-                        ColorRgba::rgba(24, 26, 36, if blur { tb_a.saturating_sub(18) } else { 228 }),
+                        ColorRgba::rgba(18, 20, 28, if blur { tb_a.saturating_sub(12) } else { 232 }),
+                        ColorRgba::rgba(12, 14, 22, if blur { tb_a.saturating_sub(20) } else { 228 }),
                     )
                 } else {
                     (
@@ -1144,13 +1144,13 @@ impl SceneBuilder {
         // 3. Global Top Menu Bar (§5: 30px desktop / 34px <720px, 22px electric-blue logo, bold app name, exact right cluster).
         let (tb_top, tb_bot) = if dark {
             (
-                ColorRgba::rgba(26, 28, 37, if blur { 8 } else { 226 }),
-                ColorRgba::rgba(26, 28, 37, if blur { 14 } else { 216 }),
+                ColorRgba::rgba(12, 14, 22, if blur { 4 } else { 226 }),
+                ColorRgba::rgba(12, 14, 22, if blur { 8 } else { 216 }),
             )
         } else {
             (
-                ColorRgba::rgba(250, 250, 253, if blur { 20 } else { 232 }),
-                ColorRgba::rgba(244, 246, 251, if blur { 12 } else { 224 }),
+                ColorRgba::rgba(255, 255, 255, if blur { 16 } else { 232 }),
+                ColorRgba::rgba(248, 250, 255, if blur { 8 } else { 224 }),
             )
         };
         let top_fg = tokens.text_primary;

@@ -97,8 +97,8 @@ void main() {\n\
 //   5 = Wallpaper photo (subtle saturation lift)
 //   6 = BGRA -> RGBA premul clipped to bottom-rounded window corners
 //   7 = BGRX -> RGB1 clipped to bottom-rounded window corners
-//   8 = Ambient radial glow layer (wallpaper-derived hue, alpha <= 0.28, screen-like blend)
-//   9 = Subtle 5% GPU film grain overlay
+//   8 = (unused, reserved)
+//   9 = (unused, reserved)
 const FRAG_SRC: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
@@ -149,11 +149,12 @@ void main() {\n\
         vec3 blurred = texture2D(u_tex, vec2(v_screen.x, 1.0 - v_screen.y)).rgb;\n\
         vec3 bg = mix(sharp, blurred, u_blur_mix);\n\
         float luma = dot(bg, vec3(0.2126, 0.7152, 0.0722));\n\
-        vec3 sat = clamp(mix(vec3(luma), bg, mix(1.12, 1.60, u_blur_mix)), 0.0, 1.0);\n\
+        vec3 sat = clamp(mix(vec3(luma), bg, mix(1.16, 1.58, u_blur_mix)), 0.0, 1.0);\n\
+        sat = clamp((sat - 0.5) * 1.06 + 0.5, 0.0, 1.0);\n\
         vec3 tinted = mix(sat, u_adaptive_tint.rgb, u_adaptive_tint.a);\n\
         tinted = mix(tinted, u_tint.rgb, u_tint.a);\n\
-        float top_edge = (1.0 - smoothstep(0.0, 1.6, v_local.y * u_rect_size.y)) * u_top_hl;\n\
-        float rim = smoothstep(-1.4, 0.0, d) * 0.14;\n\
+        float top_edge = (1.0 - smoothstep(0.0, 1.4, v_local.y * u_rect_size.y)) * u_top_hl;\n\
+        float rim = smoothstep(-1.1, 0.0, d) * 0.18;\n\
         gl_FragColor = vec4(clamp(tinted + vec3(top_edge + rim), 0.0, 1.0) * cov, cov);\n\
     } else if (u_swizzle == 4) {\n\
         vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;\n\
@@ -165,16 +166,9 @@ void main() {\n\
     } else if (u_swizzle == 5) {\n\
         vec3 col = texture2D(u_tex, v_uv).rgb;\n\
         float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));\n\
-        col = clamp(mix(vec3(luma), col, 1.08), 0.0, 1.0);\n\
+        col = clamp(mix(vec3(luma), col, 1.18), 0.0, 1.0);\n\
+        col = clamp((col - 0.5) * 1.07 + 0.5, 0.0, 1.0);\n\
         gl_FragColor = vec4(col, 1.0);\n\
-    } else if (u_swizzle == 8) {\n\
-        vec2 dp = (v_screen - vec2(0.58, 0.26)) * vec2(1.0, 1.25);\n\
-        float g = exp(-dot(dp, dp) * 3.6) * u_adaptive_tint.a;\n\
-        gl_FragColor = vec4(u_adaptive_tint.rgb * g, g * 0.55);\n\
-    } else if (u_swizzle == 9) {\n\
-        float n = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);\n\
-        float a = 0.045;\n\
-        gl_FragColor = vec4(vec3(n) * a, a);\n\
     } else {\n\
         gl_FragColor = texture2D(u_tex, v_uv);\n\
     }\n\
@@ -411,24 +405,24 @@ fn sample_adaptive_tint(rgba: &[u8]) -> (f32, f32, f32, f32) {
         g = luma + (g - luma) * k;
         b = luma + (b - luma) * k;
     }
-    (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), 0.11)
+    (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0), (sat * 0.10).min(0.035))
 }
 
 fn glass_surface_tint(surface: GlassSurface, dark: bool, opacity_pct: u8) -> (f32, f32, f32, f32) {
     let t = (opacity_pct.clamp(10, 100) as f32) / 100.0;
     let (r, g, b, lo, hi) = match (surface, dark) {
-        (GlassSurface::TopBar, true) => (26.0 / 255.0, 28.0 / 255.0, 37.0 / 255.0, 0.05, 0.56),
-        (GlassSurface::TopBar, false) => (250.0 / 255.0, 250.0 / 255.0, 253.0 / 255.0, 0.08, 0.68),
-        (GlassSurface::Dock, true) => (30.0 / 255.0, 32.0 / 255.0, 44.0 / 255.0, 0.04, 0.52),
-        (GlassSurface::Dock, false) => (242.0 / 255.0, 244.0 / 255.0, 250.0 / 255.0, 0.06, 0.50),
-        (GlassSurface::ClockPill, true) => (20.0 / 255.0, 22.0 / 255.0, 36.0 / 255.0, 0.18, 0.62),
-        (GlassSurface::ClockPill, false) => (20.0 / 255.0, 22.0 / 255.0, 36.0 / 255.0, 0.22, 0.62),
-        (GlassSurface::Panel, true) => (26.0 / 255.0, 28.0 / 255.0, 37.0 / 255.0, 0.12, 0.84),
-        (GlassSurface::Panel, false) => (250.0 / 255.0, 250.0 / 255.0, 253.0 / 255.0, 0.18, 0.86),
-        (GlassSurface::Window, true) => (27.0 / 255.0, 29.0 / 255.0, 38.0 / 255.0, 0.12, 0.86),
-        (GlassSurface::Window, false) => (245.0 / 255.0, 246.0 / 255.0, 251.0 / 255.0, 0.16, 0.90),
+        (GlassSurface::TopBar, true) => (12.0 / 255.0, 14.0 / 255.0, 22.0 / 255.0, 0.04, 0.44),
+        (GlassSurface::TopBar, false) => (252.0 / 255.0, 253.0 / 255.0, 255.0 / 255.0, 0.06, 0.52),
+        (GlassSurface::Dock, true) => (14.0 / 255.0, 18.0 / 255.0, 30.0 / 255.0, 0.08, 0.46),
+        (GlassSurface::Dock, false) => (250.0 / 255.0, 252.0 / 255.0, 255.0 / 255.0, 0.10, 0.48),
+        (GlassSurface::ClockPill, true) => (12.0 / 255.0, 14.0 / 255.0, 24.0 / 255.0, 0.24, 0.58),
+        (GlassSurface::ClockPill, false) => (12.0 / 255.0, 14.0 / 255.0, 24.0 / 255.0, 0.26, 0.58),
+        (GlassSurface::Panel, true) => (16.0 / 255.0, 18.0 / 255.0, 26.0 / 255.0, 0.18, 0.78),
+        (GlassSurface::Panel, false) => (250.0 / 255.0, 251.0 / 255.0, 255.0 / 255.0, 0.22, 0.82),
+        (GlassSurface::Window, true) => (16.0 / 255.0, 18.0 / 255.0, 26.0 / 255.0, 0.18, 0.82),
+        (GlassSurface::Window, false) => (248.0 / 255.0, 250.0 / 255.0, 254.0 / 255.0, 0.22, 0.86),
     };
-    (r, g, b, (lo + (hi - lo) * t).clamp(0.03, 0.92))
+    (r, g, b, (lo + (hi - lo) * t).clamp(0.03, 0.90))
 }
 
 enum CachedLayer {
@@ -783,8 +777,8 @@ impl EglPresenter {
         logical_w: u32,
         logical_h: u32,
     ) -> Option<c_uint> {
-        let bw = (logical_w / 4).max(64) as c_int;
-        let bh = (logical_h / 4).max(64) as c_int;
+        let bw = (logical_w / 2).max(128) as c_int;
+        let bh = (logical_h / 2).max(128) as c_int;
         let mut fbo: c_uint = 0;
         (gl.gen_framebuffers)(1, &mut fbo);
         let tex_a = create_configured_texture(gl);
@@ -802,7 +796,7 @@ impl EglPresenter {
         (gl.vertex_attrib_pointer)(prog.a_pos as c_uint, 2, GL_FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
         (gl.viewport)(0, 0, bw, bh);
 
-        // Pass 1: Downsample + horizontal blur (flipped Y for FBO orientation compatibility).
+        // Pass 1: Half-res horizontal silky Gaussian blur (flipped Y for FBO orientation compatibility).
         (gl.bind_framebuffer)(GL_FRAMEBUFFER, fbo);
         (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_a, 0);
         if (gl.check_framebuffer_status)(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE {
@@ -815,27 +809,15 @@ impl EglPresenter {
         (gl.active_texture)(GL_TEXTURE0);
         (gl.bind_texture)(GL_TEXTURE_2D, src_tex);
         (gl.uniform_4f)(prog.u_uv_rect, src_uv.0, src_uv.1, src_uv.2, src_uv.3);
-        (gl.uniform_2f)(prog.u_blur_dir, 1.6 / bw as f32, 0.0);
+        (gl.uniform_2f)(prog.u_blur_dir, 1.5 / bw as f32, 0.0);
         (gl.uniform_1i)(prog.u_swizzle, 4);
         (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
 
-        // Pass 2: Vertical blur -> tex_b.
+        // Pass 2: Half-res vertical silky Gaussian blur -> tex_b (preserves vibrant refraction).
         (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_b, 0);
         (gl.bind_texture)(GL_TEXTURE_2D, tex_a);
         (gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
-        (gl.uniform_2f)(prog.u_blur_dir, 0.0, 1.6 / bh as f32);
-        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
-
-        // Pass 3: Soft secondary horizontal polish -> tex_a.
-        (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_a, 0);
-        (gl.bind_texture)(GL_TEXTURE_2D, tex_b);
-        (gl.uniform_2f)(prog.u_blur_dir, 2.2 / bw as f32, 0.0);
-        (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
-
-        // Pass 4: Soft secondary vertical polish -> tex_b.
-        (gl.framebuffer_texture_2d)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex_b, 0);
-        (gl.bind_texture)(GL_TEXTURE_2D, tex_a);
-        (gl.uniform_2f)(prog.u_blur_dir, 0.0, 2.2 / bh as f32);
+        (gl.uniform_2f)(prog.u_blur_dir, 0.0, 1.5 / bh as f32);
         (gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
 
         (gl.bind_framebuffer)(GL_FRAMEBUFFER, 0);
@@ -1316,8 +1298,7 @@ impl EglPresenter {
 
             let sharp_wp = self.wallpaper_cache.as_ref().map(|wc| (wc.tex_id, wc.uv_rect, wc.blur_tex_id, wc.adaptive_tint));
             let is_dark = state.shell.theme_mode == ThemeMode::Dark;
-            let reduce_fx = state.shell.material_policy().reduced_motion;
-            let top_hl = if is_dark { 0.07f32 } else { 0.50f32 };
+            let top_hl = if is_dark { 0.09f32 } else { 0.36f32 };
             let mut seen_surfaces: HashSet<ObjectId> = HashSet::new();
             let layer_count = self.cached_layers.len();
             for i in 0..layer_count {
@@ -1330,12 +1311,6 @@ impl EglPresenter {
                         (self.gl.uniform_4f)(prog.u_uv_rect, uv_rect.0, uv_rect.1, uv_rect.2, uv_rect.3);
                         (self.gl.uniform_1i)(prog.u_swizzle, 5);
                         (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
-                        if !reduce_fx {
-                            let at = sharp_wp.map(|w| w.3).unwrap_or((0.40, 0.52, 0.78, 0.11));
-                            (self.gl.uniform_4f)(prog.u_adaptive_tint, at.0, at.1, at.2, 0.24);
-                            (self.gl.uniform_1i)(prog.u_swizzle, 8);
-                            (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
-                        }
                     }
                     CachedLayer::GlassBackdrop { rect, radius, surface } => {
                         if let Some((sharp_tex, sharp_uv, blur_opt, at)) = sharp_wp {
@@ -1420,15 +1395,6 @@ impl EglPresenter {
                             }
                         }
                     }
-                }
-            }
-
-            if !reduce_fx {
-                if let Some(ref prog) = self.program {
-                    (self.gl.uniform_4f)(prog.u_rect, 0.0, 0.0, logical_w, logical_h);
-                    (self.gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
-                    (self.gl.uniform_1i)(prog.u_swizzle, 9);
-                    (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                 }
             }
 

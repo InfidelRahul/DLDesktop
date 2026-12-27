@@ -135,9 +135,9 @@ pub(crate) fn rasterize_span_to_canvas(
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
                 let rad = 18.0 * bs as f32;
-                let top_c = ColorRgba::rgba(255, 255, 255, 16);
-                let bot_c = ColorRgba::rgba(20, 22, 36, 48);
-                let border = ColorRgba::rgba(255, 255, 255, 46);
+                let top_c = ColorRgba::rgba(255, 255, 255, 18);
+                let bot_c = ColorRgba::rgba(10, 12, 20, 46);
+                let border = ColorRgba::rgba(255, 255, 255, 68);
                 let fg = ColorRgba::rgb(255, 255, 255);
                 let sub = ColorRgba::rgba(255, 255, 255, 235);
                 canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 8.0 * bs as f32, 3 * bs as i32, 54);
