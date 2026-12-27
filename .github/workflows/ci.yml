@@ -42,8 +42,7 @@ jobs:
         with:
           name: dl-linux-arm64-glibc-deb
           path: |
-            target/deb/dl-desktop_*.deb
-            target/deb/dl-desktop-deps_*.deb
+            target/deb/*.deb
             target/linux-deps/dl-session
             target/release/dl-files
             target/release/dl-terminal

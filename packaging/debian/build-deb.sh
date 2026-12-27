@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Builds Debian `.deb` packages for DroidLinux Desktop (`dl`).
+# Builds modular Debian `.deb` packages for DroidLinux Desktop (`dl`).
 #
 # Usage:
 #   ./packaging/debian/build-deb.sh --deps-only
-#       Builds `target/deb/dl-desktop-deps_<ver>_all.deb` (XDG manifests +
-#       APT Depends/Recommends; no compiled binaries required).
+#       Builds binary-independent runtime packages:
+#         - target/deb/dl-fonts_<ver>_all.deb
+#         - target/deb/dl-desktop-deps_<ver>_all.deb
 #
 #   ./packaging/debian/build-deb.sh [--bin-dir DIR] [--arch arm64]
-#       Builds `target/deb/dl-desktop_<ver>_<arch>.deb` containing full glibc
-#       Linux binaries (`dl-session`, `dl-files`, `dl-terminal`, `dl-settings`,
-#       `dl-monitor`) plus XDG manifests and dependencies. Refuses Android
-#       Bionic binaries (`[libc.so]`).
+#       Builds the modular package suite (refuses Android Bionic `[libc.so]` binaries):
+#         - target/deb/dl-fonts_<ver>_all.deb
+#         - target/deb/dl-session_<ver>_<arch>.deb
+#         - target/deb/dl-files_<ver>_<arch>.deb
+#         - target/deb/dl-terminal_<ver>_<arch>.deb
+#         - target/deb/dl-settings_<ver>_<arch>.deb
+#         - target/deb/dl-monitor_<ver>_<arch>.deb
+#         - target/deb/dl-desktop_<ver>_all.deb   (metapackage; hard Depends on all above)
 
 set -euo pipefail
 
@@ -28,7 +33,7 @@ while [[ $# -gt 0 ]]; do
         --bin-dir) BIN_DIR="${2:?missing --bin-dir value}"; shift 2 ;;
         --out-dir) OUT_DIR="${2:?missing --out-dir value}"; shift 2 ;;
         -h|--help)
-            sed -n '2,12p' "$0"
+            sed -n '2,18p' "$0"
             exit 0
             ;;
         *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
@@ -42,75 +47,123 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$OUT_DIR"
 
-copy_manifests() {
+verify_linux_elf() {
+    local bin="$1"
+    [[ -f "$bin" ]] || { echo "ERROR: missing Linux-ABI binary: $bin" >&2; exit 1; }
+    if command -v readelf >/dev/null 2>&1; then
+        if readelf -dW "$bin" 2>/dev/null | grep -q '\[libc\.so\]'; then
+            echo "ERROR: refusing Android Bionic binary for Debian .deb: $bin" >&2
+            exit 1
+        fi
+    fi
+}
+
+pack_deb() {
     local pkg_root="$1"
-    mkdir -p "$pkg_root/usr/share/wayland-sessions" "$pkg_root/usr/share/applications"
+    local out_deb="$2"
+    find "$pkg_root" -type d -exec chmod 0755 {} +
+    chmod 0644 "$pkg_root/DEBIAN/control"
+    dpkg-deb --root-owner-group --build "$pkg_root" "$out_deb" >/dev/null
+    echo "==> Built $out_deb"
+    ls -lh "$out_deb"
+}
+
+build_fonts_pkg() {
+    local pkg_root="$STAGE/dl-fonts"
+    mkdir -p \
+        "$pkg_root/DEBIAN" \
+        "$pkg_root/usr/share/dl/fonts" \
+        "$pkg_root/usr/share/fontconfig/conf.avail" \
+        "$pkg_root/etc/fonts/conf.d"
+    sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/debian/control.fonts.in" > "$pkg_root/DEBIAN/control"
+    for f in sans_24.dlfa sans_bold_24.dlfa mono_20.dlfa clock_56.dlfa NOTICE.txt; do
+        install -m 0644 "$ROOT/crates/dl-ui/assets/fonts/$f" "$pkg_root/usr/share/dl/fonts/$f"
+    done
+    install -m 0644 "$ROOT/packaging/linux/fontconfig/60-dl-fonts.conf" \
+        "$pkg_root/usr/share/fontconfig/conf.avail/60-dl-fonts.conf"
+    ln -sf /usr/share/fontconfig/conf.avail/60-dl-fonts.conf \
+        "$pkg_root/etc/fonts/conf.d/60-dl-fonts.conf"
+    pack_deb "$pkg_root" "$OUT_DIR/dl-fonts_${VERSION}_all.deb"
+}
+
+build_deps_pkg() {
+    local pkg_root="$STAGE/dl-desktop-deps"
+    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/share/wayland-sessions" "$pkg_root/usr/share/applications"
+    sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/debian/control.deps.in" > "$pkg_root/DEBIAN/control"
     install -m 0644 "$ROOT/packaging/linux/session/dl.desktop" \
         "$pkg_root/usr/share/wayland-sessions/dl.desktop"
     for f in "$ROOT"/packaging/linux/applications/*.desktop; do
         install -m 0644 "$f" "$pkg_root/usr/share/applications/$(basename "$f")"
     done
+    pack_deb "$pkg_root" "$OUT_DIR/dl-desktop-deps_${VERSION}_all.deb"
 }
 
-build_deps_pkg() {
-    local pkg_root="$STAGE/dl-desktop-deps"
-    mkdir -p "$pkg_root/DEBIAN"
-    chmod 0755 "$pkg_root" "$pkg_root/DEBIAN"
-    sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/debian/control.deps.in" > "$pkg_root/DEBIAN/control"
-    chmod 0644 "$pkg_root/DEBIAN/control"
-    copy_manifests "$pkg_root"
-    find "$pkg_root" -type d -exec chmod 0755 {} +
-    local out_deb="$OUT_DIR/dl-desktop-deps_${VERSION}_all.deb"
-    dpkg-deb --root-owner-group --build "$pkg_root" "$out_deb" >/dev/null
-    echo "==> Built $out_deb"
-    ls -lh "$out_deb"
-}
-
-build_full_pkg() {
-    local session_bin=""
-    local apps_dir=""
-    if [[ -n "$BIN_DIR" ]]; then
-        session_bin="$BIN_DIR/dl-session"
-        apps_dir="$BIN_DIR"
-    else
-        session_bin="$ROOT/target/linux-deps/dl-session"
-        apps_dir="$ROOT/target/release"
-    fi
-    local required=(
-        "$session_bin"
-        "$apps_dir/dl-files"
-        "$apps_dir/dl-terminal"
-        "$apps_dir/dl-settings"
-        "$apps_dir/dl-monitor"
-    )
-    for b in "${required[@]}"; do
-        [[ -f "$b" ]] || { echo "ERROR: missing Linux-ABI binary: $b" >&2; exit 1; }
-        if command -v readelf >/dev/null 2>&1; then
-            if readelf -dW "$b" 2>/dev/null | grep -q '\[libc\.so\]'; then
-                echo "ERROR: refusing Android Bionic binary for Debian .deb: $b" >&2
-                exit 1
-            fi
-        fi
-    done
-
-    local pkg_root="$STAGE/dl-desktop"
-    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/bin"
-    chmod 0755 "$pkg_root" "$pkg_root/DEBIAN"
+build_session_pkg() {
+    local session_bin="$1"
+    verify_linux_elf "$session_bin"
+    local pkg_root="$STAGE/dl-session"
+    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/bin" "$pkg_root/usr/share/wayland-sessions"
     sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$ARCH/g" \
-        "$ROOT/packaging/debian/control.full.in" > "$pkg_root/DEBIAN/control"
-    chmod 0644 "$pkg_root/DEBIAN/control"
-    copy_manifests "$pkg_root"
-    for b in "${required[@]}"; do
-        install -m 0755 "$b" "$pkg_root/usr/bin/$(basename "$b")"
-    done
-    find "$pkg_root" -type d -exec chmod 0755 {} +
-    local out_deb="$OUT_DIR/dl-desktop_${VERSION}_${ARCH}.deb"
-    dpkg-deb --root-owner-group --build "$pkg_root" "$out_deb" >/dev/null
-    echo "==> Built $out_deb"
-    ls -lh "$out_deb"
+        "$ROOT/packaging/debian/control.session.in" > "$pkg_root/DEBIAN/control"
+    install -m 0755 "$session_bin" "$pkg_root/usr/bin/dl-session"
+    install -m 0644 "$ROOT/packaging/linux/session/dl.desktop" \
+        "$pkg_root/usr/share/wayland-sessions/dl.desktop"
+    pack_deb "$pkg_root" "$OUT_DIR/dl-session_${VERSION}_${ARCH}.deb"
 }
 
-build_deps_pkg
-if [[ "$DEPS_ONLY" -eq 0 ]]; then
-    build_full_pkg
+build_app_pkg() {
+    local pkg="$1"
+    local bin="$2"
+    local desktop_file="$3"
+    local summary="$4"
+    local desc="$5"
+    verify_linux_elf "$bin"
+    local pkg_root="$STAGE/$pkg"
+    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/bin" "$pkg_root/usr/share/applications"
+    sed -e "s/@PKG@/$pkg/g" \
+        -e "s/@VERSION@/$VERSION/g" \
+        -e "s/@ARCH@/$ARCH/g" \
+        -e "s/@SUMMARY@/$summary/g" \
+        -e "s/@DESC@/$desc/g" \
+        "$ROOT/packaging/debian/control.app.in" > "$pkg_root/DEBIAN/control"
+    install -m 0755 "$bin" "$pkg_root/usr/bin/$pkg"
+    install -m 0644 "$ROOT/packaging/linux/applications/$desktop_file" \
+        "$pkg_root/usr/share/applications/$desktop_file"
+    pack_deb "$pkg_root" "$OUT_DIR/${pkg}_${VERSION}_${ARCH}.deb"
+}
+
+build_meta_pkg() {
+    local pkg_root="$STAGE/dl-desktop"
+    mkdir -p "$pkg_root/DEBIAN"
+    sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/debian/control.meta.in" > "$pkg_root/DEBIAN/control"
+    pack_deb "$pkg_root" "$OUT_DIR/dl-desktop_${VERSION}_all.deb"
+}
+
+build_fonts_pkg
+if [[ "$DEPS_ONLY" -eq 1 ]]; then
+    build_deps_pkg
+    exit 0
 fi
+
+if [[ -n "$BIN_DIR" ]]; then
+    SESSION_BIN="$BIN_DIR/dl-session"
+    APPS_DIR="$BIN_DIR"
+else
+    SESSION_BIN="$ROOT/target/linux-deps/dl-session"
+    APPS_DIR="$ROOT/target/release"
+fi
+
+build_session_pkg "$SESSION_BIN"
+build_app_pkg dl-files "$APPS_DIR/dl-files" org.dl.files.desktop \
+    "DroidLinux Desktop (dl) file manager" \
+    "Standalone Wayland-native Linux filesystem manager for DroidLinux Desktop."
+build_app_pkg dl-terminal "$APPS_DIR/dl-terminal" org.dl.terminal.desktop \
+    "DroidLinux Desktop (dl) terminal emulator" \
+    "Standalone Wayland-native PTY terminal emulator for DroidLinux Desktop."
+build_app_pkg dl-settings "$APPS_DIR/dl-settings" org.dl.settings.desktop \
+    "DroidLinux Desktop (dl) settings application" \
+    "Standalone Wayland-native appearance and system preferences client for dl."
+build_app_pkg dl-monitor "$APPS_DIR/dl-monitor" org.dl.monitor.desktop \
+    "DroidLinux Desktop (dl) system monitor" \
+    "Standalone Wayland-native /proc CPU, memory, and process monitor for dl."
+build_meta_pkg

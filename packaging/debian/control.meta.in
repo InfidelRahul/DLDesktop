@@ -1,0 +1,15 @@
+Package: dl-desktop
+Version: @VERSION@
+Section: metapackages
+Priority: optional
+Architecture: all
+Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
+Depends: dl-session (>= @VERSION@), dl-fonts (>= @VERSION@), dl-files (>= @VERSION@), dl-terminal (>= @VERSION@), dl-settings (>= @VERSION@), dl-monitor (>= @VERSION@), fonts-inter, fonts-jetbrains-mono
+Recommends: libvulkan1, libgl1-mesa-dri, libdrm2, libxcb-dri3-0, libxcb-present0, libxcb-xfixes0, libxcb-sync1 | libxcb-sync0, libxcb-randr0, libxcb-shm0, libx11-xcb1, libxshmfence1, libexpat1, libzstd1, xwayland
+Conflicts: dl-desktop-deps
+Replaces: dl-desktop-deps
+Description: DroidLinux Desktop (dl) metapackage
+ Meta-package providing the full DroidLinux Desktop (dl) experience by pulling
+ in the session daemon (dl-session), shared typography (dl-fonts, fonts-inter,
+ fonts-jetbrains-mono), and all required standalone built-in Wayland apps
+ (dl-files, dl-terminal, dl-settings, dl-monitor).

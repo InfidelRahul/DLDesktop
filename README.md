@@ -6,7 +6,7 @@
 
 - `crates/dl-core/` — Pure-Rust capabilities, geometry, `WindowManager`, portrait-first floating `LayoutEngine`, and `DesignTokens` / `MaterialPolicy`.
 - `crates/dl-ipc/` — Versioned, length-framed, bounded typed RPC codec (`DLIP` v1) for `dl-launcher.sock` (zero arbitrary shell execution on ordinary launch).
-- `crates/dl-ui/` — Zero-dep premultiplied SDF rounded-rect canvas, built-in 5×7 ASCII bitmap font, and optional `wayland` SHM app runner (`wayland-client 0.31`).
+- `crates/dl-ui/` — Zero-dep premultiplied SDF rounded-rect canvas, pre-baked **Inter** / **Inter Display** / **JetBrains Mono** glyph atlases (runtime `/usr/share/dl/fonts/` with embedded fallback), and optional `wayland` SHM app runner (`wayland-client 0.31`).
 - `crates/dl-shell/` — Portable pure-Rust shell state machine (Top Bar, Dock, floating window chrome, Overview, Launcher, capability-gated Quick Settings, grouped Notifications), declarative `SceneBuilder`, and `SessionClient`.
 - `crates/dl-compositor/` — Smithay `0.7.1` Wayland server with `SO_PEERCRED`, static `libxkbcommon.a` Android support, `dl-shell` integration, live XDG `app_id`/`title` sync, and cached `MemoryRenderBuffer` EGL/GLES2 presenter.
 - `crates/dl-session/` — Guest session daemon (`dbus-daemon`, `pipewire`/`wireplumber`, XDG `.desktop` scanner, tracked app supervisor, atomic `power_action`, `0600` `SO_PEERCRED` `dl-launcher.sock` server).
@@ -15,7 +15,9 @@
 - `apps/dl-terminal/` — Real PTY (`posix_openpt`/`fork`/`exec`) Wayland terminal client (`org.dl.terminal`).
 - `apps/dl-settings/` — Versioned atomic `~/.config/dl/appearance.toml` Wayland client (`org.dl.settings`).
 - `apps/dl-monitor/` — Real `/proc` CPU/RAM/load/process Wayland monitor client (`org.dl.monitor`).
-- `packaging/linux/` — Wayland session entry (`dl.desktop`) and XDG `.desktop` manifests for built-in apps.
+- `packaging/linux/` — Wayland session entry (`dl.desktop`), XDG `.desktop` manifests, and system fontconfig aliases (`60-dl-fonts.conf`).
+- `packaging/debian/` — Modular `.deb` packaging (`dl-fonts`, `dl-session`, `dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor`) plus the `dl-desktop` metapackage with hard `Depends` on all core components.
+- `scripts/bake-fonts.sh` — Reproducible FreeType2 baker (`scripts/bake-fonts.c`) producing the `Inter` and `JetBrains Mono` `.dlfa` atlases.
 - `scripts/build-libxkbcommon-android.sh` — Reproducible static PIC `libxkbcommon.a` build for Android.
 - `scripts/build-dl-session-linux.sh` — Full `glibc` (`aarch64-unknown-linux-gnu`) build script for guest `dl-session`.
 

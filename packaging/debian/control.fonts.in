@@ -1,0 +1,11 @@
+Package: dl-fonts
+Version: @VERSION@
+Section: fonts
+Priority: optional
+Architecture: all
+Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
+Depends: fonts-inter, fonts-jetbrains-mono, fontconfig
+Description: DroidLinux Desktop (dl) shared typography and fontconfig defaults
+ Installs the pre-baked Inter and JetBrains Mono DLFA glyph atlases to
+ /usr/share/dl/fonts/ and configures system-wide fontconfig aliases so
+ sans-serif/system-ui resolve to Inter and monospace resolves to JetBrains Mono.

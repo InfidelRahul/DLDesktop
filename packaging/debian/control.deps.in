@@ -4,9 +4,8 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
-Depends: dbus, pipewire, wireplumber, xdg-utils, libwayland-client0, libxkbcommon0
+Depends: dbus, pipewire, wireplumber, xdg-utils, libwayland-client0, libxkbcommon0, fonts-inter, fonts-jetbrains-mono, dl-fonts (>= @VERSION@)
 Recommends: libvulkan1, libgl1-mesa-dri, libdrm2, libxcb-dri3-0, libxcb-present0, libxcb-xfixes0, libxcb-sync1 | libxcb-sync0, libxcb-randr0, libxcb-shm0, libx11-xcb1, libxshmfence1, libexpat1, libzstd1, xwayland
 Description: DroidLinux Desktop (dl) runtime dependencies and XDG manifests
- Installs the Wayland session entry and desktop files for DroidLinux Desktop
- and pulls in the required Linux session, audio, Wayland, and graphics
- dependencies automatically via APT.
+ Installs the Wayland session entry, desktop files, and runtime font/session
+ dependencies for DroidLinux Desktop without compiled binaries.
