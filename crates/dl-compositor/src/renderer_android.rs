@@ -288,6 +288,10 @@ enum CachedLayer {
 
 struct WindowTex {
     tex_id: c_uint,
+    revision: u64,
+    width: f32,
+    height: f32,
+    swizzle: c_int,
 }
 
 pub struct EglPresenter {
@@ -301,6 +305,8 @@ pub struct EglPresenter {
     clear_color: (f32, f32, f32, f32),
     last_scene: Vec<SceneCommand>,
     last_buf_scale: i32,
+    last_surface_revision: u64,
+    force_redraw: bool,
     wallpaper_cache: Option<(u32, u32, bool, i32, c_uint)>,
     cached_layers: Vec<CachedLayer>,
     window_textures: HashMap<ObjectId, WindowTex>,
@@ -461,6 +467,8 @@ impl EglPresenter {
                 clear_color: to_clear_rgba(bg),
                 last_scene: Vec::new(),
                 last_buf_scale: 0,
+                last_surface_revision: u64::MAX,
+                force_redraw: true,
                 wallpaper_cache: None,
                 cached_layers: Vec::new(),
                 window_textures: HashMap::new(),
@@ -472,6 +480,7 @@ impl EglPresenter {
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.clear_color = to_clear_rgba(DesignTokens::for_mode(mode).background);
         self.last_scene.clear();
+        self.force_redraw = true;
     }
 
     /// Attaches an Android `ANativeWindow*`.
@@ -525,6 +534,7 @@ impl EglPresenter {
             self.program = Some(build_program(&self.gl)?);
         }
         self.last_scene.clear();
+        self.force_redraw = true;
         Ok(())
     }
 
@@ -614,7 +624,11 @@ impl EglPresenter {
         }
         let mut layers = Vec::new();
         let mut pending: Vec<&SceneCommand> = Vec::new();
-        let flush_pending = |gl: &GlesApi, pending: &mut Vec<&SceneCommand>, layers: &mut Vec<CachedLayer>| {
+        let mut pending_bbox: Option<Rect> = None;
+        let flush_pending = |gl: &GlesApi,
+                             pending: &mut Vec<&SceneCommand>,
+                             pending_bbox: &mut Option<Rect>,
+                             layers: &mut Vec<CachedLayer>| {
             if pending.is_empty() {
                 return;
             }
@@ -641,12 +655,13 @@ impl EglPresenter {
                 }
             }
             pending.clear();
+            *pending_bbox = None;
         };
 
         for cmd in scene {
             match cmd {
                 SceneCommand::Wallpaper { rect, dark } => {
-                    flush_pending(&self.gl, &mut pending, &mut layers);
+                    flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
                     let tex_id = self.upload_wallpaper(*rect, *dark, buf_scale);
                     layers.push(CachedLayer::Chrome {
                         logical_pos: (rect.x, rect.y),
@@ -655,17 +670,47 @@ impl EglPresenter {
                     });
                 }
                 SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
-                    flush_pending(&self.gl, &mut pending, &mut layers);
+                    flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
                     layers.push(CachedLayer::WindowSlot {
                         window_id: *window_id,
                         dest: *dest,
                         in_overview: *in_overview,
                     });
                 }
-                _ => pending.push(cmd),
+                other => {
+                    let r = match other {
+                        SceneCommand::RoundedRect { rect, .. }
+                        | SceneCommand::Text { rect, .. }
+                        | SceneCommand::Icon { rect, .. } => Some(*rect),
+                        _ => None,
+                    };
+                    if let Some(cr) = r {
+                        if let Some(bb) = pending_bbox {
+                            let pad = 20i32;
+                            let near = cr.x <= bb.right() + pad
+                                && cr.right() >= bb.x - pad
+                                && cr.y <= bb.bottom() + pad
+                                && cr.bottom() >= bb.y - pad;
+                            if !near {
+                                flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
+                            }
+                        }
+                        pending_bbox = Some(match pending_bbox {
+                            None => cr,
+                            Some(bb) => {
+                                let x0 = bb.x.min(cr.x);
+                                let y0 = bb.y.min(cr.y);
+                                let x1 = bb.right().max(cr.right());
+                                let y1 = bb.bottom().max(cr.bottom());
+                                Rect::new(x0, y0, (x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32)
+                            }
+                        });
+                    }
+                    pending.push(other);
+                }
             }
         }
-        flush_pending(&self.gl, &mut pending, &mut layers);
+        flush_pending(&self.gl, &mut pending, &mut pending_bbox, &mut layers);
         self.cached_layers = layers;
     }
 
@@ -692,6 +737,7 @@ impl EglPresenter {
         base_x: f32,
         base_y: f32,
         scale: f32,
+        revisions: &HashMap<ObjectId, u64>,
         seen: &mut HashSet<ObjectId>,
     ) {
         let mut nodes: Vec<(WlSurface, i32, i32)> = Vec::new();
@@ -719,6 +765,21 @@ impl EglPresenter {
 
         for (surf, ox, oy) in nodes {
             let obj_id = surf.id();
+            let rev = revisions.get(&obj_id).copied().unwrap_or(0);
+            if let Some(wt) = self.window_textures.get(&obj_id) {
+                if wt.revision == rev && rev != 0 {
+                    seen.insert(obj_id);
+                    drawn.push((
+                        wt.tex_id,
+                        base_x + (ox as f32) * scale,
+                        base_y + (oy as f32) * scale,
+                        wt.width * scale,
+                        wt.height * scale,
+                        wt.swizzle,
+                    ));
+                    continue;
+                }
+            }
             let uploaded = with_states(&surf, |states| {
                 let Some(rs) = states.data_map.get::<RendererSurfaceStateUserData>() else {
                     return None;
@@ -746,13 +807,17 @@ impl EglPresenter {
                     if needed > len || ptr.is_null() {
                         return None;
                     }
-                    let tex_id = self
+                    let wt = self
                         .window_textures
                         .entry(obj_id.clone())
                         .or_insert_with(|| WindowTex {
                             tex_id: create_configured_texture(&self.gl),
-                        })
-                        .tex_id;
+                            revision: u64::MAX,
+                            width: 0.0,
+                            height: 0.0,
+                            swizzle,
+                        });
+                    let tex_id = wt.tex_id;
                     (self.gl.bind_texture)(GL_TEXTURE_2D, tex_id);
                     (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
                     if stride == row_bytes {
@@ -789,6 +854,10 @@ impl EglPresenter {
                     }
                     let lw = (data.width as f32) / buf_scale;
                     let lh = (data.height as f32) / buf_scale;
+                    wt.revision = rev;
+                    wt.width = lw;
+                    wt.height = lh;
+                    wt.swizzle = swizzle;
                     Some((
                         tex_id,
                         base_x + (ox as f32) * scale,
@@ -812,6 +881,7 @@ impl EglPresenter {
     }
 
     /// Composites `dl-shell` chrome and real Wayland client windows onto the attached EGL surface.
+    /// Returns `Ok(false)` immediately without touching GL/EGL when nothing changed since the last frame.
     pub fn render_scene(&mut self, state: &DlCompositorState) -> Result<bool, String> {
         if self.surface == EGL_NO_SURFACE {
             return Ok(false);
@@ -820,11 +890,17 @@ impl EglPresenter {
         let buf_scale = if scale >= 1.75 { 2 } else { 1 };
         let scene = state.build_shell_scene();
         let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
+        let surface_changed = state.surface_revision != self.last_surface_revision;
+        if !self.force_redraw && !scene_changed && !surface_changed {
+            return Ok(false);
+        }
         if scene_changed {
             self.rebuild_layers(&scene, buf_scale);
             self.last_scene = scene;
             self.last_buf_scale = buf_scale;
         }
+        self.last_surface_revision = state.surface_revision;
+        self.force_redraw = false;
         self.clear_color = to_clear_rgba(state.shell.tokens().background);
 
         let logical_w = state.output_info.logical_size.width.max(1) as f32;
@@ -912,6 +988,7 @@ impl EglPresenter {
                                     dest.x as f32,
                                     dest.y as f32,
                                     draw_scale,
+                                    &state.surface_revisions,
                                     &mut seen_surfaces,
                                 );
                             }
@@ -1036,6 +1113,8 @@ mod tests {
 
         let rendered = presenter.render_scene(&state).expect("render shell scene");
         assert!(rendered);
+        let idle = presenter.render_scene(&state).expect("idle redraw skipped");
+        assert!(!idle, "idle VSync must skip redundant GL/EGL redraws");
 
         let mut pixels = vec![0u8; 360 * 640 * 4];
         unsafe {

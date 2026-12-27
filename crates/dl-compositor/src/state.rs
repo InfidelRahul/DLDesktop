@@ -110,6 +110,8 @@ pub struct DlCompositorState {
     touch_slot0_grabbed: bool,
     pub clients_connected: u64,
     pub frames_committed: u64,
+    pub surface_revision: u64,
+    pub surface_revisions: HashMap<smithay::reexports::wayland_server::backend::ObjectId, u64>,
     pub should_stop: bool,
     on_event: Option<EventCallback>,
 }
@@ -214,6 +216,8 @@ impl DlCompositorState {
             touch_slot0_grabbed: false,
             clients_connected: 0,
             frames_committed: 0,
+            surface_revision: 0,
+            surface_revisions: HashMap::new(),
             should_stop: false,
             on_event,
         })
@@ -744,6 +748,9 @@ impl CompositorHandler for DlCompositorState {
         smithay::backend::renderer::utils::on_commit_buffer_handler::<Self>(surface);
         self.popups.commit(surface);
         self.sync_output_scale(surface);
+        self.surface_revision = self.surface_revision.wrapping_add(1);
+        self.surface_revisions
+            .insert(surface.id(), self.surface_revision);
         if let Some(&wid) = self.surface_to_window.get(&surface.id()) {
             self.sync_toplevel_metadata(wid, surface);
             if let Some(window) = self.window_map.get(&wid).cloned() {

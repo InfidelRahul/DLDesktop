@@ -106,18 +106,27 @@ pub(crate) fn rasterize_span_to_canvas(
                 let ry = (rect.y - min_y) * bs as i32;
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
-                let text_scale = bs;
-                if *centered {
-                    canvas.draw_text_centered(Rect::new(rx, ry, rw, rh), text, col, text_scale);
+                // Render shell labels 50% larger when they fit cleanly, for sharp readability on high-DPI phones.
+                let preferred = (bs * 3 / 2).max(bs);
+                let avail_w = if *centered { rw } else { rw.saturating_sub(8 * bs as u32) };
+                let text_scale = if dl_ui::measure_text_width(text, preferred) as u32 <= avail_w
+                    && (dl_ui::GLYPH_H * preferred) as u32 <= rh
+                {
+                    preferred
                 } else {
-                    let ty = ry + (rh.saturating_sub(7 * text_scale as u32) as i32) / 2;
-                    canvas.draw_text(
+                    bs
+                };
+                if *centered {
+                    canvas.draw_text_centered_with_shadow(Rect::new(rx, ry, rw, rh), text, col, text_scale);
+                } else {
+                    let ty = ry + (rh.saturating_sub((dl_ui::GLYPH_H * text_scale) as u32) as i32) / 2;
+                    canvas.draw_text_with_shadow(
                         rx + (4 * bs as i32),
                         ty,
                         text,
                         col,
                         text_scale,
-                        Some(rw.saturating_sub(8 * bs as u32)),
+                        Some(avail_w),
                     );
                 }
             }
