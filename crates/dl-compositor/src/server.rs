@@ -298,9 +298,9 @@ fn sync_output_to_surface(presenter: &EglPresenter, st: &mut DlCompositorState) 
         let scale_f = if st.target_short_edge == 0 {
             1.0
         } else {
-            (short_px / st.target_short_edge.max(360) as f32).clamp(0.75, 4.0)
+            (short_px / st.target_short_edge.max(360) as f32).clamp(0.5, 4.0)
         };
-        let scale_120 = (scale_f * 120.0).round().max(90.0) as u32;
+        let scale_120 = (scale_f * 120.0).round().max(60.0) as u32;
         let exact_scale = scale_120 as f32 / 120.0;
         let new_lw = ((vw as f32) / exact_scale).round().max(320.0) as u32;
         let new_lh = ((vh as f32) / exact_scale).round().max(240.0) as u32;

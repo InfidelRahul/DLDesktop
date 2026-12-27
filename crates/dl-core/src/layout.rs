@@ -54,7 +54,7 @@ impl LayoutInputs {
         let safe = self.output.usable_bounds();
         let uw = safe.width as u64;
         let uh = safe.height as u64;
-        if uw >= uh && (uw >= 1180 || (uw >= 1080 && uw.saturating_mul(10) >= uh.saturating_mul(17))) {
+        if uw >= uh && uw >= 1180 {
             LayoutClass::WideDesktop
         } else if uw >= 680 && uw.saturating_mul(10) >= uh.saturating_mul(9) {
             LayoutClass::Tablet

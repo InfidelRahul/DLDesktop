@@ -214,7 +214,7 @@ impl DlCompositorState {
             output_info,
             top_bar_height: init_inputs.top_bar_height,
             dock_reserved_height: init_inputs.dock_reserved_height,
-            target_short_edge: DisplayPreset::Standard1080.logical_short_edge(),
+            target_short_edge: DisplayPreset::Standard720.target_short_edge(),
             wm: WindowManager::new(),
             shell,
             window_map: HashMap::new(),

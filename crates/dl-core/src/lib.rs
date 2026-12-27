@@ -11,7 +11,7 @@ pub use capabilities::{
     DisplayCapabilities, GraphicsCapabilities, InputCapabilities, IntegrationCapabilities,
     PlatformCapabilities, SystemCapabilities,
 };
-pub use display::{DisplayMetrics, DisplayPreset};
+pub use display::DisplayPreset;
 pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
 pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
