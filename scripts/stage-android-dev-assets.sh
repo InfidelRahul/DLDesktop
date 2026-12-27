@@ -40,8 +40,8 @@ if [[ -z "$BIN_DIR" ]]; then
     BIN_DIR="$TMP/unpack/usr/bin"
 fi
 
-rm -rf "$ASSETS_DIR/bin" "$ASSETS_DIR/fonts"
-mkdir -p "$ASSETS_DIR/bin" "$ASSETS_DIR/fonts"
+rm -rf "$ASSETS_DIR/bin" "$ASSETS_DIR/fonts" "$ASSETS_DIR/icons"
+mkdir -p "$ASSETS_DIR/bin" "$ASSETS_DIR/fonts" "$ASSETS_DIR/icons"
 
 STAGED=0
 for name in dl-session dl-files dl-terminal dl-settings dl-monitor; do
@@ -64,5 +64,12 @@ for f in "$ROOT"/crates/dl-ui/assets/fonts/*.dlfa; do
     FONT_COUNT=$((FONT_COUNT + 1))
 done
 
-echo "==> Staged $STAGED binaries and $FONT_COUNT font atlases into $ASSETS_DIR"
-ls -lh "$ASSETS_DIR/bin" "$ASSETS_DIR/fonts"
+ICON_COUNT=0
+for f in "$ROOT"/crates/dl-ui/assets/icons/*.dlia; do
+    [[ -f "$f" ]] || continue
+    install -m 0644 "$f" "$ASSETS_DIR/icons/$(basename "$f")"
+    ICON_COUNT=$((ICON_COUNT + 1))
+done
+
+echo "==> Staged $STAGED binaries, $FONT_COUNT font atlases, and $ICON_COUNT icon atlases into $ASSETS_DIR"
+ls -lh "$ASSETS_DIR/bin" "$ASSETS_DIR/fonts" "$ASSETS_DIR/icons"
