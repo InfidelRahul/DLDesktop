@@ -679,8 +679,14 @@ impl DlCompositorState {
             HostCommand::SetThemeMode(mode) => {
                 self.shell.theme_mode = mode;
             }
+            HostCommand::SetAccentColor(accent) => {
+                self.shell.accent_color = accent;
+            }
             HostCommand::SetUiStyle(style) => {
                 self.shell.set_ui_style(style);
+            }
+            HostCommand::SetBlurEnabled(v) => {
+                self.shell.blur_enabled = v;
             }
             HostCommand::SetReducedMotion(v) => {
                 self.shell.reduced_motion = v;

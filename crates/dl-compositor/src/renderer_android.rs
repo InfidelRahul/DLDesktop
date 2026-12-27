@@ -94,6 +94,8 @@ void main() {\n\
 //   3 = Blurred Liquid Glass rounded-rect backdrop (saturated light-scattering frost + specular Fresnel rim)
 //   4 = Gaussian blur pass (horizontal/vertical via u_blur_dir)
 //   5 = Wallpaper photo (subtle saturation/contrast lift for rich dusk vibrancy)
+//   6 = BGRA -> RGBA premul clipped to bottom-rounded window corners
+//   7 = BGRX -> RGB1 clipped to bottom-rounded window corners
 const FRAG_SRC: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
@@ -115,6 +117,18 @@ void main() {\n\
     } else if (u_swizzle == 2) {\n\
         vec4 c = texture2D(u_tex, v_uv);\n\
         gl_FragColor = vec4(c.b, c.g, c.r, 1.0);\n\
+    } else if (u_swizzle == 6 || u_swizzle == 7) {\n\
+        float mask = 1.0;\n\
+        if (v_local.y > 0.5) {\n\
+            vec2 halfSz = u_rect_size * 0.5;\n\
+            float r = min(u_radius, min(halfSz.x, halfSz.y));\n\
+            vec2 p = (v_local - 0.5) * u_rect_size;\n\
+            float d = sdRoundBox(p, halfSz, r);\n\
+            mask = clamp(0.5 - d, 0.0, 1.0);\n\
+        }\n\
+        vec4 c = texture2D(u_tex, v_uv);\n\
+        float a = (u_swizzle == 7) ? 1.0 : c.a;\n\
+        gl_FragColor = vec4(c.b * mask, c.g * mask, c.r * mask, a * mask);\n\
     } else if (u_swizzle == 3) {\n\
         vec2 halfSz = u_rect_size * 0.5;\n\
         float r = min(u_radius, min(halfSz.x, halfSz.y));\n\
@@ -1115,7 +1129,14 @@ impl EglPresenter {
         }
 
         for (tex_id, x, y, w, h, swizzle) in drawn {
-            Self::draw_quad(&self.gl, prog, tex_id, x, y, w, h, swizzle);
+            let rounded_swizzle = if (scale - 1.0).abs() < 0.01 && (swizzle == 1 || swizzle == 2) {
+                (self.gl.uniform_2f)(prog.u_rect_size, w, h);
+                (self.gl.uniform_1f)(prog.u_radius, 14.0);
+                swizzle + 5
+            } else {
+                swizzle
+            };
+            Self::draw_quad(&self.gl, prog, tex_id, x, y, w, h, rounded_swizzle);
         }
     }
 
