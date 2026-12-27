@@ -200,8 +200,11 @@ impl Supervisor {
             })
             .ok_or_else(|| (404, format!("unknown application: {desktop_id}")))?;
 
-        let (prog, argv) =
+        let (raw_prog, argv) =
             build_exec_argv(&app, args).ok_or_else(|| (422, format!("invalid Exec in {desktop_id}")))?;
+        let prog = resolve_override_bin(&raw_prog)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or(raw_prog);
         let mut cmd = if app.entry.terminal {
             let term = find_terminal()
                 .ok_or_else(|| (404, "no terminal emulator found for Terminal=true app".into()))?;
@@ -414,6 +417,32 @@ struct TerminalSpec {
     exec_flag: &'static [&'static str],
 }
 
+fn resolve_override_bin(prog: &str) -> Option<PathBuf> {
+    let dir_os = env::var_os("DL_OVERRIDE_BIN_DIR")?;
+    resolve_override_bin_in(Path::new(&dir_os), prog)
+}
+
+fn resolve_override_bin_in(dir: &Path, prog: &str) -> Option<PathBuf> {
+    if dir.as_os_str().is_empty() || !dir.is_absolute() {
+        return None;
+    }
+    let dir_meta = fs::symlink_metadata(dir).ok()?;
+    if !dir_meta.is_dir() || (dir_meta.permissions().mode() & 0o002) != 0 {
+        return None;
+    }
+    let base = Path::new(prog).file_name()?.to_str()?;
+    if base.is_empty() || base == "." || base == ".." || base.contains('/') || base.contains('\0') {
+        return None;
+    }
+    let candidate = dir.join(base);
+    let meta = fs::symlink_metadata(&candidate).ok()?;
+    let mode = meta.permissions().mode();
+    if !meta.is_file() || (mode & 0o111) == 0 || (mode & 0o002) != 0 {
+        return None;
+    }
+    Some(candidate)
+}
+
 fn find_terminal() -> Option<TerminalSpec> {
     let candidates: &[(&str, &str, &[&str])] = &[
         ("dl-terminal", "org.dl.terminal.desktop", &["-e"]),
@@ -424,7 +453,7 @@ fn find_terminal() -> Option<TerminalSpec> {
         ("xterm", "xterm.desktop", &["-e"]),
     ];
     for &(bin_name, desktop_id, exec_flag) in candidates {
-        if let Some(bin) = find_executable(bin_name) {
+        if let Some(bin) = resolve_override_bin(bin_name).or_else(|| find_executable(bin_name)) {
             return Some(TerminalSpec {
                 desktop_id,
                 bin,
@@ -458,4 +487,50 @@ fn escape_xml(input: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn override_bin_resolves_safe_executables_and_rejects_unsafe() {
+        let dir = env::temp_dir().join(format!("dl_override_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let bin = dir.join("dl-settings");
+        fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-settings"), Some(bin.clone()));
+        assert_eq!(resolve_override_bin_in(&dir, "dl-settings"), Some(bin.clone()));
+        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/missing"), None);
+
+        // Non-executable rejected.
+        let noexec = dir.join("dl-files");
+        fs::write(&noexec, b"nope").unwrap();
+        fs::set_permissions(&noexec, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-files"), None);
+
+        // World-writable file rejected.
+        let ww = dir.join("dl-monitor");
+        fs::write(&ww, b"nope").unwrap();
+        fs::set_permissions(&ww, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-monitor"), None);
+
+        // Symlink rejected.
+        let link = dir.join("dl-terminal");
+        std::os::unix::fs::symlink(&bin, &link).unwrap();
+        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-terminal"), None);
+
+        // World-writable dir rejected.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-settings"), None);
+
+        // Relative dir rejected.
+        assert_eq!(resolve_override_bin_in(Path::new("relative/dir"), "dl-settings"), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
