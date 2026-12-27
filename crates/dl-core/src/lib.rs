@@ -11,7 +11,7 @@ pub use capabilities::{
     PlatformCapabilities, SystemCapabilities,
 };
 pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
-pub use layout::{LayoutEngine, LayoutInputs, LayoutPolicy};
+pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
 pub use window::{WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId};
 
@@ -48,7 +48,45 @@ mod tests {
         assert!(rect.height < work.height, "desktop margin should remain visible vertically");
         assert!(rect.x >= work.x && rect.right() <= work.right());
         assert!(rect.y >= work.y && rect.bottom() <= work.bottom());
-        assert_eq!(inputs.recommended_titlebar_height(&DesignTokens::for_mode(ThemeMode::Dark)), 44);
+        assert_eq!(inputs.recommended_titlebar_height(&DesignTokens::for_mode(ThemeMode::Dark)), 40);
+    }
+
+    #[test]
+    fn layout_classes_and_floating_rects_cover_all_aspect_ratios() {
+        let cases = [
+            (1584, 720, LayoutClass::WideDesktop), // 3168x1440@2x, 2376x1080@1.5x, 1584x720@1x
+            (1280, 720, LayoutClass::WideDesktop), // 16:9
+            (1680, 720, LayoutClass::WideDesktop), // 21:9
+            (1720, 720, LayoutClass::WideDesktop), // 21.5:9
+            (1152, 720, LayoutClass::Tablet),      // 16:10
+            (960, 720, LayoutClass::Tablet),       // 4:3
+            (720, 720, LayoutClass::Tablet),       // 1:1
+            (720, 1584, LayoutClass::Portrait),    // 20:9 portrait twins
+            (540, 960, LayoutClass::Compact),      // narrow split-screen
+        ];
+        for (w, h, expected) in cases {
+            let inputs = LayoutInputs {
+                output: OutputInfo {
+                    id: 1,
+                    logical_size: Size::new(w, h),
+                    scale_120: 120,
+                    refresh_mhz: 120_000,
+                    rotation: Rotation::Normal,
+                    safe_area: Insets::zero(),
+                },
+                top_bar_height: 30,
+                dock_reserved_height: 80,
+                has_touch: true,
+                has_pointer: true,
+                has_keyboard: true,
+                window_count: 1,
+            };
+            assert_eq!(inputs.layout_class(), expected, "{w}x{h}");
+            let work = inputs.work_area();
+            let rect = LayoutEngine::initial_floating_rect(&inputs, Size::new(240, 180), 0);
+            assert!(rect.x >= work.x && rect.right() <= work.right(), "{w}x{h}: {rect:?} vs {work:?}");
+            assert!(rect.y >= work.y && rect.bottom() <= work.bottom(), "{w}x{h}: {rect:?} vs {work:?}");
+        }
     }
 
     #[test]

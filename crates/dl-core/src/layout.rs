@@ -7,6 +7,18 @@ use crate::geometry::{OutputInfo, Rect, Size};
 use crate::tokens::DesignTokens;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutClass {
+    /// Wide landscape desktop (`uw >= uh && uw >= 1180`, e.g. `1584x720`, `1280x720`, ultrawide).
+    WideDesktop,
+    /// Tablet, 4:3, 16:10, or square foldable (`uw >= 680 && uw >= uh * 0.9`).
+    Tablet,
+    /// Portrait desktop (`uw < uh && uw >= 600`, e.g. `720x1584`).
+    Portrait,
+    /// Narrow split-screen or compact window (`uw < 600`).
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutPolicy {
     Floating,
     Split,
@@ -37,8 +49,24 @@ impl LayoutInputs {
         Rect::new(safe.x, top, safe.width, height)
     }
 
+    /// Classifies the usable safe-area bounds into one of four aspect-aware desktop classes.
+    pub fn layout_class(&self) -> LayoutClass {
+        let safe = self.output.usable_bounds();
+        let uw = safe.width as u64;
+        let uh = safe.height as u64;
+        if uw >= uh && uw >= 1180 {
+            LayoutClass::WideDesktop
+        } else if uw >= 680 && uw.saturating_mul(10) >= uh.saturating_mul(9) {
+            LayoutClass::Tablet
+        } else if uw < uh && uw >= 600 {
+            LayoutClass::Portrait
+        } else {
+            LayoutClass::Compact
+        }
+    }
+
     pub fn is_compact_width(&self) -> bool {
-        self.work_area().width < 600
+        matches!(self.layout_class(), LayoutClass::Compact | LayoutClass::Portrait)
     }
 
     pub fn recommended_titlebar_height(&self, tokens: &DesignTokens) -> u32 {
@@ -60,27 +88,45 @@ impl LayoutEngine {
         if area.width == 0 || area.height == 0 {
             return Rect::new(0, 0, min_size.width, min_size.height);
         }
+        let eff_min = Size::new(
+            min_size.width.min(area.width),
+            min_size.height.min(area.height),
+        );
 
-        let (width_pct, height_pct, margin) = if inputs.is_compact_width() {
-            // Portrait phone desktop: generous floating window with visible wallpaper margin.
-            (94u32, 78u32, 10i32)
-        } else if area.width < 1100 {
-            // Landscape phone or compact tablet: roomy height while keeping wallpaper margins.
-            (84u32, 90u32, 10i32)
-        } else {
-            // Tablet landscape, laptop, or external display.
-            (72u32, 82u32, 20i32)
+        let (raw_w, raw_h, margin, step) = match inputs.layout_class() {
+            LayoutClass::WideDesktop => (
+                ((area.width * 78) / 100).min(1180),
+                ((area.height * 86) / 100).min(610),
+                16i32,
+                28i32,
+            ),
+            LayoutClass::Tablet => (
+                (area.width * 84) / 100,
+                (area.height * 84) / 100,
+                14i32,
+                24i32,
+            ),
+            LayoutClass::Portrait => (
+                (area.width * 92) / 100,
+                (area.height * 68) / 100,
+                20i32,
+                22i32,
+            ),
+            LayoutClass::Compact => (
+                (area.width * 96) / 100,
+                (area.height * 78) / 100,
+                10i32,
+                18i32,
+            ),
         };
 
-        let target_w = ((area.width * width_pct) / 100).max(min_size.width).min(area.width);
-        let target_h = ((area.height * height_pct) / 100).max(min_size.height).min(area.height);
-
-        let step = if inputs.is_compact_width() { 20i32 } else { 28i32 };
+        let target_w = raw_w.max(eff_min.width).min(area.width);
+        let target_h = raw_h.max(eff_min.height).min(area.height);
         let offset = (cascade_index as i32 % 5) * step;
 
         let base_x = area.x + ((area.width - target_w) as i32) / 2;
-        let base_y = area.y + margin;
-        Self::clamp_into(Rect::new(base_x + offset, base_y + offset, target_w, target_h), area, min_size)
+        let base_y = area.y + margin.min(((area.height.saturating_sub(target_h)) as i32) / 2).max(0);
+        Self::clamp_into(Rect::new(base_x + offset, base_y + offset, target_w, target_h), area, eff_min)
     }
 
     /// Re-clamps an existing floating window after rotation, resize, or safe-area change
@@ -98,8 +144,8 @@ impl LayoutEngine {
         Rect::new(x, y, width, height)
     }
 
-    /// Computes two-window split geometry: top/bottom on compact portrait widths,
-    /// side-by-side on wider workspaces.
+    /// Computes two-window split geometry: top/bottom on compact/portrait widths,
+    /// side-by-side on tablet/wide desktop workspaces.
     pub fn split_rects(inputs: &LayoutInputs, gap: u32) -> (Rect, Rect) {
         let area = inputs.work_area();
         if inputs.is_compact_width() {
