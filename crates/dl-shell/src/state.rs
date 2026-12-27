@@ -443,31 +443,32 @@ impl ShellState {
 
         let top_bar = Rect::new(safe.x, safe.y, safe.width, TOP_BAR_HEIGHT.min(safe.height));
         let top_btn_h = top_bar.height;
-        let btn_overview_top = Rect::new(top_bar.x + 8, top_bar.y, 72.min(top_bar.width / 3), top_btn_h);
+        let btn_overview_top = Rect::new(top_bar.x + 8, top_bar.y, 116.min(top_bar.width / 2), top_btn_h);
         let btn_quick_settings = Rect::new(
-            top_bar.right().saturating_sub(84),
+            top_bar.right().saturating_sub(148.min(top_bar.width / 2) as i32),
             top_bar.y,
-            76.min(top_bar.width / 3),
+            142.min(top_bar.width / 2),
             top_btn_h,
         );
         let btn_notifications = Rect::new(
-            btn_quick_settings.x.saturating_sub(56),
+            btn_quick_settings.x.saturating_sub(36),
             top_bar.y,
-            52.min(top_bar.width / 4),
+            34.min(top_bar.width / 5),
             top_btn_h,
         );
 
-        let dock_h = if compact { 60 } else { 56 };
-        let dock_margin_bottom = 8i32;
+        let dock_h = if compact { 64 } else { 62 };
+        let dock_margin_bottom = 10i32;
         let dock_items = self.dock_items(all_windows);
-        let slot_size = 44u32;
+        let slot_size = if compact { 44u32 } else { 46u32 };
         let slot_gap = 8u32;
+        let divider_extra = 12u32;
         let total_buttons = dock_items.len() + 2; // Launcher + Overview
         let max_dock_w = safe.width.saturating_sub(16);
         let desired_dock_w = (total_buttons as u32)
             .saturating_mul(slot_size)
             .saturating_add((total_buttons.saturating_sub(1) as u32).saturating_mul(slot_gap))
-            .saturating_add(24);
+            .saturating_add(divider_extra + 24);
         let dock_w = desired_dock_w.min(max_dock_w).max(slot_size * 2 + 24);
         let dock_x = safe.x + (safe.width.saturating_sub(dock_w) as i32) / 2;
         let dock_y = safe.bottom().saturating_sub((dock_h + dock_margin_bottom as u32) as i32);
@@ -479,7 +480,7 @@ impl ShellState {
         let dock_launcher_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
         cursor_x += step;
         let dock_overview_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
-        cursor_x += step;
+        cursor_x += step + divider_extra as i32;
 
         let mut dock_slots = Vec::new();
         for item in dock_items {
