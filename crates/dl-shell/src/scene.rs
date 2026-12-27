@@ -121,23 +121,24 @@ impl SceneBuilder {
         let (panel_top, panel_bot) = match policy.quality {
             MaterialQuality::GlassBlur => {
                 if dark {
-                    (ColorRgba::rgba(30, 38, 56, 168), ColorRgba::rgba(16, 22, 34, 156))
+                    // Luminous clear frosted glass — lets twilight sky and shimmering water breathe through.
+                    (ColorRgba::rgba(255, 255, 255, 48), ColorRgba::rgba(204, 218, 240, 26))
                 } else {
-                    (ColorRgba::rgba(252, 253, 255, 190), ColorRgba::rgba(236, 242, 252, 168))
+                    (ColorRgba::rgba(255, 255, 255, 118), ColorRgba::rgba(232, 240, 252, 86))
                 }
             }
             MaterialQuality::TranslucentFlat => (
-                ColorRgba::rgba(tokens.surface.r, tokens.surface.g, tokens.surface.b, 232),
-                ColorRgba::rgba(tokens.surface.r, tokens.surface.g, tokens.surface.b, 220),
+                ColorRgba::rgba(tokens.surface.r, tokens.surface.g, tokens.surface.b, 224),
+                ColorRgba::rgba(tokens.surface.r, tokens.surface.g, tokens.surface.b, 210),
             ),
             MaterialQuality::Solid => (tokens.surface, tokens.surface),
         };
         let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 58)
+            ColorRgba::rgba(255, 255, 255, 112)
         } else {
-            ColorRgba::rgba(255, 255, 255, 200)
+            ColorRgba::rgba(255, 255, 255, 215)
         });
-        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 76 } else { 220 }));
+        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 118 } else { 235 }));
         let full = Rect::new(0, 0, shell.output.logical_size.width, shell.output.logical_size.height);
         let regions = shell.compute_regions(workspaces, all_windows, active_workspace);
         let compact = shell.layout_inputs(all_windows.len()).is_compact_width();
@@ -254,16 +255,17 @@ impl SceneBuilder {
                     });
                 }
             } else {
+                // Sleek single-line frosted Liquid Glass clock pill matching portrait/landscape concept.
                 let clock_rect = if compact {
-                    let cw = 216u32.min(work.width.saturating_sub(28));
-                    let ch = 66u32;
+                    let cw = 198u32.min(work.width.saturating_sub(36));
+                    let ch = 38u32;
                     let cx = work.x + (work.width as i32 - cw as i32) / 2;
-                    Rect::new(cx, work.y + 18, cw, ch)
+                    Rect::new(cx, work.y + 84, cw, ch)
                 } else {
-                    Rect::new(work.x + 18, work.bottom().saturating_sub(92), 192, 76)
+                    Rect::new(work.x + 18, work.bottom().saturating_sub(62), 204, 40)
                 };
                 if blur {
-                    cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 20 });
+                    cmds.push(SceneCommand::GlassBackdrop { rect: clock_rect, radius: 19 });
                 }
                 cmds.push(SceneCommand::ClockWidget {
                     rect: clock_rect,
@@ -801,16 +803,16 @@ impl SceneBuilder {
             }
         }
 
-        // 3. Global Top Bar (frosted glass strip with Bootstrap Icons status cluster).
+        // 3. Global Top Bar (ultra-translucent sky-tinted Liquid Glass strip).
         let (tb_top, tb_bot) = if dark {
             (
-                ColorRgba::rgba(22, 28, 44, if blur { 166 } else { 228 }),
-                ColorRgba::rgba(12, 16, 28, if blur { 154 } else { 220 }),
+                ColorRgba::rgba(255, 255, 255, if blur { 28 } else { 190 }),
+                ColorRgba::rgba(195, 212, 240, if blur { 14 } else { 172 }),
             )
         } else {
             (
-                ColorRgba::rgba(252, 253, 255, if blur { 188 } else { 232 }),
-                ColorRgba::rgba(238, 242, 250, if blur { 170 } else { 224 }),
+                ColorRgba::rgba(255, 255, 255, if blur { 112 } else { 224 }),
+                ColorRgba::rgba(232, 240, 252, if blur { 88 } else { 210 }),
             )
         };
         let top_fg = if dark {
@@ -949,10 +951,10 @@ impl SceneBuilder {
         });
         cmds.push(SceneCommand::Icon {
             rect: Rect::new(
-                regions.dock_launcher_btn.x + 10,
-                regions.dock_launcher_btn.y + 10,
-                regions.dock_launcher_btn.width.saturating_sub(20),
-                regions.dock_launcher_btn.height.saturating_sub(20),
+                regions.dock_launcher_btn.x + 8,
+                regions.dock_launcher_btn.y + 8,
+                regions.dock_launcher_btn.width.saturating_sub(16),
+                regions.dock_launcher_btn.height.saturating_sub(16),
             ),
             glyph: IconGlyph::Launcher,
             color: ColorRgba::rgb(255, 255, 255),
@@ -980,10 +982,10 @@ impl SceneBuilder {
         });
         cmds.push(SceneCommand::Icon {
             rect: Rect::new(
-                regions.dock_overview_btn.x + 10,
-                regions.dock_overview_btn.y + 10,
-                regions.dock_overview_btn.width.saturating_sub(20),
-                regions.dock_overview_btn.height.saturating_sub(20),
+                regions.dock_overview_btn.x + 8,
+                regions.dock_overview_btn.y + 8,
+                regions.dock_overview_btn.width.saturating_sub(16),
+                regions.dock_overview_btn.height.saturating_sub(16),
             ),
             glyph: IconGlyph::Overview,
             color: ColorRgba::rgb(255, 255, 255),
@@ -998,7 +1000,7 @@ impl SceneBuilder {
                 regions.dock.height.saturating_sub(24),
             ),
             color: if dark {
-                ColorRgba::rgba(255, 255, 255, 48)
+                ColorRgba::rgba(255, 255, 255, 64)
             } else {
                 ColorRgba::rgba(15, 23, 42, 36)
             },
@@ -1016,9 +1018,9 @@ impl SceneBuilder {
                 border: Some(if item.active {
                     ColorRgba::rgba(255, 255, 255, 220)
                 } else {
-                    ColorRgba::rgba(255, 255, 255, 86)
+                    ColorRgba::rgba(255, 255, 255, 96)
                 }),
-                top_highlight: Some(ColorRgba::rgba(255, 255, 255, 118)),
+                top_highlight: Some(ColorRgba::rgba(255, 255, 255, 132)),
                 radius: 13,
                 shadow_spread: 4,
                 shadow_offset_y: 2,
@@ -1026,10 +1028,10 @@ impl SceneBuilder {
             });
             cmds.push(SceneCommand::Icon {
                 rect: Rect::new(
-                    rect.x + 10,
-                    rect.y + 10,
-                    rect.width.saturating_sub(20),
-                    rect.height.saturating_sub(20),
+                    rect.x + 8,
+                    rect.y + 8,
+                    rect.width.saturating_sub(16),
+                    rect.height.saturating_sub(16),
                 ),
                 glyph,
                 color: fg,
