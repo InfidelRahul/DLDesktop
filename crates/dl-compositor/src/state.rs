@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::os::unix::io::OwnedFd;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dl_core::{
-    LayoutEngine, LayoutInputs, OutputInfo, PlatformCapabilities, Point as DlPoint, Rect, Rotation,
-    WindowId, WindowManager, WindowRole,
+    DisplayPreset, LayoutEngine, LayoutInputs, OutputInfo, PlatformCapabilities,
+    Point as DlPoint, Rect, Rotation, WindowId, WindowManager, WindowRole,
 };
 use dl_shell::{SceneBuilder, SceneCommand, ShellAction, ShellState};
 use smithay::backend::input::ButtonState;
@@ -109,7 +109,9 @@ pub struct DlCompositorState {
     surface_to_window: HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowId>,
     cascade_index: usize,
     pointer_pos: Point<f64, Logical>,
-    touch_slot0_grabbed: bool,
+    grabbed_touch_slot: Option<i32>,
+    last_resize_configure: HashMap<WindowId, Instant>,
+    pending_resize_configures: HashMap<WindowId, Rect>,
     pub clients_connected: u64,
     pub frames_committed: u64,
     pub surface_revision: u64,
@@ -212,14 +214,16 @@ impl DlCompositorState {
             output_info,
             top_bar_height: init_inputs.top_bar_height,
             dock_reserved_height: init_inputs.dock_reserved_height,
-            target_short_edge: 720,
+            target_short_edge: DisplayPreset::Standard1080.logical_short_edge(),
             wm: WindowManager::new(),
             shell,
             window_map: HashMap::new(),
             surface_to_window: HashMap::new(),
             cascade_index: 0,
             pointer_pos: (0.0, 0.0).into(),
-            touch_slot0_grabbed: false,
+            grabbed_touch_slot: None,
+            last_resize_configure: HashMap::new(),
+            pending_resize_configures: HashMap::new(),
             clients_connected: 0,
             frames_committed: 0,
             surface_revision: 0,
@@ -356,6 +360,32 @@ impl DlCompositorState {
             geometry: rec.geometry,
             focused: rec.focused,
         })
+    }
+
+    fn flush_pending_resizes(&mut self, force: bool) {
+        if self.pending_resize_configures.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let ready: Vec<(WindowId, Rect)> = self
+            .pending_resize_configures
+            .iter()
+            .filter(|(id, _)| {
+                force
+                    || self
+                        .last_resize_configure
+                        .get(id)
+                        .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(32))
+            })
+            .map(|(id, rect)| (*id, *rect))
+            .collect();
+        for (id, rect) in ready {
+            self.pending_resize_configures.remove(&id);
+            if self.window_map.contains_key(&id) {
+                self.configure_toplevel(id, rect);
+                self.last_resize_configure.insert(id, now);
+            }
+        }
     }
 
     fn configure_toplevel(&mut self, id: WindowId, rect: Rect) {
@@ -533,6 +563,7 @@ impl DlCompositorState {
                     }
                 } else {
                     let actions = self.shell.on_pointer_up();
+                    self.flush_pending_resizes(true);
                     if !self.apply_shell_actions(actions) {
                         return;
                     }
@@ -593,7 +624,7 @@ impl DlCompositorState {
             }
             HostCommand::TouchDown { slot, x, y, time_ms } => {
                 let loc: Point<f64, Logical> = (x, y).into();
-                if slot == 0 {
+                if self.grabbed_touch_slot.is_none() {
                     let all = self.wm.all_windows();
                     let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
                     let actions = self.shell.on_pointer_down(
@@ -604,10 +635,11 @@ impl DlCompositorState {
                         &top_first,
                     );
                     if !self.apply_shell_actions(actions) {
-                        self.touch_slot0_grabbed = true;
+                        self.grabbed_touch_slot = Some(slot);
                         return;
                     }
-                    self.touch_slot0_grabbed = false;
+                } else if self.grabbed_touch_slot != Some(slot) {
+                    return;
                 }
                 let focus = self.surface_under(loc);
                 if let Some((ref surf, _)) = focus {
@@ -631,10 +663,13 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchMotion { slot, x, y, time_ms } => {
-                if slot == 0 && self.touch_slot0_grabbed {
+                if self.grabbed_touch_slot == Some(slot) {
                     let all = self.wm.all_windows();
                     let actions = self.shell.on_pointer_move(DlPoint { x: x as i32, y: y as i32 }, &all);
                     let _ = self.apply_shell_actions(actions);
+                    return;
+                }
+                if self.grabbed_touch_slot.is_some() {
                     return;
                 }
                 let loc: Point<f64, Logical> = (x, y).into();
@@ -653,10 +688,11 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchUp { slot, time_ms } => {
-                if slot == 0 && self.touch_slot0_grabbed {
-                    self.touch_slot0_grabbed = false;
+                if self.grabbed_touch_slot == Some(slot) {
+                    self.grabbed_touch_slot = None;
                     let actions = self.shell.on_pointer_up();
                     let _ = self.apply_shell_actions(actions);
+                    self.flush_pending_resizes(true);
                     return;
                 }
                 if let Some(touch) = self.seat.get_touch() {
@@ -673,8 +709,9 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchCancel => {
-                self.touch_slot0_grabbed = false;
+                self.grabbed_touch_slot = None;
                 let _ = self.shell.on_pointer_up();
+                self.flush_pending_resizes(true);
                 if let Some(touch) = self.seat.get_touch() {
                     touch.cancel(self);
                 }
@@ -825,12 +862,25 @@ impl DlCompositorState {
                     .window(id)
                     .is_some_and(|w| w.geometry.width != clamped.width || w.geometry.height != clamped.height);
                 if self.wm.move_resize(id, clamped).is_ok() {
-                    if size_changed {
-                        self.configure_toplevel(id, clamped);
-                    } else if let Some(window) = self.window_map.get(&id).cloned() {
-                        // Pure drag move: skip Wayland configure/ack roundtrip for silky 120Hz dragging.
+                    if let Some(window) = self.window_map.get(&id).cloned() {
+                        // Keep the frame element positioned immediately on both moves and edge resizes.
                         let content = self.client_content_rect(id, clamped);
                         self.space.map_element(window, (content.x, content.y), false);
+                    }
+                    if size_changed {
+                        // Coalesce resize configures to ~31Hz so guest SHM apps never build a stale backlog.
+                        let now = Instant::now();
+                        let send_now = self
+                            .last_resize_configure
+                            .get(&id)
+                            .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(32));
+                        if send_now {
+                            self.pending_resize_configures.remove(&id);
+                            self.configure_toplevel(id, clamped);
+                            self.last_resize_configure.insert(id, now);
+                        } else {
+                            self.pending_resize_configures.insert(id, clamped);
+                        }
                     }
                     if let Some(snap) = self.snapshot(id) {
                         self.emit(HostEvent::WindowUpdated(snap));
@@ -838,6 +888,8 @@ impl DlCompositorState {
                 }
             }
             HostCommand::MinimizeWindow(id) => {
+                self.pending_resize_configures.remove(&id);
+                self.last_resize_configure.remove(&id);
                 if self.wm.minimize_window(id).is_ok() {
                     if let Some(w) = self.window_map.get(&id) {
                         self.space.unmap_elem(w);
@@ -848,6 +900,7 @@ impl DlCompositorState {
                 }
             }
             HostCommand::MaximizeWindow(id) => {
+                self.pending_resize_configures.remove(&id);
                 let work = self.layout_inputs().work_area();
                 if self.wm.maximize_window(id, work).is_ok() {
                     self.configure_toplevel(id, work);
@@ -855,6 +908,7 @@ impl DlCompositorState {
                 }
             }
             HostCommand::RestoreWindow(id) => {
+                self.pending_resize_configures.remove(&id);
                 if self.wm.restore_window(id).is_ok() {
                     if let Some(rect) = self.wm.window(id).map(|w| w.geometry) {
                         self.configure_toplevel(id, rect);
@@ -863,6 +917,8 @@ impl DlCompositorState {
                 }
             }
             HostCommand::CloseWindow(id) => {
+                self.pending_resize_configures.remove(&id);
+                self.last_resize_configure.remove(&id);
                 if let Some(window) = self.window_map.get(&id) {
                     if let Some(tl) = window.toplevel() {
                         tl.send_close();
@@ -870,6 +926,7 @@ impl DlCompositorState {
                 }
             }
             HostCommand::Vsync { timestamp_ms } => {
+                self.flush_pending_resizes(false);
                 let time = Duration::from_millis(timestamp_ms as u64);
                 let out = self.output.clone();
                 for window in self.space.elements() {

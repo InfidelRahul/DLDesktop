@@ -1333,7 +1333,7 @@ impl EglPresenter {
         };
         let surf_resized = (vw, vh) != self.last_surf_size;
         let scale = state.output.current_scale().fractional_scale() as f32;
-        let buf_scale = scale.ceil().clamp(1.0, 3.0) as i32;
+        let buf_scale = scale.ceil().clamp(1.0, 4.0) as i32;
         let scene = state.build_shell_scene();
         let scene_changed = scene != self.last_scene || buf_scale != self.last_buf_scale;
         let effective_blur = state.shell.blur_enabled && !state.shell.quick_settings.power_saver;

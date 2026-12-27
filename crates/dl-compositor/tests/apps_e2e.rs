@@ -126,9 +126,9 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
             &format!("{bin} wl_shm commit"),
         );
 
-        // Tap real shell titlebar Close button -> app exits cleanly on xdg_toplevel.close.
-        let close_x = mapped.geometry.x as f64 + mapped.geometry.width as f64 - 22.0;
-        let close_y = mapped.geometry.y as f64 + 22.0;
+        // Tap real shell titlebar Close button (left-side macOS-style traffic light) -> app exits cleanly.
+        let close_x = mapped.geometry.x as f64 + 22.0;
+        let close_y = mapped.geometry.y as f64 + 20.0;
         handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 100 }).unwrap();
         handle.send(HostCommand::TouchUp { slot: 0, time_ms: 110 }).unwrap();
 
