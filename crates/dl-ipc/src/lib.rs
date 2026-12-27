@@ -84,6 +84,8 @@ pub enum Message {
         reduced_motion: bool,
         high_contrast: bool,
         dock_auto_hide: bool,
+        blur_enabled: bool,
+        accent: u8,
     },
     EventInstanceStarted(AppInstance),
     EventInstanceExited { instance_id: u64, exit_code: i32 },
@@ -311,12 +313,16 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             reduced_motion,
             high_contrast,
             dock_auto_hide,
+            blur_enabled,
+            accent,
         } => {
             enc.bool(*theme_dark);
             enc.bool(*ui_style_mobile);
             enc.bool(*reduced_motion);
             enc.bool(*high_contrast);
             enc.bool(*dock_auto_hide);
+            enc.bool(*blur_enabled);
+            enc.u8(*accent);
         }
         Message::EventInstanceStarted(inst) => {
             enc.u64(inst.instance_id);
@@ -400,6 +406,8 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             reduced_motion: dec.bool()?,
             high_contrast: dec.bool()?,
             dock_auto_hide: dec.bool()?,
+            blur_enabled: dec.bool()?,
+            accent: dec.u8()?,
         },
         100 => Message::EventInstanceStarted(AppInstance {
             instance_id: dec.u64()?,
@@ -487,6 +495,8 @@ mod tests {
                 reduced_motion: true,
                 high_contrast: false,
                 dock_auto_hide: true,
+                blur_enabled: false,
+                accent: 3,
             },
             Message::EventInstanceStarted(AppInstance { instance_id: 9, pid: 5678, desktop_id: "a.desktop".into() }),
             Message::EventInstanceExited { instance_id: 9, exit_code: 0 },

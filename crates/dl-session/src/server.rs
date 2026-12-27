@@ -314,12 +314,27 @@ fn dispatch_request(
     }
 }
 
+fn auto_is_dark_local() -> bool {
+    // SAFETY: `time` and `localtime_r` operate on stack storage.
+    unsafe {
+        let now = libc::time(core::ptr::null_mut());
+        let mut tm = core::mem::zeroed::<libc::tm>();
+        if !libc::localtime_r(&now, &mut tm).is_null() {
+            let h = tm.tm_hour;
+            return !(6..19).contains(&h);
+        }
+    }
+    true
+}
+
 fn read_appearance_config() -> Message {
     let mut theme_dark = true;
     let mut ui_style_mobile = false;
     let mut reduced_motion = false;
     let mut high_contrast = false;
     let mut dock_auto_hide = false;
+    let mut blur_enabled = true;
+    let mut accent: u8 = 0;
 
     let path = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -341,11 +356,32 @@ fn read_appearance_config() -> Message {
                 let key = k.trim();
                 let val = v.trim().trim_matches('"');
                 match key {
-                    "theme" => theme_dark = !val.eq_ignore_ascii_case("light"),
+                    "theme" => {
+                        theme_dark = if val.eq_ignore_ascii_case("light") {
+                            false
+                        } else if val.eq_ignore_ascii_case("auto") {
+                            auto_is_dark_local()
+                        } else {
+                            true
+                        };
+                    }
                     "ui_style" => ui_style_mobile = val.eq_ignore_ascii_case("mobile"),
                     "reduced_motion" => reduced_motion = val.eq_ignore_ascii_case("true"),
                     "high_contrast" => high_contrast = val.eq_ignore_ascii_case("true"),
                     "dock_auto_hide" => dock_auto_hide = val.eq_ignore_ascii_case("true"),
+                    "blur_enabled" => blur_enabled = !val.eq_ignore_ascii_case("false"),
+                    "accent" => {
+                        accent = match val.to_ascii_lowercase().as_str() {
+                            "purple" => 1,
+                            "pink" => 2,
+                            "coral" | "red" => 3,
+                            "orange" => 4,
+                            "amber" | "yellow" => 5,
+                            "green" => 6,
+                            "teal" | "cyan" => 7,
+                            _ => 0,
+                        };
+                    }
                     _ => {}
                 }
             }
@@ -358,5 +394,7 @@ fn read_appearance_config() -> Message {
         reduced_motion,
         high_contrast,
         dock_auto_hide,
+        blur_enabled,
+        accent,
     }
 }
