@@ -246,12 +246,22 @@ impl Drop for PtyChild {
     }
 }
 
-fn evdev_to_bytes(keycode: u32, shift: bool) -> Option<Vec<u8>> {
-    let ch = match keycode {
+fn evdev_to_bytes(keycode: u32, shift: bool, ctrl: bool) -> Option<Vec<u8>> {
+    match keycode {
         1 => return Some(vec![0x1B]),
         14 => return Some(vec![0x7F]),
         15 => return Some(vec![b'\t']),
         28 => return Some(vec![b'\r']),
+        103 => return Some(b"\x1b[A".to_vec()), // Up
+        108 => return Some(b"\x1b[B".to_vec()), // Down
+        106 => return Some(b"\x1b[C".to_vec()), // Right
+        105 => return Some(b"\x1b[D".to_vec()), // Left
+        102 => return Some(b"\x1b[H".to_vec()), // Home
+        107 => return Some(b"\x1b[F".to_vec()), // End
+        111 => return Some(b"\x1b[3~".to_vec()), // Delete
+        _ => {}
+    }
+    let ch = match keycode {
         57 => ' ',
         2..=11 => {
             let unshift = b"1234567890";
@@ -269,6 +279,8 @@ fn evdev_to_bytes(keycode: u32, shift: bool) -> Option<Vec<u8>> {
         23 => if shift { 'I' } else { 'i' },
         24 => if shift { 'O' } else { 'o' },
         25 => if shift { 'P' } else { 'p' },
+        26 => if shift { '{' } else { '[' },
+        27 => if shift { '}' } else { ']' },
         30 => if shift { 'A' } else { 'a' },
         31 => if shift { 'S' } else { 's' },
         32 => if shift { 'D' } else { 'd' },
@@ -278,6 +290,10 @@ fn evdev_to_bytes(keycode: u32, shift: bool) -> Option<Vec<u8>> {
         36 => if shift { 'J' } else { 'j' },
         37 => if shift { 'K' } else { 'k' },
         38 => if shift { 'L' } else { 'l' },
+        39 => if shift { ':' } else { ';' },
+        40 => if shift { '"' } else { '\'' },
+        41 => if shift { '~' } else { '`' },
+        43 => if shift { '|' } else { '\\' },
         44 => if shift { 'Z' } else { 'z' },
         45 => if shift { 'X' } else { 'x' },
         46 => if shift { 'C' } else { 'c' },
@@ -292,6 +308,12 @@ fn evdev_to_bytes(keycode: u32, shift: bool) -> Option<Vec<u8>> {
         53 => if shift { '?' } else { '/' },
         _ => return None,
     };
+    if ctrl {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() {
+            return Some(vec![(lower as u8) - b'a' + 1]);
+        }
+    }
     Some(vec![ch as u8])
 }
 
@@ -300,6 +322,7 @@ struct TerminalApp {
     buf: Arc<Mutex<TermBuffer>>,
     dirty: Arc<Mutex<bool>>,
     shift: bool,
+    ctrl: bool,
     tokens: DesignTokens,
 }
 
@@ -344,6 +367,7 @@ impl TerminalApp {
             buf,
             dirty,
             shift: false,
+            ctrl: false,
             tokens: DesignTokens::for_mode(ThemeMode::Dark),
         })
     }
@@ -364,8 +388,12 @@ impl WaylandApp for TerminalApp {
                 self.shift = pressed;
                 false
             }
+            AppEvent::Key { keycode: 29 | 97, pressed } => {
+                self.ctrl = pressed;
+                false
+            }
             AppEvent::Key { keycode, pressed: true } => {
-                if let Some(bytes) = evdev_to_bytes(keycode, self.shift) {
+                if let Some(bytes) = evdev_to_bytes(keycode, self.shift, self.ctrl) {
                     self.pty.write_bytes(&bytes);
                 }
                 false
@@ -462,5 +490,15 @@ mod tests {
             }
         }
         panic!("did not observe PTY_REAL_OK in PTY output: {:?}", buf.full_text());
+    }
+
+    #[test]
+    fn maps_symbols_arrows_and_ctrl_sequences() {
+        assert_eq!(evdev_to_bytes(30, false, false), Some(b"a".to_vec()));
+        assert_eq!(evdev_to_bytes(30, true, false), Some(b"A".to_vec()));
+        assert_eq!(evdev_to_bytes(46, false, true), Some(vec![0x03])); // Ctrl+C
+        assert_eq!(evdev_to_bytes(26, false, false), Some(b"[".to_vec()));
+        assert_eq!(evdev_to_bytes(43, true, false), Some(b"|".to_vec()));
+        assert_eq!(evdev_to_bytes(103, false, false), Some(b"\x1b[A".to_vec()));
     }
 }
