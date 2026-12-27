@@ -47,6 +47,8 @@ fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: Col
         IconGlyph::Bluetooth => BootstrapIcon::Bluetooth,
         IconGlyph::Volume => BootstrapIcon::VolumeUp,
         IconGlyph::Battery => BootstrapIcon::BatteryFull,
+        IconGlyph::BatteryCharging => BootstrapIcon::BatteryCharging,
+        IconGlyph::Brightness => BootstrapIcon::BrightnessHigh,
         IconGlyph::Bell => BootstrapIcon::Bell,
         IconGlyph::Sliders => BootstrapIcon::Sliders,
         IconGlyph::Moon => BootstrapIcon::MoonStars,
@@ -59,6 +61,7 @@ fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: Col
         IconGlyph::Close => BootstrapIcon::Close,
         IconGlyph::Dash => BootstrapIcon::Dash,
         IconGlyph::Plus => BootstrapIcon::Plus,
+        IconGlyph::Check => BootstrapIcon::Check,
         IconGlyph::Layers => BootstrapIcon::Layers,
         IconGlyph::Display => BootstrapIcon::Display,
         IconGlyph::Phone => BootstrapIcon::Phone,
@@ -125,66 +128,53 @@ pub(crate) fn rasterize_span_to_canvas(
                     *color,
                 );
             }
-            SceneCommand::ClockWidget { rect, time, date, dark } => {
+            SceneCommand::ClockWidget { rect, time, date, dark: _ } => {
+                // §7: always-dark frosted glass card (r=18, rgba(20,22,36,0.34), white 18% border).
                 let rx = (rect.x - min_x) * bs as i32;
                 let ry = (rect.y - min_y) * bs as i32;
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
-                let rad = (rh as f32) * 0.5;
-                // Crystal-clear Liquid Glass pill over GlassSurface::ClockPill shader.
-                let (top_c, bot_c, border, fg, sub) = if *dark {
-                    (
-                        ColorRgba::rgba(255, 255, 255, 16),
-                        ColorRgba::rgba(200, 220, 255, 6),
-                        ColorRgba::rgba(255, 255, 255, 128),
-                        ColorRgba::rgb(252, 253, 255),
-                        ColorRgba::rgba(230, 238, 252, 230),
-                    )
-                } else {
-                    (
-                        ColorRgba::rgba(255, 255, 255, 36),
-                        ColorRgba::rgba(232, 240, 252, 16),
-                        ColorRgba::rgba(255, 255, 255, 210),
-                        ColorRgba::rgb(18, 24, 38),
-                        ColorRgba::rgba(36, 44, 62, 232),
-                    )
-                };
-                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 6.0 * bs as f32, 2 * bs as i32, 42);
+                let rad = 18.0 * bs as f32;
+                let top_c = ColorRgba::rgba(255, 255, 255, 16);
+                let bot_c = ColorRgba::rgba(20, 22, 36, 48);
+                let border = ColorRgba::rgba(255, 255, 255, 46);
+                let fg = ColorRgba::rgb(255, 255, 255);
+                let sub = ColorRgba::rgba(255, 255, 255, 235);
+                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 8.0 * bs as f32, 3 * bs as i32, 54);
                 canvas.fill_rounded_rect_gradient(
                     Rect::new(rx, ry, rw, rh),
                     rad,
                     top_c,
                     bot_c,
                     Some(border),
-                    Some(ColorRgba::rgba(255, 255, 255, if *dark { 108 } else { 220 })),
+                    Some(ColorRgba::rgba(255, 255, 255, 42)),
                 );
-                let px = (13.0 * bs as f32).min(rh as f32 * 0.42);
+                let is_large = rect.height >= 72;
+                let time_px = (if is_large { 34.0 } else { 22.0 }) * bs as f32;
+                let date_px = (if is_large { 13.0 } else { 10.5 }) * bs as f32;
                 if date.is_empty() {
-                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), time, fg, FontFace::SansBold, px, false);
+                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), time, fg, FontFace::Clock, time_px, true);
                 } else {
-                    let bold = FontAtlas::for_face(FontFace::SansBold);
-                    let sans = FontAtlas::for_face(FontFace::Sans);
-                    let tw = bold.measure_width(time, px);
-                    let dw = sans.measure_width(date, px);
-                    let sep_gap = 18.0 * bs as f32;
-                    let total_w = tw + sep_gap + dw;
-                    let start_x = rx as f32 + (rw as f32 - total_w) * 0.5;
-                    let ty_time = bold.centered_text_y(ry, rh, px);
-                    let ty_date = sans.centered_text_y(ry, rh, px);
-                    canvas.draw_text_ttf(start_x.round() as i32, ty_time, time, fg, FontFace::SansBold, px, None);
-                    let dot_d = (3.0 * bs as f32).round().max(2.0) as u32;
-                    let dot_x = (start_x + tw + sep_gap * 0.5 - dot_d as f32 * 0.5).round() as i32;
-                    let dot_y = ry + ((rh.saturating_sub(dot_d)) / 2) as i32;
-                    canvas.fill_rounded_rect(Rect::new(dot_x, dot_y, dot_d, dot_d), dot_d as f32 * 0.5, sub, None);
-                    canvas.draw_text_ttf(
-                        (start_x + tw + sep_gap).round() as i32,
-                        ty_date,
-                        date,
-                        sub,
-                        FontFace::Sans,
-                        px,
-                        None,
+                    let clock_atlas = FontAtlas::for_face(FontFace::Clock);
+                    let date_atlas = FontAtlas::for_face(FontFace::SansBold);
+                    let gap = (if is_large { 4.0 } else { 2.0 }) * bs as f32;
+                    let total_h = time_px + gap + date_px;
+                    let start_y = ry as f32 + (rh as f32 - total_h) * 0.5;
+                    let time_rect = Rect::new(rx, start_y.round() as i32, rw, time_px.round() as u32);
+                    let date_rect = Rect::new(
+                        rx,
+                        (start_y + time_px + gap).round() as i32,
+                        rw,
+                        (date_px + 4.0 * bs as f32).round() as u32,
                     );
+                    let pad_x = (if is_large { 18.0 } else { 12.0 }) * bs as f32;
+                    let tw = clock_atlas.measure_width(time, time_px);
+                    let dw = date_atlas.measure_width(date, date_px);
+                    let max_w = (rw as f32 - pad_x * 2.0).max(16.0);
+                    let eff_t = if tw > max_w { time_px * (max_w / tw) } else { time_px };
+                    let eff_d = if dw > max_w { date_px * (max_w / dw) } else { date_px };
+                    canvas.draw_text_ttf_centered(time_rect, time, fg, FontFace::Clock, eff_t, true);
+                    canvas.draw_text_ttf_centered(date_rect, date, sub, FontFace::SansBold, eff_d, true);
                 }
             }
             SceneCommand::GradientRect {

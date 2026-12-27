@@ -10,6 +10,7 @@ pub use scene::{GlassSurface, IconGlyph, SceneBuilder, SceneCommand};
 pub use state::{
     DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,
     WindowChrome, DOCK_RESERVED_COMPACT, DOCK_RESERVED_WIDE, MAX_NOTIFICATIONS, TOP_BAR_HEIGHT,
+    TOP_BAR_HEIGHT_COMPACT,
 };
 
 #[cfg(test)]
@@ -359,11 +360,24 @@ mod tests {
                 assert!(slot.x >= r.dock.x && slot.right() <= r.dock.right(), "{lw}x{lh} slot overflow");
             }
             assert!(
-                r.btn_overview_top.right() <= r.btn_notifications.x,
+                r.btn_system_menu.right() <= r.btn_notifications.x,
                 "{lw}x{lh} topbar overlap: {:?} vs {:?}",
-                r.btn_overview_top,
+                r.btn_system_menu,
                 r.btn_notifications
             );
+            if let Some(lr) = r.btn_launcher_top {
+                assert!(
+                    r.btn_system_menu.right() <= lr.x,
+                    "{lw}x{lh} topbar launcher overlap: {:?} vs {:?}",
+                    r.btn_system_menu,
+                    lr
+                );
+            }
+            if lw >= 720 && safe_insets.left + safe_insets.right == 0 {
+                assert_eq!(r.top_bar.height, TOP_BAR_HEIGHT);
+            } else if safe.width < 720 {
+                assert_eq!(r.top_bar.height, TOP_BAR_HEIGHT_COMPACT);
+            }
             let scene = SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
             assert!(
                 scene.iter().any(|c| matches!(c, SceneCommand::GlassBackdrop { surface: GlassSurface::Dock, .. })),
@@ -374,5 +388,115 @@ mod tests {
                 "{lw}x{lh} missing topbar glass backdrop"
             );
         }
+    }
+
+    #[test]
+    fn spec_tokens_system_menu_focused_dock_minimize_power_saver_and_launcher_ws() {
+        let wide = OutputInfo {
+            id: 1,
+            logical_size: Size::new(1280, 720),
+            scale_120: 180,
+            refresh_mhz: 120_000,
+            rotation: Rotation::Normal,
+            safe_area: Insets::zero(),
+        };
+        let mut wm = WindowManager::new();
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.files.desktop",
+            "Files",
+            Rect::new(60, 80, 500, 400),
+        );
+        wm.map_window(w1).unwrap();
+        wm.focus_window(w1).unwrap();
+        let all = vec![wm.window(w1).unwrap().clone()];
+
+        let mut shell = ShellState::new(wide, touch_caps());
+        shell.set_apps(sample_apps());
+        shell.pin_app("org.dl.files.desktop");
+        let tokens = shell.tokens();
+        assert_eq!(tokens.radius_window, 14);
+        assert_eq!(tokens.radius_dock, 22);
+        assert_eq!(tokens.radius_panel, 19);
+        assert_eq!(tokens.radius_menu, 11);
+
+        // Focused dock item click minimizes the window.
+        let r = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let (files_rect, _) = r.dock_slots[0].clone();
+        let act = shell.on_pointer_down(
+            Point { x: files_rect.x + 10, y: files_rect.y + 10 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(act.contains(&ShellAction::MinimizeWindow(w1)));
+
+        // Top-left logo opens System Menu; toggling clock widget updates state.
+        let _ = shell.on_pointer_down(
+            Point { x: r.btn_system_menu.x + 8, y: r.btn_system_menu.y + 10 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert_eq!(shell.mode, ShellMode::SystemMenu);
+        assert!(!shell.system_menu_anchor_right);
+        let sm = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let clock_row = sm.system_menu_items[3].0;
+        let _ = shell.on_pointer_down(
+            Point { x: clock_row.x + 16, y: clock_row.y + 10 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(!shell.show_clock_widget);
+        assert_eq!(shell.mode, ShellMode::Desktop);
+
+        // Power Saver reduces motion and degrades GlassBlur -> TranslucentFlat.
+        shell.quick_settings.power_saver = true;
+        let pol = shell.material_policy();
+        assert!(pol.reduced_motion);
+        assert_eq!(pol.quality, MaterialQuality::TranslucentFlat);
+
+        // Quick Settings brightness slider updates dim overlay.
+        shell.mode = ShellMode::QuickSettings;
+        let qr = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        let slider = qr.qs_brightness_slider.expect("brightness slider");
+        let _ = shell.on_pointer_down(
+            Point { x: slider.x + 28, y: slider.y + 12 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(shell.quick_settings.screen_brightness_pct <= 35);
+        let _ = shell.on_pointer_up();
+        let dim_scene = SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
+        assert!(dim_scene.iter().any(|c| matches!(c, SceneCommand::RoundedRect { color, .. } if color.r == 0 && color.g == 0 && color.b == 0 && color.a > 100)));
+
+        // Launcher on wide desktop (>=900px) exposes live Workspaces column + New Workspace.
+        shell.mode = ShellMode::Launcher;
+        let lr = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
+        assert!(!lr.launcher_ws_cards.is_empty());
+        assert!(lr.launcher_ws_add.is_some());
+        let add_btn = lr.launcher_ws_add.unwrap();
+        let add_act = shell.on_pointer_down(
+            Point { x: add_btn.x + 12, y: add_btn.y + 12 },
+            wm.workspaces(),
+            &all,
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert!(add_act.iter().any(|a| matches!(a, ShellAction::AddWorkspace { .. })));
+
+        // Unread notification badge clears upon opening Quick Settings without deleting history.
+        shell.mode = ShellMode::Desktop;
+        assert!(shell.push_notification("app.test", "Hi", "Body").is_some());
+        assert!(shell.unread_notifications);
+        shell.toggle_mode(ShellMode::QuickSettings);
+        assert!(!shell.unread_notifications);
+        assert_eq!(shell.notifications().len(), 1);
     }
 }
