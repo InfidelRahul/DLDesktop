@@ -306,9 +306,57 @@ fn dispatch_request(
                 message: "supervisor lock poisoned".into(),
             },
         },
+        Message::GetAppearance => read_appearance_config(),
         _ => Message::Error {
             code: 405,
             message: "unsupported request".into(),
         },
+    }
+}
+
+fn read_appearance_config() -> Message {
+    let mut theme_dark = true;
+    let mut ui_style_mobile = false;
+    let mut reduced_motion = false;
+    let mut high_contrast = false;
+    let mut dock_auto_hide = false;
+
+    let path = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(|d| PathBuf::from(d).join("dl/appearance.toml"))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".config/dl/appearance.toml"))
+        });
+
+    if let Some(p) = path {
+        if let Ok(text) = fs::read_to_string(p) {
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let Some((k, v)) = line.split_once('=') else { continue };
+                let key = k.trim();
+                let val = v.trim().trim_matches('"');
+                match key {
+                    "theme" => theme_dark = !val.eq_ignore_ascii_case("light"),
+                    "ui_style" => ui_style_mobile = val.eq_ignore_ascii_case("mobile"),
+                    "reduced_motion" => reduced_motion = val.eq_ignore_ascii_case("true"),
+                    "high_contrast" => high_contrast = val.eq_ignore_ascii_case("true"),
+                    "dock_auto_hide" => dock_auto_hide = val.eq_ignore_ascii_case("true"),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Message::AppearanceState {
+        theme_dark,
+        ui_style_mobile,
+        reduced_motion,
+        high_contrast,
+        dock_auto_hide,
     }
 }
