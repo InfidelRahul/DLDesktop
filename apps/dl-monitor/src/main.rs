@@ -1,13 +1,13 @@
-//! `dl-monitor`: genuine Wayland system monitor reading real `/proc` files
+//! `dl-monitor`: HiDPI Wayland system monitor reading real `/proc` files
 //! (`/proc/stat`, `/proc/meminfo`, `/proc/uptime`, `/proc/loadavg`, `/proc/<pid>/comm`).
 //! Degrades gracefully to `N/A` if SELinux blocks a `/proc` node on Android.
 
 use std::fs;
 use std::time::Duration;
 
-use dl_core::{DesignTokens, Rect, ThemeMode};
+use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
 use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
-use dl_ui::Canvas;
+use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CpuSample {
@@ -94,7 +94,7 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
             if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
                 procs.push((pid, comm.trim().to_owned()));
             }
-            if procs.len() >= 12 {
+            if procs.len() >= 20 {
                 break;
             }
         }
@@ -104,17 +104,23 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
     SystemSnapshot { cpu_pct, mem, loadavg, uptime_secs, top_procs: procs }
 }
 
+#[inline]
+fn sr(r: Rect, s: i32) -> Rect {
+    Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
+}
+
 struct MonitorApp {
     prev_cpu: Option<CpuSample>,
     snap: SystemSnapshot,
     tokens: DesignTokens,
+    scale: i32,
 }
 
 impl MonitorApp {
     fn new() -> Self {
         let mut prev_cpu = None;
         let snap = sample_system(&mut prev_cpu);
-        Self { prev_cpu, snap, tokens: DesignTokens::for_mode(ThemeMode::Dark) }
+        Self { prev_cpu, snap, tokens: DesignTokens::for_mode(ThemeMode::Dark), scale: 1 }
     }
 }
 
@@ -125,6 +131,14 @@ impl WaylandApp for MonitorApp {
 
     fn title(&self) -> &str {
         "System Monitor"
+    }
+
+    fn wants_hidpi(&self) -> bool {
+        true
+    }
+
+    fn on_scale_changed(&mut self, scale: i32) {
+        self.scale = scale.clamp(1, 4);
     }
 
     fn on_event(&mut self, ev: AppEvent) -> bool {
@@ -139,54 +153,100 @@ impl WaylandApp for MonitorApp {
     }
 
     fn render(&mut self, canvas: &mut Canvas) {
+        let s = self.scale.max(1);
+        let sf = s as f32;
         let t = self.tokens;
-        let w = canvas.width() as u32;
-        let h = canvas.height() as u32;
-        canvas.clear(t.surface);
-        canvas.fill_rect(Rect::new(0, 0, w, 44), t.surface_elevated);
-        canvas.draw_text(14, 18, "System Monitor", t.text_primary, 1, Some(w.saturating_sub(28)));
+        let w = (canvas.width() as i32 / s).max(1) as u32;
+        let h = (canvas.height() as i32 / s).max(1) as u32;
+        let sans = FontAtlas::for_face(FontFace::Sans);
+        let bold = FontAtlas::for_face(FontFace::SansBold);
+        let card_bg = ColorRgba::rgb(31, 34, 46);
+        let card_border = Some(t.border_subtle);
 
+        canvas.clear(ColorRgba::rgb(20, 22, 30));
+        canvas.fill_rect(sr(Rect::new(0, 0, w, 44), s), ColorRgba::rgb(28, 30, 40));
+        canvas.fill_rect(sr(Rect::new(0, 43, w, 1), s), t.border_subtle);
+        canvas.draw_bootstrap_icon(sr(Rect::new(14, 14, 16, 16), s), BootstrapIcon::Activity, t.accent);
+        let hy = bold.centered_text_y(0, 44 * s as u32, 13.5 * sf);
+        canvas.draw_text_ttf(38 * s, hy, "System Monitor", t.text_primary, FontFace::SansBold, 13.5 * sf, Some(w.saturating_sub(52) * s as u32));
+
+        let pad = 14i32;
+        let cw = w.saturating_sub(28);
+
+        // CPU card
+        let cpu_card = Rect::new(pad, 56, cw, 58);
+        canvas.fill_rounded_rect(sr(cpu_card, s), 11.0 * sf, card_bg, card_border);
+        canvas.draw_bootstrap_icon(sr(Rect::new(pad + 12, 68, 16, 16), s), BootstrapIcon::Cpu, t.accent);
         let cpu_label = self
             .snap
             .cpu_pct
-            .map(|p| format!("CPU: {p}%"))
-            .unwrap_or_else(|| "CPU: N/A (restricted)".into());
-        canvas.draw_text(14, 58, &cpu_label, t.text_primary, 1, Some(w.saturating_sub(28)));
+            .map(|p| format!("CPU Usage   {p}%"))
+            .unwrap_or_else(|| "CPU Usage   N/A (restricted)".into());
+        canvas.draw_text_ttf((pad + 34) * s, 68 * s, &cpu_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(48) * s as u32));
         canvas.draw_progress_bar(
-            Rect::new(14, 74, w.saturating_sub(28), 10),
+            sr(Rect::new(pad + 12, 92, cw.saturating_sub(24), 10), s),
             self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0,
-            t.background,
+            ColorRgba::rgba(255, 255, 255, 24),
             t.accent,
         );
 
+        // Memory card
+        let mem_card = Rect::new(pad, 124, cw, 58);
+        canvas.fill_rounded_rect(sr(mem_card, s), 11.0 * sf, card_bg, card_border);
+        canvas.draw_bootstrap_icon(sr(Rect::new(pad + 12, 136, 16, 16), s), BootstrapIcon::Hdd, ColorRgba::rgb(48, 209, 88));
         let (mem_label, mem_frac) = match &self.snap.mem {
             Some(m) => {
                 let used = m.total_kb.saturating_sub(m.available_kb);
                 let frac = if m.total_kb == 0 { 0.0 } else { used as f32 / m.total_kb as f32 };
-                (format!("RAM: {} / {} MB", used / 1024, m.total_kb / 1024), frac)
+                (format!("Memory   {} / {} MB", used / 1024, m.total_kb / 1024), frac)
             }
-            None => ("RAM: N/A".into(), 0.0),
+            None => ("Memory   N/A".into(), 0.0),
         };
-        canvas.draw_text(14, 100, &mem_label, t.text_primary, 1, Some(w.saturating_sub(28)));
+        canvas.draw_text_ttf((pad + 34) * s, 136 * s, &mem_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(48) * s as u32));
         canvas.draw_progress_bar(
-            Rect::new(14, 116, w.saturating_sub(28), 10),
+            sr(Rect::new(pad + 12, 160, cw.saturating_sub(24), 10), s),
             mem_frac,
-            t.background,
-            t.accent,
+            ColorRgba::rgba(255, 255, 255, 24),
+            ColorRgba::rgb(48, 209, 88),
         );
 
+        // Load & uptime row
         let load = self.snap.loadavg.as_deref().unwrap_or("N/A");
         let up = self.snap.uptime_secs.map(|u| format!("{u}s")).unwrap_or_else(|| "N/A".into());
-        canvas.draw_text(14, 142, &format!("Load: {load}   Up: {up}"), t.text_secondary, 1, Some(w.saturating_sub(28)));
+        let meta_y = 192;
+        canvas.draw_text_ttf(
+            pad * s,
+            sans.centered_text_y(meta_y * s, 20 * s as u32, 11.5 * sf),
+            &format!("Load: {load}   ·   Uptime: {up}"),
+            t.text_secondary,
+            FontFace::Sans,
+            11.5 * sf,
+            Some(cw * s as u32),
+        );
 
-        canvas.draw_text(14, 170, "Processes", t.text_primary, 1, Some(w.saturating_sub(28)));
-        let mut y = 190;
-        for (pid, comm) in &self.snap.top_procs {
-            if y + 16 > h as i32 - 8 {
-                break;
+        // Processes card
+        let py_head = 220;
+        let card_h = h.saturating_sub(py_head as u32 + 12);
+        if card_h >= 48 {
+            canvas.fill_rounded_rect(sr(Rect::new(pad, py_head, cw, card_h), s), 11.0 * sf, card_bg, card_border);
+            canvas.draw_text_ttf((pad + 12) * s, (py_head + 10) * s, "Processes", t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(24) * s as u32));
+            canvas.fill_rect(sr(Rect::new(pad + 12, py_head + 30, cw.saturating_sub(24), 1), s), t.border_subtle);
+            let mut y = py_head + 38;
+            for (pid, comm) in &self.snap.top_procs {
+                if y + 20 > py_head + card_h as i32 - 6 {
+                    break;
+                }
+                canvas.draw_text_ttf(
+                    (pad + 12) * s,
+                    y * s,
+                    &format!("{pid:>6}  {comm}"),
+                    t.text_secondary,
+                    FontFace::Mono,
+                    11.0 * sf,
+                    Some(cw.saturating_sub(24) * s as u32),
+                );
+                y += 20;
             }
-            canvas.draw_text(14, y, &format!("{pid:>6}  {comm}"), t.text_secondary, 1, Some(w.saturating_sub(28)));
-            y += 16;
         }
     }
 }
