@@ -11,7 +11,10 @@ pub use capabilities::{
     DisplayCapabilities, GraphicsCapabilities, InputCapabilities, IntegrationCapabilities,
     PlatformCapabilities, SystemCapabilities,
 };
-pub use display::DisplayPreset;
+pub use display::{
+    compute_auto_scale_120, validate_scale_120, DisplayPreset, DisplayScaleOverride,
+    SUPPORTED_SCALE_120_LADDER,
+};
 pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
 pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
@@ -23,14 +26,14 @@ mod tests {
 
     fn phone_portrait() -> LayoutInputs {
         LayoutInputs {
-            output: OutputInfo {
-                id: 1,
-                logical_size: Size::new(412, 915),
-                scale_120: 300, // 2.5x
-                refresh_mhz: 120_000,
-                rotation: Rotation::Normal,
-                safe_area: Insets::new(42, 0, 24, 0),
-            },
+            output: OutputInfo::from_logical(
+                1,
+                Size::new(412, 915),
+                300, // 2.5x
+                120_000,
+                Rotation::Normal,
+                Insets::new(42, 0, 24, 0),
+            ),
             top_bar_height: 32,
             dock_reserved_height: 76,
             has_touch: true,
@@ -68,14 +71,14 @@ mod tests {
         ];
         for (w, h, expected) in cases {
             let inputs = LayoutInputs {
-                output: OutputInfo {
-                    id: 1,
-                    logical_size: Size::new(w, h),
-                    scale_120: 120,
-                    refresh_mhz: 120_000,
-                    rotation: Rotation::Normal,
-                    safe_area: Insets::zero(),
-                },
+                output: OutputInfo::from_logical(
+                    1,
+                    Size::new(w, h),
+                    120,
+                    120_000,
+                    Rotation::Normal,
+                    Insets::zero(),
+                ),
                 top_bar_height: 30,
                 dock_reserved_height: 80,
                 has_touch: true,
@@ -103,12 +106,14 @@ mod tests {
         wm.switch_workspace(ws2).unwrap();
 
         let landscape = LayoutInputs {
-            output: OutputInfo {
-                logical_size: Size::new(915, 412),
-                rotation: Rotation::Rotate90,
-                safe_area: Insets::new(0, 42, 16, 42),
-                ..portrait.output
-            },
+            output: OutputInfo::from_logical(
+                1,
+                Size::new(915, 412),
+                portrait.output.scale_120,
+                portrait.output.refresh_mhz,
+                Rotation::Rotate90,
+                Insets::new(0, 42, 16, 42),
+            ),
             ..portrait
         };
         let clamped = LayoutEngine::clamp_into(wm.window(w1).unwrap().geometry, landscape.work_area(), Size::new(200, 140));
@@ -167,11 +172,14 @@ mod tests {
         assert!(p2.y > p1.y);
 
         let landscape = LayoutInputs {
-            output: OutputInfo {
-                logical_size: Size::new(1280, 720),
-                safe_area: Insets::zero(),
-                ..portrait.output
-            },
+            output: OutputInfo::from_logical(
+                1,
+                Size::new(1280, 720),
+                portrait.output.scale_120,
+                portrait.output.refresh_mhz,
+                portrait.output.rotation,
+                Insets::zero(),
+            ),
             ..portrait
         };
         let (l1, l2) = LayoutEngine::split_rects(&landscape, 8);

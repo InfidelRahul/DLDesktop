@@ -1,4 +1,4 @@
-//! Logical geometry primitives shared by window management, layout, and shell.
+//! Display geometry primitives separating physical output pixels from logical coordinates.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {
@@ -73,6 +73,17 @@ impl Insets {
     pub const fn zero() -> Self {
         Self::new(0, 0, 0, 0)
     }
+
+    /// Converts physical-pixel insets into logical coordinates using integer `scale_120`.
+    pub fn to_logical(self, scale_120: u32) -> Self {
+        let inv = 120.0 / scale_120.max(60) as f32;
+        Self {
+            top: (self.top as f32 * inv).round() as u32,
+            right: (self.right as f32 * inv).round() as u32,
+            bottom: (self.bottom as f32 * inv).round() as u32,
+            left: (self.left as f32 * inv).round() as u32,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,8 +97,11 @@ pub enum Rotation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutputInfo {
     pub id: u32,
+    /// Native physical display/surface pixels (authoritative for Smithay `Mode.size` and `glViewport`).
+    pub physical_size: Size,
+    /// Logical desktop coordinate dimensions (`physical_size / (scale_120 / 120.0)`).
     pub logical_size: Size,
-    /// Scale encoded in 1/120th units (matches `wp-fractional-scale-v1`: 120 = 1.0x).
+    /// Scale encoded in 1/120th units (matches `wp-fractional-scale-v1`: 120 = 1.0x, 180 = 1.5x, 240 = 2.0x).
     pub scale_120: u32,
     pub refresh_mhz: u32,
     pub rotation: Rotation,
@@ -95,11 +109,100 @@ pub struct OutputInfo {
 }
 
 impl OutputInfo {
+    /// Constructs an `OutputInfo` from authoritative physical pixel dimensions and `scale_120`.
+    pub fn from_physical(
+        id: u32,
+        physical_size: Size,
+        scale_120: u32,
+        refresh_mhz: u32,
+        rotation: Rotation,
+        safe_area_phys: Insets,
+    ) -> Self {
+        let pw = physical_size.width.max(320);
+        let ph = physical_size.height.max(240);
+        let sc = scale_120.clamp(60, 480);
+        let exact_scale = sc as f64 / 120.0;
+        let lw = ((pw as f64) / exact_scale).round().max(320.0) as u32;
+        let lh = ((ph as f64) / exact_scale).round().max(240.0) as u32;
+        Self {
+            id,
+            physical_size: Size::new(pw, ph),
+            logical_size: Size::new(lw, lh),
+            scale_120: sc,
+            refresh_mhz: refresh_mhz.max(30_000),
+            rotation,
+            safe_area: safe_area_phys.to_logical(sc),
+        }
+    }
+
+    /// Convenience helper when only logical dimensions and `scale_120` are specified in unit tests.
+    pub fn from_logical(
+        id: u32,
+        logical_size: Size,
+        scale_120: u32,
+        refresh_mhz: u32,
+        rotation: Rotation,
+        safe_area: Insets,
+    ) -> Self {
+        let sc = scale_120.clamp(60, 480);
+        let exact_scale = sc as f64 / 120.0;
+        let pw = ((logical_size.width as f64) * exact_scale).round().max(1.0) as u32;
+        let ph = ((logical_size.height as f64) * exact_scale).round().max(1.0) as u32;
+        Self {
+            id,
+            physical_size: Size::new(pw, ph),
+            logical_size,
+            scale_120: sc,
+            refresh_mhz,
+            rotation,
+            safe_area,
+        }
+    }
+
     pub const fn scale_f32(self) -> f32 {
         self.scale_120 as f32 / 120.0
     }
 
+    pub const fn scale_f64(self) -> f64 {
+        self.scale_120 as f64 / 120.0
+    }
+
+    /// Authoritative physical pixel size (falls back to scaled logical only if `physical_size` is empty).
+    pub fn effective_physical_size(self) -> Size {
+        if !self.physical_size.is_empty() {
+            self.physical_size
+        } else {
+            let s = self.scale_f64().max(0.5);
+            Size::new(
+                (self.logical_size.width as f64 * s).round().max(1.0) as u32,
+                (self.logical_size.height as f64 * s).round().max(1.0) as u32,
+            )
+        }
+    }
+
     pub const fn usable_bounds(self) -> Rect {
         Rect::new(0, 0, self.logical_size.width, self.logical_size.height).inset(self.safe_area)
+    }
+
+    /// Returns `true` when any physical, logical, scale, refresh, rotation, or inset field changed
+    /// (including same-aspect-ratio transitions such as `3168x1440 -> 2376x1080`).
+    pub const fn differs_from(self, other: Self) -> bool {
+        self.physical_size.width != other.physical_size.width
+            || self.physical_size.height != other.physical_size.height
+            || self.logical_size.width != other.logical_size.width
+            || self.logical_size.height != other.logical_size.height
+            || self.scale_120 != other.scale_120
+            || self.refresh_mhz != other.refresh_mhz
+            || !matches!(
+                (self.rotation, other.rotation),
+                (Rotation::Normal, Rotation::Normal)
+                    | (Rotation::Rotate90, Rotation::Rotate90)
+                    | (Rotation::Rotate180, Rotation::Rotate180)
+                    | (Rotation::Rotate270, Rotation::Rotate270)
+            )
+            || self.safe_area.top != other.safe_area.top
+            || self.safe_area.right != other.safe_area.right
+            || self.safe_area.bottom != other.safe_area.bottom
+            || self.safe_area.left != other.safe_area.left
     }
 }

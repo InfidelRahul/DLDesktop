@@ -1,9 +1,119 @@
-//! Real, distinct display resolution presets across phones, tablets, and 4K monitors.
+//! Real, distinct display resolution presets and automatic HiDPI scale profiles.
 //!
-//! Each preset changes the actual logical short-edge canvas size (not a constant view),
-//! letting users trade UI size against multi-window workspace room cleanly at any ratio.
+//! - Every `DisplayPreset` defines a real target logical short-edge canvas (`0` = physical 1:1).
+//! - Automatic scaling derives `scale_120` directly from `(physical_size, target_short_edge)`
+//!   so `3168x1440 -> 1584x720 @ 240 (2.0x)` and `2376x1080 -> 1584x720 @ 180 (1.5x)` hold identically.
+//! - Users may optionally override scale explicitly via `DisplayScaleOverride`
+//!   (`1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`, `2.5x`, `3.0x`).
 
-use crate::geometry::Size;
+use crate::geometry::{Insets, OutputInfo, Rotation, Size};
+
+/// Standard Wayland `scale_120` ladder for explicit HiDPI profiles (`1.0x` .. `3.0x`).
+pub const SUPPORTED_SCALE_120_LADDER: [u32; 7] = [120, 150, 180, 210, 240, 300, 360];
+
+/// Explicit user scale override persisted in `appearance.toml` (`scale_override`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DisplayScaleOverride {
+    #[default]
+    Auto,
+    Scale100,
+    Scale125,
+    Scale150,
+    Scale175,
+    Scale200,
+    Scale250,
+    Scale300,
+}
+
+impl DisplayScaleOverride {
+    pub const MAX_ID: u8 = 7;
+
+    pub const ALL: [Self; 8] = [
+        Self::Auto,
+        Self::Scale100,
+        Self::Scale125,
+        Self::Scale150,
+        Self::Scale175,
+        Self::Scale200,
+        Self::Scale250,
+        Self::Scale300,
+    ];
+
+    pub const fn id(self) -> u8 {
+        match self {
+            Self::Auto => 0,
+            Self::Scale100 => 1,
+            Self::Scale125 => 2,
+            Self::Scale150 => 3,
+            Self::Scale175 => 4,
+            Self::Scale200 => 5,
+            Self::Scale250 => 6,
+            Self::Scale300 => 7,
+        }
+    }
+
+    /// Parses a persisted override ID, falling back safely to `Auto` on unsupported values.
+    pub const fn from_id(id: u8) -> Self {
+        match id {
+            1 => Self::Scale100,
+            2 => Self::Scale125,
+            3 => Self::Scale150,
+            4 => Self::Scale175,
+            5 => Self::Scale200,
+            6 => Self::Scale250,
+            7 => Self::Scale300,
+            _ => Self::Auto,
+        }
+    }
+
+    pub const fn scale_120(self) -> Option<u32> {
+        match self {
+            Self::Auto => None,
+            Self::Scale100 => Some(120),
+            Self::Scale125 => Some(150),
+            Self::Scale150 => Some(180),
+            Self::Scale175 => Some(210),
+            Self::Scale200 => Some(240),
+            Self::Scale250 => Some(300),
+            Self::Scale300 => Some(360),
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Scale100 => "1.0x",
+            Self::Scale125 => "1.25x",
+            Self::Scale150 => "1.5x",
+            Self::Scale175 => "1.75x",
+            Self::Scale200 => "2.0x",
+            Self::Scale250 => "2.5x",
+            Self::Scale300 => "3.0x",
+        }
+    }
+}
+
+/// Validates raw scale-120 values (`60..=480`), rejecting zero or out-of-range inputs.
+pub fn validate_scale_120(raw: u32) -> Option<u32> {
+    (60..=480).contains(&raw).then_some(raw)
+}
+
+/// Snaps an ideal scale ratio to an exact ladder entry when within `0.005`, otherwise
+/// encodes cleanly in 1/120th units clamped to `60..=480` (`0.5x..=4.0x`).
+pub fn compute_auto_scale_120(phys_w: u32, phys_h: u32, target_short_edge: u32) -> u32 {
+    if target_short_edge == 0 {
+        return 120;
+    }
+    let short_px = phys_w.max(320).min(phys_h.max(240)).max(320) as f64;
+    let raw = (short_px / target_short_edge as f64).clamp(0.5, 4.0);
+    for &step in &SUPPORTED_SCALE_120_LADDER {
+        let sf = step as f64 / 120.0;
+        if (raw - sf).abs() < 0.005 {
+            return step;
+        }
+    }
+    (raw * 120.0).round().clamp(60.0, 480.0) as u32
+}
 
 /// Persisted display preset IDs stored in `appearance.toml` (`resolution_preset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -115,31 +225,97 @@ impl DisplayPreset {
         }
     }
 
-    /// Computes `(logical_size, scale_120)` for a physical display `(phys_w, phys_h)`.
-    ///
-    /// Allows `scale_f` down to `0.5` (`scale_120 >= 60`) and up to `4.0` (`scale_120 <= 480`)
-    /// so every preset produces a genuinely distinct logical canvas while preserving aspect ratio.
+    /// Computes full authoritative `OutputInfo` separating physical pixels from logical geometry.
+    pub fn output_info(
+        self,
+        id: u32,
+        phys_w: u32,
+        phys_h: u32,
+        scale_override: DisplayScaleOverride,
+        refresh_mhz: u32,
+        rotation: Rotation,
+        safe_area_phys: Insets,
+    ) -> OutputInfo {
+        let scale_120 = scale_override
+            .scale_120()
+            .unwrap_or_else(|| compute_auto_scale_120(phys_w, phys_h, self.target_short_edge()));
+        OutputInfo::from_physical(
+            id,
+            Size::new(phys_w, phys_h),
+            scale_120,
+            refresh_mhz,
+            rotation,
+            safe_area_phys,
+        )
+    }
+
+    /// Computes `(logical_size, scale_120)` for a physical display `(phys_w, phys_h)` in `Auto` mode.
     pub fn output_geometry(self, phys_w: u32, phys_h: u32) -> (Size, u32) {
-        let w = phys_w.max(320);
-        let h = phys_h.max(240);
-        let target = self.target_short_edge();
-        let scale_f = if target == 0 {
-            1.0
-        } else {
-            let short_px = w.min(h).max(320) as f32;
-            (short_px / target as f32).clamp(0.5, 4.0)
-        };
-        let scale_120 = (scale_f * 120.0).round().max(60.0) as u32;
-        let exact_scale = scale_120 as f32 / 120.0;
-        let lw = ((w as f32) / exact_scale).round().max(320.0) as u32;
-        let lh = ((h as f32) / exact_scale).round().max(240.0) as u32;
-        (Size::new(lw, lh), scale_120)
+        let info = self.output_info(
+            1,
+            phys_w,
+            phys_h,
+            DisplayScaleOverride::Auto,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        (info.logical_size, info.scale_120)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_hidpi_3168x1440_and_2376x1080_share_1584x720_logical() {
+        let p = DisplayPreset::Standard720;
+        let qhd = p.output_info(1, 3168, 1440, DisplayScaleOverride::Auto, 144_000, Rotation::Normal, Insets::zero());
+        assert_eq!(qhd.physical_size, Size::new(3168, 1440));
+        assert_eq!(qhd.logical_size, Size::new(1584, 720));
+        assert_eq!(qhd.scale_120, 240); // 2.0x
+
+        let fhd = p.output_info(1, 2376, 1080, DisplayScaleOverride::Auto, 120_000, Rotation::Normal, Insets::zero());
+        assert_eq!(fhd.physical_size, Size::new(2376, 1080));
+        assert_eq!(fhd.logical_size, Size::new(1584, 720));
+        assert_eq!(fhd.scale_120, 180); // 1.5x
+
+        assert!(qhd.differs_from(fhd), "same-aspect transition must still trigger reconfiguration");
+
+        // Portrait equivalents
+        let qhd_p = p.output_info(1, 1440, 3168, DisplayScaleOverride::Auto, 144_000, Rotation::Normal, Insets::zero());
+        let fhd_p = p.output_info(1, 1080, 2376, DisplayScaleOverride::Auto, 120_000, Rotation::Normal, Insets::zero());
+        assert_eq!((qhd_p.logical_size, qhd_p.scale_120), (Size::new(720, 1584), 240));
+        assert_eq!((fhd_p.logical_size, fhd_p.scale_120), (Size::new(720, 1584), 180));
+    }
+
+    #[test]
+    fn explicit_scale_overrides_and_invalid_inputs_behave_safely() {
+        for (ov, expected_120) in [
+            (DisplayScaleOverride::Scale100, 120),
+            (DisplayScaleOverride::Scale125, 150),
+            (DisplayScaleOverride::Scale150, 180),
+            (DisplayScaleOverride::Scale175, 210),
+            (DisplayScaleOverride::Scale200, 240),
+            (DisplayScaleOverride::Scale250, 300),
+            (DisplayScaleOverride::Scale300, 360),
+        ] {
+            assert_eq!(DisplayScaleOverride::from_id(ov.id()), ov);
+            let out = DisplayPreset::Standard720.output_info(1, 3000, 1500, ov, 60_000, Rotation::Normal, Insets::zero());
+            assert_eq!(out.scale_120, expected_120);
+        }
+        assert_eq!(DisplayScaleOverride::from_id(255), DisplayScaleOverride::Auto);
+        assert_eq!(validate_scale_120(0), None);
+        assert_eq!(validate_scale_120(999), None);
+        assert_eq!(validate_scale_120(180), Some(180));
+
+        // Zero/tiny dimensions clamp safely without panic or division by zero.
+        let tiny = DisplayPreset::Standard720.output_info(1, 0, 0, DisplayScaleOverride::Auto, 0, Rotation::Normal, Insets::zero());
+        assert_eq!(tiny.physical_size, Size::new(320, 240));
+        assert!(tiny.scale_120 >= 60);
+        assert!(tiny.refresh_mhz >= 30_000);
+    }
 
     #[test]
     fn presets_produce_distinct_logical_workspaces_on_1440p() {

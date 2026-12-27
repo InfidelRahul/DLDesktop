@@ -23,14 +23,14 @@ mod tests {
     use dl_ipc::AppEntry;
 
     fn phone_output_portrait() -> OutputInfo {
-        OutputInfo {
-            id: 1,
-            logical_size: Size::new(412, 915),
-            scale_120: 300,
-            refresh_mhz: 120_000,
-            rotation: Rotation::Normal,
-            safe_area: Insets::new(42, 0, 24, 0),
-        }
+        OutputInfo::from_logical(
+            1,
+            Size::new(412, 915),
+            300,
+            120_000,
+            Rotation::Normal,
+            Insets::new(42, 0, 24, 0),
+        )
     }
 
     fn touch_caps() -> PlatformCapabilities {
@@ -238,12 +238,14 @@ mod tests {
             Some(ShellAction::RunInTerminal { command: "ls -la".into() })
         );
 
-        let landscape = OutputInfo {
-            logical_size: Size::new(915, 412),
-            rotation: Rotation::Rotate90,
-            safe_area: Insets::new(0, 42, 16, 42),
-            ..phone_output_portrait()
-        };
+        let landscape = OutputInfo::from_logical(
+            1,
+            Size::new(915, 412),
+            300,
+            120_000,
+            Rotation::Rotate90,
+            Insets::new(0, 42, 16, 42),
+        );
         shell.on_output_changed(landscape);
         assert_eq!(shell.mode, ShellMode::Launcher);
         assert_eq!(shell.search_query, "term");
@@ -390,14 +392,14 @@ mod tests {
             });
         }
         for (lw, lh, sc, safe_insets) in outputs {
-            let output = OutputInfo {
-                id: 1,
-                logical_size: Size::new(lw, lh),
-                scale_120: sc,
-                refresh_mhz: 120_000,
-                rotation: Rotation::Normal,
-                safe_area: safe_insets,
-            };
+            let output = OutputInfo::from_logical(
+                1,
+                Size::new(lw, lh),
+                sc,
+                120_000,
+                Rotation::Normal,
+                safe_insets,
+            );
             let wm = WindowManager::new();
             let mut shell = ShellState::new(output, touch_caps());
             shell.set_apps(apps.clone());
@@ -445,14 +447,14 @@ mod tests {
 
     #[test]
     fn spec_tokens_system_menu_focused_dock_minimize_power_saver_and_launcher_ws() {
-        let wide = OutputInfo {
-            id: 1,
-            logical_size: Size::new(1280, 720),
-            scale_120: 180,
-            refresh_mhz: 120_000,
-            rotation: Rotation::Normal,
-            safe_area: Insets::zero(),
-        };
+        let wide = OutputInfo::from_logical(
+            1,
+            Size::new(1280, 720),
+            180,
+            120_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         let mut wm = WindowManager::new();
         let w1 = wm.create_window(
             WindowRole::Toplevel,
@@ -555,14 +557,14 @@ mod tests {
 
     #[test]
     fn center_notch_splits_top_bar_and_font_weights_match_hierarchy() {
-        let output = OutputInfo {
-            id: 1,
-            logical_size: Size::new(1584, 720),
-            scale_120: 240,
-            refresh_mhz: 120_000,
-            rotation: Rotation::Normal,
-            safe_area: Insets::zero(),
-        };
+        let output = OutputInfo::from_logical(
+            1,
+            Size::new(1584, 720),
+            240,
+            120_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         let mut shell = ShellState::new(output, touch_caps());
         let notch = Rect::new(742, 0, 100, 32);
         shell.top_notch = Some(notch);
