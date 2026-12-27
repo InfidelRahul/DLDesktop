@@ -158,7 +158,7 @@ impl ShellState {
             accent_color: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
             blur_enabled: true,
-            glass_opacity_pct: 70,
+            glass_opacity_pct: 30,
             wallpaper_id: 0,
             reduced_motion: false,
             high_contrast: false,

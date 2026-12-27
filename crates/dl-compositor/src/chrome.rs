@@ -131,23 +131,32 @@ pub(crate) fn rasterize_span_to_canvas(
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
                 let rad = (rh as f32) * 0.5;
-                // Luminous light-frosted single-line glass pill over GlassSurface::ClockPill blur.
-                let (top_c, bot_c) = if *dark {
-                    (ColorRgba::rgba(255, 255, 255, 48), ColorRgba::rgba(220, 228, 244, 24))
+                // Crystal-clear Liquid Glass pill over GlassSurface::ClockPill shader.
+                let (top_c, bot_c, border, fg, sub) = if *dark {
+                    (
+                        ColorRgba::rgba(255, 255, 255, 16),
+                        ColorRgba::rgba(200, 220, 255, 6),
+                        ColorRgba::rgba(255, 255, 255, 128),
+                        ColorRgba::rgb(252, 253, 255),
+                        ColorRgba::rgba(230, 238, 252, 230),
+                    )
                 } else {
-                    (ColorRgba::rgba(255, 255, 255, 86), ColorRgba::rgba(232, 240, 252, 52))
+                    (
+                        ColorRgba::rgba(255, 255, 255, 36),
+                        ColorRgba::rgba(232, 240, 252, 16),
+                        ColorRgba::rgba(255, 255, 255, 210),
+                        ColorRgba::rgb(18, 24, 38),
+                        ColorRgba::rgba(36, 44, 62, 232),
+                    )
                 };
-                let border = ColorRgba::rgba(255, 255, 255, if *dark { 174 } else { 230 });
-                let fg = ColorRgba::rgb(20, 26, 38);
-                let sub = ColorRgba::rgba(36, 44, 62, 232);
-                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 6.0 * bs as f32, 2 * bs as i32, 48);
+                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 6.0 * bs as f32, 2 * bs as i32, 42);
                 canvas.fill_rounded_rect_gradient(
                     Rect::new(rx, ry, rw, rh),
                     rad,
                     top_c,
                     bot_c,
                     Some(border),
-                    Some(ColorRgba::rgba(255, 255, 255, 228)),
+                    Some(ColorRgba::rgba(255, 255, 255, if *dark { 108 } else { 220 })),
                 );
                 let px = (13.0 * bs as f32).min(rh as f32 * 0.42);
                 if date.is_empty() {

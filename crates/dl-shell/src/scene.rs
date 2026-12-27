@@ -127,29 +127,25 @@ impl SceneBuilder {
         let tokens = shell.tokens();
         let policy = shell.material_policy();
         let dark = shell.theme_mode == ThemeMode::Dark;
-        let blur = policy.quality == MaterialQuality::GlassBlur;
+        let blur = policy.quality != MaterialQuality::Solid;
 
         let (panel_top, panel_bot) = match policy.quality {
-            MaterialQuality::GlassBlur => {
+            MaterialQuality::GlassBlur | MaterialQuality::TranslucentFlat => {
+                // Specular highlight sheen only — GLES2 GlassBackdrop controls real tint & blur.
                 if dark {
-                    // Subtle sheen only — the GLES2 GlassSurface shader supplies the calibrated tint.
-                    (ColorRgba::rgba(255, 255, 255, 18), ColorRgba::rgba(200, 218, 248, 8))
+                    (ColorRgba::rgba(255, 255, 255, 14), ColorRgba::rgba(200, 218, 248, 4))
                 } else {
-                    (ColorRgba::rgba(255, 255, 255, 56), ColorRgba::rgba(232, 240, 252, 28))
+                    (ColorRgba::rgba(255, 255, 255, 36), ColorRgba::rgba(232, 240, 252, 16))
                 }
             }
-            MaterialQuality::TranslucentFlat => (
-                ColorRgba::rgba(tokens.surface.r, tokens.surface.g, tokens.surface.b, 224),
-                ColorRgba::rgba(tokens.surface.r, tokens.surface.g, tokens.surface.b, 210),
-            ),
             MaterialQuality::Solid => (tokens.surface, tokens.surface),
         };
         let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 92)
+            ColorRgba::rgba(255, 255, 255, 84)
         } else {
-            ColorRgba::rgba(255, 255, 255, 210)
+            ColorRgba::rgba(255, 255, 255, 200)
         });
-        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 88 } else { 224 }));
+        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 78 } else { 216 }));
         let full = Rect::new(0, 0, shell.output.logical_size.width, shell.output.logical_size.height);
         let regions = shell.compute_regions(workspaces, all_windows, active_workspace);
         let layout_class = shell.layout_inputs(all_windows.len()).layout_class();
@@ -310,34 +306,35 @@ impl SceneBuilder {
                 let chrome = shell.window_chrome_rects(win);
                 let (win_top, win_bot) = if blur {
                     if dark {
-                        (ColorRgba::rgba(26, 30, 42, 42), ColorRgba::rgba(22, 26, 36, 54))
+                        (ColorRgba::rgba(255, 255, 255, 10), ColorRgba::rgba(16, 20, 32, 16))
                     } else {
-                        (ColorRgba::rgba(255, 255, 255, 72), ColorRgba::rgba(242, 240, 248, 84))
+                        (ColorRgba::rgba(255, 255, 255, 26), ColorRgba::rgba(242, 240, 248, 32))
                     }
                 } else {
                     (tokens.surface, tokens.surface)
                 };
+                let tb_a = ((shell.glass_opacity_pct.clamp(10, 100) as u16 * 130) / 100).clamp(18, 180) as u8;
                 let (tb_top, tb_bot) = if win.focused {
                     if dark {
                         (
-                            ColorRgba::rgba(52, 60, 76, if blur { 112 } else { 248 }),
-                            ColorRgba::rgba(38, 44, 58, if blur { 96 } else { 246 }),
+                            ColorRgba::rgba(46, 54, 72, if blur { tb_a } else { 248 }),
+                            ColorRgba::rgba(32, 38, 54, if blur { tb_a.saturating_sub(12) } else { 246 }),
                         )
                     } else {
                         (
-                            ColorRgba::rgba(255, 255, 255, if blur { 144 } else { 250 }),
-                            ColorRgba::rgba(236, 240, 248, if blur { 128 } else { 248 }),
+                            ColorRgba::rgba(255, 255, 255, if blur { tb_a.saturating_add(24) } else { 250 }),
+                            ColorRgba::rgba(236, 240, 248, if blur { tb_a.saturating_add(10) } else { 248 }),
                         )
                     }
                 } else if dark {
                     (
-                        ColorRgba::rgba(36, 42, 54, if blur { 96 } else { 232 }),
-                        ColorRgba::rgba(30, 35, 46, if blur { 84 } else { 228 }),
+                        ColorRgba::rgba(34, 40, 54, if blur { tb_a.saturating_sub(10) } else { 232 }),
+                        ColorRgba::rgba(26, 31, 44, if blur { tb_a.saturating_sub(18) } else { 228 }),
                     )
                 } else {
                     (
-                        ColorRgba::rgba(244, 246, 250, if blur { 122 } else { 236 }),
-                        ColorRgba::rgba(232, 236, 242, if blur { 108 } else { 234 }),
+                        ColorRgba::rgba(244, 246, 250, if blur { tb_a } else { 236 }),
+                        ColorRgba::rgba(232, 236, 242, if blur { tb_a.saturating_sub(10) } else { 234 }),
                     )
                 };
                 let win_border = if win.focused {
@@ -841,16 +838,16 @@ impl SceneBuilder {
             }
         }
 
-        // 3. Global Top Bar (full-width frosted Liquid Glass strip, interactive chrome safe-area aware).
+        // 3. Global Top Bar (full-width ultra-clear Liquid Glass strip, interactive chrome safe-area aware).
         let (tb_top, tb_bot) = if dark {
             (
-                ColorRgba::rgba(12, 18, 42, if blur { 14 } else { 196 }),
-                ColorRgba::rgba(12, 18, 42, if blur { 22 } else { 182 }),
+                ColorRgba::rgba(12, 18, 42, if blur { 6 } else { 196 }),
+                ColorRgba::rgba(12, 18, 42, if blur { 10 } else { 182 }),
             )
         } else {
             (
-                ColorRgba::rgba(255, 255, 255, if blur { 28 } else { 228 }),
-                ColorRgba::rgba(244, 247, 255, if blur { 18 } else { 214 }),
+                ColorRgba::rgba(255, 255, 255, if blur { 18 } else { 228 }),
+                ColorRgba::rgba(244, 247, 255, if blur { 10 } else { 214 }),
             )
         };
         let top_fg = if dark {

@@ -689,7 +689,7 @@ impl DlCompositorState {
                 self.shell.blur_enabled = v;
             }
             HostCommand::SetGlassOpacity(pct) => {
-                self.shell.glass_opacity_pct = pct.clamp(30, 100);
+                self.shell.glass_opacity_pct = pct.clamp(10, 100);
             }
             HostCommand::SetWallpaperVariant(variant) => {
                 let v = variant.min(3);

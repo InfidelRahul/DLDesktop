@@ -335,7 +335,7 @@ fn read_appearance_config() -> Message {
     let mut dock_auto_hide = false;
     let mut blur_enabled = true;
     let mut accent: u8 = 0;
-    let mut glass_opacity_pct: u8 = 70;
+    let mut glass_opacity_pct: u8 = 30;
     let mut wallpaper_id: u8 = 0;
 
     let path = std::env::var_os("XDG_CONFIG_HOME")
@@ -374,7 +374,7 @@ fn read_appearance_config() -> Message {
                     "blur_enabled" => blur_enabled = !val.eq_ignore_ascii_case("false"),
                     "glass_opacity_pct" => {
                         if let Ok(v) = val.parse::<u8>() {
-                            glass_opacity_pct = v.clamp(30, 100);
+                            glass_opacity_pct = v.clamp(10, 100);
                         }
                     }
                     "wallpaper_id" => {
