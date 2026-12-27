@@ -398,6 +398,25 @@ impl DlCompositorState {
         })
     }
 
+    fn ensure_keyboard_focus(&mut self) {
+        let needs_focus = self
+            .seat
+            .get_keyboard()
+            .is_some_and(|kbd| kbd.current_focus().is_none());
+        if needs_focus {
+            if let Some(id) = self.wm.focused_window() {
+                let target_surface = self
+                    .window_map
+                    .get(&id)
+                    .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()));
+                if let Some(kbd) = self.seat.get_keyboard() {
+                    let serial = SERIAL_COUNTER.next_serial();
+                    kbd.set_focus(self, target_surface, serial);
+                }
+            }
+        }
+    }
+
     fn focus_window(&mut self, id: WindowId) {
         if self.wm.focus_window(id).is_err() {
             return;
@@ -652,6 +671,7 @@ impl DlCompositorState {
                 }
             }
             HostCommand::Key { evdev_keycode, pressed, time_ms } => {
+                self.ensure_keyboard_focus();
                 if let Some(kbd) = self.seat.get_keyboard() {
                     let serial = SERIAL_COUNTER.next_serial();
                     // XKB keycodes are evdev + 8.
@@ -670,8 +690,59 @@ impl DlCompositorState {
                     );
                 }
             }
-            HostCommand::TextCommit { .. } => {
-                // Full zwp_text_input_v3 commit wiring lands with Android IME bridge in Phase 2b.
+            HostCommand::TextCommit { text } => {
+                // Bridge Android IME committed text straight through the active wl_keyboard
+                // seat so dl-terminal, dl-settings search, and GTK/Qt Wayland apps all work.
+                self.ensure_keyboard_focus();
+                if let Some(kbd) = self.seat.get_keyboard() {
+                    let mut t = 0u32;
+                    for ch in text.chars() {
+                        let Some((evdev, shift)) = char_to_evdev(ch) else {
+                            continue;
+                        };
+                        if shift {
+                            let s = SERIAL_COUNTER.next_serial();
+                            kbd.input::<(), _>(
+                                self,
+                                (42u32 + 8).into(),
+                                smithay::backend::input::KeyState::Pressed,
+                                s,
+                                t,
+                                |_, _, _| FilterResult::Forward,
+                            );
+                        }
+                        let s_dn = SERIAL_COUNTER.next_serial();
+                        kbd.input::<(), _>(
+                            self,
+                            (evdev + 8).into(),
+                            smithay::backend::input::KeyState::Pressed,
+                            s_dn,
+                            t,
+                            |_, _, _| FilterResult::Forward,
+                        );
+                        let s_up = SERIAL_COUNTER.next_serial();
+                        kbd.input::<(), _>(
+                            self,
+                            (evdev + 8).into(),
+                            smithay::backend::input::KeyState::Released,
+                            s_up,
+                            t.wrapping_add(1),
+                            |_, _, _| FilterResult::Forward,
+                        );
+                        if shift {
+                            let s = SERIAL_COUNTER.next_serial();
+                            kbd.input::<(), _>(
+                                self,
+                                (42u32 + 8).into(),
+                                smithay::backend::input::KeyState::Released,
+                                s,
+                                t.wrapping_add(1),
+                                |_, _, _| FilterResult::Forward,
+                            );
+                        }
+                        t = t.wrapping_add(2);
+                    }
+                }
             }
             HostCommand::SetClipboard { text } => {
                 self.emit(HostEvent::ClipboardUpdated(text));
@@ -1080,3 +1151,77 @@ delegate_viewporter!(DlCompositorState);
 delegate_fractional_scale!(DlCompositorState);
 delegate_xdg_activation!(DlCompositorState);
 delegate_text_input_manager!(DlCompositorState);
+
+fn char_to_evdev(ch: char) -> Option<(u32, bool)> {
+    let pair = match ch {
+        '\n' | '\r' => (28, false),
+        '\t' => (15, false),
+        '\x08' | '\x7f' => (14, false),
+        ' ' => (57, false),
+        '1' => (2, false),  '!' => (2, true),
+        '2' => (3, false),  '@' => (3, true),
+        '3' => (4, false),  '#' => (4, true),
+        '4' => (5, false),  '$' => (5, true),
+        '5' => (6, false),  '%' => (6, true),
+        '6' => (7, false),  '^' => (7, true),
+        '7' => (8, false),  '&' => (8, true),
+        '8' => (9, false),  '*' => (9, true),
+        '9' => (10, false), '(' => (10, true),
+        '0' => (11, false), ')' => (11, true),
+        '-' => (12, false), '_' => (12, true),
+        '=' => (13, false), '+' => (13, true),
+        '[' => (26, false), '{' => (26, true),
+        ']' => (27, false), '}' => (27, true),
+        ';' => (39, false), ':' => (39, true),
+        '\'' => (40, false), '"' => (40, true),
+        '`' => (41, false), '~' => (41, true),
+        '\\' => (43, false), '|' => (43, true),
+        ',' => (51, false), '<' => (51, true),
+        '.' => (52, false), '>' => (52, true),
+        '/' => (53, false), '?' => (53, true),
+        'q' => (16, false), 'Q' => (16, true),
+        'w' => (17, false), 'W' => (17, true),
+        'e' => (18, false), 'E' => (18, true),
+        'r' => (19, false), 'R' => (19, true),
+        't' => (20, false), 'T' => (20, true),
+        'y' => (21, false), 'Y' => (21, true),
+        'u' => (22, false), 'U' => (22, true),
+        'i' => (23, false), 'I' => (23, true),
+        'o' => (24, false), 'O' => (24, true),
+        'p' => (25, false), 'P' => (25, true),
+        'a' => (30, false), 'A' => (30, true),
+        's' => (31, false), 'S' => (31, true),
+        'd' => (32, false), 'D' => (32, true),
+        'f' => (33, false), 'F' => (33, true),
+        'g' => (34, false), 'G' => (34, true),
+        'h' => (35, false), 'H' => (35, true),
+        'j' => (36, false), 'J' => (36, true),
+        'k' => (37, false), 'K' => (37, true),
+        'l' => (38, false), 'L' => (38, true),
+        'z' => (44, false), 'Z' => (44, true),
+        'x' => (45, false), 'X' => (45, true),
+        'c' => (46, false), 'C' => (46, true),
+        'v' => (47, false), 'V' => (47, true),
+        'b' => (48, false), 'B' => (48, true),
+        'n' => (49, false), 'N' => (49, true),
+        'm' => (50, false), 'M' => (50, true),
+        _ => return None,
+    };
+    Some(pair)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::char_to_evdev;
+
+    #[test]
+    fn maps_ime_text_chars_to_evdev_and_shift() {
+        assert_eq!(char_to_evdev('a'), Some((30, false)));
+        assert_eq!(char_to_evdev('A'), Some((30, true)));
+        assert_eq!(char_to_evdev(' '), Some((57, false)));
+        assert_eq!(char_to_evdev('\n'), Some((28, false)));
+        assert_eq!(char_to_evdev('|'), Some((43, true)));
+        assert_eq!(char_to_evdev('/'), Some((53, false)));
+        assert_eq!(char_to_evdev('?'), Some((53, true)));
+    }
+}
