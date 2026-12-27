@@ -29,6 +29,15 @@ pub enum ThemeMode {
     Dark,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum UiStyle {
+    /// Clean desktop surface without wallpaper shortcut icons.
+    #[default]
+    Desktop,
+    /// Tablet-style scrollable grid of all installed apps over the workspace.
+    Mobile,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialQuality {
     /// Full translucent blur when GPU capability and thermal budget allow.

@@ -77,6 +77,14 @@ pub enum Message {
     InstancesList { instances: Vec<AppInstance> },
     TerminateInstance { instance_id: u64 },
     RequestPower { action: PowerAction },
+    GetAppearance,
+    AppearanceState {
+        theme_dark: bool,
+        ui_style_mobile: bool,
+        reduced_motion: bool,
+        high_contrast: bool,
+        dock_auto_hide: bool,
+    },
     EventInstanceStarted(AppInstance),
     EventInstanceExited { instance_id: u64, exit_code: i32 },
     EventAppsChanged,
@@ -99,6 +107,8 @@ impl Message {
             Self::InstancesList { .. } => 17,
             Self::TerminateInstance { .. } => 18,
             Self::RequestPower { .. } => 20,
+            Self::GetAppearance => 21,
+            Self::AppearanceState { .. } => 22,
             Self::EventInstanceStarted(_) => 100,
             Self::EventInstanceExited { .. } => 101,
             Self::EventAppsChanged => 102,
@@ -241,7 +251,13 @@ impl<'a> Decoder<'a> {
 pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
     let mut enc = Encoder::new();
     match msg {
-        Message::Ping | Message::Pong | Message::Ok | Message::ListApps | Message::ListInstances | Message::EventAppsChanged => {}
+        Message::Ping
+        | Message::Pong
+        | Message::Ok
+        | Message::ListApps
+        | Message::ListInstances
+        | Message::GetAppearance
+        | Message::EventAppsChanged => {}
         Message::Error { code, message } => {
             enc.u16(*code);
             enc.string(message)?;
@@ -288,6 +304,19 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
                 PowerAction::Reboot => 2,
                 PowerAction::Logout => 3,
             });
+        }
+        Message::AppearanceState {
+            theme_dark,
+            ui_style_mobile,
+            reduced_motion,
+            high_contrast,
+            dock_auto_hide,
+        } => {
+            enc.bool(*theme_dark);
+            enc.bool(*ui_style_mobile);
+            enc.bool(*reduced_motion);
+            enc.bool(*high_contrast);
+            enc.bool(*dock_auto_hide);
         }
         Message::EventInstanceStarted(inst) => {
             enc.u64(inst.instance_id);
@@ -364,6 +393,14 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             };
             Message::RequestPower { action }
         }
+        21 => Message::GetAppearance,
+        22 => Message::AppearanceState {
+            theme_dark: dec.bool()?,
+            ui_style_mobile: dec.bool()?,
+            reduced_motion: dec.bool()?,
+            high_contrast: dec.bool()?,
+            dock_auto_hide: dec.bool()?,
+        },
         100 => Message::EventInstanceStarted(AppInstance {
             instance_id: dec.u64()?,
             pid: dec.u32()?,
@@ -443,6 +480,14 @@ mod tests {
             },
             Message::TerminateInstance { instance_id: 7 },
             Message::RequestPower { action: PowerAction::Reboot },
+            Message::GetAppearance,
+            Message::AppearanceState {
+                theme_dark: false,
+                ui_style_mobile: true,
+                reduced_motion: true,
+                high_contrast: false,
+                dock_auto_hide: true,
+            },
             Message::EventInstanceStarted(AppInstance { instance_id: 9, pid: 5678, desktop_id: "a.desktop".into() }),
             Message::EventInstanceExited { instance_id: 9, exit_code: 0 },
             Message::EventAppsChanged,
