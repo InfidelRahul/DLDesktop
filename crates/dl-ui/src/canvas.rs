@@ -379,6 +379,104 @@ impl Canvas {
         }
     }
 
+    /// Draws one of the built-in original DroidLinux wallpapers (`0` = Coastal Bridge twilight/day,
+    /// `1` = Alpine Lake, `2` = Violet Nebula, `3` = Ocean Azure) so Settings thumbnails and the
+    /// compositor share identical artwork.
+    pub fn draw_wallpaper_variant(&mut self, rect: Rect, dark: bool, variant: u8) {
+        if variant == 0 {
+            self.draw_wallpaper(rect, dark);
+            return;
+        }
+        let x0 = rect.x.max(0);
+        let y0 = rect.y.max(0);
+        let x1 = rect.right().min(self.width as i32);
+        let y1 = rect.bottom().min(self.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let w = (x1 - x0).max(1) as f32;
+        let h = (y1 - y0).max(1) as f32;
+
+        for py in y0..y1 {
+            let v = (py - y0) as f32 / h;
+            for px in x0..x1 {
+                let u = (px - x0) as f32 / w;
+                let (mut r, mut g, mut b) = match variant {
+                    1 => {
+                        // Alpine Lake: crisp sky, sunlit peaks, reflective basin.
+                        let sky = if dark {
+                            (lerp(14.0, 56.0, v), lerp(28.0, 96.0, v), lerp(68.0, 148.0, v))
+                        } else {
+                            (lerp(72.0, 184.0, v), lerp(146.0, 222.0, v), lerp(228.0, 248.0, v))
+                        };
+                        let peak = 0.56 - 0.14 * ((u * 4.0 - 0.5).sin().abs()) - 0.05 * (u * 13.0).cos();
+                        if v > 0.64 {
+                            let wt = ((v - 0.64) / 0.36).clamp(0.0, 1.0);
+                            let sh = 0.5 + 0.5 * (u * 18.0 + v * 46.0).sin();
+                            let wr = lerp(sky.0 * 0.62, if dark { 14.0 } else { 38.0 }, wt) + sh * 8.0;
+                            let wg = lerp(sky.1 * 0.72, if dark { 38.0 } else { 98.0 }, wt) + sh * 10.0;
+                            let wb = lerp(sky.2 * 0.86, if dark { 64.0 } else { 142.0 }, wt) + sh * 12.0;
+                            (wr, wg, wb)
+                        } else if v > peak {
+                            let mt = ((v - peak) * 8.0).clamp(0.0, 1.0);
+                            let snow = if v < peak + 0.045 { if dark { 0.42 } else { 0.72 } } else { 0.0 };
+                            let mr = lerp(if dark { 28.0 } else { 78.0 }, 236.0, snow);
+                            let mg = lerp(if dark { 42.0 } else { 108.0 }, 242.0, snow);
+                            let mb = lerp(if dark { 74.0 } else { 152.0 }, 252.0, snow);
+                            (lerp(sky.0, mr, mt), lerp(sky.1, mg, mt), lerp(sky.2, mb, mt))
+                        } else {
+                            sky
+                        }
+                    }
+                    2 => {
+                        // Violet Nebula: deep indigo base with luminous magenta/violet ribbon.
+                        let base_r = if dark { lerp(18.0, 42.0, v) } else { lerp(102.0, 178.0, v) };
+                        let base_g = if dark { lerp(12.0, 20.0, v) } else { lerp(78.0, 118.0, v) };
+                        let base_b = if dark { lerp(54.0, 108.0, v) } else { lerp(196.0, 238.0, v) };
+                        let wave = 0.48 + 0.16 * (u * 5.2 + 0.6).sin() + 0.06 * (u * 10.4).cos();
+                        let band = (-(v - wave).powi(2) * 18.0).exp();
+                        let ribbon = (-(v - (wave - 0.12)).powi(2) * 42.0).exp();
+                        (
+                            base_r + band * 126.0 + ribbon * 52.0,
+                            base_g + band * 24.0 + ribbon * 78.0,
+                            base_b + band * 112.0 + ribbon * 98.0,
+                        )
+                    }
+                    _ => {
+                        // Ocean Azure: layered cobalt-to-cyan fluid waves.
+                        let base_r = if dark { lerp(8.0, 14.0, v) } else { lerp(32.0, 88.0, v) };
+                        let base_g = if dark { lerp(42.0, 108.0, v) } else { lerp(126.0, 204.0, v) };
+                        let base_b = if dark { lerp(112.0, 198.0, v) } else { lerp(224.0, 250.0, v) };
+                        let w1 = 0.44 + 0.09 * (u * 4.5 + 0.2).sin();
+                        let w2 = 0.68 + 0.08 * (u * 3.8 + 1.8).cos();
+                        let crest1 = (-(v - w1).powi(2) * 55.0).exp();
+                        let crest2 = (-(v - w2).powi(2) * 40.0).exp();
+                        let mut cr = base_r + crest1 * 48.0 + crest2 * 22.0;
+                        let mut cg = base_g + crest1 * 88.0 + crest2 * 52.0;
+                        let mut cb = base_b + crest1 * 72.0 + crest2 * 48.0;
+                        if v > w2 {
+                            cr *= 0.72;
+                            cg *= 0.80;
+                            cb *= 0.90;
+                        }
+                        (cr, cg, cb)
+                    }
+                };
+                let dither = (((px * 73 + py * 151) & 15) as f32 / 15.0 - 0.5) * 1.4;
+                r = (r + dither).round().clamp(0.0, 255.0);
+                g = (g + dither).round().clamp(0.0, 255.0);
+                b = (b + dither).round().clamp(0.0, 255.0);
+                let idx = (py as usize * self.width + px as usize) * 4;
+                let px_out = [r as u8, g as u8, b as u8, 255];
+                let dst = &mut self.pixels[idx..idx + 4];
+                match self.format {
+                    PixelFormat::RgbaPremul => dst.copy_from_slice(&px_out),
+                    PixelFormat::Argb8888 => dst.copy_from_slice(&[px_out[2], px_out[1], px_out[0], 255]),
+                }
+            }
+        }
+    }
+
     /// Draws an original atmospheric Golden Gate-inspired coastal twilight or daylight wallpaper
     /// with smooth vertical gradient, horizon sun/glow, and layered coastal ridge silhouettes.
     pub fn draw_wallpaper(&mut self, rect: Rect, dark: bool) {
