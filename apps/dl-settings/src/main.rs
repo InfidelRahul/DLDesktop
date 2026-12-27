@@ -383,8 +383,8 @@ impl WaylandApp for SettingsApp {
     fn on_event(&mut self, ev: AppEvent) -> bool {
         match ev {
             AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
-                let wide = self.logical_w >= 500;
-                let content_x = if wide { 164 } else { 0 };
+                let wide = self.logical_w >= 540 && self.logical_w * 5 >= self.logical_h * 4;
+                let content_x = if wide { 160 } else { 0 };
                 let view_top = if wide { 0 } else { TAB_BAR_H as i32 };
                 let view_bot = self.logical_h.saturating_sub(FOOTER_H) as i32;
                 if x >= content_x && y >= view_top && y < view_bot {
@@ -474,20 +474,23 @@ impl WaylandApp for SettingsApp {
 
         canvas.clear(bg);
 
-        let wide = w >= 500;
-        let sidebar_w = if wide { 164u32 } else { 0 };
+        let wide = w >= 540 && w * 5 >= h * 4;
+        let sidebar_w = if wide { 160u32 } else { 0 };
         let view_top = if wide { 0i32 } else { TAB_BAR_H as i32 };
         let view_bot = h.saturating_sub(FOOTER_H) as i32;
         let view_h = (view_bot - view_top).max(1) as u32;
-        let content_x = sidebar_w as i32 + 16;
-        let content_w = w.saturating_sub(sidebar_w + 34);
+        let content_x = sidebar_w as i32 + 20;
+        let content_w = w.saturating_sub(sidebar_w + 40);
+        let spacious = content_w >= 560;
 
         // Scrollable page body (rendered first, then clipped cleanly under header/footer bars).
-        let mut cursor_y = view_top + 12 - self.scroll_y;
-        let page_start = view_top + 12;
+        let mut cursor_y = view_top + if spacious { 18 } else { 12 } - self.scroll_y;
+        let page_start = view_top + if spacious { 18 } else { 12 };
 
         // Page title + subtitle.
-        let hdr_rect = Rect::new(content_x, cursor_y, content_w, 34);
+        let heading_px = if spacious { 24.0 } else { 17.0 };
+        let hdr_h = if spacious { 46i32 } else { 36i32 };
+        let hdr_rect = Rect::new(content_x, cursor_y, content_w, hdr_h as u32);
         if overlaps_v(hdr_rect, view_top, view_bot) {
             canvas.draw_text_ttf(
                 content_x * s,
@@ -495,28 +498,30 @@ impl WaylandApp for SettingsApp {
                 self.page.label(),
                 t.text_primary,
                 FontFace::SansBold,
-                16.0 * sf,
+                heading_px * sf,
                 Some(content_w * s as u32),
             );
             canvas.draw_text_ttf(
                 content_x * s,
-                (cursor_y + 19) * s,
+                (cursor_y + if spacious { 28 } else { 20 }) * s,
                 self.page.subtitle(),
                 t.text_secondary,
                 FontFace::Sans,
-                10.5 * sf,
+                (if spacious { 12.0 } else { 10.5 }) * sf,
                 Some(content_w * s as u32),
             );
         }
-        cursor_y += 40;
+        cursor_y += hdr_h + 6;
 
         match self.page {
             SettingsPage::Appearance => {
                 let show_preview = content_w >= 390;
-                let left_w = if show_preview { content_w.saturating_sub(156) } else { content_w };
+                let prev_w = if spacious { 320u32.min(content_w * 40 / 100) } else { 148u32 };
+                let prev_h = if spacious { 204u32 } else { 98u32 };
+                let left_w = if show_preview { content_w.saturating_sub(prev_w + 18) } else { content_w };
 
                 // Theme Mode: Light / Dark / Auto segmented pills.
-                let lbl = Rect::new(content_x, cursor_y, left_w, 16);
+                let lbl = Rect::new(content_x, cursor_y, left_w, 18);
                 if overlaps_v(lbl, view_top, view_bot) {
                     canvas.draw_text_ttf(
                         lbl.x * s,
@@ -524,13 +529,13 @@ impl WaylandApp for SettingsApp {
                         "Theme Mode",
                         t.text_primary,
                         FontFace::SansBold,
-                        11.5 * sf,
+                        (if spacious { 12.5 } else { 11.5 }) * sf,
                         Some(lbl.width * s as u32),
                     );
                 }
-                let py = cursor_y + 18;
-                let gap = 6u32;
-                let pw = left_w.saturating_sub(gap * 2) / 3;
+                let py = cursor_y + 22;
+                let gap = 8u32;
+                let pw = left_w.saturating_sub(gap * 2).min(316) / 3;
                 for (i, (pref, icon, label)) in [
                     (ThemePref::Light, BootstrapIcon::Sun, "Light"),
                     (ThemePref::Dark, BootstrapIcon::MoonStars, "Dark"),
@@ -544,49 +549,52 @@ impl WaylandApp for SettingsApp {
                     if overlaps_v(r, view_top, view_bot) {
                         canvas.fill_rounded_rect(sr(r, s), 15.0 * sf, if active { t.accent } else { pill_off }, border);
                         let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-                        let ic_sz = 12u32;
+                        let ic_sz = 13u32;
                         let tx = r.x + 10;
-                        canvas.draw_bootstrap_icon(sr(Rect::new(tx, r.y + 9, ic_sz, ic_sz), s), icon, fg);
-                        let ty = sans.centered_text_y(r.y * s, r.height * s as u32, 11.0 * sf);
+                        canvas.draw_bootstrap_icon(sr(Rect::new(tx, r.y + 8, ic_sz, ic_sz), s), icon, fg);
+                        let ty = sans.centered_text_y(r.y * s, r.height * s as u32, 11.5 * sf);
                         canvas.draw_text_ttf(
-                            (tx + 16) * s,
+                            (tx + 17) * s,
                             ty,
                             label,
                             fg,
                             if active { FontFace::SansBold } else { FontFace::Sans },
-                            11.0 * sf,
-                            Some((r.width.saturating_sub(28)) * s as u32),
+                            11.5 * sf,
+                            Some((r.width.saturating_sub(30)) * s as u32),
                         );
                         self.hit_targets.push((r, HitTarget::Theme(pref)));
                     }
                 }
 
-                // Live miniature desktop preview on wide Appearance pane.
+                // Live miniature desktop preview on right side of Appearance pane.
                 if show_preview {
-                    let prev = Rect::new(content_x + left_w as i32 + 12, cursor_y + 4, 144, 96);
+                    let prev = Rect::new(content_x + left_w as i32 + 18, cursor_y - if spacious { 18 } else { 0 }, prev_w, prev_h);
                     if overlaps_v(prev, view_top, view_bot) {
                         let (ptop, pbot) = if dark {
-                            (ColorRgba::rgb(32, 42, 78), ColorRgba::rgb(154, 82, 86))
+                            (ColorRgba::rgb(30, 40, 78), ColorRgba::rgb(164, 86, 84))
                         } else {
-                            (ColorRgba::rgb(122, 178, 240), ColorRgba::rgb(246, 206, 172))
+                            (ColorRgba::rgb(112, 168, 236), ColorRgba::rgb(246, 204, 168))
                         };
-                        canvas.fill_rounded_rect_shadow(sr(prev, s), 10.0 * sf, 6.0 * sf, 2 * s, 84);
-                        canvas.fill_rounded_rect_gradient(sr(prev, s), 10.0 * sf, ptop, pbot, border, Some(ColorRgba::rgba(255, 255, 255, 86)));
+                        canvas.fill_rounded_rect_shadow(sr(prev, s), 11.0 * sf, 10.0 * sf, 4 * s, 86);
+                        canvas.fill_rounded_rect_gradient(sr(prev, s), 11.0 * sf, ptop, pbot, border, Some(ColorRgba::rgba(255, 255, 255, 92)));
                         // Mini top bar
+                        let mtb_h = if spacious { 14 } else { 9 };
                         canvas.fill_rounded_rect(
-                            sr(Rect::new(prev.x + 4, prev.y + 4, prev.width - 8, 9), s),
-                            3.0 * sf,
-                            ColorRgba::rgba(255, 255, 255, 44),
+                            sr(Rect::new(prev.x + 1, prev.y + 1, prev.width - 2, mtb_h), s),
+                            4.0 * sf,
+                            ColorRgba::rgba(12, 18, 42, if dark { 76 } else { 32 }),
                             None,
                         );
-                        // Mini window + dots
-                        let mw = Rect::new(prev.x + 18, prev.y + 20, prev.width - 36, 48);
+                        // Mini window + left traffic dots
+                        let mw = Rect::new(prev.x + prev.width as i32 / 8, prev.y + mtb_h as i32 + 12, prev.width * 3 / 4, prev_h / 2);
+                        canvas.fill_rounded_rect_shadow(sr(mw, s), 7.0 * sf, 6.0 * sf, 3 * s, 72);
                         canvas.fill_rounded_rect(
                             sr(mw, s),
-                            6.0 * sf,
-                            if dark { ColorRgba::rgba(28, 32, 44, 232) } else { ColorRgba::rgba(255, 255, 255, 238) },
+                            7.0 * sf,
+                            if dark { ColorRgba::rgba(26, 30, 42, 236) } else { ColorRgba::rgba(255, 255, 255, 240) },
                             Some(t.accent),
                         );
+                        let dd = if spacious { 6 } else { 5 };
                         for (di, col) in [
                             ColorRgba::rgb(255, 99, 91),
                             ColorRgba::rgb(255, 196, 54),
@@ -596,29 +604,33 @@ impl WaylandApp for SettingsApp {
                         .enumerate()
                         {
                             canvas.fill_rounded_rect(
-                                sr(Rect::new(mw.x + 6 + (di as i32) * 8, mw.y + 5, 5, 5), s),
-                                2.5 * sf,
+                                sr(Rect::new(mw.x + 8 + (di as i32) * (dd as i32 + 4), mw.y + 6, dd, dd), s),
+                                dd as f32 * 0.5 * sf,
                                 col,
                                 None,
                             );
                         }
-                        // Mini glass dock
-                        let md = Rect::new(prev.x + 28, prev.bottom() - 18, prev.width - 56, 12);
-                        canvas.fill_rounded_rect(sr(md, s), 5.0 * sf, ColorRgba::rgba(255, 255, 255, 68), border);
-                        for di in 0..4 {
+                        // Mini frosted glass dock
+                        let md_h = if spacious { 20 } else { 12 };
+                        let md = Rect::new(prev.x + prev.width as i32 / 6, prev.bottom() - md_h as i32 - 8, prev.width * 2 / 3, md_h);
+                        canvas.fill_rounded_rect(sr(md, s), 6.0 * sf, ColorRgba::rgba(255, 255, 255, if dark { 42 } else { 96 }), border);
+                        let icon_cnt = if spacious { 6 } else { 4 };
+                        let mi_s = md_h.saturating_sub(6);
+                        let mi_step = (md.width.saturating_sub(14)) / icon_cnt;
+                        for di in 0..icon_cnt {
                             canvas.fill_rounded_rect(
-                                sr(Rect::new(md.x + 6 + di * 20, md.y + 2, 10, 8), s),
-                                2.0 * sf,
-                                if di == 0 { t.accent } else { ColorRgba::rgba(255, 255, 255, 210) },
+                                sr(Rect::new(md.x + 8 + (di * mi_step) as i32, md.y + 3, mi_s, mi_s), s),
+                                3.0 * sf,
+                                if di == 0 { t.accent } else { ColorRgba::rgba(255, 255, 255, 214) },
                                 None,
                             );
                         }
                     }
                 }
-                cursor_y += 58;
+                cursor_y += 66;
 
                 // Accent Color: 8 real live swatches.
-                let albl = Rect::new(content_x, cursor_y, left_w, 16);
+                let albl = Rect::new(content_x, cursor_y, left_w, 18);
                 if overlaps_v(albl, view_top, view_bot) {
                     canvas.draw_text_ttf(
                         albl.x * s,
@@ -626,51 +638,116 @@ impl WaylandApp for SettingsApp {
                         "Accent Color",
                         t.text_primary,
                         FontFace::SansBold,
-                        11.5 * sf,
+                        (if spacious { 12.5 } else { 11.5 }) * sf,
                         Some(albl.width * s as u32),
                     );
                 }
-                let sy = cursor_y + 20;
-                let sw_d = 22u32;
-                let sw_step = ((left_w.saturating_sub(sw_d)) / 7).clamp(24, 34);
+                let sy = cursor_y + 24;
+                let sw_d = if spacious { 26u32 } else { 22u32 };
+                let sw_step = ((left_w.saturating_sub(sw_d)) / 7).clamp(26, 36);
                 for (i, ac) in AccentColor::ALL.into_iter().enumerate() {
                     let sr_rect = Rect::new(content_x + (i as u32 * sw_step) as i32, sy, sw_d, sw_d);
                     if overlaps_v(sr_rect, view_top, view_bot) {
                         if self.settings.accent == ac {
                             let ring = Rect::new(sr_rect.x - 3, sr_rect.y - 3, sr_rect.width + 6, sr_rect.height + 6);
-                            canvas.fill_rounded_rect(sr(ring, s), 14.0 * sf, ColorRgba::rgba(255, 255, 255, 0), Some(ac.color(mode)));
+                            canvas.fill_rounded_rect(sr(ring, s), (sw_d as f32 * 0.5 + 3.0) * sf, ColorRgba::rgba(255, 255, 255, 0), Some(ac.color(mode)));
                         }
-                        canvas.fill_rounded_rect(sr(sr_rect, s), 11.0 * sf, ac.color(mode), Some(ColorRgba::rgba(255, 255, 255, 90)));
+                        canvas.fill_rounded_rect(sr(sr_rect, s), (sw_d as f32 * 0.5) * sf, ac.color(mode), Some(ColorRgba::rgba(255, 255, 255, 92)));
                         self.hit_targets.push((
                             Rect::new(sr_rect.x - 4, sr_rect.y - 4, sr_rect.width + 8, sr_rect.height + 8),
                             HitTarget::Accent(ac),
                         ));
                     }
                 }
-                cursor_y += 54;
+                cursor_y += if spacious { 136 } else { 62 };
 
-                // Transparency & Blur card (live toggle!).
-                let card = Rect::new(content_x, cursor_y, content_w, 48);
-                if overlaps_v(card, view_top, view_bot) {
-                    canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
-                    let badge = Rect::new(card.x + 10, card.y + 10, 28, 28);
-                    canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, t.accent, None);
-                    canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::BrightnessHigh, ColorRgba::rgb(255, 255, 255));
-                    let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
-                    canvas.draw_text_ttf(
-                        (card.x + 48) * s,
-                        ly,
-                        "Liquid Glass Blur",
-                        t.text_primary,
-                        FontFace::Sans,
-                        12.5 * sf,
-                        Some((card.width.saturating_sub(110)) * s as u32),
-                    );
-                    let sw = Rect::new(card.right() - 54, card.y + 12, 42, 24);
-                    canvas.draw_toggle_switch(sr(sw, s), self.settings.blur_enabled, t.accent, off_track);
-                    self.hit_targets.push((card, HitTarget::BlurToggle));
+                if spacious {
+                    // Bottom 3 real-state cards row matching the 720-unit desktop blueprint.
+                    let cgap = 12u32;
+                    let cw = content_w.saturating_sub(cgap * 2) / 3;
+                    let ch = 126u32;
+
+                    // Card 1: Transparency & Blur (live toggle)
+                    let c1 = Rect::new(content_x, cursor_y, cw, ch);
+                    if overlaps_v(c1, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(sr(c1, s), 12.0 * sf, card_top, card_bot, border, None);
+                        canvas.draw_text_ttf((c1.x + 14) * s, (c1.y + 12) * s, "Transparency & Blur", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(28)) * s as u32));
+                        canvas.draw_text_ttf((c1.x + 14) * s, (c1.y + 30) * s, "Real GLES2 Gaussian backdrop", t.text_secondary, FontFace::Sans, 10.0 * sf, Some((cw.saturating_sub(28)) * s as u32));
+                        let sw_row = Rect::new(c1.x + 14, c1.y + 66, cw.saturating_sub(28), 36);
+                        canvas.draw_text_ttf(sw_row.x * s, sans.centered_text_y(sw_row.y * s, sw_row.height * s as u32, 11.5 * sf), "Enable Blur", t.text_primary, FontFace::Sans, 11.5 * sf, Some((cw.saturating_sub(80)) * s as u32));
+                        canvas.draw_toggle_switch(sr(Rect::new(c1.right() - 48, sw_row.y + 8, 34, 19), s), self.settings.blur_enabled, t.accent, off_track);
+                        self.hit_targets.push((c1, HitTarget::BlurToggle));
+                    }
+
+                    // Card 2: Visual Effects (live toggles!)
+                    let c2 = Rect::new(content_x + (cw + cgap) as i32, cursor_y, cw, ch);
+                    if overlaps_v(c2, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(sr(c2, s), 12.0 * sf, card_top, card_bot, border, None);
+                        canvas.draw_text_ttf((c2.x + 14) * s, (c2.y + 12) * s, "Visual Effects", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(28)) * s as u32));
+                        for (ri, (label, on, hit)) in [
+                            ("Dock Auto-Hide", self.settings.dock_auto_hide, HitTarget::DockAutoHide),
+                            ("Reduced Motion", self.settings.reduced_motion, HitTarget::ReducedMotion),
+                            ("High Contrast", self.settings.high_contrast, HitTarget::HighContrast),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let row = Rect::new(c2.x + 12, c2.y + 38 + (ri as i32) * 26, cw.saturating_sub(24), 24);
+                            canvas.draw_text_ttf((row.x + 2) * s, sans.centered_text_y(row.y * s, row.height * s as u32, 11.0 * sf), label, t.text_primary, FontFace::Sans, 11.0 * sf, Some((cw.saturating_sub(72)) * s as u32));
+                            canvas.draw_toggle_switch(sr(Rect::new(row.right() - 36, row.y + 2, 34, 19), s), on, t.accent, off_track);
+                            self.hit_targets.push((row, hit));
+                        }
+                    }
+
+                    // Card 3: Font & Text (real bundled font/icon details)
+                    let c3 = Rect::new(content_x + ((cw + cgap) * 2) as i32, cursor_y, cw, ch);
+                    if overlaps_v(c3, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(sr(c3, s), 12.0 * sf, card_top, card_bot, border, None);
+                        canvas.draw_text_ttf((c3.x + 14) * s, (c3.y + 12) * s, "Font & Icons", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(28)) * s as u32));
+                        for (li, text) in [
+                            "Inter 4.1 & Display",
+                            "JetBrains Mono 2.304",
+                            "Bootstrap Icons 1.13.2",
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            canvas.draw_text_ttf(
+                                (c3.x + 14) * s,
+                                (c3.y + 42 + (li as i32) * 24) * s,
+                                text,
+                                if li == 0 { t.text_primary } else { t.text_secondary },
+                                FontFace::Sans,
+                                11.0 * sf,
+                                Some((cw.saturating_sub(28)) * s as u32),
+                            );
+                        }
+                    }
+                    cursor_y += ch as i32 + 12;
+                } else {
+                    // Compact Transparency & Blur card (live toggle!).
+                    let card = Rect::new(content_x, cursor_y, content_w, 48);
+                    if overlaps_v(card, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
+                        let badge = Rect::new(card.x + 10, card.y + 10, 28, 28);
+                        canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, t.accent, None);
+                        canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::BrightnessHigh, ColorRgba::rgb(255, 255, 255));
+                        let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
+                        canvas.draw_text_ttf(
+                            (card.x + 48) * s,
+                            ly,
+                            "Liquid Glass Blur",
+                            t.text_primary,
+                            FontFace::Sans,
+                            12.5 * sf,
+                            Some((card.width.saturating_sub(110)) * s as u32),
+                        );
+                        let sw = Rect::new(card.right() - 46, card.y + 14, 34, 19);
+                        canvas.draw_toggle_switch(sr(sw, s), self.settings.blur_enabled, t.accent, off_track);
+                        self.hit_targets.push((card, HitTarget::BlurToggle));
+                    }
+                    cursor_y += 58;
                 }
-                cursor_y += 58;
             }
             SettingsPage::UiStyle => {
                 let gap = 12u32;
