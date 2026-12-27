@@ -499,4 +499,55 @@ mod tests {
         assert!(!shell.unread_notifications);
         assert_eq!(shell.notifications().len(), 1);
     }
+
+    #[test]
+    fn center_notch_splits_top_bar_and_font_weights_match_hierarchy() {
+        let output = OutputInfo {
+            id: 1,
+            logical_size: Size::new(1584, 720),
+            scale_120: 240,
+            refresh_mhz: 120_000,
+            rotation: Rotation::Normal,
+            safe_area: Insets::zero(),
+        };
+        let mut shell = ShellState::new(output, touch_caps());
+        let notch = Rect::new(742, 0, 100, 32);
+        shell.top_notch = Some(notch);
+        shell.clock_label = "12:35".into();
+        shell.date_label = "Sun, Dec 27".into();
+
+        let wm = WindowManager::new();
+        let w1 = {
+            let mut m = WindowManager::new();
+            let id = m.create_window(WindowRole::Toplevel, "org.dl.settings.desktop", "Settings", Rect::new(40, 60, 900, 500));
+            m.map_window(id).unwrap();
+            m.focus_window(id).unwrap();
+            m.window(id).unwrap().clone()
+        };
+        let r = shell.compute_regions(wm.workspaces(), &[w1.clone()], wm.active_workspace());
+        assert!(r.top_bar.height >= 38, "top bar must enclose notch height: {}", r.top_bar.height);
+        assert!(r.btn_system_menu.right() <= notch.x, "left cluster must stay left of notch");
+        assert!(r.btn_quick_settings.x >= notch.right(), "right cluster must stay right of notch");
+        if let Some(lr) = r.btn_launcher_top {
+            assert!(lr.x >= notch.right(), "launcher icon must stay right of notch");
+        }
+
+        let scene = SceneBuilder::build(&shell, wm.workspaces(), &[w1.clone()], wm.active_workspace(), &[w1.id]);
+        // Focused app name in Top Bar and Window Titlebar must be bold; clock must be regular.
+        let top_app_bold = scene.iter().find_map(|c| match c {
+            SceneCommand::Text { text, bold, rect, .. } if text == "Settings" && rect.y == r.top_bar.y => Some(*bold),
+            _ => None,
+        });
+        assert_eq!(top_app_bold, Some(true), "Top Bar active app name must be bold");
+        let win_title_bold = scene.iter().find_map(|c| match c {
+            SceneCommand::Text { text, bold, rect, .. } if text == "Settings" && rect.y > r.top_bar.bottom() => Some(*bold),
+            _ => None,
+        });
+        assert_eq!(win_title_bold, Some(true), "Window titlebar title must be bold");
+        let clock_bold = scene.iter().find_map(|c| match c {
+            SceneCommand::Text { text, bold, .. } if text.contains("12:35") => Some(*bold),
+            _ => None,
+        });
+        assert_eq!(clock_bold, Some(false), "Top Bar clock must be regular weight");
+    }
 }

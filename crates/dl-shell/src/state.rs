@@ -192,6 +192,8 @@ pub struct ShellState {
     pub date_label: String,
     pub user_label: String,
     pub network_label: Option<String>,
+    /// Logical bounding rect of a top-edge center punch-hole cutout when present.
+    pub top_notch: Option<Rect>,
     pub apps: Vec<AppEntry>,
     pub dock_pinned: Vec<String>,
     pub search_query: String,
@@ -224,6 +226,7 @@ impl ShellState {
             date_label: String::new(),
             user_label: String::from("User"),
             network_label: None,
+            top_notch: None,
             apps: Vec::new(),
             dock_pinned: Vec::new(),
             search_query: String::new(),
@@ -238,11 +241,17 @@ impl ShellState {
     }
 
     pub fn top_bar_height(&self) -> u32 {
-        if self.output.usable_bounds().width < 720 {
+        let base = if self.output.usable_bounds().width < 720 {
             TOP_BAR_HEIGHT_COMPACT
         } else {
             TOP_BAR_HEIGHT
+        };
+        if let Some(n) = self.top_notch {
+            if n.width > 0 && n.height > 0 {
+                return (n.bottom().max(0) as u32 + 6).max(base).min(48);
+            }
         }
+        base
     }
 
     pub fn set_ui_style(&mut self, style: UiStyle) {
@@ -548,20 +557,34 @@ impl ShellState {
         let small_720 = safe.width < 720;
         let narrow = matches!(layout_class, LayoutClass::Compact | LayoutClass::Portrait);
         let bar_h = self.top_bar_height().min(safe.height);
-
         let top_bar = Rect::new(safe.x, safe.y, safe.width, bar_h);
+        // Detect a top-center camera punch-hole cutout so the Top Bar hugs both sides
+        // symmetrically (macOS-style) instead of wasting an entire bar height above it.
+        let center_notch = self.top_notch.filter(|n| {
+            n.width > 0
+                && n.height > 0
+                && n.x > safe.x + 60
+                && n.right() < safe.right() - 60
+                && n.y < bar_h as i32
+        });
         let ov_w = match layout_class {
             LayoutClass::WideDesktop => 180u32,
             LayoutClass::Tablet => 150u32,
             LayoutClass::Portrait => 140u32,
             LayoutClass::Compact => 118u32,
         };
-        let btn_system_menu = Rect::new(top_bar.x + 10, top_bar.y, ov_w.min(top_bar.width / 2), bar_h);
+        let left_limit = center_notch
+            .map(|n| n.x.saturating_sub(10))
+            .unwrap_or(top_bar.x + (top_bar.width / 2) as i32);
+        let avail_left = left_limit.saturating_sub(top_bar.x + 12).max(40) as u32;
+        let btn_system_menu = Rect::new(top_bar.x + 12, top_bar.y, ov_w.min(avail_left), bar_h);
 
         // Right cluster laid out right-to-left (§5 exact order):
         //   Launcher grid-dots -> Wi-Fi -> BT -> Speaker -> Battery -> Clock -> Bell -> Avatar
-        let mut rx = top_bar.right().saturating_sub(8);
-        let min_left = btn_system_menu.right() + 6;
+        let mut rx = top_bar.right().saturating_sub(12);
+        let min_left = center_notch
+            .map(|n| n.right().saturating_add(10))
+            .unwrap_or(btn_system_menu.right() + 6);
         let btn_avatar = if !small_720 && rx - 30 >= min_left {
             rx -= 30;
             Some(Rect::new(rx, top_bar.y, 28, bar_h))
@@ -572,11 +595,19 @@ impl ShellState {
         rx -= bell_w;
         let btn_notifications = Rect::new(rx, top_bar.y, bell_w.max(0) as u32, bar_h);
 
-        let clock_w: u32 = if !small_720 && !self.date_label.is_empty() { 136 } else { 50 };
-        let battery_w: u32 = if !small_720 && self.quick_settings.battery_pct.is_some() { 46 } else { 0 };
+        let clock_w: u32 = if !small_720 && !self.date_label.is_empty() {
+            if center_notch.is_some() && safe.width < 900 { 52 } else { 136 }
+        } else {
+            50
+        };
+        let battery_w: u32 = if !small_720 && self.quick_settings.battery_pct.is_some() && center_notch.is_none() {
+            46
+        } else {
+            0
+        };
         let status_icons_w: u32 = match layout_class {
             LayoutClass::WideDesktop | LayoutClass::Tablet => 46,
-            LayoutClass::Portrait if !small_720 => 44,
+            LayoutClass::Portrait if !small_720 && center_notch.is_none() => 44,
             _ => 0,
         };
         let qs_desired = clock_w + battery_w + status_icons_w + 8;

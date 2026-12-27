@@ -109,6 +109,7 @@ pub enum SceneCommand {
         text: String,
         color: ColorRgba,
         centered: bool,
+        bold: bool,
         dimmed: bool,
     },
     /// Slot where the compositor renders the actual Wayland client surface texture.
@@ -261,6 +262,7 @@ impl SceneBuilder {
                             ColorRgba::rgb(18, 24, 38)
                         },
                         centered: true,
+                        bold: true,
                         dimmed: false,
                     });
                 }
@@ -427,6 +429,7 @@ impl SceneBuilder {
                     text: title_str,
                     color: if win.focused { tokens.text_primary } else { tokens.text_secondary },
                     centered: false,
+                    bold: true,
                     dimmed: !win.focused,
                 });
 
@@ -529,6 +532,7 @@ impl SceneBuilder {
                         text: label,
                         color: if active { tokens.on_accent } else { tokens.text_primary },
                         centered: true,
+                        bold: active,
                         dimmed: false,
                     });
                 }
@@ -629,6 +633,7 @@ impl SceneBuilder {
                             text: search_label,
                             color: ColorRgba::rgb(255, 255, 255),
                             centered: false,
+                            bold: false,
                             dimmed: shell.search_query.is_empty(),
                         });
                     }
@@ -672,6 +677,7 @@ impl SceneBuilder {
                             text: name,
                             color: ColorRgba::rgb(255, 255, 255),
                             centered: true,
+                            bold: true,
                             dimmed: false,
                         });
                     }
@@ -684,6 +690,7 @@ impl SceneBuilder {
                             text: "Workspaces".into(),
                             color: ColorRgba::rgba(255, 255, 255, 232),
                             centered: false,
+                            bold: true,
                             dimmed: false,
                         });
                         let fw = full.width.max(1) as f32;
@@ -740,6 +747,7 @@ impl SceneBuilder {
                                 text: label,
                                 color: ColorRgba::rgb(255, 255, 255),
                                 centered: false,
+                                bold: active,
                                 dimmed: !active,
                             });
                         }
@@ -756,6 +764,7 @@ impl SceneBuilder {
                                 text: "+ New Workspace".into(),
                                 color: ColorRgba::rgb(255, 255, 255),
                                 centered: true,
+                                bold: false,
                                 dimmed: false,
                             });
                         }
@@ -822,6 +831,7 @@ impl SceneBuilder {
                             text: label.into(),
                             color: fg,
                             centered: false,
+                            bold: active,
                             dimmed: false,
                         });
                         continue;
@@ -895,6 +905,7 @@ impl SceneBuilder {
                         text: label.into(),
                         color: if available { tokens.text_primary } else { tokens.text_tertiary },
                         centered: false,
+                        bold: true,
                         dimmed: !available,
                     });
                 }
@@ -943,6 +954,7 @@ impl SceneBuilder {
                         text: "Notifications".into(),
                         color: tokens.text_primary,
                         centered: false,
+                        bold: true,
                         dimmed: false,
                     });
                     if let Some(clear) = regions.notif_dismiss_all {
@@ -951,6 +963,7 @@ impl SceneBuilder {
                             text: "Clear All".into(),
                             color: tokens.accent_ink,
                             centered: true,
+                            bold: false,
                             dimmed: shell.notifications().is_empty(),
                         });
                     }
@@ -960,6 +973,7 @@ impl SceneBuilder {
                             text: "You're all caught up".into(),
                             color: tokens.text_secondary,
                             centered: true,
+                            bold: false,
                             dimmed: true,
                         });
                     } else {
@@ -987,6 +1001,7 @@ impl SceneBuilder {
                                     },
                                     color: tokens.text_primary,
                                     centered: false,
+                                    bold: false,
                                     dimmed: false,
                                 });
                             }
@@ -1024,6 +1039,7 @@ impl SceneBuilder {
                         text: format!("Notifications ({})", shell.notifications().len()),
                         color: tokens.text_primary,
                         centered: false,
+                        bold: true,
                         dimmed: false,
                     });
                 }
@@ -1040,6 +1056,7 @@ impl SceneBuilder {
                         text: "Clear".into(),
                         color: tokens.text_primary,
                         centered: true,
+                        bold: false,
                         dimmed: false,
                     });
                 }
@@ -1067,6 +1084,7 @@ impl SceneBuilder {
                             },
                             color: tokens.text_primary,
                             centered: false,
+                            bold: false,
                             dimmed: false,
                         });
                     }
@@ -1125,6 +1143,7 @@ impl SceneBuilder {
                                 tokens.text_primary
                             },
                             centered: false,
+                            bold: false,
                             dimmed: false,
                         });
                         if sep_after {
@@ -1211,6 +1230,7 @@ impl SceneBuilder {
             text: active_title.to_owned(),
             color: top_fg,
             centered: false,
+            bold: true,
             dimmed: false,
         });
 
@@ -1235,8 +1255,18 @@ impl SceneBuilder {
 
         // Quick Settings area: Wi-Fi, BT (when airplane off), Battery (if host reports it), Clock.
         let mut qx = regions.btn_quick_settings.x + 4;
-        let clock_w = if !small_720 && !shell.date_label.is_empty() { 136u32 } else { 50u32 };
-        let battery_w = if !small_720 && shell.quick_settings.battery_pct.is_some() { 46u32 } else { 0u32 };
+        let show_full_date = !small_720
+            && !shell.date_label.is_empty()
+            && regions.btn_quick_settings.width >= 136;
+        let clock_w = if show_full_date { 136u32 } else { 50u32.min(regions.btn_quick_settings.width) };
+        let battery_w = if !small_720
+            && shell.quick_settings.battery_pct.is_some()
+            && regions.btn_quick_settings.width >= clock_w + 46
+        {
+            46u32
+        } else {
+            0u32
+        };
         let clock_x = regions.btn_quick_settings.right().saturating_sub(clock_w as i32);
         let bat_x = clock_x - battery_w as i32;
         if shell.quick_settings.airplane_mode {
@@ -1289,11 +1319,12 @@ impl SceneBuilder {
                     text: format!("{pct}%"),
                     color: top_fg,
                     centered: false,
+                    bold: false,
                     dimmed: false,
                 });
             }
         }
-        let clock_text = if !small_720 && !shell.date_label.is_empty() {
+        let clock_text = if show_full_date {
             format!("{}  {}", shell.date_label, shell.clock_label)
         } else {
             shell.clock_label.clone()
@@ -1303,6 +1334,7 @@ impl SceneBuilder {
             text: clock_text,
             color: top_fg,
             centered: true,
+            bold: false,
             dimmed: false,
         });
 
@@ -1350,6 +1382,7 @@ impl SceneBuilder {
                 text: init,
                 color: tokens.on_accent,
                 centered: true,
+                bold: true,
                 dimmed: false,
             });
         }

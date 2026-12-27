@@ -219,7 +219,7 @@ pub(crate) fn rasterize_span_to_canvas(
                     *border,
                 );
             }
-            SceneCommand::Text { rect, text, color, centered, dimmed } => {
+            SceneCommand::Text { rect, text, color, centered, bold, dimmed } => {
                 let mut col = *color;
                 if *dimmed {
                     col.a = col.a.saturating_mul(3) / 4;
@@ -228,7 +228,7 @@ pub(crate) fn rasterize_span_to_canvas(
                 let ry = (rect.y - min_y) * bs as i32;
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
-                let face = if *centered { FontFace::SansBold } else { FontFace::Sans };
+                let face = if *bold { FontFace::SansBold } else { FontFace::Sans };
                 let avail_w = if *centered {
                     rw.saturating_sub(2 * bs as u32)
                 } else {
