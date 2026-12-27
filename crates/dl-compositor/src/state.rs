@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_core::{
-    DisplayPreset, LayoutEngine, LayoutInputs, OutputInfo, PlatformCapabilities,
-    Point as DlPoint, Rect, Rotation, WindowId, WindowManager, WindowRole,
+    DisplayPreset, DisplayScaleOverride, LayoutEngine, LayoutInputs, OutputInfo,
+    PlatformCapabilities, Point as DlPoint, Rect, Rotation, WindowId, WindowManager, WindowRole,
 };
 use dl_shell::{SceneBuilder, SceneCommand, ShellAction, ShellState};
 use smithay::backend::input::ButtonState;
@@ -50,6 +50,11 @@ use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
     XdgToplevelSurfaceData,
 };
+use smithay::backend::allocator::Format as DmabufFormat;
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::wayland::dmabuf::{
+    DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
+};
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::text_input::TextInputManagerState;
 use smithay::wayland::viewporter::ViewporterState;
@@ -57,9 +62,10 @@ use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 use smithay::{
-    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_layer_shell,
-    delegate_output, delegate_seat, delegate_shm, delegate_text_input_manager, delegate_viewporter,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
+    delegate_layer_shell, delegate_output, delegate_seat, delegate_shm,
+    delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
+    delegate_xdg_decoration, delegate_xdg_shell,
 };
 
 use crate::events::{HostCommand, HostEvent, WindowSnapshot};
@@ -80,6 +86,8 @@ pub struct DlCompositorState {
     pub display_handle: DisplayHandle,
     pub compositor_state: CompositorState,
     pub shm_state: ShmState,
+    pub dmabuf_state: DmabufState,
+    pub dmabuf_global: Option<DmabufGlobal>,
     pub xdg_shell_state: XdgShellState,
     pub layer_shell_state: WlrLayerShellState,
     pub seat_state: SeatState<Self>,
@@ -102,11 +110,14 @@ pub struct DlCompositorState {
     pub dock_reserved_height: u32,
     /// Target logical short-edge resolution (`0` = native 1:1 physical pixels).
     pub target_short_edge: u32,
+    pub display_preset: DisplayPreset,
+    pub scale_override: DisplayScaleOverride,
     pub wm: WindowManager,
     pub shell: ShellState,
 
     window_map: HashMap<WindowId, Window>,
     surface_to_window: HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowId>,
+    destroyed_buffers: Vec<smithay::reexports::wayland_server::backend::ObjectId>,
     cascade_index: usize,
     pointer_pos: Point<f64, Logical>,
     grabbed_touch_slot: Option<i32>,
@@ -141,6 +152,7 @@ impl DlCompositorState {
     ) -> Result<Self, String> {
         let compositor_state = CompositorState::new::<Self>(dh);
         let shm_state = ShmState::new::<Self>(dh, vec![]);
+        let dmabuf_state = DmabufState::new();
         let xdg_shell_state = XdgShellState::new::<Self>(dh);
         let layer_shell_state = WlrLayerShellState::new::<Self>(dh);
         let mut seat_state = SeatState::new();
@@ -161,14 +173,16 @@ impl DlCompositorState {
                 model: "Virtual Output".into(),
             },
         );
+        // Smithay Mode.size represents authoritative physical output pixels, never logical size.
+        let phys = output_info.effective_physical_size();
         let mode = Mode {
-            size: (output_info.logical_size.width as i32, output_info.logical_size.height as i32).into(),
+            size: (phys.width as i32, phys.height as i32).into(),
             refresh: output_info.refresh_mhz as i32,
         };
         output.change_current_state(
             Some(mode),
             Some(to_transform(output_info.rotation)),
-            Some(smithay::output::Scale::Fractional(output_info.scale_f32() as f64)),
+            Some(smithay::output::Scale::Fractional(output_info.scale_f64())),
             Some((0, 0).into()),
         );
         output.set_preferred(mode);
@@ -196,6 +210,8 @@ impl DlCompositorState {
             display_handle: dh.clone(),
             compositor_state,
             shm_state,
+            dmabuf_state,
+            dmabuf_global: None,
             xdg_shell_state,
             layer_shell_state,
             seat_state,
@@ -215,10 +231,13 @@ impl DlCompositorState {
             top_bar_height: init_inputs.top_bar_height,
             dock_reserved_height: init_inputs.dock_reserved_height,
             target_short_edge: DisplayPreset::Standard720.target_short_edge(),
+            display_preset: DisplayPreset::Standard720,
+            scale_override: DisplayScaleOverride::Auto,
             wm: WindowManager::new(),
             shell,
             window_map: HashMap::new(),
             surface_to_window: HashMap::new(),
+            destroyed_buffers: Vec::new(),
             cascade_index: 0,
             pointer_pos: (0.0, 0.0).into(),
             grabbed_touch_slot: None,
@@ -476,52 +495,126 @@ impl DlCompositorState {
         }
     }
 
+    /// Advertises `zwp_linux_dmabuf_v1` (v4 feedback) only after the live GPU renderer
+    /// verifies `EGL_EXT_image_dma_buf_import` support and queries real driver formats.
+    pub fn configure_zero_copy_caps(
+        &mut self,
+        dmabuf_import: bool,
+        explicit_sync: bool,
+        formats: Vec<DmabufFormat>,
+    ) {
+        self.capabilities.graphics.dmabuf_import = dmabuf_import;
+        self.capabilities.graphics.explicit_sync = explicit_sync;
+        self.shell.capabilities.graphics.dmabuf_import = dmabuf_import;
+        self.shell.capabilities.graphics.explicit_sync = explicit_sync;
+
+        if dmabuf_import && !formats.is_empty() && self.dmabuf_global.is_none() {
+            let global = match DmabufFeedbackBuilder::new(0, formats.clone()).build() {
+                Ok(feedback) => self
+                    .dmabuf_state
+                    .create_global_with_default_feedback::<Self>(&self.display_handle, &feedback),
+                Err(_) => self
+                    .dmabuf_state
+                    .create_global::<Self>(&self.display_handle, formats),
+            };
+            self.dmabuf_global = Some(global);
+        }
+    }
+
+    pub fn take_destroyed_buffers(&mut self) -> Vec<smithay::reexports::wayland_server::backend::ObjectId> {
+        core::mem::take(&mut self.destroyed_buffers)
+    }
+
+    fn apply_output_reconfig(&mut self, next: OutputInfo) {
+        if !self.output_info.differs_from(next) {
+            return;
+        }
+        let prev = self.output_info;
+        let prev_landscape = prev.logical_size.width >= prev.logical_size.height;
+        let new_landscape = next.logical_size.width >= next.logical_size.height;
+        let orientation_flipped = prev_landscape != new_landscape;
+        let logical_changed = prev.logical_size != next.logical_size
+            || prev.scale_120 != next.scale_120
+            || prev.safe_area != next.safe_area;
+
+        self.output_info = next;
+        self.shell.on_output_changed(self.output_info);
+        let inputs = self.layout_inputs();
+        self.top_bar_height = inputs.top_bar_height;
+        self.dock_reserved_height = inputs.dock_reserved_height;
+
+        // Smithay Mode.size is strictly physical output pixels (never logical size).
+        let phys = next.effective_physical_size();
+        let mode = Mode {
+            size: (phys.width as i32, phys.height as i32).into(),
+            refresh: next.refresh_mhz as i32,
+        };
+        self.output.change_current_state(
+            Some(mode),
+            Some(to_transform(next.rotation)),
+            Some(smithay::output::Scale::Fractional(next.scale_f64())),
+            Some((0, 0).into()),
+        );
+        self.output.set_preferred(mode);
+
+        // Push updated fractional scale immediately to every mapped client surface.
+        let surfaces: Vec<WlSurface> = self
+            .window_map
+            .values()
+            .filter_map(|w| w.toplevel().map(|t| t.wl_surface().clone()))
+            .collect();
+        for surf in surfaces {
+            self.sync_output_scale(&surf);
+        }
+
+        if logical_changed || orientation_flipped {
+            let work = inputs.work_area();
+            let ids: Vec<WindowId> = self.window_map.keys().copied().collect();
+            for (idx, id) in ids.into_iter().enumerate() {
+                let Some(rec) = self.wm.window(id).cloned() else { continue };
+                let next_rect = match rec.state {
+                    dl_core::WindowState::Maximized => work,
+                    dl_core::WindowState::Fullscreen => {
+                        Rect::new(0, 0, next.logical_size.width, next.logical_size.height)
+                    }
+                    dl_core::WindowState::Mapped if orientation_flipped => {
+                        LayoutEngine::initial_floating_rect(&inputs, rec.min_size, idx)
+                    }
+                    _ => LayoutEngine::clamp_into(rec.geometry, work, rec.min_size),
+                };
+                let _ = self.wm.move_resize(id, next_rect);
+                self.configure_toplevel(id, next_rect);
+                if let Some(snap) = self.snapshot(id) {
+                    self.emit(HostEvent::WindowUpdated(snap));
+                }
+            }
+        }
+    }
+
     pub fn handle_command(&mut self, cmd: HostCommand) {
         match cmd {
-            HostCommand::UpdateOutput { size, scale_120, refresh_mhz, rotation, safe_area } => {
-                let prev_landscape = self.output_info.logical_size.width >= self.output_info.logical_size.height;
-                let new_landscape = size.width >= size.height;
-                let orientation_flipped = prev_landscape != new_landscape;
-                self.output_info.logical_size = size;
-                self.output_info.scale_120 = scale_120;
-                self.output_info.refresh_mhz = refresh_mhz;
-                self.output_info.rotation = rotation;
-                self.output_info.safe_area = safe_area;
-                self.shell.on_output_changed(self.output_info);
-                let inputs = self.layout_inputs();
-                self.top_bar_height = inputs.top_bar_height;
-                self.dock_reserved_height = inputs.dock_reserved_height;
-                let mode = Mode {
-                    size: (size.width as i32, size.height as i32).into(),
-                    refresh: refresh_mhz as i32,
+            HostCommand::UpdateOutput {
+                physical_size,
+                size,
+                scale_120,
+                refresh_mhz,
+                rotation,
+                safe_area,
+            } => {
+                let next = OutputInfo {
+                    id: self.output_info.id,
+                    physical_size: if physical_size.is_empty() {
+                        OutputInfo::from_logical(self.output_info.id, size, scale_120, refresh_mhz, rotation, safe_area).physical_size
+                    } else {
+                        physical_size
+                    },
+                    logical_size: size,
+                    scale_120,
+                    refresh_mhz,
+                    rotation,
+                    safe_area,
                 };
-                self.output.change_current_state(
-                    Some(mode),
-                    Some(to_transform(rotation)),
-                    Some(smithay::output::Scale::Fractional(scale_120 as f64 / 120.0)),
-                    Some((0, 0).into()),
-                );
-                self.output.set_preferred(mode);
-                let work = inputs.work_area();
-                let ids: Vec<WindowId> = self.window_map.keys().copied().collect();
-                for (idx, id) in ids.into_iter().enumerate() {
-                    let Some(rec) = self.wm.window(id).cloned() else { continue };
-                    let next = match rec.state {
-                        dl_core::WindowState::Maximized => work,
-                        dl_core::WindowState::Fullscreen => {
-                            Rect::new(0, 0, size.width, size.height)
-                        }
-                        dl_core::WindowState::Mapped if orientation_flipped => {
-                            LayoutEngine::initial_floating_rect(&inputs, rec.min_size, idx)
-                        }
-                        _ => LayoutEngine::clamp_into(rec.geometry, work, rec.min_size),
-                    };
-                    let _ = self.wm.move_resize(id, next);
-                    self.configure_toplevel(id, next);
-                    if let Some(snap) = self.snapshot(id) {
-                        self.emit(HostEvent::WindowUpdated(snap));
-                    }
-                }
+                self.apply_output_reconfig(next);
             }
             HostCommand::PointerMotion { x, y, time_ms } => {
                 self.pointer_pos = (x, y).into();
@@ -839,6 +932,28 @@ impl DlCompositorState {
             HostCommand::SetTargetShortEdge(edge) => {
                 self.target_short_edge = edge;
             }
+            HostCommand::SetDisplayProfile { preset, scale_override } => {
+                self.display_preset = DisplayPreset::from_id(preset);
+                self.scale_override = DisplayScaleOverride::from_id(scale_override);
+                self.target_short_edge = self.display_preset.target_short_edge();
+                let phys = self.output_info.effective_physical_size();
+                let safe_phys = dl_core::Insets::new(
+                    (self.output_info.safe_area.top as f32 * self.output_info.scale_f32()).round() as u32,
+                    (self.output_info.safe_area.right as f32 * self.output_info.scale_f32()).round() as u32,
+                    (self.output_info.safe_area.bottom as f32 * self.output_info.scale_f32()).round() as u32,
+                    (self.output_info.safe_area.left as f32 * self.output_info.scale_f32()).round() as u32,
+                );
+                let next = self.display_preset.output_info(
+                    self.output_info.id,
+                    phys.width,
+                    phys.height,
+                    self.scale_override,
+                    self.output_info.refresh_mhz,
+                    self.output_info.rotation,
+                    safe_phys,
+                );
+                self.apply_output_reconfig(next);
+            }
             HostCommand::SetWallpaper { dark, width, height, rgba } => {
                 let expected = (width as usize)
                     .checked_mul(height as usize)
@@ -983,7 +1098,23 @@ impl CompositorHandler for DlCompositorState {
 }
 
 impl BufferHandler for DlCompositorState {
-    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+    fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        self.destroyed_buffers.push(buffer.id());
+    }
+}
+
+impl DmabufHandler for DlCompositorState {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(&mut self, _global: &DmabufGlobal, _dmabuf: Dmabuf, notifier: ImportNotifier) {
+        if self.capabilities.graphics.dmabuf_import {
+            let _ = notifier.successful::<Self>();
+        } else {
+            notifier.failed();
+        }
+    }
 }
 
 impl ShmHandler for DlCompositorState {
@@ -1226,6 +1357,7 @@ impl XdgActivationHandler for DlCompositorState {
 
 delegate_compositor!(DlCompositorState);
 delegate_shm!(DlCompositorState);
+delegate_dmabuf!(DlCompositorState);
 delegate_xdg_shell!(DlCompositorState);
 delegate_layer_shell!(DlCompositorState);
 delegate_xdg_decoration!(DlCompositorState);
@@ -1297,7 +1429,27 @@ fn char_to_evdev(ch: char) -> Option<(u32, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::char_to_evdev;
+    use super::*;
+    use dl_core::{
+        DisplayCapabilities, GraphicsCapabilities, InputCapabilities, Insets,
+        IntegrationCapabilities, Rotation, Size, SystemCapabilities,
+    };
+    use smithay::reexports::wayland_server::Display;
+
+    fn test_caps() -> PlatformCapabilities {
+        PlatformCapabilities {
+            graphics: GraphicsCapabilities::default(),
+            display: DisplayCapabilities {
+                rotation: true,
+                multiple_outputs: true,
+                refresh_rate_control: true,
+                safe_area_insets: true,
+            },
+            input: InputCapabilities { touch: true, pointer: true, keyboard: true, stylus: false },
+            system: SystemCapabilities::default(),
+            integration: IntegrationCapabilities { clipboard: true, ime: true, file_portal: false },
+        }
+    }
 
     #[test]
     fn maps_ime_text_chars_to_evdev_and_shift() {
@@ -1308,5 +1460,71 @@ mod tests {
         assert_eq!(char_to_evdev('|'), Some((43, true)));
         assert_eq!(char_to_evdev('/'), Some((53, false)));
         assert_eq!(char_to_evdev('?'), Some((53, true)));
+    }
+
+    #[test]
+    fn smithay_mode_is_physical_and_same_aspect_switch_preserves_windows() {
+        static TEST_XKB_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        let xkb_root = TEST_XKB_DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("dl-comp-xkb-shared-{}", std::process::id()));
+            crate::keymap::ensure_xkb_config_root(&dir).expect("ensure xkb").expect("xkb root")
+        });
+        std::env::set_var("XKB_CONFIG_ROOT", xkb_root);
+        let display: Display<DlCompositorState> = Display::new().unwrap();
+        let qhd = DisplayPreset::Standard720.output_info(
+            1,
+            3168,
+            1440,
+            DisplayScaleOverride::Auto,
+            144_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let mut st = DlCompositorState::new(&display.handle(), qhd, test_caps(), None).unwrap();
+
+        // Physical Smithay Mode must be 3168x1440 (NOT logical 1584x720).
+        let mode0 = st.output.current_mode().unwrap();
+        assert_eq!((mode0.size.w, mode0.size.h), (3168, 1440));
+        assert_eq!(st.output_info.logical_size, Size::new(1584, 720));
+        assert_eq!(st.output_info.scale_120, 240);
+
+        let w1 = st.wm.create_window(WindowRole::Toplevel, "org.dl.terminal", "Terminal", Rect::new(40, 60, 800, 500));
+        st.wm.map_window(w1).unwrap();
+        st.wm.focus_window(w1).unwrap();
+
+        // Same aspect ratio (2.2:1) transition: 3168x1440 -> 2376x1080 MUST update mode + scale_120 (240 -> 180)
+        // while keeping 1584x720 logical geometry and preserving the open window & focus.
+        let fhd = DisplayPreset::Standard720.output_info(
+            1,
+            2376,
+            1080,
+            DisplayScaleOverride::Auto,
+            120_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        st.handle_command(HostCommand::UpdateOutput {
+            physical_size: fhd.physical_size,
+            size: fhd.logical_size,
+            scale_120: fhd.scale_120,
+            refresh_mhz: fhd.refresh_mhz,
+            rotation: fhd.rotation,
+            safe_area: fhd.safe_area,
+        });
+        let mode1 = st.output.current_mode().unwrap();
+        assert_eq!((mode1.size.w, mode1.size.h), (2376, 1080));
+        assert_eq!(st.output_info.logical_size, Size::new(1584, 720));
+        assert_eq!(st.output_info.scale_120, 180);
+        assert_eq!(st.wm.focused_window(), Some(w1));
+        assert_eq!(st.wm.window(w1).unwrap().geometry, Rect::new(40, 60, 800, 500));
+
+        // Live display profile override updates compositor immediately without restart.
+        st.handle_command(HostCommand::SetDisplayProfile {
+            preset: DisplayPreset::Fhd1080.id(),
+            scale_override: DisplayScaleOverride::Scale100.id(),
+        });
+        assert_eq!(st.output_info.scale_120, 120);
+        assert_eq!(st.output_info.logical_size, Size::new(2376, 1080));
+        assert_eq!(st.wm.focused_window(), Some(w1));
     }
 }

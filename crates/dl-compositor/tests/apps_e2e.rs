@@ -79,14 +79,14 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
         let _ = ev_tx_cb.lock().unwrap().send(ev);
     });
 
-    let portrait = OutputInfo {
-        id: 1,
-        logical_size: Size::new(412, 915),
-        scale_120: 240,
-        refresh_mhz: 120_000,
-        rotation: Rotation::Normal,
-        safe_area: Insets::new(42, 0, 24, 0),
-    };
+    let portrait = OutputInfo::from_logical(
+        1,
+        Size::new(412, 915),
+        240,
+        120_000,
+        Rotation::Normal,
+        Insets::new(42, 0, 24, 0),
+    );
     let caps = PlatformCapabilities {
         graphics: GraphicsCapabilities::default(),
         display: DisplayCapabilities { rotation: true, multiple_outputs: true, refresh_rate_control: true, safe_area_insets: true },

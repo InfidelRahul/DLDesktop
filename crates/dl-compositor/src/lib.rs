@@ -1,6 +1,8 @@
 //! `dl-compositor`: portable Smithay-based multi-client Wayland compositor driven by `dl-core`.
 
 pub(crate) mod chrome;
+#[cfg(target_os = "android")]
+pub mod dmabuf_android;
 pub mod events;
 pub mod keymap;
 #[cfg(not(target_os = "android"))]

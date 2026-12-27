@@ -10,6 +10,7 @@ use std::ffi::{c_char, c_int, c_uint, c_void};
 
 use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode, WindowId};
 use dl_shell::{GlassSurface, SceneCommand};
+use smithay::backend::allocator::{Buffer as _, Format as DmabufFormat};
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::backend::ObjectId;
@@ -19,9 +20,12 @@ use smithay::reexports::wayland_server::Resource;
 use smithay::wayland::compositor::{
     with_states, with_surface_tree_downward, SubsurfaceCachedState, TraversalAction,
 };
+use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shm::with_buffer_contents;
+use smithay::wayland::viewporter::ViewportCachedState;
 
 use crate::chrome::{rasterize_span_to_canvas, span_bounds_and_key};
+use crate::dmabuf_android::{AndroidZeroCopyCaps, DmabufAndroidApi};
 use crate::state::DlCompositorState;
 
 const RTLD_LAZY: c_int = 1;
@@ -97,8 +101,8 @@ void main() {\n\
 //   5 = Wallpaper photo (subtle saturation lift)
 //   6 = BGRA -> RGBA premul clipped to bottom-rounded window corners
 //   7 = BGRX -> RGB1 clipped to bottom-rounded window corners
-//   8 = (unused, reserved)
-//   9 = (unused, reserved)
+//   8 = zero-copy RGBA/DMA-BUF clipped to bottom-rounded window corners
+//   9 = zero-copy opaque RGB1/DMA-BUF clipped to bottom-rounded window corners
 const FRAG_SRC: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
@@ -169,6 +173,18 @@ void main() {\n\
         col = clamp(mix(vec3(luma), col, 1.18), 0.0, 1.0);\n\
         col = clamp((col - 0.5) * 1.07 + 0.5, 0.0, 1.0);\n\
         gl_FragColor = vec4(col, 1.0);\n\
+    } else if (u_swizzle == 8 || u_swizzle == 9) {\n\
+        float mask = 1.0;\n\
+        if (v_local.y > 0.5) {\n\
+            vec2 halfSz = u_rect_size * 0.5;\n\
+            float r = min(u_radius, min(halfSz.x, halfSz.y));\n\
+            vec2 p = (v_local - 0.5) * u_rect_size;\n\
+            float d = sdRoundBox(p, halfSz, r);\n\
+            mask = clamp(0.5 - d, 0.0, 1.0);\n\
+        }\n\
+        vec4 c = texture2D(u_tex, v_uv);\n\
+        float a = (u_swizzle == 9) ? 1.0 : c.a;\n\
+        gl_FragColor = vec4(c.r * mask, c.g * mask, c.b * mask, a * mask);\n\
     } else {\n\
         gl_FragColor = texture2D(u_tex, v_uv);\n\
     }\n\
@@ -468,15 +484,18 @@ struct ChromeTex {
 
 struct WindowTex {
     tex_id: c_uint,
+    egl_image: *mut c_void,
     revision: u64,
     width: f32,
     height: f32,
     swizzle: c_int,
+    buffer_id: Option<ObjectId>,
 }
 
 pub struct EglPresenter {
     egl: EglApi,
     gl: GlesApi,
+    dmabuf_api: Option<DmabufAndroidApi>,
     display: *mut c_void,
     config: *mut c_void,
     context: *mut c_void,
@@ -655,6 +674,7 @@ impl EglPresenter {
             Ok(Self {
                 egl,
                 gl,
+                dmabuf_api: None,
                 display: dpy,
                 config,
                 context: ctx,
@@ -735,9 +755,51 @@ impl EglPresenter {
         if self.program.is_none() {
             self.program = Some(build_program(&self.gl)?);
         }
+        if self.dmabuf_api.is_none() {
+            self.dmabuf_api = Some(DmabufAndroidApi::probe(self.display));
+        }
         self.last_scene.clear();
         self.force_redraw = true;
         Ok(())
+    }
+
+    pub fn zero_copy_caps(&self) -> AndroidZeroCopyCaps {
+        self.dmabuf_api.as_ref().map(|a| a.caps).unwrap_or_default()
+    }
+
+    pub fn query_dmabuf_formats(&self) -> Vec<DmabufFormat> {
+        match self.dmabuf_api.as_ref() {
+            Some(api) => unsafe { api.query_dmabuf_formats(self.display) },
+            None => Vec::new(),
+        }
+    }
+
+    pub fn export_release_fence(&self) -> Option<std::os::unix::io::OwnedFd> {
+        unsafe { self.dmabuf_api.as_ref()?.export_release_fence(self.display) }
+    }
+
+    /// Releases cached zero-copy `EGLImageKHR` + textures for Wayland buffers destroyed by clients.
+    pub fn destroy_buffers(&mut self, destroyed_ids: Vec<ObjectId>) {
+        if destroyed_ids.is_empty() {
+            return;
+        }
+        let dpy = self.display;
+        let gl = &self.gl;
+        let api = self.dmabuf_api.as_ref();
+        self.window_textures.retain(|_, wt| {
+            let dead = wt.buffer_id.as_ref().is_some_and(|bid| destroyed_ids.contains(bid));
+            if dead {
+                unsafe {
+                    if !wt.egl_image.is_null() {
+                        if let Some(a) = api {
+                            a.destroy_image(dpy, wt.egl_image);
+                        }
+                    }
+                    (gl.delete_textures)(1, &wt.tex_id);
+                }
+            }
+            !dead
+        });
     }
 
     pub fn detach_surface(&mut self) {
@@ -751,6 +813,11 @@ impl EglPresenter {
                     }
                 }
                 for (_, wt) in self.window_textures.drain() {
+                    if !wt.egl_image.is_null() {
+                        if let Some(ref api) = self.dmabuf_api {
+                            api.destroy_image(self.display, wt.egl_image);
+                        }
+                    }
                     (self.gl.delete_textures)(1, &wt.tex_id);
                 }
                 if let Some(prog) = self.program.take() {
@@ -1205,6 +1272,7 @@ impl EglPresenter {
                 }
             }
             let uploaded = with_states(&surf, |states| {
+                let vp = states.cached_state.get::<ViewportCachedState>().current().clone();
                 let Some(rs) = states.data_map.get::<RendererSurfaceStateUserData>() else {
                     return None;
                 };
@@ -1214,7 +1282,72 @@ impl EglPresenter {
                 let Some(buf) = guard.buffer() else {
                     return None;
                 };
+                let buf_id = buf.id();
                 let buf_scale = guard.buffer_scale().max(1) as f32;
+
+                // 1. Zero-copy DMA-BUF GPU import path (no CPU readback or memcpy).
+                if let (Some(api), Ok(dmabuf)) = (self.dmabuf_api.as_ref(), get_dmabuf(buf)) {
+                    if api.caps.dmabuf_import {
+                        let dsz = dmabuf.size();
+                        let fourcc = dmabuf.format().code as u32;
+                        let opaque = matches!(
+                            fourcc,
+                            0x3432_5258 /* XRGB8888 */ | 0x3432_4258 /* XBGR8888 */
+                        );
+                        let wt = self
+                            .window_textures
+                            .entry(obj_id.clone())
+                            .or_insert_with(|| WindowTex {
+                                tex_id: create_configured_texture(&self.gl),
+                                egl_image: core::ptr::null_mut(),
+                                revision: u64::MAX,
+                                width: 0.0,
+                                height: 0.0,
+                                swizzle: if opaque { 9 } else { 8 },
+                                buffer_id: Some(buf_id.clone()),
+                            });
+                        if !wt.egl_image.is_null() {
+                            api.destroy_image(self.display, wt.egl_image);
+                            wt.egl_image = core::ptr::null_mut();
+                        }
+                        if let Ok(img) = api.import_dmabuf_into_texture(
+                            self.display,
+                            dmabuf,
+                            wt.tex_id,
+                            self.gl.bind_texture,
+                            None,
+                        ) {
+                            let (mut lw, mut lh) = (dsz.w as f32 / buf_scale, dsz.h as f32 / buf_scale);
+                            if let Some(dst) = vp.dst {
+                                if dst.w > 0 && dst.h > 0 {
+                                    lw = dst.w as f32;
+                                    lh = dst.h as f32;
+                                }
+                            } else if let Some(src) = vp.src {
+                                if src.size.w > 0.0 && src.size.h > 0.0 {
+                                    lw = src.size.w as f32;
+                                    lh = src.size.h as f32;
+                                }
+                            }
+                            wt.egl_image = img;
+                            wt.revision = rev;
+                            wt.width = lw;
+                            wt.height = lh;
+                            wt.swizzle = if opaque { 9 } else { 8 };
+                            wt.buffer_id = Some(buf_id);
+                            return Some((
+                                wt.tex_id,
+                                base_x + (ox as f32) * scale,
+                                base_y + (oy as f32) * scale,
+                                lw * scale,
+                                lh * scale,
+                                wt.swizzle,
+                            ));
+                        }
+                    }
+                }
+
+                // 2. Fallback: wl_shm buffer upload path.
                 let res = with_buffer_contents(buf, |ptr, len, data| {
                     let swizzle = match data.format {
                         ShmFormat::Argb8888 => 1,
@@ -1236,11 +1369,19 @@ impl EglPresenter {
                         .entry(obj_id.clone())
                         .or_insert_with(|| WindowTex {
                             tex_id: create_configured_texture(&self.gl),
+                            egl_image: core::ptr::null_mut(),
                             revision: u64::MAX,
                             width: 0.0,
                             height: 0.0,
                             swizzle,
+                            buffer_id: Some(buf_id.clone()),
                         });
+                    if !wt.egl_image.is_null() {
+                        if let Some(ref api) = self.dmabuf_api {
+                            api.destroy_image(self.display, wt.egl_image);
+                        }
+                        wt.egl_image = core::ptr::null_mut();
+                    }
                     let tex_id = wt.tex_id;
                     (self.gl.bind_texture)(GL_TEXTURE_2D, tex_id);
                     (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
@@ -1276,12 +1417,24 @@ impl EglPresenter {
                             self.tight_scratch.as_ptr() as *const c_void,
                         );
                     }
-                    let lw = (data.width as f32) / buf_scale;
-                    let lh = (data.height as f32) / buf_scale;
+                    // Apply wp_viewporter destination/source size so fractional-scale clients render 1:1 native.
+                    let (mut lw, mut lh) = ((data.width as f32) / buf_scale, (data.height as f32) / buf_scale);
+                    if let Some(dst) = vp.dst {
+                        if dst.w > 0 && dst.h > 0 {
+                            lw = dst.w as f32;
+                            lh = dst.h as f32;
+                        }
+                    } else if let Some(src) = vp.src {
+                        if src.size.w > 0.0 && src.size.h > 0.0 {
+                            lw = src.size.w as f32;
+                            lh = src.size.h as f32;
+                        }
+                    }
                     wt.revision = rev;
                     wt.width = lw;
                     wt.height = lh;
                     wt.swizzle = swizzle;
+                    wt.buffer_id = Some(buf_id);
                     Some((
                         tex_id,
                         base_x + (ox as f32) * scale,
@@ -1307,10 +1460,18 @@ impl EglPresenter {
             } else {
                 (w, h, 1.0, 1.0)
             };
-            let rounded_swizzle = if (scale - 1.0).abs() < 0.01 && (swizzle == 1 || swizzle == 2) {
-                (self.gl.uniform_2f)(prog.u_rect_size, dw, dh);
-                (self.gl.uniform_1f)(prog.u_radius, corner_radius);
-                swizzle + 5
+            let rounded_swizzle = if (scale - 1.0).abs() < 0.01 {
+                if swizzle == 1 || swizzle == 2 {
+                    (self.gl.uniform_2f)(prog.u_rect_size, dw, dh);
+                    (self.gl.uniform_1f)(prog.u_radius, corner_radius);
+                    swizzle + 5
+                } else if swizzle == 8 || swizzle == 9 {
+                    (self.gl.uniform_2f)(prog.u_rect_size, dw, dh);
+                    (self.gl.uniform_1f)(prog.u_radius, corner_radius);
+                    swizzle
+                } else {
+                    swizzle
+                }
             } else {
                 swizzle
             };
@@ -1506,6 +1667,11 @@ impl EglPresenter {
                 if seen_surfaces.contains(id) {
                     true
                 } else {
+                    if !wt.egl_image.is_null() {
+                        if let Some(ref api) = self.dmabuf_api {
+                            api.destroy_image(self.display, wt.egl_image);
+                        }
+                    }
                     (gl.delete_textures)(1, &wt.tex_id);
                     false
                 }
@@ -1542,10 +1708,13 @@ mod tests {
 
     #[test]
     fn android_gles2_presenter_renders_shell_scene_to_pbuffer() {
-        let tmp = std::env::temp_dir().join(format!("dl-gles-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        if let Some(xkb_root) = crate::keymap::ensure_xkb_config_root(&tmp).expect("ensure xkb") {
-            std::env::set_var("XKB_CONFIG_ROOT", &xkb_root);
+        static TEST_XKB_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        let xkb_root = TEST_XKB_DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("dl-gles-xkb-shared-{}", std::process::id()));
+            crate::keymap::ensure_xkb_config_root(&dir).expect("ensure xkb").expect("xkb root")
+        });
+        if std::env::var_os("XKB_CONFIG_ROOT").is_none() {
+            std::env::set_var("XKB_CONFIG_ROOT", xkb_root);
         }
 
         let mut presenter =
@@ -1554,14 +1723,14 @@ mod tests {
         presenter.attach_pbuffer(360, 640).expect("attach pbuffer");
 
         let display: Display<DlCompositorState> = Display::new().unwrap();
-        let output_info = OutputInfo {
-            id: 1,
-            logical_size: Size::new(360, 640),
-            scale_120: 120,
-            refresh_mhz: 60_000,
-            rotation: Rotation::Normal,
-            safe_area: Insets::zero(),
-        };
+        let output_info = OutputInfo::from_physical(
+            1,
+            Size::new(360, 640),
+            120,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         let mut caps = PlatformCapabilities {
             graphics: GraphicsCapabilities {
                 hardware_acceleration: true,
@@ -1621,6 +1790,16 @@ mod tests {
 
         let rendered = presenter.render_scene(&state).expect("render shell scene");
         assert!(rendered);
+        let zc = presenter.zero_copy_caps();
+        let fmts = presenter.query_dmabuf_formats();
+        eprintln!(
+            "live EGL zero-copy probe: dmabuf_import={} modifiers={} ahb_interop={} explicit_sync={} formats={}",
+            zc.dmabuf_import,
+            zc.dmabuf_modifiers,
+            zc.ahb_interop,
+            zc.explicit_sync,
+            fmts.len()
+        );
         assert!(
             presenter
                 .wallpaper_cache
@@ -1645,7 +1824,6 @@ mod tests {
             );
         }
         let non_zero = pixels.chunks_exact(4).filter(|p| p[0] | p[1] | p[2] != 0).count();
-        let _ = std::fs::remove_dir_all(&tmp);
         assert!(non_zero > 1000, "expected rendered shell pixels, got {non_zero}");
     }
 }

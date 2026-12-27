@@ -218,7 +218,19 @@ impl DlCompositorServer {
                                 p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
                             } {
                                 Ok(()) => {
+                                    let zc = p.zero_copy_caps();
+                                    let fmts = p.query_dmabuf_formats();
+                                    let fmt_count = fmts.len();
+                                    st.configure_zero_copy_caps(zc.dmabuf_import, zc.explicit_sync, fmts);
+                                    st.emit(HostEvent::GpuCapsReported {
+                                        dmabuf_import: zc.dmabuf_import,
+                                        dmabuf_modifiers: zc.dmabuf_modifiers,
+                                        ahb_interop: zc.ahb_interop,
+                                        explicit_sync: zc.explicit_sync,
+                                        format_count: fmt_count,
+                                    });
                                     sync_output_to_surface(p, st);
+                                    p.destroy_buffers(st.take_destroyed_buffers());
                                     match p.render_scene(st) {
                                         Ok(true) => {
                                             st.frames_committed += 1;
@@ -241,6 +253,7 @@ impl DlCompositorServer {
                     HostCommand::Vsync { timestamp_ms } => {
                         if let Some(ref mut p) = presenter {
                             sync_output_to_surface(p, st);
+                            p.destroy_buffers(st.take_destroyed_buffers());
                             match p.render_scene(st) {
                                 Ok(true) => {
                                     st.frames_committed += 1;
@@ -282,36 +295,40 @@ impl DlCompositorServer {
     }
 }
 
-/// Keeps compositor logical output aspect strictly locked to the real EGL surface
-/// so rotation frames never stretch horizontally or vertically.
+/// Keeps compositor physical mode and logical geometry strictly synced to the live EGL surface,
+/// including same-aspect-ratio transitions such as `3168x1440 <-> 2376x1080`.
 fn sync_output_to_surface(presenter: &EglPresenter, st: &mut DlCompositorState) {
     let Some((vw, vh)) = presenter.query_surface_size() else { return };
     if vw < 320 || vh < 240 {
         return;
     }
-    let lw = st.output_info.logical_size.width.max(1);
-    let lh = st.output_info.logical_size.height.max(1);
-    let surf_aspect = vw as f32 / vh as f32;
-    let out_aspect = lw as f32 / lh as f32;
-    if (surf_aspect - out_aspect).abs() > 0.03 {
-        let short_px = vw.min(vh).max(320) as f32;
-        let scale_f = if st.target_short_edge == 0 {
-            1.0
-        } else {
-            (short_px / st.target_short_edge.max(360) as f32).clamp(0.5, 4.0)
-        };
-        let scale_120 = (scale_f * 120.0).round().max(60.0) as u32;
-        let exact_scale = scale_120 as f32 / 120.0;
-        let new_lw = ((vw as f32) / exact_scale).round().max(320.0) as u32;
-        let new_lh = ((vh as f32) / exact_scale).round().max(240.0) as u32;
-        st.handle_command(HostCommand::UpdateOutput {
-            size: dl_core::Size::new(new_lw, new_lh),
-            scale_120,
-            refresh_mhz: st.output_info.refresh_mhz,
-            rotation: st.output_info.rotation,
-            safe_area: st.output_info.safe_area,
-        });
+    let cur_phys = st.output_info.effective_physical_size();
+    if cur_phys.width == vw && cur_phys.height == vh {
+        return;
     }
+    let safe_phys = dl_core::Insets::new(
+        (st.output_info.safe_area.top as f32 * st.output_info.scale_f32()).round() as u32,
+        (st.output_info.safe_area.right as f32 * st.output_info.scale_f32()).round() as u32,
+        (st.output_info.safe_area.bottom as f32 * st.output_info.scale_f32()).round() as u32,
+        (st.output_info.safe_area.left as f32 * st.output_info.scale_f32()).round() as u32,
+    );
+    let next = st.display_preset.output_info(
+        st.output_info.id,
+        vw,
+        vh,
+        st.scale_override,
+        st.output_info.refresh_mhz,
+        st.output_info.rotation,
+        safe_phys,
+    );
+    st.handle_command(HostCommand::UpdateOutput {
+        physical_size: next.physical_size,
+        size: next.logical_size,
+        scale_120: next.scale_120,
+        refresh_mhz: next.refresh_mhz,
+        rotation: next.rotation,
+        safe_area: next.safe_area,
+    });
 }
 
 extern "C" {

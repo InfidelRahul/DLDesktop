@@ -6,6 +6,7 @@ use dl_ipc::{AppEntry, PowerAction};
 #[derive(Clone, Debug)]
 pub enum HostCommand {
     UpdateOutput {
+        physical_size: Size,
         size: Size,
         scale_120: u32,
         refresh_mhz: u32,
@@ -36,6 +37,7 @@ pub enum HostCommand {
     SetDate(String),
     SetNotchRect(Option<Rect>),
     SetTargetShortEdge(u32),
+    SetDisplayProfile { preset: u8, scale_override: u8 },
     SetWallpaper { dark: bool, width: u32, height: u32, rgba: Vec<u8> },
     FocusWindow(WindowId),
     MoveResizeWindow { id: WindowId, rect: Rect },
@@ -72,6 +74,13 @@ pub enum HostEvent {
     LaunchAppRequested { desktop_id: String },
     PowerRequested(PowerAction),
     FrameCommitted { count: u64 },
+    GpuCapsReported {
+        dmabuf_import: bool,
+        dmabuf_modifiers: bool,
+        ahb_interop: bool,
+        explicit_sync: bool,
+        format_count: usize,
+    },
     Error(String),
     Stopped,
 }

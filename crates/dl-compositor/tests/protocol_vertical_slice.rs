@@ -230,14 +230,14 @@ fn vertical_slice_multi_client_touch_and_rotation() {
         let _ = ev_tx_cb.lock().unwrap().send(ev);
     });
 
-    let portrait = OutputInfo {
-        id: 1,
-        logical_size: Size::new(412, 915),
-        scale_120: 300, // 2.5x
-        refresh_mhz: 120_000,
-        rotation: Rotation::Normal,
-        safe_area: Insets::new(42, 0, 24, 0),
-    };
+    let portrait = OutputInfo::from_logical(
+        1,
+        Size::new(412, 915),
+        300, // 2.5x
+        120_000,
+        Rotation::Normal,
+        Insets::new(42, 0, 24, 0),
+    );
     let caps = PlatformCapabilities {
         graphics: GraphicsCapabilities { hardware_acceleration: false, dmabuf_import: false, explicit_sync: false, blur_supported: false },
         display: DisplayCapabilities { rotation: true, multiple_outputs: true, refresh_rate_control: true, safe_area_insets: true },
@@ -302,6 +302,7 @@ fn vertical_slice_multi_client_touch_and_rotation() {
     // 3. Rotate to landscape -> window stays mapped & clamped inside new work area.
     handle
         .send(HostCommand::UpdateOutput {
+            physical_size: Size::new(2288, 1030),
             size: Size::new(915, 412),
             scale_120: 300,
             refresh_mhz: 120_000,
@@ -319,9 +320,9 @@ fn vertical_slice_multi_client_touch_and_rotation() {
     assert!(updated.geometry.bottom() <= 412 - 16 - 72);
     assert!(updated.focused);
 
-    // 3b. Tap shell titlebar Close button on Client 1 -> client receives xdg_toplevel.close.
-    let close_x = updated.geometry.x as f64 + updated.geometry.width as f64 - 22.0;
-    let close_y = updated.geometry.y as f64 + 22.0;
+    // 3b. Tap left-side shell titlebar Close traffic light on Client 1 -> client receives xdg_toplevel.close.
+    let close_x = updated.geometry.x as f64 + 22.0;
+    let close_y = updated.geometry.y as f64 + 20.0;
     handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 40 }).unwrap();
     handle.send(HostCommand::TouchUp { slot: 0, time_ms: 50 }).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
