@@ -396,7 +396,15 @@ impl WaylandApp for TerminalApp {
                     break;
                 }
                 let line = buf.row_string(row);
-                canvas.draw_text(pad_x, y, line.trim_end(), t.text_primary, 1, Some(canvas.width().saturating_sub(16) as u32));
+                canvas.draw_text_ttf(
+                    pad_x,
+                    y,
+                    line.trim_end(),
+                    t.text_primary,
+                    dl_ui::FontFace::Mono,
+                    10.0,
+                    Some(canvas.width().saturating_sub(16) as u32),
+                );
             }
             let cx = pad_x + (buf.cx * ADVANCE_X) as i32;
             let cy = pad_y + (buf.cy * LINE_H) as i32;
