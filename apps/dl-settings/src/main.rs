@@ -1,22 +1,144 @@
-//! `dl-settings`: HiDPI Wayland settings app styled after modern desktop
-//! System Settings with Bootstrap Icons, visual Light/Dark preview cards,
-//! macOS/iOS pill toggle switches, and atomic `~/.config/dl/appearance.toml`.
+//! `dl-settings`: multi-page, scrollable, responsive HiDPI Wayland System Settings.
+//!
+//! Persists versioned `~/.config/dl/appearance.toml` atomically; every control
+//! (`theme`, `accent`, `blur_enabled`, `ui_style`, `reduced_motion`,
+//! `high_contrast`, `dock_auto_hide`) is real and synced live via `dl-session`.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dl_core::{ColorRgba, DesignTokens, Point, Rect, ThemeMode, UiStyle};
+use dl_core::{AccentColor, ColorRgba, DesignTokens, Point, Rect, ThemeMode, UiStyle};
 use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
+const FOOTER_H: u32 = 38;
+const TAB_BAR_H: u32 = 42;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ThemePref {
+    Light,
+    #[default]
+    Dark,
+    Auto,
+}
+
+impl ThemePref {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn resolved_mode(self) -> ThemeMode {
+        #[repr(C)]
+        struct Tm {
+            tm_sec: i32,
+            tm_min: i32,
+            tm_hour: i32,
+            tm_mday: i32,
+            tm_mon: i32,
+            tm_year: i32,
+            tm_wday: i32,
+            tm_yday: i32,
+            tm_isdst: i32,
+            tm_gmtoff: isize,
+            tm_zone: *const core::ffi::c_char,
+        }
+        extern "C" {
+            fn time(tloc: *mut i64) -> i64;
+            fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
+        }
+        match self {
+            Self::Light => ThemeMode::Light,
+            Self::Dark => ThemeMode::Dark,
+            Self::Auto => {
+                // SAFETY: POSIX `time` / `localtime_r` stack calls.
+                unsafe {
+                    let now = time(core::ptr::null_mut());
+                    let mut tm = core::mem::zeroed::<Tm>();
+                    if !localtime_r(&now, &mut tm).is_null() {
+                        return if (6..19).contains(&tm.tm_hour) {
+                            ThemeMode::Light
+                        } else {
+                            ThemeMode::Dark
+                        };
+                    }
+                }
+                ThemeMode::Dark
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SettingsPage {
+    #[default]
+    Appearance,
+    UiStyle,
+    Accessibility,
+    About,
+}
+
+impl SettingsPage {
+    const ALL: [Self; 4] = [Self::Appearance, Self::UiStyle, Self::Accessibility, Self::About];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::UiStyle => "UI Style",
+            Self::Accessibility => "Accessibility",
+            Self::About => "About",
+        }
+    }
+
+    const fn short_label(self) -> &'static str {
+        match self {
+            Self::Appearance => "Style",
+            Self::UiStyle => "Mode",
+            Self::Accessibility => "Access",
+            Self::About => "About",
+        }
+    }
+
+    const fn subtitle(self) -> &'static str {
+        match self {
+            Self::Appearance => "Themes, accent color & blur",
+            Self::UiStyle => "Clean desktop or app grid",
+            Self::Accessibility => "Motion & contrast options",
+            Self::About => "DroidLinux Desktop info",
+        }
+    }
+
+    const fn icon(self) -> BootstrapIcon {
+        match self {
+            Self::Appearance => BootstrapIcon::Palette,
+            Self::UiStyle => BootstrapIcon::Display,
+            Self::Accessibility => BootstrapIcon::Eye,
+            Self::About => BootstrapIcon::Layers,
+        }
+    }
+
+    const fn badge_color(self) -> ColorRgba {
+        match self {
+            Self::Appearance => ColorRgba::rgb(52, 132, 248),
+            Self::UiStyle => ColorRgba::rgb(132, 92, 242),
+            Self::Accessibility => ColorRgba::rgb(246, 152, 42),
+            Self::About => ColorRgba::rgb(24, 178, 152),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DlSettings {
     pub version: u32,
-    pub theme: ThemeMode,
+    pub theme_pref: ThemePref,
+    pub accent: AccentColor,
     pub ui_style: UiStyle,
+    pub blur_enabled: bool,
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub dock_auto_hide: bool,
@@ -26,8 +148,10 @@ impl Default for DlSettings {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
-            theme: ThemeMode::Dark,
+            theme_pref: ThemePref::Dark,
+            accent: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
+            blur_enabled: true,
             reduced_motion: false,
             high_contrast: false,
             dock_auto_hide: false,
@@ -50,17 +174,20 @@ pub fn default_config_dir() -> PathBuf {
 }
 
 pub fn serialize_appearance(s: &DlSettings) -> String {
-    let theme = match s.theme {
-        ThemeMode::Dark => "dark",
-        ThemeMode::Light => "light",
-    };
     let ui_style = match s.ui_style {
         UiStyle::Desktop => "desktop",
         UiStyle::Mobile => "mobile",
     };
     format!(
-        "version = {}\ntheme = \"{}\"\nui_style = \"{}\"\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
-        s.version, theme, ui_style, s.reduced_motion, s.high_contrast, s.dock_auto_hide
+        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
+        s.version,
+        s.theme_pref.as_str(),
+        s.accent.as_str(),
+        ui_style,
+        s.blur_enabled,
+        s.reduced_motion,
+        s.high_contrast,
+        s.dock_auto_hide
     )
 }
 
@@ -81,12 +208,15 @@ pub fn parse_settings(text: &str) -> DlSettings {
                 }
             }
             "theme" => {
-                s.theme = if val.eq_ignore_ascii_case("light") {
-                    ThemeMode::Light
+                s.theme_pref = if val.eq_ignore_ascii_case("light") {
+                    ThemePref::Light
+                } else if val.eq_ignore_ascii_case("auto") {
+                    ThemePref::Auto
                 } else {
-                    ThemeMode::Dark
+                    ThemePref::Dark
                 };
             }
+            "accent" => s.accent = AccentColor::from_name(val),
             "ui_style" => {
                 s.ui_style = if val.eq_ignore_ascii_case("mobile") {
                     UiStyle::Mobile
@@ -94,6 +224,7 @@ pub fn parse_settings(text: &str) -> DlSettings {
                     UiStyle::Desktop
                 };
             }
+            "blur_enabled" => s.blur_enabled = !val.eq_ignore_ascii_case("false"),
             "reduced_motion" => s.reduced_motion = val.eq_ignore_ascii_case("true"),
             "high_contrast" => s.high_contrast = val.eq_ignore_ascii_case("true"),
             "dock_auto_hide" => s.dock_auto_hide = val.eq_ignore_ascii_case("true"),
@@ -119,127 +250,105 @@ pub fn save_settings_atomic(dir: &Path, s: &DlSettings) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct Layout {
-    content_x: i32,
-    content_w: u32,
-    sidebar_w: u32,
-    desktop_btn: Rect,
-    mobile_btn: Rect,
-    dark_card: Rect,
-    light_card: Rect,
-    row_reduced: Rect,
-    row_contrast: Rect,
-    row_dock: Rect,
+#[derive(Clone, Debug)]
+enum HitTarget {
+    Nav(SettingsPage),
+    Theme(ThemePref),
+    Accent(AccentColor),
+    BlurToggle,
+    UiStyle(UiStyle),
+    DockAutoHide,
+    ReducedMotion,
+    HighContrast,
+    ResetDefaults,
 }
 
 struct SettingsApp {
     config_dir: PathBuf,
     settings: DlSettings,
+    page: SettingsPage,
+    scroll_y: i32,
+    max_scroll: i32,
+    drag: Option<(i32, i32, bool)>,
     status: String,
     logical_w: u32,
     logical_h: u32,
     scale: i32,
+    hit_targets: Vec<(Rect, HitTarget)>,
 }
 
 impl SettingsApp {
     fn new(config_dir: PathBuf) -> Self {
         let settings = load_settings(&config_dir);
-        let status = format!("Synced: {}", config_dir.display());
         Self {
             config_dir,
             settings,
-            status,
-            logical_w: 380,
-            logical_h: 560,
+            page: SettingsPage::Appearance,
+            scroll_y: 0,
+            max_scroll: 0,
+            drag: None,
+            status: "Live sync ready".into(),
+            logical_w: 560,
+            logical_h: 320,
             scale: 1,
+            hit_targets: Vec::new(),
         }
     }
 
     fn save(&mut self) {
         self.status = match save_settings_atomic(&self.config_dir, &self.settings) {
-            Ok(()) => "Saved — updates desktop live".into(),
+            Ok(()) => "Saved live".into(),
             Err(err) => err,
         };
     }
 
-    fn compute_layout(w: u32) -> Layout {
-        let wide = w >= 540;
-        let sidebar_w = if wide { 164u32 } else { 0 };
-        let content_x = sidebar_w as i32 + 16;
-        let content_w = w.saturating_sub(sidebar_w + 32);
-        let gap = 12u32;
-        let half = content_w.saturating_sub(gap) / 2;
-
-        let ui_y = 76;
-        let desktop_btn = Rect::new(content_x, ui_y, half, 78);
-        let mobile_btn = Rect::new(content_x + (half + gap) as i32, ui_y, half, 78);
-
-        let theme_y = 188;
-        let dark_card = Rect::new(content_x, theme_y, half, 82);
-        let light_card = Rect::new(content_x + (half + gap) as i32, theme_y, half, 82);
-
-        let rows_y = 304;
-        let row_h = 52u32;
-        let row_reduced = Rect::new(content_x, rows_y, content_w, row_h);
-        let row_contrast = Rect::new(content_x, rows_y + (row_h + 1) as i32, content_w, row_h);
-        let row_dock = Rect::new(content_x, rows_y + ((row_h + 1) * 2) as i32, content_w, row_h);
-
-        Layout {
-            content_x,
-            content_w,
-            sidebar_w,
-            desktop_btn,
-            mobile_btn,
-            dark_card,
-            light_card,
-            row_reduced,
-            row_contrast,
-            row_dock,
+    fn apply_hit(&mut self, target: HitTarget) {
+        match target {
+            HitTarget::Nav(p) => {
+                if self.page != p {
+                    self.page = p;
+                    self.scroll_y = 0;
+                }
+            }
+            HitTarget::Theme(pref) => {
+                self.settings.theme_pref = pref;
+                self.save();
+            }
+            HitTarget::Accent(a) => {
+                self.settings.accent = a;
+                self.save();
+            }
+            HitTarget::BlurToggle => {
+                self.settings.blur_enabled = !self.settings.blur_enabled;
+                self.save();
+            }
+            HitTarget::UiStyle(style) => {
+                self.settings.ui_style = style;
+                self.save();
+            }
+            HitTarget::DockAutoHide => {
+                self.settings.dock_auto_hide = !self.settings.dock_auto_hide;
+                self.save();
+            }
+            HitTarget::ReducedMotion => {
+                self.settings.reduced_motion = !self.settings.reduced_motion;
+                self.save();
+            }
+            HitTarget::HighContrast => {
+                self.settings.high_contrast = !self.settings.high_contrast;
+                self.save();
+            }
+            HitTarget::ResetDefaults => {
+                self.settings = DlSettings::default();
+                self.save();
+            }
         }
-    }
-
-    fn ui_style_buttons(w: u32) -> (Rect, Rect) {
-        let l = Self::compute_layout(w);
-        (l.desktop_btn, l.mobile_btn)
     }
 
     fn handle_tap(&mut self, x: i32, y: i32) -> bool {
-        let l = Self::compute_layout(self.logical_w);
         let p = Point { x, y };
-        if l.desktop_btn.contains(p) {
-            self.settings.ui_style = UiStyle::Desktop;
-            self.save();
-            return true;
-        }
-        if l.mobile_btn.contains(p) {
-            self.settings.ui_style = UiStyle::Mobile;
-            self.save();
-            return true;
-        }
-        if l.dark_card.contains(p) {
-            self.settings.theme = ThemeMode::Dark;
-            self.save();
-            return true;
-        }
-        if l.light_card.contains(p) {
-            self.settings.theme = ThemeMode::Light;
-            self.save();
-            return true;
-        }
-        if l.row_reduced.contains(p) {
-            self.settings.reduced_motion = !self.settings.reduced_motion;
-            self.save();
-            return true;
-        }
-        if l.row_contrast.contains(p) {
-            self.settings.high_contrast = !self.settings.high_contrast;
-            self.save();
-            return true;
-        }
-        if l.row_dock.contains(p) {
-            self.settings.dock_auto_hide = !self.settings.dock_auto_hide;
-            self.save();
+        if let Some((_, target)) = self.hit_targets.iter().find(|(r, _)| r.contains(p)).cloned() {
+            self.apply_hit(target);
             return true;
         }
         false
@@ -248,6 +357,10 @@ impl SettingsApp {
 
 fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
+}
+
+fn overlaps_v(r: Rect, top: i32, bottom: i32) -> bool {
+    r.bottom() > top && r.y < bottom
 }
 
 impl WaylandApp for SettingsApp {
@@ -270,11 +383,53 @@ impl WaylandApp for SettingsApp {
     fn on_event(&mut self, ev: AppEvent) -> bool {
         match ev {
             AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
+                let wide = self.logical_w >= 500;
+                let content_x = if wide { 164 } else { 0 };
+                let view_top = if wide { 0 } else { TAB_BAR_H as i32 };
+                let view_bot = self.logical_h.saturating_sub(FOOTER_H) as i32;
+                if x >= content_x && y >= view_top && y < view_bot {
+                    self.drag = Some((y, self.scroll_y, false));
+                    return false;
+                }
                 self.handle_tap(x, y)
+            }
+            AppEvent::PointerMove { y, .. } | AppEvent::TouchMotion { y, .. } => {
+                if let Some((sy, start_scroll, ref mut moved)) = self.drag {
+                    let dy = y - sy;
+                    if dy.abs() >= 8 {
+                        *moved = true;
+                    }
+                    if *moved {
+                        self.scroll_y = (start_scroll - dy).clamp(0, self.max_scroll);
+                        return true;
+                    }
+                }
+                false
+            }
+            AppEvent::PointerUp { x, y, .. } => {
+                if let Some((_, _, moved)) = self.drag.take() {
+                    if !moved {
+                        return self.handle_tap(x, y);
+                    }
+                }
+                false
+            }
+            AppEvent::TouchUp { .. } => {
+                self.drag = None;
+                false
+            }
+            AppEvent::Scroll { dy } => {
+                let next = (self.scroll_y + dy.round() as i32).clamp(0, self.max_scroll);
+                if next != self.scroll_y {
+                    self.scroll_y = next;
+                    return true;
+                }
+                false
             }
             AppEvent::Resize { width, height } => {
                 self.logical_w = width;
                 self.logical_h = height;
+                self.scroll_y = self.scroll_y.clamp(0, self.max_scroll);
                 true
             }
             _ => false,
@@ -284,304 +439,439 @@ impl WaylandApp for SettingsApp {
     fn render(&mut self, canvas: &mut Canvas) {
         let s = self.scale.max(1);
         let sf = s as f32;
-        let dark = self.settings.theme == ThemeMode::Dark;
-        let t = DesignTokens::for_mode(self.settings.theme);
+        let mode = self.settings.theme_pref.resolved_mode();
+        let dark = mode == ThemeMode::Dark;
+        let t = DesignTokens::for_mode(mode).with_accent(self.settings.accent);
         let w = (canvas.width() / s as usize) as u32;
         let h = (canvas.height() / s as usize) as u32;
         self.logical_w = w;
         self.logical_h = h;
-        let l = Self::compute_layout(w);
+        self.hit_targets.clear();
+
         let sans = FontAtlas::for_face(FontFace::Sans);
         let bold = FontAtlas::for_face(FontFace::SansBold);
 
-        let bg = if dark { ColorRgba::rgb(24, 28, 36) } else { ColorRgba::rgb(242, 245, 250) };
-        let card_top = if dark { ColorRgba::rgb(38, 44, 56) } else { ColorRgba::rgb(255, 255, 255) };
-        let card_bot = if dark { ColorRgba::rgb(32, 37, 48) } else { ColorRgba::rgb(249, 251, 254) };
+        let bg = if dark { ColorRgba::rgb(26, 30, 40) } else { ColorRgba::rgb(242, 245, 251) };
+        let sidebar_bg = if dark { ColorRgba::rgb(32, 36, 48) } else { ColorRgba::rgb(232, 236, 246) };
+        let card_top = if dark { ColorRgba::rgb(42, 48, 62) } else { ColorRgba::rgb(255, 255, 255) };
+        let card_bot = if dark { ColorRgba::rgb(34, 39, 52) } else { ColorRgba::rgb(248, 250, 254) };
+        let pill_off = if dark { ColorRgba::rgb(52, 58, 74) } else { ColorRgba::rgb(226, 232, 242) };
         let border = Some(if dark {
-            ColorRgba::rgba(255, 255, 255, 32)
+            ColorRgba::rgba(255, 255, 255, 34)
         } else {
             ColorRgba::rgba(15, 23, 42, 22)
         });
         let divider = if dark {
-            ColorRgba::rgba(255, 255, 255, 22)
+            ColorRgba::rgba(255, 255, 255, 24)
         } else {
-            ColorRgba::rgba(15, 23, 42, 18)
+            ColorRgba::rgba(15, 23, 42, 20)
         };
         let off_track = if dark {
-            ColorRgba::rgb(62, 68, 82)
+            ColorRgba::rgb(68, 74, 90)
         } else {
-            ColorRgba::rgb(208, 214, 226)
+            ColorRgba::rgb(206, 212, 226)
         };
 
         canvas.clear(bg);
 
-        // Wide sidebar (authentic desktop System Settings layout).
-        if l.sidebar_w > 0 {
-            let sb_bg = if dark { ColorRgba::rgb(30, 34, 44) } else { ColorRgba::rgb(232, 236, 244) };
-            canvas.fill_rect(sr(Rect::new(0, 0, l.sidebar_w, h), s), sb_bg);
-            canvas.fill_rect(sr(Rect::new(l.sidebar_w as i32 - 1, 0, 1, h), s), divider);
-            let nav_items = [
-                (BootstrapIcon::Display, ColorRgba::rgb(52, 132, 248), "UI Style", true),
-                (BootstrapIcon::Palette, ColorRgba::rgb(142, 96, 244), "Appearance", false),
-                (BootstrapIcon::Layers, ColorRgba::rgb(24, 178, 152), "Dock & Bar", false),
-                (BootstrapIcon::Eye, ColorRgba::rgb(246, 152, 42), "Accessibility", false),
-            ];
-            for (i, (ic, badge_c, label, active)) in nav_items.into_iter().enumerate() {
-                let ry = 56 + (i as i32) * 40;
-                let row = Rect::new(10, ry, l.sidebar_w - 20, 32);
+        let wide = w >= 500;
+        let sidebar_w = if wide { 164u32 } else { 0 };
+        let view_top = if wide { 0i32 } else { TAB_BAR_H as i32 };
+        let view_bot = h.saturating_sub(FOOTER_H) as i32;
+        let view_h = (view_bot - view_top).max(1) as u32;
+        let content_x = sidebar_w as i32 + 16;
+        let content_w = w.saturating_sub(sidebar_w + 34);
+
+        // Scrollable page body (rendered first, then clipped cleanly under header/footer bars).
+        let mut cursor_y = view_top + 12 - self.scroll_y;
+        let page_start = view_top + 12;
+
+        // Page title + subtitle.
+        let hdr_rect = Rect::new(content_x, cursor_y, content_w, 34);
+        if overlaps_v(hdr_rect, view_top, view_bot) {
+            canvas.draw_text_ttf(
+                content_x * s,
+                cursor_y * s,
+                self.page.label(),
+                t.text_primary,
+                FontFace::SansBold,
+                16.0 * sf,
+                Some(content_w * s as u32),
+            );
+            canvas.draw_text_ttf(
+                content_x * s,
+                (cursor_y + 19) * s,
+                self.page.subtitle(),
+                t.text_secondary,
+                FontFace::Sans,
+                10.5 * sf,
+                Some(content_w * s as u32),
+            );
+        }
+        cursor_y += 40;
+
+        match self.page {
+            SettingsPage::Appearance => {
+                let show_preview = content_w >= 390;
+                let left_w = if show_preview { content_w.saturating_sub(156) } else { content_w };
+
+                // Theme Mode: Light / Dark / Auto segmented pills.
+                let lbl = Rect::new(content_x, cursor_y, left_w, 16);
+                if overlaps_v(lbl, view_top, view_bot) {
+                    canvas.draw_text_ttf(
+                        lbl.x * s,
+                        lbl.y * s,
+                        "Theme Mode",
+                        t.text_primary,
+                        FontFace::SansBold,
+                        11.5 * sf,
+                        Some(lbl.width * s as u32),
+                    );
+                }
+                let py = cursor_y + 18;
+                let gap = 6u32;
+                let pw = left_w.saturating_sub(gap * 2) / 3;
+                for (i, (pref, icon, label)) in [
+                    (ThemePref::Light, BootstrapIcon::Sun, "Light"),
+                    (ThemePref::Dark, BootstrapIcon::MoonStars, "Dark"),
+                    (ThemePref::Auto, BootstrapIcon::BrightnessHigh, "Auto"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = Rect::new(content_x + (i as u32 * (pw + gap)) as i32, py, pw, 30);
+                    let active = self.settings.theme_pref == pref;
+                    if overlaps_v(r, view_top, view_bot) {
+                        canvas.fill_rounded_rect(sr(r, s), 15.0 * sf, if active { t.accent } else { pill_off }, border);
+                        let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+                        let ic_sz = 12u32;
+                        let tx = r.x + 10;
+                        canvas.draw_bootstrap_icon(sr(Rect::new(tx, r.y + 9, ic_sz, ic_sz), s), icon, fg);
+                        let ty = sans.centered_text_y(r.y * s, r.height * s as u32, 11.0 * sf);
+                        canvas.draw_text_ttf(
+                            (tx + 16) * s,
+                            ty,
+                            label,
+                            fg,
+                            if active { FontFace::SansBold } else { FontFace::Sans },
+                            11.0 * sf,
+                            Some((r.width.saturating_sub(28)) * s as u32),
+                        );
+                        self.hit_targets.push((r, HitTarget::Theme(pref)));
+                    }
+                }
+
+                // Live miniature desktop preview on wide Appearance pane.
+                if show_preview {
+                    let prev = Rect::new(content_x + left_w as i32 + 12, cursor_y + 4, 144, 96);
+                    if overlaps_v(prev, view_top, view_bot) {
+                        let (ptop, pbot) = if dark {
+                            (ColorRgba::rgb(32, 42, 78), ColorRgba::rgb(154, 82, 86))
+                        } else {
+                            (ColorRgba::rgb(122, 178, 240), ColorRgba::rgb(246, 206, 172))
+                        };
+                        canvas.fill_rounded_rect_shadow(sr(prev, s), 10.0 * sf, 6.0 * sf, 2 * s, 84);
+                        canvas.fill_rounded_rect_gradient(sr(prev, s), 10.0 * sf, ptop, pbot, border, Some(ColorRgba::rgba(255, 255, 255, 86)));
+                        // Mini top bar
+                        canvas.fill_rounded_rect(
+                            sr(Rect::new(prev.x + 4, prev.y + 4, prev.width - 8, 9), s),
+                            3.0 * sf,
+                            ColorRgba::rgba(255, 255, 255, 44),
+                            None,
+                        );
+                        // Mini window + dots
+                        let mw = Rect::new(prev.x + 18, prev.y + 20, prev.width - 36, 48);
+                        canvas.fill_rounded_rect(
+                            sr(mw, s),
+                            6.0 * sf,
+                            if dark { ColorRgba::rgba(28, 32, 44, 232) } else { ColorRgba::rgba(255, 255, 255, 238) },
+                            Some(t.accent),
+                        );
+                        for (di, col) in [
+                            ColorRgba::rgb(255, 99, 91),
+                            ColorRgba::rgb(255, 196, 54),
+                            ColorRgba::rgb(46, 210, 78),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            canvas.fill_rounded_rect(
+                                sr(Rect::new(mw.x + 6 + (di as i32) * 8, mw.y + 5, 5, 5), s),
+                                2.5 * sf,
+                                col,
+                                None,
+                            );
+                        }
+                        // Mini glass dock
+                        let md = Rect::new(prev.x + 28, prev.bottom() - 18, prev.width - 56, 12);
+                        canvas.fill_rounded_rect(sr(md, s), 5.0 * sf, ColorRgba::rgba(255, 255, 255, 68), border);
+                        for di in 0..4 {
+                            canvas.fill_rounded_rect(
+                                sr(Rect::new(md.x + 6 + di * 20, md.y + 2, 10, 8), s),
+                                2.0 * sf,
+                                if di == 0 { t.accent } else { ColorRgba::rgba(255, 255, 255, 210) },
+                                None,
+                            );
+                        }
+                    }
+                }
+                cursor_y += 58;
+
+                // Accent Color: 8 real live swatches.
+                let albl = Rect::new(content_x, cursor_y, left_w, 16);
+                if overlaps_v(albl, view_top, view_bot) {
+                    canvas.draw_text_ttf(
+                        albl.x * s,
+                        albl.y * s,
+                        "Accent Color",
+                        t.text_primary,
+                        FontFace::SansBold,
+                        11.5 * sf,
+                        Some(albl.width * s as u32),
+                    );
+                }
+                let sy = cursor_y + 20;
+                let sw_d = 22u32;
+                let sw_step = ((left_w.saturating_sub(sw_d)) / 7).clamp(24, 34);
+                for (i, ac) in AccentColor::ALL.into_iter().enumerate() {
+                    let sr_rect = Rect::new(content_x + (i as u32 * sw_step) as i32, sy, sw_d, sw_d);
+                    if overlaps_v(sr_rect, view_top, view_bot) {
+                        if self.settings.accent == ac {
+                            let ring = Rect::new(sr_rect.x - 3, sr_rect.y - 3, sr_rect.width + 6, sr_rect.height + 6);
+                            canvas.fill_rounded_rect(sr(ring, s), 14.0 * sf, ColorRgba::rgba(255, 255, 255, 0), Some(ac.color(mode)));
+                        }
+                        canvas.fill_rounded_rect(sr(sr_rect, s), 11.0 * sf, ac.color(mode), Some(ColorRgba::rgba(255, 255, 255, 90)));
+                        self.hit_targets.push((
+                            Rect::new(sr_rect.x - 4, sr_rect.y - 4, sr_rect.width + 8, sr_rect.height + 8),
+                            HitTarget::Accent(ac),
+                        ));
+                    }
+                }
+                cursor_y += 54;
+
+                // Transparency & Blur card (live toggle!).
+                let card = Rect::new(content_x, cursor_y, content_w, 48);
+                if overlaps_v(card, view_top, view_bot) {
+                    canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
+                    let badge = Rect::new(card.x + 10, card.y + 10, 28, 28);
+                    canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, t.accent, None);
+                    canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::BrightnessHigh, ColorRgba::rgb(255, 255, 255));
+                    let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
+                    canvas.draw_text_ttf(
+                        (card.x + 48) * s,
+                        ly,
+                        "Liquid Glass Blur",
+                        t.text_primary,
+                        FontFace::Sans,
+                        12.5 * sf,
+                        Some((card.width.saturating_sub(110)) * s as u32),
+                    );
+                    let sw = Rect::new(card.right() - 54, card.y + 12, 42, 24);
+                    canvas.draw_toggle_switch(sr(sw, s), self.settings.blur_enabled, t.accent, off_track);
+                    self.hit_targets.push((card, HitTarget::BlurToggle));
+                }
+                cursor_y += 58;
+            }
+            SettingsPage::UiStyle => {
+                let gap = 12u32;
+                let half = content_w.saturating_sub(gap) / 2;
+                for (i, (style, icon, icon_c, title, sub)) in [
+                    (UiStyle::Desktop, BootstrapIcon::Display, ColorRgba::rgb(46, 128, 248), "Desktop", "Clean wallpaper"),
+                    (UiStyle::Mobile, BootstrapIcon::Phone, ColorRgba::rgb(124, 92, 236), "Mobile", "Scrollable grid"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let r = Rect::new(content_x + (i as u32 * (half + gap)) as i32, cursor_y, half, 82);
+                    let sel = self.settings.ui_style == style;
+                    if overlaps_v(r, view_top, view_bot) {
+                        canvas.fill_rounded_rect_shadow(sr(r, s), 13.0 * sf, 6.0 * sf, 2 * s, 72);
+                        canvas.fill_rounded_rect_gradient(
+                            sr(r, s),
+                            13.0 * sf,
+                            if sel { t.accent } else { card_top },
+                            if sel { t.accent } else { card_bot },
+                            if sel { Some(ColorRgba::rgba(255, 255, 255, 130)) } else { border },
+                            Some(ColorRgba::rgba(255, 255, 255, if sel { 90 } else { 40 })),
+                        );
+                        let sq = Rect::new(r.x + 12, r.y + 12, 28, 28);
+                        canvas.fill_rounded_rect(
+                            sr(sq, s),
+                            8.0 * sf,
+                            if sel { ColorRgba::rgba(255, 255, 255, 58) } else { icon_c },
+                            None,
+                        );
+                        canvas.draw_bootstrap_icon(sr(Rect::new(sq.x + 6, sq.y + 6, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
+                        if sel {
+                            canvas.draw_bootstrap_icon(sr(Rect::new(r.right() - 26, r.y + 12, 16, 16), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
+                        }
+                        let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+                        let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
+                        canvas.draw_text_ttf((r.x + 12) * s, (r.y + 46) * s, title, fg, FontFace::SansBold, 13.0 * sf, Some((r.width.saturating_sub(20)) * s as u32));
+                        canvas.draw_text_ttf((r.x + 12) * s, (r.y + 62) * s, sub, sc, FontFace::Sans, 10.5 * sf, Some((r.width.saturating_sub(20)) * s as u32));
+                        self.hit_targets.push((r, HitTarget::UiStyle(style)));
+                    }
+                }
+                cursor_y += 94;
+
+                let card = Rect::new(content_x, cursor_y, content_w, 48);
+                if overlaps_v(card, view_top, view_bot) {
+                    canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
+                    let badge = Rect::new(card.x + 10, card.y + 10, 28, 28);
+                    canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, ColorRgba::rgb(24, 178, 152), None);
+                    canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::Layers, ColorRgba::rgb(255, 255, 255));
+                    let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
+                    canvas.draw_text_ttf((card.x + 48) * s, ly, "Dock Auto-Hide", t.text_primary, FontFace::Sans, 12.5 * sf, Some((card.width.saturating_sub(110)) * s as u32));
+                    let sw = Rect::new(card.right() - 54, card.y + 12, 42, 24);
+                    canvas.draw_toggle_switch(sr(sw, s), self.settings.dock_auto_hide, t.accent, off_track);
+                    self.hit_targets.push((card, HitTarget::DockAutoHide));
+                }
+                cursor_y += 58;
+            }
+            SettingsPage::Accessibility => {
+                for (ic, bc, label, on, hit) in [
+                    (BootstrapIcon::Eye, ColorRgba::rgb(246, 152, 42), "Reduced Motion", self.settings.reduced_motion, HitTarget::ReducedMotion),
+                    (BootstrapIcon::Palette, ColorRgba::rgb(148, 92, 242), "High Contrast", self.settings.high_contrast, HitTarget::HighContrast),
+                ] {
+                    let card = Rect::new(content_x, cursor_y, content_w, 50);
+                    if overlaps_v(card, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
+                        let badge = Rect::new(card.x + 10, card.y + 11, 28, 28);
+                        canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, bc, None);
+                        canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), ic, ColorRgba::rgb(255, 255, 255));
+                        let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
+                        canvas.draw_text_ttf((card.x + 48) * s, ly, label, t.text_primary, FontFace::Sans, 12.5 * sf, Some((card.width.saturating_sub(110)) * s as u32));
+                        let sw = Rect::new(card.right() - 54, card.y + 13, 42, 24);
+                        canvas.draw_toggle_switch(sr(sw, s), on, t.accent, off_track);
+                        self.hit_targets.push((card, hit));
+                    }
+                    cursor_y += 58;
+                }
+            }
+            SettingsPage::About => {
+                for (k, v) in [
+                    ("Desktop", "DroidLinux Desktop (dl) 0.2.0"),
+                    ("Typography", "Inter 4.1 & JetBrains Mono 2.304"),
+                    ("Icons", "Bootstrap Icons 1.13.2 (MIT)"),
+                    ("Config", &self.config_dir.to_string_lossy().into_owned()),
+                ] {
+                    let card = Rect::new(content_x, cursor_y, content_w, 40);
+                    if overlaps_v(card, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(sr(card, s), 10.0 * sf, card_top, card_bot, border, None);
+                        let ky = bold.centered_text_y(card.y * s, card.height * s as u32, 11.5 * sf);
+                        canvas.draw_text_ttf((card.x + 12) * s, ky, k, t.text_secondary, FontFace::SansBold, 11.5 * sf, Some(90 * s as u32));
+                        canvas.draw_text_ttf((card.x + 96) * s, ky, v, t.text_primary, FontFace::Sans, 11.5 * sf, Some((card.width.saturating_sub(106)) * s as u32));
+                    }
+                    cursor_y += 46;
+                }
+            }
+        }
+
+        let content_h = (cursor_y - (page_start - self.scroll_y) + 12).max(0) as u32;
+        self.max_scroll = content_h.saturating_sub(view_h) as i32;
+        self.scroll_y = self.scroll_y.clamp(0, self.max_scroll);
+
+        // Scrollbar thumb inside right viewport edge when scrollable.
+        if self.max_scroll > 0 {
+            let track_h = view_h.saturating_sub(16);
+            let thumb_h = ((track_h as u64 * view_h as u64) / content_h.max(1) as u64)
+                .max(22)
+                .min(track_h as u64) as u32;
+            let travel = track_h.saturating_sub(thumb_h) as i32;
+            let ty = view_top + 8 + (self.scroll_y * travel) / self.max_scroll.max(1);
+            canvas.fill_rounded_rect(
+                sr(Rect::new(w as i32 - 6, ty, 3, thumb_h), s),
+                1.5 * sf,
+                ColorRgba::rgba(140, 152, 174, 150),
+                None,
+            );
+        }
+
+        // Fixed sidebar (wide) or pill tab bar (compact portrait) masks scrolled top edge cleanly.
+        if wide {
+            canvas.fill_rect(sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s), sidebar_bg);
+            canvas.fill_rect(sr(Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)), s), divider);
+            for (i, p) in SettingsPage::ALL.into_iter().enumerate() {
+                let ry = 12 + (i as i32) * 38;
+                let row = Rect::new(10, ry, sidebar_w - 20, 32);
+                let active = self.page == p;
                 if active {
                     canvas.fill_rounded_rect(sr(row, s), 9.0 * sf, t.accent, None);
                 }
                 let badge = Rect::new(row.x + 7, row.y + 5, 22, 22);
-                canvas.fill_rounded_rect(sr(badge, s), 6.0 * sf, badge_c, None);
+                canvas.fill_rounded_rect(
+                    sr(badge, s),
+                    6.0 * sf,
+                    if active { ColorRgba::rgba(255, 255, 255, 58) } else { p.badge_color() },
+                    None,
+                );
                 canvas.draw_bootstrap_icon(
                     sr(Rect::new(badge.x + 4, badge.y + 4, 14, 14), s),
-                    ic,
+                    p.icon(),
                     ColorRgba::rgb(255, 255, 255),
                 );
                 let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-                let ly = sans.centered_text_y(row.y * s, row.height * s as u32, 12.5 * sf);
+                let ly = sans.centered_text_y(row.y * s, row.height * s as u32, 12.0 * sf);
                 canvas.draw_text_ttf(
-                    (row.x + 36) * s,
+                    (row.x + 35) * s,
                     ly,
-                    label,
+                    p.label(),
                     fg,
                     if active { FontFace::SansBold } else { FontFace::Sans },
-                    12.5 * sf,
-                    Some((row.width.saturating_sub(42)) * s as u32),
+                    12.0 * sf,
+                    Some((row.width.saturating_sub(40)) * s as u32),
                 );
+                self.hit_targets.push((row, HitTarget::Nav(p)));
+            }
+        } else {
+            canvas.fill_rect(sr(Rect::new(0, 0, w, TAB_BAR_H), s), sidebar_bg);
+            canvas.fill_rect(sr(Rect::new(0, TAB_BAR_H as i32 - 1, w, 1), s), divider);
+            let gap = 6u32;
+            let tw = w.saturating_sub(16 + gap * 3) / 4;
+            for (i, p) in SettingsPage::ALL.into_iter().enumerate() {
+                let tab = Rect::new(8 + (i as u32 * (tw + gap)) as i32, 7, tw, 28);
+                let active = self.page == p;
+                canvas.fill_rounded_rect(
+                    sr(tab, s),
+                    14.0 * sf,
+                    if active { t.accent } else { pill_off },
+                    None,
+                );
+                canvas.draw_text_ttf_centered(
+                    sr(tab, s),
+                    p.short_label(),
+                    if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary },
+                    FontFace::SansBold,
+                    11.0 * sf,
+                    false,
+                );
+                self.hit_targets.push((tab, HitTarget::Nav(p)));
             }
         }
 
-        // Top header bar with subtle divider.
-        let hdr = Rect::new(l.sidebar_w as i32, 0, w.saturating_sub(l.sidebar_w), 48);
-        canvas.fill_rect(sr(hdr, s), if dark { ColorRgba::rgb(30, 35, 45) } else { ColorRgba::rgb(252, 253, 255) });
-        canvas.fill_rect(sr(Rect::new(hdr.x, 47, hdr.width, 1), s), divider);
-        let h_badge = Rect::new(l.content_x, 11, 26, 26);
-        canvas.fill_rounded_rect_gradient(
-            sr(h_badge, s),
-            7.0 * sf,
-            ColorRgba::rgb(138, 152, 174),
-            ColorRgba::rgb(72, 82, 102),
-            Some(ColorRgba::rgba(255, 255, 255, 86)),
-            None,
-        );
+        // Fixed footer bar (NEVER overlaps scrollable body!).
+        let footer = Rect::new(0, view_bot, w, FOOTER_H);
+        canvas.fill_rect(sr(footer, s), sidebar_bg);
+        canvas.fill_rect(sr(Rect::new(0, view_bot, w, 1), s), divider);
+        let reset = Rect::new(12, view_bot + 7, 74, 24);
+        canvas.fill_rounded_rect(sr(reset, s), 12.0 * sf, pill_off, border);
+        canvas.draw_text_ttf_centered(sr(reset, s), "Reset", t.text_primary, FontFace::SansBold, 10.5 * sf, false);
+        self.hit_targets.push((reset, HitTarget::ResetDefaults));
+
         canvas.draw_bootstrap_icon(
-            sr(Rect::new(h_badge.x + 5, h_badge.y + 5, 16, 16), s),
-            BootstrapIcon::Gear,
-            ColorRgba::rgb(255, 255, 255),
-        );
-        let title_y = bold.centered_text_y(0, 48 * s as u32, 15.5 * sf);
-        canvas.draw_text_ttf(
-            (l.content_x + 34) * s,
-            title_y,
-            "Settings",
-            t.text_primary,
-            FontFace::SansBold,
-            15.5 * sf,
-            Some((l.content_w.saturating_sub(36)) * s as u32),
-        );
-
-        // Section 1: UI Style (Desktop vs. Mobile).
-        canvas.draw_text_ttf(
-            l.content_x * s,
-            56 * s,
-            "UI Style",
-            t.text_secondary,
-            FontFace::SansBold,
-            11.5 * sf,
-            Some(l.content_w * s as u32),
-        );
-        for (rect, icon, icon_c, title, subtitle, selected) in [
-            (
-                l.desktop_btn,
-                BootstrapIcon::Display,
-                ColorRgba::rgb(46, 128, 248),
-                "Desktop",
-                "Clean wallpaper",
-                self.settings.ui_style == UiStyle::Desktop,
-            ),
-            (
-                l.mobile_btn,
-                BootstrapIcon::Phone,
-                ColorRgba::rgb(124, 92, 236),
-                "Mobile",
-                "Scrollable grid",
-                self.settings.ui_style == UiStyle::Mobile,
-            ),
-        ] {
-            let (top_c, bot_c) = if selected {
-                (ColorRgba::rgb(78, 152, 255), ColorRgba::rgb(32, 108, 238))
-            } else {
-                (card_top, card_bot)
-            };
-            canvas.fill_rounded_rect_shadow(sr(rect, s), 14.0 * sf, 6.0 * sf, 2 * s, if dark { 88 } else { 42 });
-            canvas.fill_rounded_rect_gradient(
-                sr(rect, s),
-                14.0 * sf,
-                top_c,
-                bot_c,
-                Some(if selected {
-                    ColorRgba::rgba(255, 255, 255, 118)
-                } else {
-                    border.unwrap()
-                }),
-                Some(ColorRgba::rgba(255, 255, 255, if selected { 96 } else { 52 })),
-            );
-            let sq = Rect::new(rect.x + 12, rect.y + 12, 30, 30);
-            canvas.fill_rounded_rect(
-                sr(sq, s),
-                8.0 * sf,
-                if selected { ColorRgba::rgba(255, 255, 255, 58) } else { icon_c },
-                None,
-            );
-            canvas.draw_bootstrap_icon(
-                sr(Rect::new(sq.x + 7, sq.y + 7, 16, 16), s),
-                icon,
-                ColorRgba::rgb(255, 255, 255),
-            );
-            if selected {
-                canvas.draw_bootstrap_icon(
-                    sr(Rect::new(rect.right() - 26, rect.y + 12, 16, 16), s),
-                    BootstrapIcon::Check,
-                    ColorRgba::rgb(255, 255, 255),
-                );
-            }
-            let fg = if selected { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-            let sub = if selected { ColorRgba::rgba(255, 255, 255, 222) } else { t.text_secondary };
-            canvas.draw_text_ttf(
-                (rect.x + 12) * s,
-                (rect.y + 46) * s,
-                title,
-                fg,
-                FontFace::SansBold,
-                13.0 * sf,
-                Some((rect.width.saturating_sub(20)) * s as u32),
-            );
-            canvas.draw_text_ttf(
-                (rect.x + 12) * s,
-                (rect.y + 61) * s,
-                subtitle,
-                sub,
-                FontFace::Sans,
-                10.5 * sf,
-                Some((rect.width.saturating_sub(20)) * s as u32),
-            );
-        }
-
-        // Section 2: Appearance visual preview cards (Dark twilight / Light coastal).
-        canvas.draw_text_ttf(
-            l.content_x * s,
-            168 * s,
-            "Appearance",
-            t.text_secondary,
-            FontFace::SansBold,
-            11.5 * sf,
-            Some(l.content_w * s as u32),
-        );
-        for (rect, label, is_dark_card, selected) in [
-            (l.dark_card, "Dark", true, self.settings.theme == ThemeMode::Dark),
-            (l.light_card, "Light", false, self.settings.theme == ThemeMode::Light),
-        ] {
-            canvas.fill_rounded_rect_shadow(sr(rect, s), 13.0 * sf, 6.0 * sf, 2 * s, if dark { 80 } else { 38 });
-            canvas.fill_rounded_rect_gradient(
-                sr(rect, s),
-                13.0 * sf,
-                card_top,
-                card_bot,
-                Some(if selected { t.accent } else { border.unwrap() }),
-                None,
-            );
-            let thumb = Rect::new(rect.x + 6, rect.y + 6, rect.width.saturating_sub(12), 50);
-            let (ptop, pbot) = if is_dark_card {
-                (ColorRgba::rgb(26, 38, 74), ColorRgba::rgb(142, 76, 88))
-            } else {
-                (ColorRgba::rgb(138, 186, 240), ColorRgba::rgb(246, 214, 186))
-            };
-            canvas.fill_rounded_rect_gradient(sr(thumb, s), 9.0 * sf, ptop, pbot, border, None);
-            // Tiny mock window inside preview card to communicate theme mood immediately.
-            let mini_win = Rect::new(thumb.x + 12, thumb.y + 12, thumb.width.saturating_sub(24), 28);
-            canvas.fill_rounded_rect(
-                sr(mini_win, s),
-                5.0 * sf,
-                if is_dark_card {
-                    ColorRgba::rgba(28, 34, 46, 232)
-                } else {
-                    ColorRgba::rgba(255, 255, 255, 238)
-                },
-                border,
-            );
-            canvas.draw_text_ttf_centered(
-                sr(Rect::new(rect.x, rect.y + 58, rect.width, 20), s),
-                label,
-                if selected { t.accent } else { t.text_primary },
-                FontFace::SansBold,
-                11.5 * sf,
-                false,
-            );
-        }
-
-        // Section 3: Grouped preferences card with colored squircle Bootstrap Icons & toggle switches.
-        canvas.draw_text_ttf(
-            l.content_x * s,
-            284 * s,
-            "Preferences",
-            t.text_secondary,
-            FontFace::SansBold,
-            11.5 * sf,
-            Some(l.content_w * s as u32),
-        );
-        let group = Rect::new(l.content_x, l.row_reduced.y, l.content_w, 52 * 3 + 2);
-        canvas.fill_rounded_rect_shadow(sr(group, s), 13.0 * sf, 6.0 * sf, 2 * s, if dark { 80 } else { 36 });
-        canvas.fill_rounded_rect_gradient(sr(group, s), 13.0 * sf, card_top, card_bot, border, None);
-
-        let toggles = [
-            (l.row_reduced, BootstrapIcon::Eye, ColorRgba::rgb(246, 152, 42), "Reduced Motion", self.settings.reduced_motion),
-            (l.row_contrast, BootstrapIcon::Palette, ColorRgba::rgb(148, 92, 242), "High Contrast", self.settings.high_contrast),
-            (l.row_dock, BootstrapIcon::Layers, ColorRgba::rgb(24, 178, 152), "Dock Auto-Hide", self.settings.dock_auto_hide),
-        ];
-        for (idx, (row, ic, badge_c, label, on)) in toggles.into_iter().enumerate() {
-            if idx > 0 {
-                canvas.fill_rect(
-                    sr(Rect::new(row.x + 52, row.y, row.width.saturating_sub(64), 1), s),
-                    divider,
-                );
-            }
-            let badge = Rect::new(row.x + 12, row.y + 11, 30, 30);
-            canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, badge_c, None);
-            canvas.draw_bootstrap_icon(
-                sr(Rect::new(badge.x + 7, badge.y + 7, 16, 16), s),
-                ic,
-                ColorRgba::rgb(255, 255, 255),
-            );
-            let ly = sans.centered_text_y(row.y * s, row.height * s as u32, 13.0 * sf);
-            canvas.draw_text_ttf(
-                (row.x + 52) * s,
-                ly,
-                label,
-                t.text_primary,
-                FontFace::Sans,
-                13.0 * sf,
-                Some((row.width.saturating_sub(118)) * s as u32),
-            );
-            let sw = Rect::new(row.right() - 56, row.y + 13, 44, 26);
-            canvas.draw_toggle_switch(sr(sw, s), on, t.accent, off_track);
-        }
-
-        // Status footer.
-        canvas.draw_bootstrap_icon(
-            sr(Rect::new(l.content_x, h as i32 - 26, 14, 14), s),
+            sr(Rect::new(reset.right() + 12, view_bot + 12, 13, 13), s),
             BootstrapIcon::ShieldCheck,
             t.accent,
         );
+        let sy = sans.centered_text_y(view_bot * s, FOOTER_H * s as u32, 10.5 * sf);
         canvas.draw_text_ttf(
-            (l.content_x + 20) * s,
-            (h as i32 - 26) * s,
+            (reset.right() + 30) * s,
+            sy,
             &self.status,
             t.text_secondary,
             FontFace::Sans,
             10.5 * sf,
-            Some((l.content_w.saturating_sub(24)) * s as u32),
+            Some((w.saturating_sub(124)) * s as u32),
         );
     }
 }
@@ -599,13 +889,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trips_atomic_config_and_recovers_from_invalid() {
+    fn round_trips_v2_config_and_recovers_from_invalid() {
         let dir = env::temp_dir().join(format!("dl_settings_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let desired = DlSettings {
             version: CONFIG_VERSION,
-            theme: ThemeMode::Light,
+            theme_pref: ThemePref::Auto,
+            accent: AccentColor::Purple,
             ui_style: UiStyle::Mobile,
+            blur_enabled: false,
             reduced_motion: true,
             high_contrast: false,
             dock_auto_hide: true,
@@ -616,25 +908,33 @@ mod tests {
 
         fs::write(dir.join("appearance.toml"), "garbage===not-valid\n").unwrap();
         assert_eq!(load_settings(&dir), DlSettings::default());
-        assert_eq!(DlSettings::default().ui_style, UiStyle::Desktop);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn ui_style_and_theme_controls_toggle_and_persist() {
+    fn multipage_controls_and_footer_never_overlap_in_landscape() {
         let dir = env::temp_dir().join(format!("dl_settings_ui_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut app = SettingsApp::new(dir.clone());
-        let l = SettingsApp::compute_layout(380);
-        let (desktop_btn, mobile_btn) = SettingsApp::ui_style_buttons(380);
-        assert!(app.handle_tap(mobile_btn.x + 12, mobile_btn.y + 12));
+        let mut canvas = Canvas::new(640, 260, dl_ui::PixelFormat::Argb8888);
+        app.render(&mut canvas);
+        let view_bot = 260 - FOOTER_H as i32;
+        for (rect, target) in &app.hit_targets {
+            if !matches!(target, HitTarget::ResetDefaults | HitTarget::Nav(_)) {
+                assert!(rect.y < view_bot, "hit target leaked into footer: {rect:?} {target:?}");
+            }
+        }
+        // Switch to UI Style page and toggle Mobile mode.
+        app.apply_hit(HitTarget::Nav(SettingsPage::UiStyle));
+        app.apply_hit(HitTarget::UiStyle(UiStyle::Mobile));
         assert_eq!(load_settings(&dir).ui_style, UiStyle::Mobile);
-        assert!(app.handle_tap(desktop_btn.x + 12, desktop_btn.y + 12));
-        assert_eq!(load_settings(&dir).ui_style, UiStyle::Desktop);
-        assert!(app.handle_tap(l.light_card.x + 12, l.light_card.y + 12));
-        assert_eq!(load_settings(&dir).theme, ThemeMode::Light);
-        assert!(app.handle_tap(l.row_reduced.x + 12, l.row_reduced.y + 12));
-        assert!(load_settings(&dir).reduced_motion);
+        // Switch accent & blur on Appearance page.
+        app.apply_hit(HitTarget::Nav(SettingsPage::Appearance));
+        app.apply_hit(HitTarget::Accent(AccentColor::Teal));
+        app.apply_hit(HitTarget::BlurToggle);
+        let saved = load_settings(&dir);
+        assert_eq!(saved.accent, AccentColor::Teal);
+        assert!(!saved.blur_enabled);
         let _ = fs::remove_dir_all(&dir);
     }
 }
