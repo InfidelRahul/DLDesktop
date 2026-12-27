@@ -432,15 +432,25 @@ impl ShellState {
         let work = inputs.work_area();
         let mut desktop_icons = Vec::new();
         if self.mode == ShellMode::Desktop && !self.apps.is_empty() {
-            let tile_w = 72u32;
-            let tile_h = 78u32;
+            let tile_w = 78u32;
+            let tile_h = 80u32;
             let gap_x = 12u32;
             let gap_y = 14u32;
-            let start_x = work.x + 16;
+            let start_x = work.x + 14;
             let start_y = work.y + 18;
             let mut ix = start_x;
             let mut iy = start_y;
-            for app in self.apps.iter().take(8) {
+            // Prioritize native Wayland `org.dl.*` apps on the desktop and skip helper/X11-only entries.
+            let mut ordered: Vec<&AppEntry> = self
+                .apps
+                .iter()
+                .filter(|a| {
+                    let id = a.desktop_id.to_ascii_lowercase();
+                    !id.contains("xwayland") && id != "zutty.desktop"
+                })
+                .collect();
+            ordered.sort_by_key(|a| !a.desktop_id.starts_with("org.dl."));
+            for app in ordered.into_iter().take(6) {
                 if iy + tile_h as i32 > work.bottom() - 8 {
                     iy = start_y;
                     ix += (tile_w + gap_x) as i32;

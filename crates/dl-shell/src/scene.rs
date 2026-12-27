@@ -108,11 +108,19 @@ impl SceneBuilder {
                     glyph,
                     color: fg,
                 });
-                let short_label = if name.len() > 10 { &name[..10] } else { name };
+                let short_label = if name.len() > 11 { &name[..11] } else { name };
+                let pill_rect = Rect::new(tile.x - 2, icon_box.bottom() + 4, tile.width + 4, 20);
+                cmds.push(SceneCommand::RoundedRect {
+                    rect: pill_rect,
+                    color: ColorRgba::rgba(10, 14, 24, 175),
+                    border: None,
+                    radius: 6,
+                    blur_hint: false,
+                });
                 cmds.push(SceneCommand::Text {
-                    rect: Rect::new(tile.x - 4, icon_box.bottom() + 4, tile.width + 8, 18),
+                    rect: pill_rect,
                     text: short_label.to_owned(),
-                    color: ColorRgba::rgba(244, 247, 252, 245),
+                    color: ColorRgba::rgb(255, 255, 255),
                     centered: true,
                     dimmed: false,
                 });
@@ -464,9 +472,17 @@ impl SceneBuilder {
         }
 
         // 3. Global Top Bar & Floating Dock always visible.
+        let top_bar_bg = match shell.theme_mode {
+            dl_core::ThemeMode::Dark => ColorRgba::rgba(14, 19, 30, 224),
+            dl_core::ThemeMode::Light => ColorRgba::rgba(244, 247, 252, 228),
+        };
+        let top_fg = match shell.theme_mode {
+            dl_core::ThemeMode::Dark => ColorRgba::rgb(255, 255, 255),
+            dl_core::ThemeMode::Light => ColorRgba::rgb(16, 22, 34),
+        };
         cmds.push(SceneCommand::RoundedRect {
             rect: regions.top_bar,
-            color: panel_bg,
+            color: top_bar_bg,
             border: Some(tokens.border_subtle),
             radius: 0,
             blur_hint: blur,
@@ -480,7 +496,7 @@ impl SceneBuilder {
         cmds.push(SceneCommand::Text {
             rect: regions.btn_overview_top,
             text: "dl".into(),
-            color: tokens.text_primary,
+            color: top_fg,
             centered: true,
             dimmed: false,
         });
@@ -492,21 +508,21 @@ impl SceneBuilder {
                 regions.top_bar.height,
             ),
             text: active_title.to_owned(),
-            color: tokens.text_secondary,
+            color: top_fg,
             centered: false,
             dimmed: false,
         });
         cmds.push(SceneCommand::Text {
             rect: regions.btn_notifications,
             text: format!("{}", shell.notifications().len()),
-            color: tokens.text_primary,
+            color: top_fg,
             centered: true,
-            dimmed: shell.notifications().is_empty(),
+            dimmed: false,
         });
         cmds.push(SceneCommand::Text {
             rect: regions.btn_quick_settings,
             text: shell.clock_label.clone(),
-            color: tokens.text_primary,
+            color: top_fg,
             centered: true,
             dimmed: false,
         });
