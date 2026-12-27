@@ -15,6 +15,10 @@ use wayland_client::protocol::{
     wl_shm_pool, wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::canvas::{Canvas, PixelFormat};
@@ -53,6 +57,9 @@ struct State {
     seat: Option<wl_seat::WlSeat>,
     output: Option<wl_output::WlOutput>,
     output_scale: i32,
+    fractional_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    preferred_scale_120: Option<u32>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     touch: Option<wl_touch::WlTouch>,
@@ -72,6 +79,9 @@ impl Default for State {
             seat: None,
             output: None,
             output_scale: 1,
+            fractional_mgr: None,
+            viewporter: None,
+            preferred_scale_120: None,
             pointer: None,
             keyboard: None,
             touch: None,
@@ -102,6 +112,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "wl_output" if state.output.is_none() => {
                     state.output = Some(registry.bind(name, version.min(2), qh, ()));
                 }
+                "wp_fractional_scale_manager_v1" => {
+                    state.fractional_mgr = Some(registry.bind(name, version.min(1), qh, ()));
+                }
+                "wp_viewporter" => {
+                    state.viewporter = Some(registry.bind(name, version.min(1), qh, ()));
+                }
                 _ => {}
             }
         }
@@ -114,6 +130,22 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
             state.output_scale = factor.clamp(1, 4);
         }
     }
+}
+impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> for State {
+    fn event(_: &mut Self, _: &wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _: wp_fractional_scale_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for State {
+    fn event(state: &mut Self, _: &wp_fractional_scale_v1::WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.preferred_scale_120 = Some(scale.clamp(60, 480));
+        }
+    }
+}
+impl Dispatch<wp_viewporter::WpViewporter, ()> for State {
+    fn event(_: &mut Self, _: &wp_viewporter::WpViewporter, _: wp_viewporter::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wp_viewport::WpViewport, ()> for State {
+    fn event(_: &mut Self, _: &wp_viewport::WpViewport, _: wp_viewport::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
 impl Dispatch<wl_compositor::WlCompositor, ()> for State {
@@ -330,6 +362,14 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     let shm = state.shm.as_ref().ok_or("missing wl_shm")?.clone();
 
     let surface = comp.create_surface(&qh, ());
+    let _frac_obj = state
+        .fractional_mgr
+        .as_ref()
+        .map(|mgr| mgr.get_fractional_scale(&surface, &qh, ()));
+    let viewport = state
+        .viewporter
+        .as_ref()
+        .map(|vp| vp.get_viewport(&surface, &qh, ()));
     let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
     let toplevel = xdg_surface.get_toplevel(&qh, ());
     toplevel.set_app_id(app.app_id().to_owned());
@@ -341,10 +381,22 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     }
 
     let hidpi = app.wants_hidpi();
-    let mut last_scale = if hidpi { state.output_scale.clamp(1, 4) } else { 1 };
+    let effective_scale = |st: &State| -> i32 {
+        if !hidpi {
+            return 1;
+        }
+        if let Some(s120) = st.preferred_scale_120 {
+            ((s120 as f32) / 120.0).ceil().clamp(1.0, 4.0) as i32
+        } else {
+            st.output_scale.clamp(1, 4)
+        }
+    };
+    let mut last_scale = effective_scale(&state);
     if hidpi {
         app.on_scale_changed(last_scale);
-        surface.set_buffer_scale(last_scale);
+        if viewport.is_none() {
+            surface.set_buffer_scale(last_scale);
+        }
     }
     let mut canvas = Canvas::new(
         (state.pending_size.0.max(64) * last_scale as u32) as usize,
@@ -356,11 +408,13 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     let mut shm_pool: Option<ShmPoolCache> = None;
 
     while !state.close_requested {
-        let cur_scale = if hidpi { state.output_scale.clamp(1, 4) } else { 1 };
+        let cur_scale = effective_scale(&state);
         if cur_scale != last_scale {
             last_scale = cur_scale;
             app.on_scale_changed(last_scale);
-            surface.set_buffer_scale(last_scale);
+            if viewport.is_none() {
+                surface.set_buffer_scale(last_scale);
+            }
             dirty = true;
         }
         if dirty {
@@ -368,6 +422,10 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             let lh = state.pending_size.1.max(64) as usize;
             let bw = lw * last_scale as usize;
             let bh = lh * last_scale as usize;
+            if let Some(ref vp) = viewport {
+                vp.set_destination(lw as i32, lh as i32);
+                surface.set_buffer_scale(1);
+            }
             if canvas.width() != bw || canvas.height() != bh {
                 canvas = Canvas::new(bw, bh, PixelFormat::Argb8888);
             }
