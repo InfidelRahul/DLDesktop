@@ -1,8 +1,8 @@
 //! Shared CPU SDF rasterizer for contiguous `dl-shell` chrome spans.
 
 use dl_core::Rect;
-use dl_shell::SceneCommand;
-use dl_ui::{Canvas, PixelFormat};
+use dl_shell::{IconGlyph, SceneCommand};
+use dl_ui::{Canvas, PixelFormat, ShellIcon};
 
 pub(crate) struct RasterizedSpan {
     pub logical_pos: (i32, i32),
@@ -12,8 +12,23 @@ pub(crate) struct RasterizedSpan {
 
 fn cmd_rect(cmd: &SceneCommand) -> Option<Rect> {
     match cmd {
-        SceneCommand::RoundedRect { rect, .. } | SceneCommand::Text { rect, .. } => Some(*rect),
+        SceneCommand::Wallpaper { rect, .. }
+        | SceneCommand::Icon { rect, .. }
+        | SceneCommand::RoundedRect { rect, .. }
+        | SceneCommand::Text { rect, .. } => Some(*rect),
         SceneCommand::WindowSurfaceSlot { .. } => None,
+    }
+}
+
+fn map_icon(g: IconGlyph) -> ShellIcon {
+    match g {
+        IconGlyph::Launcher => ShellIcon::Launcher,
+        IconGlyph::Overview => ShellIcon::Overview,
+        IconGlyph::Files => ShellIcon::Files,
+        IconGlyph::Terminal => ShellIcon::Terminal,
+        IconGlyph::Settings => ShellIcon::Settings,
+        IconGlyph::Monitor => ShellIcon::Monitor,
+        IconGlyph::AppBadge(ch) => ShellIcon::AppBadge(ch),
     }
 }
 
@@ -46,6 +61,29 @@ pub(crate) fn rasterize_span_to_canvas(
 
     for cmd in cmds {
         match cmd {
+            SceneCommand::Wallpaper { rect, dark } => {
+                canvas.draw_wallpaper(
+                    Rect::new(
+                        (rect.x - min_x) * bs as i32,
+                        (rect.y - min_y) * bs as i32,
+                        rect.width * bs as u32,
+                        rect.height * bs as u32,
+                    ),
+                    *dark,
+                );
+            }
+            SceneCommand::Icon { rect, glyph, color } => {
+                canvas.draw_icon(
+                    Rect::new(
+                        (rect.x - min_x) * bs as i32,
+                        (rect.y - min_y) * bs as i32,
+                        rect.width * bs as u32,
+                        rect.height * bs as u32,
+                    ),
+                    map_icon(*glyph),
+                    *color,
+                );
+            }
             SceneCommand::RoundedRect { rect, color, border, radius, .. } => {
                 canvas.fill_rounded_rect(
                     Rect::new(

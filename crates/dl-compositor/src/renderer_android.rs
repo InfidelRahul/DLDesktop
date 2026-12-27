@@ -301,6 +301,7 @@ pub struct EglPresenter {
     clear_color: (f32, f32, f32, f32),
     last_scene: Vec<SceneCommand>,
     last_buf_scale: i32,
+    wallpaper_cache: Option<(u32, u32, bool, i32, c_uint)>,
     cached_layers: Vec<CachedLayer>,
     window_textures: HashMap<ObjectId, WindowTex>,
     tight_scratch: Vec<u8>,
@@ -460,6 +461,7 @@ impl EglPresenter {
                 clear_color: to_clear_rgba(bg),
                 last_scene: Vec::new(),
                 last_buf_scale: 0,
+                wallpaper_cache: None,
                 cached_layers: Vec::new(),
                 window_textures: HashMap::new(),
                 tight_scratch: Vec::new(),
@@ -530,6 +532,9 @@ impl EglPresenter {
         if self.surface != EGL_NO_SURFACE {
             unsafe {
                 self.clear_chrome_textures();
+                if let Some((_, _, _, _, tex_id)) = self.wallpaper_cache.take() {
+                    (self.gl.delete_textures)(1, &tex_id);
+                }
                 for (_, wt) in self.window_textures.drain() {
                     (self.gl.delete_textures)(1, &wt.tex_id);
                 }
@@ -554,11 +559,53 @@ impl EglPresenter {
     }
 
     unsafe fn clear_chrome_textures(&mut self) {
+        let wp_tex = self.wallpaper_cache.map(|(_, _, _, _, id)| id);
         for layer in self.cached_layers.drain(..) {
             if let CachedLayer::Chrome { tex_id, .. } = layer {
-                (self.gl.delete_textures)(1, &tex_id);
+                if Some(tex_id) != wp_tex {
+                    (self.gl.delete_textures)(1, &tex_id);
+                }
             }
         }
+    }
+
+    fn upload_wallpaper(&mut self, rect: Rect, dark: bool, buf_scale: i32) -> c_uint {
+        let key = (rect.width, rect.height, dark, buf_scale);
+        if let Some((w, h, d, s, tex_id)) = self.wallpaper_cache {
+            if (w, h, d, s) == key {
+                return tex_id;
+            }
+            unsafe {
+                (self.gl.delete_textures)(1, &tex_id);
+            }
+            self.wallpaper_cache = None;
+        }
+        // Rasterize wallpaper at 1x logical scale with linear GL filtering so gradient stays silky smooth
+        // and builds instantaneously even on 144Hz phones.
+        let mut canvas = dl_ui::Canvas::new(
+            rect.width.max(1) as usize,
+            rect.height.max(1) as usize,
+            dl_ui::PixelFormat::RgbaPremul,
+        );
+        canvas.draw_wallpaper(Rect::new(0, 0, rect.width, rect.height), dark);
+        let tex_id = unsafe {
+            let tex_id = create_configured_texture(&self.gl);
+            (self.gl.pixel_store_i)(GL_UNPACK_ALIGNMENT, 1);
+            (self.gl.tex_image_2d)(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA as c_int,
+                canvas.width() as c_int,
+                canvas.height() as c_int,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                canvas.as_bytes().as_ptr() as *const c_void,
+            );
+            tex_id
+        };
+        self.wallpaper_cache = Some((rect.width, rect.height, dark, buf_scale, tex_id));
+        tex_id
     }
 
     fn rebuild_layers(&mut self, scene: &[SceneCommand], buf_scale: i32) {
@@ -567,8 +614,7 @@ impl EglPresenter {
         }
         let mut layers = Vec::new();
         let mut pending: Vec<&SceneCommand> = Vec::new();
-        let gl = &self.gl;
-        let flush_pending = |pending: &mut Vec<&SceneCommand>, layers: &mut Vec<CachedLayer>| {
+        let flush_pending = |gl: &GlesApi, pending: &mut Vec<&SceneCommand>, layers: &mut Vec<CachedLayer>| {
             if pending.is_empty() {
                 return;
             }
@@ -599,8 +645,17 @@ impl EglPresenter {
 
         for cmd in scene {
             match cmd {
+                SceneCommand::Wallpaper { rect, dark } => {
+                    flush_pending(&self.gl, &mut pending, &mut layers);
+                    let tex_id = self.upload_wallpaper(*rect, *dark, buf_scale);
+                    layers.push(CachedLayer::Chrome {
+                        logical_pos: (rect.x, rect.y),
+                        logical_size: (rect.width as i32, rect.height as i32),
+                        tex_id,
+                    });
+                }
                 SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
-                    flush_pending(&mut pending, &mut layers);
+                    flush_pending(&self.gl, &mut pending, &mut layers);
                     layers.push(CachedLayer::WindowSlot {
                         window_id: *window_id,
                         dest: *dest,
@@ -610,7 +665,7 @@ impl EglPresenter {
                 _ => pending.push(cmd),
             }
         }
-        flush_pending(&mut pending, &mut layers);
+        flush_pending(&self.gl, &mut pending, &mut layers);
         self.cached_layers = layers;
     }
 
@@ -957,8 +1012,27 @@ mod tests {
                 file_portal: false,
             },
         };
-        let state = DlCompositorState::new(&display.handle(), output_info, caps, None)
+        let mut state = DlCompositorState::new(&display.handle(), output_info, caps, None)
             .expect("create DlCompositorState");
+        state.shell.set_apps(vec![
+            dl_ipc::AppEntry {
+                desktop_id: "org.dl.files.desktop".into(),
+                name: "Files".into(),
+                comment: "Browse files".into(),
+                icon: "system-file-manager".into(),
+                categories: vec!["System".into()],
+                terminal: false,
+            },
+            dl_ipc::AppEntry {
+                desktop_id: "org.dl.terminal.desktop".into(),
+                name: "Terminal".into(),
+                comment: "Shell".into(),
+                icon: "utilities-terminal".into(),
+                categories: vec!["System".into()],
+                terminal: false,
+            },
+        ]);
+        state.shell.clock_label = "05:30".into();
 
         let rendered = presenter.render_scene(&state).expect("render shell scene");
         assert!(rendered);
