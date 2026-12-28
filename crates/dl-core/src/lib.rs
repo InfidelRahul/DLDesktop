@@ -3,6 +3,7 @@
 pub mod capabilities;
 pub mod display;
 pub mod geometry;
+pub mod gesture;
 pub mod layout;
 pub mod tokens;
 pub mod window;
@@ -13,9 +14,13 @@ pub use capabilities::{
 };
 pub use display::{
     compute_auto_scale_120, validate_scale_120, DisplayPreset, DisplayScaleOverride,
-    SUPPORTED_SCALE_120_LADDER,
+    PresetTransaction, SUPPORTED_SCALE_120_LADDER,
 };
 pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
+pub use gesture::{
+    GestureArbiter, GestureKind, GestureOwner, ScreenEdge, DEFAULT_EDGE_ZONE_PX,
+    DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,
+};
 pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
 pub use window::{WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId};

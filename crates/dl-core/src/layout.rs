@@ -87,8 +87,8 @@ impl LayoutEngine {
         Self::initial_floating_rect_for_app(inputs, "", min_size, cascade_index)
     }
 
-    /// Computes initial floating placement with app-specific macOS proportions where appropriate
-    /// (e.g. tall, narrow `715px` System Settings window matching macOS proportions).
+    /// Computes initial floating placement with balanced app-specific proportions where appropriate
+    /// (e.g. `760px` wide landscape Settings panel using DLDesktop's Horizon Glass layout).
     pub fn initial_floating_rect_for_app(
         inputs: &LayoutInputs,
         app_id: &str,
@@ -106,7 +106,7 @@ impl LayoutEngine {
 
         let is_settings = app_id.to_ascii_lowercase().contains("settings");
         if is_settings && matches!(inputs.layout_class(), LayoutClass::WideDesktop | LayoutClass::Tablet) {
-            let target_w = 715u32.min(area.width.saturating_sub(24)).max(eff_min.width).min(area.width);
+            let target_w = 760u32.min(area.width.saturating_sub(24)).max(eff_min.width).min(area.width);
             let target_h = area.height.saturating_sub(24).min(860).max(eff_min.height).min(area.height);
             let offset = (cascade_index as i32 % 4) * 20;
             let base_x = area.x + ((area.width - target_w) as i32) / 2;
@@ -197,7 +197,7 @@ mod tests {
     use crate::geometry::{Insets, Rotation};
 
     #[test]
-    fn settings_window_uses_macos_tall_narrow_proportions_on_wide_desktop() {
+    fn settings_window_uses_balanced_horizon_proportions_on_wide_desktop() {
         let out = OutputInfo::from_logical(1, Size::new(1584, 720), 240, 144_000, Rotation::Normal, Insets::zero());
         let inputs = LayoutInputs {
             output: out,
@@ -209,7 +209,7 @@ mod tests {
             window_count: 1,
         };
         let r = LayoutEngine::initial_floating_rect_for_app(&inputs, "org.dl.settings", Size::new(200, 140), 0);
-        assert_eq!(r.width, 715);
+        assert_eq!(r.width, 760);
         assert!(r.height >= 580 && r.height <= inputs.work_area().height);
     }
 }

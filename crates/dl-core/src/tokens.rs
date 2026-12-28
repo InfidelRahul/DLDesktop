@@ -1,4 +1,4 @@
-//! Shared Golden Gate-inspired original design tokens and material policy.
+//! Shared Horizon Glass original design tokens and material policy.
 //!
 //! All shell surfaces and built-in `dl` apps share these tokens so light/dark,
 //! high-contrast, reduced-motion, and blur-fallback states behave consistently.

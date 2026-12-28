@@ -264,9 +264,57 @@ impl DisplayPreset {
     }
 }
 
+/// Transaction wrapper allowing safe runtime display-preset apply with rollback on failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresetTransaction {
+    pub previous: OutputInfo,
+    pub candidate: OutputInfo,
+    pub committed: bool,
+}
+
+impl PresetTransaction {
+    pub fn begin(previous: OutputInfo, candidate: OutputInfo) -> Result<Self, &'static str> {
+        if validate_scale_120(candidate.scale_120).is_none() {
+            return Err("unsupported scale_120 value");
+        }
+        if candidate.logical_size.width < 320 || candidate.logical_size.height < 240 {
+            return Err("logical workspace smaller than minimum 320x240");
+        }
+        Ok(Self { previous, candidate, committed: false })
+    }
+
+    pub fn commit(&mut self) -> OutputInfo {
+        self.committed = true;
+        self.candidate
+    }
+
+    pub fn rollback(&mut self) -> OutputInfo {
+        self.committed = false;
+        self.previous
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_transaction_rolls_back_and_rejects_invalid() {
+        let prev = DisplayPreset::Standard720.output_info(
+            1, 2560, 1440, DisplayScaleOverride::Auto, 60_000, Rotation::Normal, Insets::zero(),
+        );
+        let next = DisplayPreset::Standard720.output_info(
+            1, 2560, 1440, DisplayScaleOverride::Scale150, 60_000, Rotation::Normal, Insets::zero(),
+        );
+        let mut tx = PresetTransaction::begin(prev, next).unwrap();
+        assert_eq!(tx.rollback(), prev);
+        assert_eq!(tx.commit(), next);
+        assert!(tx.committed);
+
+        let mut bad = next;
+        bad.scale_120 = 999;
+        assert!(PresetTransaction::begin(prev, bad).is_err());
+    }
 
     #[test]
     fn required_hidpi_3168x1440_and_2376x1080_share_1584x720_logical() {
