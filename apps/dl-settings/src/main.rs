@@ -24,12 +24,84 @@ const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
 
 fn sidebar_width(w: u32) -> u32 {
-    if w >= 760 {
+    if w >= 620 {
+        215
+    } else if w >= 460 {
         176
-    } else if w >= 520 {
-        144
     } else {
-        118
+        138
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HardwareMode {
+    width: u32,
+    height: u32,
+    refresh_hz: u32,
+}
+
+fn parse_hardware_modes_text(text: &str) -> Vec<HardwareMode> {
+    let mut modes: Vec<HardwareMode> = Vec::new();
+    for raw in text.lines() {
+        let token = raw.trim().split_whitespace().next().unwrap_or("");
+        let (res_part, hz_part) = token.split_once('@').unwrap_or((token, "60"));
+        let Some((ws, hs)) = res_part.split_once('x') else { continue };
+        let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) else { continue };
+        if w < 320 || h < 240 {
+            continue;
+        }
+        let hz = hz_part.parse::<u32>().unwrap_or(60).clamp(30, 360);
+        if let Some(existing) = modes.iter_mut().find(|m| m.width == w && m.height == h) {
+            existing.refresh_hz = existing.refresh_hz.max(hz);
+        } else {
+            modes.push(HardwareMode { width: w, height: h, refresh_hz: hz });
+        }
+    }
+    modes.sort_by(|a, b| {
+        (b.width as u64 * b.height as u64)
+            .cmp(&(a.width as u64 * a.height as u64))
+            .then_with(|| b.refresh_hz.cmp(&a.refresh_hz))
+    });
+    modes
+}
+
+fn load_hardware_modes(active: HardwareMode) -> Vec<HardwareMode> {
+    let mut modes = fs::read_to_string("/run/android-bridge/display-modes.txt")
+        .map(|s| parse_hardware_modes_text(&s))
+        .unwrap_or_default();
+    if active.width >= 320 && active.height >= 240 {
+        // Align mode list orientation with the live Wayland physical mode.
+        let portrait = active.height >= active.width;
+        for m in &mut modes {
+            if (m.height >= m.width) != portrait {
+                core::mem::swap(&mut m.width, &mut m.height);
+            }
+        }
+        if let Some(existing) = modes.iter_mut().find(|m| m.width == active.width && m.height == active.height) {
+            existing.refresh_hz = existing.refresh_hz.max(active.refresh_hz);
+        } else {
+            modes.push(active);
+        }
+        modes.sort_by(|a, b| {
+            (b.width as u64 * b.height as u64)
+                .cmp(&(a.width as u64 * a.height as u64))
+                .then_with(|| b.refresh_hz.cmp(&a.refresh_hz))
+        });
+        modes.dedup_by(|a, b| a.width == b.width && a.height == b.height);
+    }
+    modes
+}
+
+fn request_hardware_mode_switch(mode: HardwareMode) {
+    let bridge = Path::new("/run/android-bridge");
+    if !bridge.is_dir() {
+        return;
+    }
+    let tmp = bridge.join("display-mode.req.tmp");
+    let dst = bridge.join("display-mode.req");
+    let body = format!("{}x{}\n", mode.width, mode.height);
+    if fs::write(&tmp, body).is_ok() {
+        let _ = fs::rename(&tmp, &dst);
     }
 }
 
@@ -145,7 +217,7 @@ impl SettingsPage {
     const fn search_keywords(self) -> &'static str {
         match self {
             Self::Appearance => "appearance theme light dark auto accent color wallpaper blur opacity transparency glass font icons",
-            Self::Display => "display resolution scale 540 720 900 1080 fhd 1.5k 2k 2.5k 3k 4k qhd uhd native dpi",
+            Self::Display => "display resolution hardware native retina scale hidpi refresh hz",
             Self::UiStyle => "ui style desktop mobile grid dock auto hide workspace",
             Self::Accessibility => "accessibility reduced motion high contrast visual effects",
             Self::About => "about version droidlinux inter jetbrains bootstrap icons config",
@@ -330,7 +402,7 @@ enum HitTarget {
     Theme(ThemePref),
     Accent(AccentColor),
     Wallpaper(u8),
-    ResolutionPreset(u8),
+    HardwareMode(HardwareMode),
     ScaleOverride(u8),
     BlurToggle,
     UiStyle(UiStyle),
@@ -356,6 +428,7 @@ struct SettingsApp {
     logical_w: u32,
     logical_h: u32,
     scale: i32,
+    active_hw_mode: HardwareMode,
     hit_targets: Vec<(Rect, HitTarget)>,
 }
 
@@ -374,9 +447,10 @@ impl SettingsApp {
             slider_rect: None,
             slider_dragging: false,
             status: "Live sync ready".into(),
-            logical_w: 1180,
-            logical_h: 524,
+            logical_w: 715,
+            logical_h: 620,
             scale: 1,
+            active_hw_mode: HardwareMode { width: 0, height: 0, refresh_hz: 60 },
             hit_targets: Vec::new(),
         }
     }
@@ -439,13 +513,19 @@ impl SettingsApp {
                 self.settings.wallpaper_id = id.min(3);
                 self.save("Wallpaper updated");
             }
-            HitTarget::ResolutionPreset(preset) => {
-                self.settings.resolution_preset = preset.min(DisplayPreset::MAX_ID);
-                self.save("Resolution updated");
+            HitTarget::HardwareMode(mode) => {
+                // Selecting a native hardware mode resets explicit Retina scale override to Auto
+                // so a previous manual scale (e.g. 2.0x) never blocks a resolution change.
+                self.settings.resolution_preset = DisplayPreset::Standard720.id();
+                self.settings.scale_override = DisplayScaleOverride::Auto.id();
+                self.active_hw_mode = mode;
+                request_hardware_mode_switch(mode);
+                self.save(&format!("Hardware mode {}x{} requested", mode.width, mode.height));
             }
             HitTarget::ScaleOverride(ov) => {
+                self.settings.resolution_preset = DisplayPreset::Standard720.id();
                 self.settings.scale_override = ov.min(DisplayScaleOverride::MAX_ID);
-                self.save("Scale profile updated");
+                self.save("Retina scale updated");
             }
             HitTarget::BlurToggle => {
                 self.settings.blur_enabled = !self.settings.blur_enabled;
@@ -552,6 +632,12 @@ impl WaylandApp for SettingsApp {
 
     fn on_scale_changed(&mut self, scale: i32) {
         self.scale = scale.clamp(1, 4);
+    }
+
+    fn on_output_mode(&mut self, width: u32, height: u32, refresh_hz: u32) {
+        if width >= 320 && height >= 240 {
+            self.active_hw_mode = HardwareMode { width, height, refresh_hz: refresh_hz.max(30) };
+        }
     }
 
     fn on_event(&mut self, ev: AppEvent) -> bool {
@@ -736,10 +822,9 @@ impl WaylandApp for SettingsApp {
         let view_top = 0i32;
         let view_bot = h.saturating_sub(FOOTER_H) as i32;
         let view_h = (view_bot - view_top).max(1) as u32;
-        let content_x = sidebar_w as i32 + 18;
-        let content_w = w.saturating_sub(sidebar_w + 34);
+        let content_x = sidebar_w as i32 + 22;
+        let content_w = w.saturating_sub(sidebar_w + 42);
         let spacious = content_w >= 680;
-        let show_sub = sidebar_w >= 164;
 
         let page_start = view_top + if spacious { 14 } else { 12 };
         let mut cursor_y = page_start - self.scroll_y;
@@ -1127,94 +1212,92 @@ impl WaylandApp for SettingsApp {
                 }
             }
             SettingsPage::Display => {
-                let active = DisplayPreset::from_id(self.settings.resolution_preset);
-                let info = Rect::new(content_x, cursor_y, content_w, 42);
+                let hw_modes = load_hardware_modes(self.active_hw_mode);
+                let cur_hw = if self.active_hw_mode.width >= 320 && self.active_hw_mode.height >= 240 {
+                    self.active_hw_mode
+                } else {
+                    hw_modes.first().copied().unwrap_or(HardwareMode {
+                        width: w.saturating_mul(self.scale.max(1) as u32),
+                        height: h.saturating_mul(self.scale.max(1) as u32),
+                        refresh_hz: 60,
+                    })
+                };
+                let cur_ov = DisplayScaleOverride::from_id(self.settings.scale_override);
+                let cur_info = DisplayPreset::Standard720.output_info(
+                    1,
+                    cur_hw.width,
+                    cur_hw.height,
+                    cur_ov,
+                    cur_hw.refresh_hz * 1000,
+                    dl_core::Rotation::Normal,
+                    dl_core::Insets::zero(),
+                );
+                let cur_scale_str = format!("{:.2}", cur_info.scale_f32());
+                let cur_scale_trim = cur_scale_str.trim_end_matches('0').trim_end_matches('.');
+
+                // Active hardware display summary card.
+                let info = Rect::new(content_x, cursor_y, content_w, 46);
                 if overlaps_v(info, view_top, view_bot) {
-                    canvas.fill_rounded_rect_gradient(sr(info, s), 10.0 * sf, card_top, card_bot, border, None);
-                    let status = if active == DisplayPreset::Native {
-                        format!(
-                            "Active: {} · settings pane {}x{} @ {}x",
-                            active.label(),
-                            self.logical_w,
-                            self.logical_h,
-                            self.scale
-                        )
-                    } else {
-                        format!(
-                            "Active: {} · {}p logical short edge · pane {}x{} @ {}x",
-                            active.label(),
-                            active.target_short_edge(),
-                            self.logical_w,
-                            self.logical_h,
-                            self.scale
-                        )
-                    };
+                    canvas.fill_rounded_rect_gradient(sr(info, s), 11.0 * sf, card_top, card_bot, border, None);
+                    let line1 = format!("{}×{} @ {}Hz  (Native Hardware)", cur_hw.width, cur_hw.height, cur_hw.refresh_hz);
+                    let line2 = format!(
+                        "Retina desktop: {}×{} @ {}× ({})",
+                        cur_info.logical_size.width,
+                        cur_info.logical_size.height,
+                        cur_scale_trim,
+                        cur_ov.label()
+                    );
                     canvas.draw_text_ttf(
                         (info.x + 12) * s,
-                        sans.centered_text_y(info.y * s, info.height * s as u32, 11.0 * sf),
-                        &status,
-                        t.text_secondary,
+                        (info.y + 8) * s,
+                        &line1,
+                        t.text_primary,
                         FontFace::SansBold,
-                        11.0 * sf,
+                        11.5 * sf,
+                        Some((info.width.saturating_sub(24)) * s as u32),
+                    );
+                    canvas.draw_text_ttf(
+                        (info.x + 12) * s,
+                        (info.y + 25) * s,
+                        &line2,
+                        t.text_secondary,
+                        FontFace::Sans,
+                        10.5 * sf,
                         Some((info.width.saturating_sub(24)) * s as u32),
                     );
                 }
-                cursor_y += 50;
+                cursor_y += 58;
 
-                // HiDPI Scale Profile pills (Auto + explicit 1.0x..3.0x overrides).
-                let sc_card = Rect::new(content_x, cursor_y, content_w, 56);
-                if overlaps_v(sc_card, view_top, view_bot) {
-                    canvas.fill_rounded_rect_gradient(sr(sc_card, s), 10.0 * sf, card_top, card_bot, border, None);
+                // Section 1: Native Hardware Modes ONLY (no software-side fake resolutions).
+                let hw_hdr = Rect::new(content_x, cursor_y, content_w, 18);
+                if overlaps_v(hw_hdr, view_top, view_bot) {
                     canvas.draw_text_ttf(
-                        (sc_card.x + 12) * s,
-                        (sc_card.y + 7) * s,
-                        "Scale Profile (HiDPI)",
+                        hw_hdr.x * s,
+                        hw_hdr.y * s,
+                        "Hardware Display Mode",
                         t.text_primary,
                         FontFace::SansBold,
-                        11.0 * sf,
-                        Some((sc_card.width.saturating_sub(24)) * s as u32),
+                        12.0 * sf,
+                        Some(hw_hdr.width * s as u32),
                     );
-                    let gap = 4u32;
-                    let n = DisplayScaleOverride::ALL.len() as u32;
-                    let avail = sc_card.width.saturating_sub(24 + gap * (n - 1));
-                    let pw = (avail / n).max(32);
-                    let py = sc_card.y + 26;
-                    for (i, ov) in DisplayScaleOverride::ALL.into_iter().enumerate() {
-                        let px = sc_card.x + 12 + (i as u32 * (pw + gap)) as i32;
-                        let pill = Rect::new(px, py, pw, 22);
-                        let active_ov = self.settings.scale_override == ov.id();
-                        canvas.fill_rounded_rect(
-                            sr(pill, s),
-                            11.0 * sf,
-                            if active_ov { t.accent } else { pill_off },
-                            if active_ov { None } else { border },
-                        );
-                        canvas.draw_text_ttf_centered(
-                            sr(pill, s),
-                            ov.label(),
-                            if active_ov { ColorRgba::rgb(255, 255, 255) } else { t.text_primary },
-                            if active_ov { FontFace::SansBold } else { FontFace::Sans },
-                            9.5 * sf,
-                            false,
-                        );
-                        self.hit_targets.push((pill, HitTarget::ScaleOverride(ov.id())));
-                    }
                 }
-                cursor_y += 64;
+                cursor_y += 22;
 
-                for preset in DisplayPreset::ALL {
-                    let card = Rect::new(content_x, cursor_y, content_w, 52);
-                    let sel = self.settings.resolution_preset == preset.id();
+                let list_modes = if hw_modes.is_empty() { vec![cur_hw] } else { hw_modes };
+                let multi_mode = list_modes.len() > 1;
+                for m in &list_modes {
+                    let card = Rect::new(content_x, cursor_y, content_w, 46);
+                    let sel = m.width == cur_hw.width && m.height == cur_hw.height;
                     if overlaps_v(card, view_top, view_bot) {
                         canvas.fill_rounded_rect_gradient(
                             sr(card, s),
-                            11.0 * sf,
+                            10.0 * sf,
                             if sel { t.accent } else { card_top },
                             if sel { t.accent } else { card_bot },
                             if sel { Some(ColorRgba::rgba(255, 255, 255, 110)) } else { border },
                             None,
                         );
-                        let badge = Rect::new(card.x + 12, card.y + 12, 28, 28);
+                        let badge = Rect::new(card.x + 10, card.y + 10, 26, 26);
                         canvas.fill_rounded_rect(
                             sr(badge, s),
                             7.0 * sf,
@@ -1222,40 +1305,124 @@ impl WaylandApp for SettingsApp {
                             None,
                         );
                         canvas.draw_bootstrap_icon(
-                            sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s),
+                            sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s),
                             BootstrapIcon::Display,
                             ColorRgba::rgb(255, 255, 255),
                         );
                         let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
                         let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
-                        canvas.draw_text_ttf(
-                            (card.x + 50) * s,
-                            (card.y + 10) * s,
-                            preset.label(),
-                            fg,
-                            if sel { FontFace::SansBold } else { FontFace::Sans },
-                            12.5 * sf,
-                            Some((card.width.saturating_sub(86)) * s as u32),
-                        );
-                        canvas.draw_text_ttf(
-                            (card.x + 50) * s,
-                            (card.y + 28) * s,
-                            preset.summary(),
-                            sc,
-                            FontFace::Sans,
-                            10.5 * sf,
-                            Some((card.width.saturating_sub(86)) * s as u32),
-                        );
+                        let title = format!("{}×{} @ {}Hz", m.width, m.height, m.refresh_hz);
+                        let sub = if sel { "Active native panel mode" } else { "Switch native mode (resets scale to Auto)" };
+                        canvas.draw_text_ttf((card.x + 44) * s, (card.y + 8) * s, &title, fg, FontFace::SansBold, 12.0 * sf, Some((card.width.saturating_sub(76)) * s as u32));
+                        canvas.draw_text_ttf((card.x + 44) * s, (card.y + 25) * s, sub, sc, FontFace::Sans, 10.0 * sf, Some((card.width.saturating_sub(76)) * s as u32));
                         if sel {
                             canvas.draw_bootstrap_icon(
-                                sr(Rect::new(card.right() - 28, card.y + 18, 16, 16), s),
+                                sr(Rect::new(card.right() - 26, card.y + 15, 16, 16), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
                             );
                         }
-                        self.hit_targets.push((card, HitTarget::ResolutionPreset(preset.id())));
+                        self.hit_targets.push((card, HitTarget::HardwareMode(*m)));
                     }
-                    cursor_y += 60;
+                    cursor_y += 52;
+                }
+                if !multi_mode {
+                    let note = Rect::new(content_x, cursor_y - 2, content_w, 16);
+                    if overlaps_v(note, view_top, view_bot) {
+                        canvas.draw_text_ttf(
+                            note.x * s,
+                            note.y * s,
+                            "Single native hardware mode reported · adjust size with Retina Scaling below.",
+                            t.text_secondary,
+                            FontFace::Sans,
+                            10.0 * sf,
+                            Some(note.width * s as u32),
+                        );
+                    }
+                    cursor_y += 18;
+                }
+                cursor_y += 8;
+
+                // Section 2: Retina Scaling (exact logical desktop dimensions computed from active hardware mode).
+                let sc_hdr = Rect::new(content_x, cursor_y, content_w, 18);
+                if overlaps_v(sc_hdr, view_top, view_bot) {
+                    canvas.draw_text_ttf(
+                        sc_hdr.x * s,
+                        sc_hdr.y * s,
+                        "Retina Scaling",
+                        t.text_primary,
+                        FontFace::SansBold,
+                        12.0 * sf,
+                        Some(sc_hdr.width * s as u32),
+                    );
+                }
+                cursor_y += 22;
+
+                for ov in DisplayScaleOverride::ALL {
+                    let row_info = DisplayPreset::Standard720.output_info(
+                        1,
+                        cur_hw.width,
+                        cur_hw.height,
+                        ov,
+                        cur_hw.refresh_hz * 1000,
+                        dl_core::Rotation::Normal,
+                        dl_core::Insets::zero(),
+                    );
+                    let row = Rect::new(content_x, cursor_y, content_w, 40);
+                    let active_ov = self.settings.scale_override == ov.id();
+                    if overlaps_v(row, view_top, view_bot) {
+                        canvas.fill_rounded_rect_gradient(
+                            sr(row, s),
+                            9.0 * sf,
+                            if active_ov { t.accent } else { card_top },
+                            if active_ov { t.accent } else { card_bot },
+                            if active_ov { Some(ColorRgba::rgba(255, 255, 255, 110)) } else { border },
+                            None,
+                        );
+                        let fg = if active_ov { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+                        let sc = if active_ov { ColorRgba::rgba(255, 255, 255, 224) } else { t.text_secondary };
+                        let label = if ov == DisplayScaleOverride::Auto {
+                            "Auto (Recommended)"
+                        } else if ov == DisplayScaleOverride::Scale100 {
+                            "1.0x (Native 1:1)"
+                        } else {
+                            ov.label()
+                        };
+                        let right_txt = format!(
+                            "{}×{}",
+                            row_info.logical_size.width, row_info.logical_size.height
+                        );
+                        let ly = bold.centered_text_y(row.y * s, row.height * s as u32, 11.5 * sf);
+                        canvas.draw_text_ttf(
+                            (row.x + 12) * s,
+                            ly,
+                            label,
+                            fg,
+                            if active_ov { FontFace::SansBold } else { FontFace::Sans },
+                            11.5 * sf,
+                            Some((row.width.saturating_sub(130)) * s as u32),
+                        );
+                        let rtw = sans.measure_width(&right_txt, 11.0 * sf).ceil() as i32;
+                        let right_edge = if active_ov { row.right() - 32 } else { row.right() - 14 };
+                        canvas.draw_text_ttf(
+                            right_edge * s - rtw,
+                            sans.centered_text_y(row.y * s, row.height * s as u32, 11.0 * sf),
+                            &right_txt,
+                            sc,
+                            FontFace::Sans,
+                            11.0 * sf,
+                            Some(100 * s as u32),
+                        );
+                        if active_ov {
+                            canvas.draw_bootstrap_icon(
+                                sr(Rect::new(row.right() - 24, row.y + 12, 16, 16), s),
+                                BootstrapIcon::Check,
+                                ColorRgba::rgb(255, 255, 255),
+                            );
+                        }
+                        self.hit_targets.push((row, HitTarget::ScaleOverride(ov.id())));
+                    }
+                    cursor_y += 45;
                 }
             }
             SettingsPage::UiStyle => {
@@ -1372,47 +1539,63 @@ impl WaylandApp for SettingsApp {
             );
         }
 
-        // Always-visible frosted sidebar (macOS System Settings pattern on both portrait and landscape).
+        // Always-visible frosted sidebar matching macOS System Settings proportions (215px on 715px).
         let pages = self.filtered_pages();
         canvas.fill_rect(sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s), sidebar_bg);
         canvas.fill_rect(sr(Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)), s), divider);
-        let row_h = if show_sub { 44u32 } else { 38u32 };
-        let row_step = if show_sub { 48i32 } else { 42i32 };
-        let badge_d = if show_sub { 24u32 } else { 22u32 };
+
+        // macOS System Settings search pill at top of sidebar.
+        let sbox = Rect::new(10, 10, sidebar_w.saturating_sub(20), 26);
+        let sborder = if self.search_focused { Some(t.accent) } else { border };
+        canvas.fill_rounded_rect(sr(sbox, s), 8.0 * sf, pill_off, sborder);
+        canvas.draw_bootstrap_icon(
+            sr(Rect::new(sbox.x + 8, sbox.y + 6, 13, 13), s),
+            BootstrapIcon::Search,
+            t.text_secondary,
+        );
+        let qtext = if self.search_query.is_empty() { "Search" } else { self.search_query.as_str() };
+        let qty = sans.centered_text_y(sbox.y * s, sbox.height * s as u32, 11.5 * sf);
+        canvas.draw_text_ttf(
+            (sbox.x + 26) * s,
+            qty,
+            qtext,
+            if self.search_query.is_empty() { t.text_secondary } else { t.text_primary },
+            FontFace::Sans,
+            11.5 * sf,
+            Some((sbox.width.saturating_sub(32)) * s as u32),
+        );
+        self.hit_targets.push((sbox, HitTarget::SearchBox));
+
+        let row_h = 34u32;
+        let row_step = 37i32;
+        let badge_d = 22u32;
+        let active_row_bg = if dark {
+            ColorRgba::rgba(255, 255, 255, 26)
+        } else {
+            ColorRgba::rgba(18, 22, 40, 20)
+        };
         for (i, p) in pages.into_iter().enumerate() {
-            let ry = 10 + (i as i32) * row_step;
-            let row = Rect::new(8, ry, sidebar_w.saturating_sub(16), row_h);
+            let ry = 46 + (i as i32) * row_step;
+            let row = Rect::new(10, ry, sidebar_w.saturating_sub(20), row_h);
             let active = self.page == p;
             if active {
-                canvas.fill_rounded_rect(sr(row, s), 9.0 * sf, t.accent, None);
+                canvas.fill_rounded_rect(sr(row, s), 8.0 * sf, active_row_bg, None);
             }
             let by = row.y + ((row.height.saturating_sub(badge_d)) / 2) as i32;
             let badge = Rect::new(row.x + 7, by, badge_d, badge_d);
-            canvas.fill_rounded_rect(
-                sr(badge, s),
-                6.5 * sf,
-                if active { ColorRgba::rgba(255, 255, 255, 58) } else { p.badge_color() },
-                None,
-            );
-            let ip = ((badge_d.saturating_sub(14)) / 2) as i32;
+            canvas.fill_rounded_rect(sr(badge, s), 6.0 * sf, p.badge_color(), None);
+            let ip = ((badge_d.saturating_sub(13)) / 2) as i32;
             canvas.draw_bootstrap_icon(
-                sr(Rect::new(badge.x + ip, badge.y + ip, 14, 14), s),
+                sr(Rect::new(badge.x + ip, badge.y + ip, 13, 13), s),
                 p.icon(),
                 ColorRgba::rgb(255, 255, 255),
             );
-            let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-            let text_x = badge.right() + 8;
+            let text_x = badge.right() + 9;
             let text_w = (row.right() - text_x - 6).max(10) as u32;
             let face = if active { FontFace::SansBold } else { FontFace::Sans };
-            if show_sub {
-                let sc = if active { ColorRgba::rgba(255, 255, 255, 212) } else { t.text_secondary };
-                canvas.draw_text_ttf((text_x) * s, (row.y + 8) * s, p.label(), fg, face, 12.5 * sf, Some(text_w * s as u32));
-                canvas.draw_text_ttf((text_x) * s, (row.y + 24) * s, p.subtitle(), sc, FontFace::Sans, 9.5 * sf, Some(text_w * s as u32));
-            } else {
-                let ty = (if active { &bold } else { &sans }).centered_text_y(row.y * s, row.height * s as u32, 12.0 * sf);
-                let label = if sidebar_w >= 136 { p.label() } else { p.short_label() };
-                canvas.draw_text_ttf(text_x * s, ty, label, fg, face, 12.0 * sf, Some(text_w * s as u32));
-            }
+            let ty = (if active { &bold } else { &sans }).centered_text_y(row.y * s, row.height * s as u32, 12.5 * sf);
+            let label = if sidebar_w >= 164 { p.label() } else { p.short_label() };
+            canvas.draw_text_ttf(text_x * s, ty, label, t.text_primary, face, 12.5 * sf, Some(text_w * s as u32));
             self.hit_targets.push((row, HitTarget::Nav(p)));
         }
 
@@ -1609,5 +1792,27 @@ mod tests {
             }
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn hardware_mode_resets_scale_override_and_parses_real_modes() {
+        let dir = env::temp_dir().join(format!("dl_settings_hw_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let parsed = parse_hardware_modes_text("3168x1440@144 1\n2376x1080@120 2\n3168x1440@60 3\n");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!((parsed[0].width, parsed[0].height, parsed[0].refresh_hz), (3168, 1440, 144));
+        assert_eq!((parsed[1].width, parsed[1].height, parsed[1].refresh_hz), (2376, 1080, 120));
+
+        assert_eq!(sidebar_width(715), 215);
+        let mut app = SettingsApp::new(dir.clone());
+        app.apply_hit(HitTarget::ScaleOverride(DisplayScaleOverride::Scale200.id()));
+        assert_eq!(load_settings(&dir).scale_override, DisplayScaleOverride::Scale200.id());
+
+        // Switching hardware mode MUST reset scale_override back to Auto (0).
+        app.apply_hit(HitTarget::HardwareMode(parsed[1]));
+        let saved = load_settings(&dir);
+        assert_eq!(saved.scale_override, DisplayScaleOverride::Auto.id());
+        assert_eq!(saved.resolution_preset, DisplayPreset::Standard720.id());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
