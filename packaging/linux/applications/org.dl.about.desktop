@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=About DLDesktop
+Comment=Inspect DLDesktop version, hardware, architecture, and licenses
+Icon=help-about
+Exec=dl-about
+Categories=System;Utility;
+Terminal=false

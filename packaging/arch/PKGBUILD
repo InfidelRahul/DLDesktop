@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Secondary distribution baseline (pending Arch Linux CI validation).
+pkgname=dldesktop
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Independent touch-first Wayland-native Linux desktop environment"
+arch=('x86_64' 'aarch64')
+url="https://github.com/InfidelRahul/DLDesktop"
+license=('MIT' 'Apache-2.0')
+depends=('libxkbcommon' 'pipewire' 'dbus' 'inter-font' 'ttf-jetbrains-mono')
+optdepends=('xorg-xwayland: legacy X11 application support')
+makedepends=('cargo' 'gcc' 'pkgconf')
+
+build() {
+  cargo build --release -p dl-session -p dl-files -p dl-terminal -p dl-settings -p dl-monitor -p dl-about
+}
+
+package() {
+  for b in dl-session dl-files dl-terminal dl-settings dl-monitor dl-about; do
+    install -Dm755 "target/release/$b" "$pkgdir/usr/bin/$b"
+  done
+  install -Dm644 packaging/linux/session/dl.desktop "$pkgdir/usr/share/wayland-sessions/dl.desktop"
+  install -Dm644 packaging/linux/applications/*.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}

@@ -193,6 +193,9 @@ build_app_pkg dl-settings "$APPS_DIR/dl-settings" org.dl.settings.desktop \
     "DroidLinux Desktop (dl) settings application" \
     "Standalone Wayland-native appearance and system preferences client for dl."
 build_app_pkg dl-monitor "$APPS_DIR/dl-monitor" org.dl.monitor.desktop \
-    "DroidLinux Desktop (dl) system monitor" \
+    "DLDesktop (dl) system monitor" \
     "Standalone Wayland-native /proc CPU, memory, and process monitor for dl."
+build_app_pkg dl-about "$APPS_DIR/dl-about" org.dl.about.desktop \
+    "DLDesktop (dl) about and licensing dialog" \
+    "Standalone Wayland-native system info and license summary built on DLKit."
 build_meta_pkg

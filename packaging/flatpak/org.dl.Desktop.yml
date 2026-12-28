@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Optional Flatpak manifest baseline for first-party DLKit apps (validation pending).
+app-id: org.dl.About
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: dl-about
+finish-args:
+  - --socket=wayland
+  - --share=ipc
+modules:
+  - name: dl-about
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline -p dl-about
+      - install -Dm755 target/release/dl-about /app/bin/dl-about
