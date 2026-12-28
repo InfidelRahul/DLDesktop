@@ -50,6 +50,16 @@ pub trait WaylandApp {
     fn on_scale_changed(&mut self, _scale: i32) {}
     /// Called when the compositor reports the active physical display mode via `wl_output.mode`.
     fn on_output_mode(&mut self, _width: u32, _height: u32, _refresh_hz: u32) {}
+    /// Optional updated window title forwarded to `xdg_toplevel.set_title`.
+    fn dynamic_title(&self) -> Option<&str> {
+        None
+    }
+    /// Optional compositor-reported modifier state (`wl_keyboard.modifiers`).
+    fn on_modifiers(&mut self, _shift: bool, _ctrl: bool, _alt: bool, _meta: bool) {}
+    /// Optional partial buffer damage rects in logical coordinates (scaled automatically).
+    fn take_damage_rects(&mut self) -> Option<Vec<dl_core::Rect>> {
+        None
+    }
 }
 
 struct State {
@@ -71,6 +81,9 @@ struct State {
     close_requested: bool,
     pointer_pos: (i32, i32),
     pending_events: Vec<AppEvent>,
+    pending_modifiers: Option<(bool, bool, bool, bool)>,
+    frame_pending: bool,
+    released_buffers: Vec<wl_buffer::WlBuffer>,
 }
 
 impl Default for State {
@@ -94,6 +107,9 @@ impl Default for State {
             close_requested: false,
             pointer_pos: (0, 0),
             pending_events: Vec::new(),
+            pending_modifiers: None,
+            frame_pending: false,
+            released_buffers: Vec::new(),
         }
     }
 }
@@ -174,7 +190,18 @@ impl Dispatch<wl_shm_pool::WlShmPool, ()> for State {
     fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 impl Dispatch<wl_buffer::WlBuffer, ()> for State {
-    fn event(_: &mut Self, _: &wl_buffer::WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(state: &mut Self, buf: &wl_buffer::WlBuffer, event: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if matches!(event, wl_buffer::Event::Release) {
+            state.released_buffers.push(buf.clone());
+        }
+    }
+}
+impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, ()> for State {
+    fn event(state: &mut Self, _: &wayland_client::protocol::wl_callback::WlCallback, event: wayland_client::protocol::wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if matches!(event, wayland_client::protocol::wl_callback::Event::Done { .. }) {
+            state.frame_pending = false;
+        }
+    }
 }
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
     fn event(_: &mut Self, wm: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -249,11 +276,23 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
 }
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
     fn event(state: &mut Self, _: &wl_keyboard::WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } = event {
-            state.pending_events.push(AppEvent::Key {
-                keycode: key,
-                pressed: ks == wl_keyboard::KeyState::Pressed,
-            });
+        match event {
+            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => {
+                state.pending_events.push(AppEvent::Key {
+                    keycode: key,
+                    pressed: ks == wl_keyboard::KeyState::Pressed,
+                });
+            }
+            wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, .. } => {
+                let m = mods_depressed | mods_latched;
+                state.pending_modifiers = Some((
+                    (m & 0x01) != 0, // Shift
+                    (m & 0x04) != 0, // Control
+                    (m & 0x08) != 0, // Mod1/Alt
+                    (m & 0x40) != 0, // Mod4/Meta
+                ));
+            }
+            _ => {}
         }
     }
 }
@@ -422,10 +461,20 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     );
     let mut dirty = true;
     let mut last_rendered_size: (u32, u32) = (0, 0);
+    let mut last_title = app.title().to_owned();
     let mut last_tick = std::time::Instant::now();
     let mut shm_pool: Option<ShmPoolCache> = None;
 
     while !state.close_requested {
+        for released in state.released_buffers.drain(..) {
+            released.destroy();
+        }
+        if let Some(new_title) = app.dynamic_title() {
+            if new_title != last_title {
+                last_title = new_title.to_owned();
+                toplevel.set_title(last_title.clone());
+            }
+        }
         if state.output_mode != last_output_mode && state.output_mode.0 > 0 && state.output_mode.1 > 0 {
             last_output_mode = state.output_mode;
             app.on_output_mode(last_output_mode.0, last_output_mode.1, last_output_mode.2);
@@ -440,7 +489,7 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             }
             dirty = true;
         }
-        if dirty {
+        if dirty && !state.frame_pending {
             let lw = state.pending_size.0.max(64) as usize;
             let lh = state.pending_size.1.max(64) as usize;
             let bw = lw * last_scale as usize;
@@ -457,10 +506,27 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             let pool = ShmPoolCache::ensure(&mut shm_pool, &shm, &qh, bytes.len())?;
             let buf = pool.write_and_create_buffer(bytes, bw as i32, bh as i32, &qh)?;
             surface.attach(Some(&buf), 0, 0);
-            surface.damage_buffer(0, 0, bw as i32, bh as i32);
+            if let Some(rects) = app.take_damage_rects() {
+                if rects.is_empty() {
+                    surface.damage_buffer(0, 0, bw as i32, bh as i32);
+                } else {
+                    for r in rects {
+                        let dx = (r.x * last_scale).clamp(0, bw as i32);
+                        let dy = (r.y * last_scale).clamp(0, bh as i32);
+                        let dw = (r.width as i32 * last_scale).min(bw as i32 - dx).max(0);
+                        let dh = (r.height as i32 * last_scale).min(bh as i32 - dy).max(0);
+                        if dw > 0 && dh > 0 {
+                            surface.damage_buffer(dx, dy, dw, dh);
+                        }
+                    }
+                }
+            } else {
+                surface.damage_buffer(0, 0, bw as i32, bh as i32);
+            }
+            let _cb = surface.frame(&qh, ());
+            state.frame_pending = true;
             surface.commit();
             let _ = conn.flush();
-            buf.destroy();
             last_rendered_size = (lw as u32, lh as u32);
             dirty = false;
         }
@@ -469,6 +535,9 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
         if let Some(guard) = conn.prepare_read() {
             let _ = guard.read();
             let _ = queue.dispatch_pending(&mut state);
+        }
+        if let Some((sh, ct, al, me)) = state.pending_modifiers.take() {
+            app.on_modifiers(sh, ct, al, me);
         }
 
         // Coalesce queued Resize events so rapid edge drags only re-render the latest size once.
