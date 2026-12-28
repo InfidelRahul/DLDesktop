@@ -48,6 +48,8 @@ pub trait WaylandApp {
         false
     }
     fn on_scale_changed(&mut self, _scale: i32) {}
+    /// Called when the compositor reports the active physical display mode via `wl_output.mode`.
+    fn on_output_mode(&mut self, _width: u32, _height: u32, _refresh_hz: u32) {}
 }
 
 struct State {
@@ -57,6 +59,7 @@ struct State {
     seat: Option<wl_seat::WlSeat>,
     output: Option<wl_output::WlOutput>,
     output_scale: i32,
+    output_mode: (u32, u32, u32),
     fractional_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     viewporter: Option<wp_viewporter::WpViewporter>,
     preferred_scale_120: Option<u32>,
@@ -79,6 +82,7 @@ impl Default for State {
             seat: None,
             output: None,
             output_scale: 1,
+            output_mode: (0, 0, 60),
             fractional_mgr: None,
             viewporter: None,
             preferred_scale_120: None,
@@ -110,7 +114,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "xdg_wm_base" => state.wm_base = Some(registry.bind(name, version.min(3), qh, ())),
                 "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
                 "wl_output" if state.output.is_none() => {
-                    state.output = Some(registry.bind(name, version.min(2), qh, ()));
+                    state.output = Some(registry.bind(name, version.min(4), qh, ()));
                 }
                 "wp_fractional_scale_manager_v1" => {
                     state.fractional_mgr = Some(registry.bind(name, version.min(1), qh, ()));
@@ -126,8 +130,17 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
 
 impl Dispatch<wl_output::WlOutput, ()> for State {
     fn event(state: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_output::Event::Scale { factor } = event {
-            state.output_scale = factor.clamp(1, 4);
+        match event {
+            wl_output::Event::Scale { factor } => {
+                state.output_scale = factor.clamp(1, 4);
+            }
+            wl_output::Event::Mode { flags: WEnum::Value(flags), width, height, refresh } => {
+                if flags.contains(wl_output::Mode::Current) && width > 0 && height > 0 {
+                    let hz = (refresh.max(0) / 1000) as u32;
+                    state.output_mode = (width as u32, height as u32, hz.max(30));
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -392,6 +405,10 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
         }
     };
     let mut last_scale = effective_scale(&state);
+    let mut last_output_mode = state.output_mode;
+    if last_output_mode.0 > 0 && last_output_mode.1 > 0 {
+        app.on_output_mode(last_output_mode.0, last_output_mode.1, last_output_mode.2);
+    }
     if hidpi {
         app.on_scale_changed(last_scale);
         if viewport.is_none() {
@@ -404,10 +421,16 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
         PixelFormat::Argb8888,
     );
     let mut dirty = true;
+    let mut last_rendered_size: (u32, u32) = (0, 0);
     let mut last_tick = std::time::Instant::now();
     let mut shm_pool: Option<ShmPoolCache> = None;
 
     while !state.close_requested {
+        if state.output_mode != last_output_mode && state.output_mode.0 > 0 && state.output_mode.1 > 0 {
+            last_output_mode = state.output_mode;
+            app.on_output_mode(last_output_mode.0, last_output_mode.1, last_output_mode.2);
+            dirty = true;
+        }
         let cur_scale = effective_scale(&state);
         if cur_scale != last_scale {
             last_scale = cur_scale;
@@ -438,6 +461,7 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             surface.commit();
             let _ = conn.flush();
             buf.destroy();
+            last_rendered_size = (lw as u32, lh as u32);
             dirty = false;
         }
 
@@ -447,13 +471,25 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             let _ = queue.dispatch_pending(&mut state);
         }
 
+        // Coalesce queued Resize events so rapid edge drags only re-render the latest size once.
+        let mut latest_resize: Option<(u32, u32)> = None;
         for ev in state.pending_events.drain(..) {
             if matches!(ev, AppEvent::CloseRequested) {
                 state.close_requested = true;
                 break;
             }
-            let force_dirty = matches!(ev, AppEvent::Resize { .. });
-            if app.on_event(ev) || force_dirty {
+            if let AppEvent::Resize { width, height } = ev {
+                latest_resize = Some((width, height));
+                continue;
+            }
+            if app.on_event(ev) {
+                dirty = true;
+            }
+        }
+        if let Some((width, height)) = latest_resize {
+            if app.on_event(AppEvent::Resize { width, height })
+                || (width.max(64), height.max(64)) != last_rendered_size
+            {
                 dirty = true;
             }
         }
