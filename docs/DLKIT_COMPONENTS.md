@@ -91,15 +91,16 @@ Every interactive `dl-kit` component conforms to these shared rules:
 | Workspace switcher pills | `draw_workspace_pills` | `TabList` / `Tab` | `COMPLETE AND VERIFIED` |
 | Navigation drawer, document tabs, toolbar wrapper, back/forward history group, tree nav | Partial equivalents in `dl-files`, `dl-terminal`, `dl-shell` | `Toolbar` / `Navigation` | `PARTIALLY IMPLEMENTED` (app-specific today; promote shared widgets in next pass) |
 
-### 6. Icons & Visual Indicators (`icons.rs`) — `P0`
+### 6. Icons & Visual Indicators (`icons.rs`, `icon_system.rs`, `icon_catalog.rs`) — `P0`
 
 | Items | API | Status |
 |---|---|---|
-| Standardized optical sizes (`Xs=12`, `Sm=14`, `Md=16`, `Lg=20`, `Xl=28`, `App=48`) | `IconSize`, `draw_icon` (Bootstrap Icons 1.13.2) | `COMPLETE AND VERIFIED` |
+| Typed Horizon Glass vector icon library (`532` canonical `24×24` glyphs × 5 variants + `40` dimensional `1024×1024` app icons × 3 appearances = `3,312` SVGs) | `DLIcon`, `DLGlyph`, `DLAppIcon`, `DLIconTheme`, `DLIconRegistry`, `DLIconCache`, `DLIconAnimation`, `DLIconAccessibility`, `DLIconRenderer`, `IconName`, `AppIconId`, `IconVariant`, `IconColor`, `Appearance` | `COMPLETE AND VERIFIED` (analytical SDF rendering at arbitrary sizes/DPI; validated by `scripts/validate-icons.py` + 8 PNG contact sheets; see [ICON_SYSTEM.md](../assets/icons/documentation/ICON_SYSTEM.md)) |
+| Standardized optical sizes (`Xs=12`, `Sm=14`, `Md=16`, `Lg=20`, `Xl=28`, `App=48`) | `IconSize`, `draw_icon` (Bootstrap Icons 1.13.2 legacy compat) | `COMPLETE AND VERIFIED` |
 | Semantic severity (`Info`, `Success`, `Warning`, `Error`) & presence (`Online`, `Away`, `Busy`, `Offline`) | `Severity`, `PresenceStatus`, `draw_dot_indicator` | `COMPLETE AND VERIFIED` |
 | Counter badge (`1..99`, `99+`) & keyboard shortcut chip | `draw_counter_badge`, `draw_shortcut_chip` | `COMPLETE AND VERIFIED` |
 | File-type icon mapping | `icon_for_extension` | `COMPLETE AND VERIFIED` |
-| Spinner / animated activity indicator, lock/favorite/unread semantic glyph helpers | Expand `BootstrapIcon` coverage in `dl-ui` | `PARTIALLY IMPLEMENTED` |
+| Adopting `DLIconRenderer` across `dl-shell` & first-party apps (replacing remaining legacy `BootstrapIcon` call sites) | — | `PARTIALLY IMPLEMENTED` (new library ready in `dl-kit`; caller migration pending) |
 
 ### 7. Lists, Grids & Data Presentation (`data.rs`, `widgets.rs`, `layout.rs`) — `P0` / `P1` / `P2`
 
