@@ -191,9 +191,10 @@ impl WaylandApp for AboutApp {
             vec![
                 ("DLDesktop", "MIT OR Apache-2.0 (Clean-room)"),
                 ("DLKit / DLGraphics", "MIT OR Apache-2.0"),
+                ("Horizon Glass Icons", "MIT OR Apache-2.0 (532 glyphs, 40 apps)"),
                 ("Inter Fonts", "SIL OFL-1.1 / Apache-2.0"),
                 ("JetBrains Mono", "Apache-2.0"),
-                ("Bootstrap Icons", "MIT (v1.13.2)"),
+                ("Legacy Icon Atlas", "Bootstrap Icons 1.13.2 (MIT)"),
                 ("Smithay / Wayland", "MIT"),
             ]
         } else {
@@ -203,7 +204,9 @@ impl WaylandApp for AboutApp {
                 ("Architecture", self.info.arch.as_str()),
                 ("Processor", self.info.cpu_model.as_str()),
                 ("Memory", mem_str.as_str()),
-                ("Toolkit", "DLKit (Wayland client)"),
+                ("Toolkit", "DLKit v0.2 (20 modular subsystems)"),
+                ("Icons", "Horizon Glass (532 glyphs, 40 app icons)"),
+                ("Browser", "Chromium 156 (Debian arm64)"),
             ]
         };
         let heights = vec![42u32; pairs.len()];

@@ -225,7 +225,7 @@ impl SettingsPage {
             Self::Display => "Resolution and UI scaling",
             Self::UiStyle => "Clean desktop or app grid",
             Self::Accessibility => "Motion & contrast options",
-            Self::About => "DroidLinux Desktop info",
+            Self::About => "DLDesktop info & licensing",
         }
     }
 
@@ -235,7 +235,7 @@ impl SettingsPage {
             Self::Display => "display resolution hardware native retina scale hidpi refresh hz",
             Self::UiStyle => "ui style desktop mobile grid dock auto hide workspace",
             Self::Accessibility => "accessibility reduced motion high contrast visual effects",
-            Self::About => "about version droidlinux inter jetbrains bootstrap icons config",
+            Self::About => "about version dldesktop horizon glass dlkit inter jetbrains icons chromium license config",
         }
     }
 
@@ -1187,7 +1187,7 @@ impl WaylandApp for SettingsApp {
                         for (li, text) in [
                             "Inter 4.1 & Display",
                             "JetBrains Mono 2.304",
-                            "Bootstrap Icons 1.13.2",
+                            "Horizon Glass (532 glyphs)",
                         ]
                         .into_iter()
                         .enumerate()
@@ -1517,20 +1517,52 @@ impl WaylandApp for SettingsApp {
                 }
             }
             SettingsPage::About => {
-                for (k, v) in [
-                    ("Desktop", "DroidLinux Desktop (dl) 0.2.0"),
-                    ("Typography", "Inter 4.1 & JetBrains Mono 2.304"),
-                    ("Icons", "Bootstrap Icons 1.13.2 (MIT)"),
-                    ("Config", &self.config_dir.to_string_lossy().into_owned()),
-                ] {
-                    let card = Rect::new(content_x, cursor_y, content_w, 40);
+                let os_name = fs::read_to_string("/etc/os-release")
+                    .ok()
+                    .and_then(|txt| {
+                        txt.lines()
+                            .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+                            .map(|v| v.trim().trim_matches('"').to_owned())
+                    })
+                    .unwrap_or_else(|| "Linux".into());
+                let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")
+                    .map(|s| s.trim().to_owned())
+                    .unwrap_or_else(|_| "unknown".into());
+                let mem_mib = fs::read_to_string("/proc/meminfo")
+                    .ok()
+                    .and_then(|txt| {
+                        txt.lines().find_map(|l| {
+                            l.strip_prefix("MemTotal:")?
+                                .split_whitespace()
+                                .next()?
+                                .parse::<u64>()
+                                .ok()
+                                .map(|kib| format!("{} MiB", kib / 1024))
+                        })
+                    })
+                    .unwrap_or_else(|| "unavailable".into());
+                let cfg_path = self.config_dir.to_string_lossy().into_owned();
+                let about_rows: Vec<(&str, String)> = vec![
+                    ("Desktop", "DLDesktop 0.2.0 · Horizon Glass".into()),
+                    ("OS", os_name),
+                    ("Kernel", kernel),
+                    ("Arch / RAM", format!("{} · {}", std::env::consts::ARCH, mem_mib)),
+                    ("Toolkit", "DLKit v0.2 (20 modular subsystems)".into()),
+                    ("Typography", "Inter 4.1 & JetBrains Mono 2.304".into()),
+                    ("Icons", "Horizon Glass (532 glyphs, 40 app icons)".into()),
+                    ("Browser", "Chromium 156 (Debian arm64)".into()),
+                    ("License", "MIT OR Apache-2.0 (Clean-room)".into()),
+                    ("Config", cfg_path),
+                ];
+                for (k, v) in about_rows {
+                    let card = Rect::new(content_x, cursor_y, content_w, 38);
                     if overlaps_v(card, view_top, view_bot) {
                         canvas.fill_rounded_rect_gradient(sr(card, s), 10.0 * sf, card_top, card_bot, border, None);
-                        let ky = bold.centered_text_y(card.y * s, card.height * s as u32, 11.5 * sf);
-                        canvas.draw_text_ttf((card.x + 12) * s, ky, k, t.text_secondary, FontFace::SansBold, 11.5 * sf, Some(90 * s as u32));
-                        canvas.draw_text_ttf((card.x + 96) * s, ky, v, t.text_primary, FontFace::Sans, 11.5 * sf, Some((card.width.saturating_sub(106)) * s as u32));
+                        let ky = bold.centered_text_y(card.y * s, card.height * s as u32, 11.2 * sf);
+                        canvas.draw_text_ttf((card.x + 12) * s, ky, k, t.text_secondary, FontFace::SansBold, 11.2 * sf, Some(92 * s as u32));
+                        canvas.draw_text_ttf((card.x + 104) * s, ky, &v, t.text_primary, FontFace::Sans, 11.2 * sf, Some((card.width.saturating_sub(114)) * s as u32));
                     }
-                    cursor_y += 46;
+                    cursor_y += 44;
                 }
             }
         }
