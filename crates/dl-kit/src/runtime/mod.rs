@@ -33,7 +33,7 @@ pub use layout_engine::{
     LayoutStyle, LengthSpec, MainAlign, MeasureResult, StackChildSpec,
 };
 pub use menu::{MenuBarModel, MenuModel, MenuNode, ResolvedMenuEntry};
-pub use painter::Painter;
+pub use painter::{Painter, TextLayoutCache};
 pub use services::{
     A11yBridge, AppLauncher, AppearancePreference, ClipboardService, DragDropService,
     FileDialogOptions, FileDialogService, InMemoryClipboard, NotificationRequest,

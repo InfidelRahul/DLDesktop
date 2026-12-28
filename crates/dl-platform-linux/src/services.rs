@@ -130,6 +130,20 @@ impl SettingsService for LinuxSettingsService {
     }
 }
 
+/// Returns `true` when an AT-SPI2 accessibility bus socket/address is detectable.
+/// Note: DBus `org.a11y.Bus` client registration is not yet bundled in `dl-platform-linux`.
+pub fn at_spi_bus_available() -> bool {
+    if std::env::var_os("AT_SPI_BUS_ADDRESS").is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if std::path::Path::new(&rt).join("at-spi/bus").exists() {
+            return true;
+        }
+    }
+    false
+}
+
 /// Builds a `ServiceRegistry` wired to verified standard Linux interfaces.
 /// Services without a live desktop adapter (`print`, `file_dialog`, `a11y`,
 /// `text_input`, `drag_drop`, `clipboard`) explicitly return `Unsupported`

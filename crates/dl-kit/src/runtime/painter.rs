@@ -2,9 +2,40 @@
 //! High-level DLKit drawing context (`Painter`) built over `dl-ui::Canvas` and
 //! `dl-graphics` (`DamageTracker`, `RenderMetrics`, Horizon Glass materials).
 
+use std::collections::HashMap;
+
 use dl_core::{ColorRgba, Point, Rect};
 use dl_graphics::{DamageTracker, MaterialClass, MaterialParams, RenderMetrics};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
+
+/// Bounded text-width memoization cache eliminating repeated glyph scans.
+#[derive(Clone, Debug, Default)]
+pub struct TextLayoutCache {
+    widths: HashMap<(u8, u16, String), f32>,
+}
+
+impl TextLayoutCache {
+    pub fn measure_width(&mut self, text: &str, face: FontFace, px: f32) -> f32 {
+        let key = (face as u8, (px * 10.0).round() as u16, text.to_owned());
+        if let Some(&w) = self.widths.get(&key) {
+            return w;
+        }
+        let w = FontAtlas::for_face(face).measure_width(text, px);
+        if self.widths.len() >= 1024 {
+            self.widths.clear();
+        }
+        self.widths.insert(key, w);
+        w
+    }
+
+    pub fn len(&self) -> usize {
+        self.widths.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.widths.is_empty()
+    }
+}
 
 use crate::focus::draw_focus_ring;
 use crate::icon_system::{draw_app_icon_direct, draw_bootstrap_compat, draw_glyph_cached, AppIconId, Appearance, IconName, IconVariant};
@@ -388,6 +419,15 @@ impl<'a> Painter<'a> {
     pub fn draw_focus_ring(&mut self, rect: Rect, radius: f32) {
         let abs = self.to_logical_abs(rect);
         draw_focus_ring(self.canvas, abs, radius, self.theme);
+    }
+
+    /// Draws an RGBA image using cover scaling into logical `rect`.
+    pub fn draw_image_rgba(&mut self, rect: Rect, src_w: usize, src_h: usize, rgba: &[u8]) {
+        if self.clip_logical(rect).is_none() || src_w == 0 || src_h == 0 || rgba.len() < src_w * src_h * 4 {
+            return;
+        }
+        let abs = self.to_logical_abs(rect);
+        self.canvas.blit_image_cover(self.to_phys(abs), src_w, src_h, rgba);
     }
 
     pub fn record_frame_time(&mut self, elapsed_us: u64) {

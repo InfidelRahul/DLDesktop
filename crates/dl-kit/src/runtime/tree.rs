@@ -822,11 +822,40 @@ impl ComponentTree {
         let Some(root) = self.root else {
             return;
         };
-        self.paint_node(root, painter);
+        self.paint_node(root, painter, None);
     }
 
-    fn paint_node(&mut self, id: NodeId, painter: &mut Painter<'_>) {
-        let Some((visible, enabled, bounds, children)) = self.slot(id).map(|s| (s.visible, s.enabled, s.bounds, s.children.clone())) else {
+    /// Incrementally paints only nodes that are dirty or intersect `damage`.
+    /// Clean subtrees outside `damage` are skipped in O(1).
+    pub fn paint_dirty(&mut self, painter: &mut Painter<'_>, damage: &[Rect]) {
+        let Some(root) = self.root else {
+            return;
+        };
+        if damage.is_empty() {
+            return;
+        }
+        self.paint_node(root, painter, Some(damage));
+    }
+
+    /// Returns the logical rect of the currently focused text input/area, if any,
+    /// so Wayland hosts can sync `zwp_text_input_v3` enablement & caret position.
+    pub fn focused_text_input_rect(&self) -> Option<Rect> {
+        let id = self.focused()?;
+        let slot = self.slot(id)?;
+        let sem = slot.component.as_ref()?.semantics(id, slot.bounds, NodeInteraction {
+            hovered: self.hovered == Some(id),
+            pressed: self.pressed == Some(id),
+            focused: true,
+            enabled: slot.enabled,
+            visible: slot.visible,
+        })?;
+        matches!(sem.role, A11yRole::TextInput | A11yRole::TextArea).then_some(slot.bounds)
+    }
+
+    fn paint_node(&mut self, id: NodeId, painter: &mut Painter<'_>, damage: Option<&[Rect]>) {
+        let Some((visible, enabled, bounds, children, subtree_dirty, node_dirty)) = self.slot(id).map(|s| {
+            (s.visible, s.enabled, s.bounds, s.children.clone(), s.subtree_dirty, s.dirty.contains(DirtyFlags::PAINT))
+        }) else {
             return;
         };
         if !visible || bounds.width == 0 || bounds.height == 0 {
@@ -835,6 +864,13 @@ impl ComponentTree {
                 s.subtree_dirty = false;
             }
             return;
+        }
+        if let Some(dmg) = damage {
+            let hits = dmg.iter().any(|d| rects_overlap(*d, bounds));
+            if !subtree_dirty && !node_dirty && !hits {
+                self.dirty_paint_skips += 1;
+                return;
+            }
         }
         self.paint_visits += 1;
         let interaction = NodeInteraction {
@@ -869,12 +905,12 @@ impl ComponentTree {
                 painter.translate(offset.x, offset.y);
             }
             for c in children {
-                self.paint_node(c, painter);
+                self.paint_node(c, painter, damage);
             }
             painter.restore();
         } else {
             for c in children {
-                self.paint_node(c, painter);
+                self.paint_node(c, painter, damage);
             }
         }
         if let Some(comp) = self.slot(id).and_then(|s| s.component.as_ref()) {
@@ -1370,4 +1406,8 @@ impl ComponentTree {
     pub fn a11y_roles(&self) -> Vec<A11yRole> {
         self.last_a11y_tree.nodes.iter().map(|n| n.role).collect()
     }
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
 }

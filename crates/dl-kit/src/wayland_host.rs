@@ -9,7 +9,7 @@ use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 use dl_ui::Canvas;
 
 use crate::runtime::app::{AppRuntime, Application};
-use crate::runtime::event::{keycode, Modifiers, PointerButton, PointerKind, UiEvent};
+use crate::runtime::event::{keycode, ImeEvent, Modifiers, PointerButton, PointerKind, UiEvent};
 use crate::runtime::window::WindowId;
 
 struct RuntimeHostAdapter<A: Application> {
@@ -19,6 +19,9 @@ struct RuntimeHostAdapter<A: Application> {
     pointer_pos: Point,
     last_tick: Instant,
     last_damage: Option<Vec<dl_core::Rect>>,
+    pending_clip_write: Option<String>,
+    last_seen_clip: Option<String>,
+    last_ime_state: Option<(bool, Option<dl_core::Rect>)>,
 }
 
 impl<A: Application> WaylandApp for RuntimeHostAdapter<A> {
@@ -48,6 +51,65 @@ impl<A: Application> WaylandApp for RuntimeHostAdapter<A> {
 
     fn take_damage_rects(&mut self) -> Option<Vec<dl_core::Rect>> {
         self.last_damage.take()
+    }
+
+    fn take_clipboard_write(&mut self) -> Option<String> {
+        let cur = self.runtime.ctx.services.clipboard.read_text().ok().flatten();
+        if cur != self.last_seen_clip {
+            self.last_seen_clip = cur.clone();
+            if cur.is_some() {
+                return cur;
+            }
+        }
+        self.pending_clip_write.take()
+    }
+
+    fn on_clipboard_text(&mut self, text: String) {
+        self.last_seen_clip = Some(text.clone());
+        let _ = self.runtime.ctx.services.clipboard.write_text(&text);
+        if let Some(win) = self.runtime.ctx.window_mut(self.window_id) {
+            win.tree.set_clipboard_mirror(Some(text));
+        }
+    }
+
+    fn on_ime_preedit(&mut self, text: String, cursor_begin: i32, cursor_end: i32) {
+        self.runtime.dispatch_event(
+            self.window_id,
+            UiEvent::Ime(ImeEvent::Preedit {
+                text,
+                cursor_start: cursor_begin.max(0) as usize,
+                cursor_end: cursor_end.max(0) as usize,
+            }),
+        );
+    }
+
+    fn on_ime_commit(&mut self, text: String) {
+        self.runtime.dispatch_event(self.window_id, UiEvent::Ime(ImeEvent::Commit(text)));
+    }
+
+    fn on_ime_delete_surrounding(&mut self, before: u32, after: u32) {
+        self.runtime.dispatch_event(
+            self.window_id,
+            UiEvent::Ime(ImeEvent::DeleteSurrounding {
+                before_chars: before as usize,
+                after_chars: after as usize,
+            }),
+        );
+    }
+
+    fn ime_request(&mut self) -> Option<(bool, Option<dl_core::Rect>)> {
+        let cur_rect = self
+            .runtime
+            .ctx
+            .window(self.window_id)
+            .and_then(|w| w.tree.focused_text_input_rect());
+        let state = (cur_rect.is_some(), cur_rect);
+        if self.last_ime_state != Some(state) {
+            self.last_ime_state = Some(state);
+            Some(state)
+        } else {
+            None
+        }
     }
 
     fn wants_hidpi(&self) -> bool {
@@ -163,6 +225,9 @@ pub fn run_application<A: Application>(
         pointer_pos: Point { x: 0, y: 0 },
         last_tick: Instant::now(),
         last_damage: None,
+        pending_clip_write: None,
+        last_seen_clip: None,
+        last_ime_state: None,
     };
     let result = run_app(&mut adapter, tick_interval);
     adapter.runtime.shutdown();

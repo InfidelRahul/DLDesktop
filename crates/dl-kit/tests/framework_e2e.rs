@@ -382,3 +382,43 @@ fn performance_baseline_layout_and_virtual_scroll_benchmark() {
     println!("bench: 10k virtualized list layout={layout_us}us paint={paint_us}us rendered_rows={rendered}");
     assert!(rendered <= 20);
 }
+
+#[test]
+fn dirty_subtree_paint_skipping_text_cache_image_and_ime_rect() {
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(StackComponent::column(8));
+    let top_btn = tree.insert(ButtonComponent::new("Top"));
+    let tf = tree.insert(TextFieldComponent::new("Search"));
+    tree.add_child(root, top_btn);
+    tree.add_child(root, tf);
+    tree.set_root(root);
+    tree.layout(Size::new(320, 200));
+
+    let mut canvas = Canvas::new(320, 200, PixelFormat::Argb8888);
+    let theme = tree.environment().to_kit_theme();
+    {
+        let mut p = Painter::new(&mut canvas, &theme, None, None);
+        tree.paint(&mut p);
+    }
+    let skips_before = tree.dirty_paint_skips();
+    // Mark only `top_btn` dirty and supply a damage rect disjoint from `tf`.
+    tree.mark_dirty(top_btn, DirtyFlags::PAINT);
+    let top_b = tree.bounds(top_btn).unwrap();
+    {
+        let mut p = Painter::new(&mut canvas, &theme, None, None);
+        p.draw_image_rgba(Rect::new(0, 0, 2, 2), 1, 1, &[255, 0, 0, 255]);
+        tree.paint_dirty(&mut p, &[top_b]);
+    }
+    assert!(tree.dirty_paint_skips() > skips_before, "clean disjoint node should be skipped");
+
+    // Focused text input reports its logical caret rect for Wayland IME.
+    tree.set_focus(tf);
+    assert_eq!(tree.focused_text_input_rect(), tree.bounds(tf));
+
+    // TextLayoutCache memoizes repeated width queries.
+    let mut cache = TextLayoutCache::default();
+    let w1 = cache.measure_width("Horizon Glass", dl_ui::FontFace::Sans, 14.0);
+    let w2 = cache.measure_width("Horizon Glass", dl_ui::FontFace::Sans, 14.0);
+    assert_eq!(w1, w2);
+    assert_eq!(cache.len(), 1);
+}
