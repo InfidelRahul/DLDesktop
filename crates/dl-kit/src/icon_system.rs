@@ -10,9 +10,10 @@
 //! `3.0x`) with zero upscaling pixelation and zero external runtime deps.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use dl_core::{ColorRgba, Rect, ThemeMode};
-use dl_ui::Canvas;
+use dl_ui::{BootstrapIcon, Canvas};
 
 use crate::a11y::{A11yNode, A11yRole};
 pub use crate::icon_catalog::{AppIconId, AppIconSpec, IconName, VecOp};
@@ -368,6 +369,191 @@ impl DLIconAccessibility {
             node.checked = Some(true);
         }
         Some(node)
+    }
+}
+
+/// Global bounded SDF tile cache shared across `chrome`, `dl-kit`, and apps.
+fn shared_cache() -> &'static Mutex<DLIconCache> {
+    static CACHE: OnceLock<Mutex<DLIconCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(DLIconCache::new(512)))
+}
+
+/// Maps every legacy `BootstrapIcon` to its crisp Horizon Glass `IconName`.
+pub const fn icon_from_bootstrap(bi: BootstrapIcon) -> IconName {
+    match bi {
+        BootstrapIcon::Wifi => IconName::Wifi,
+        BootstrapIcon::Bluetooth => IconName::Bluetooth,
+        BootstrapIcon::VolumeUp => IconName::VolumeUp,
+        BootstrapIcon::BatteryFull => IconName::BatteryFull,
+        BootstrapIcon::BatteryCharging => IconName::BatteryCharging,
+        BootstrapIcon::Bell => IconName::NotificationBell,
+        BootstrapIcon::Sliders => IconName::SettingsSliders,
+        BootstrapIcon::GridApps => IconName::ApplicationGrid,
+        BootstrapIcon::WindowStack => IconName::WindowOverview,
+        BootstrapIcon::Folder => IconName::Folder,
+        BootstrapIcon::Terminal => IconName::Terminal,
+        BootstrapIcon::Gear => IconName::Settings,
+        BootstrapIcon::Activity => IconName::Activity,
+        BootstrapIcon::Display => IconName::Display,
+        BootstrapIcon::Phone => IconName::Device,
+        BootstrapIcon::MoonStars => IconName::DoNotDisturb,
+        BootstrapIcon::Sun => IconName::BrightnessUp,
+        BootstrapIcon::BrightnessHigh => IconName::Brightness,
+        BootstrapIcon::Palette => IconName::ColorProfile,
+        BootstrapIcon::Lock => IconName::Lock,
+        BootstrapIcon::Eye => IconName::Preview,
+        BootstrapIcon::Power => IconName::Power,
+        BootstrapIcon::Search => IconName::Search,
+        BootstrapIcon::Close => IconName::WindowClose,
+        BootstrapIcon::Dash => IconName::Minus,
+        BootstrapIcon::Plus => IconName::Plus,
+        BootstrapIcon::Check => IconName::Check,
+        BootstrapIcon::ChevronRight => IconName::ChevronRight,
+        BootstrapIcon::ShieldCheck => IconName::ShieldCheck,
+        BootstrapIcon::Globe => IconName::Internet,
+        BootstrapIcon::FileText => IconName::Document,
+        BootstrapIcon::Image => IconName::ImageFile,
+        BootstrapIcon::Music => IconName::Music,
+        BootstrapIcon::PlayBtn => IconName::Play,
+        BootstrapIcon::Cpu => IconName::Cpu,
+        BootstrapIcon::Hdd => IconName::Storage,
+        BootstrapIcon::House => IconName::Home,
+        BootstrapIcon::Layers => IconName::Graphics,
+    }
+}
+
+/// Renders an `IconName` directly into physical pixel `rect` using the shared
+/// SDF tile cache (zero double-scaling, crisp at `1x`, `1.5x`, `2x`, `3x`).
+pub fn draw_glyph_cached(
+    canvas: &mut Canvas,
+    rect: Rect,
+    name: IconName,
+    variant: IconVariant,
+    fg: ColorRgba,
+    accent: ColorRgba,
+) {
+    let size = rect.width.min(rect.height).clamp(8, 256);
+    let ox = rect.x + ((rect.width.saturating_sub(size)) / 2) as i32;
+    let oy = rect.y + ((rect.height.saturating_sub(size)) / 2) as i32;
+    if let Ok(mut guard) = shared_cache().lock() {
+        let tile = guard.get_or_rasterize(name, size, variant, 120);
+        blit_dual_layer(canvas, ox, oy, size, tile, fg, accent);
+    } else {
+        let tile = rasterize_glyph_layers(name.ops(), size, variant, DEFAULT_STROKE_W);
+        blit_dual_layer(canvas, ox, oy, size, &tile, fg, accent);
+    }
+}
+
+/// Drop-in SDF vector upgrade for legacy `BootstrapIcon` call sites.
+pub fn draw_bootstrap_compat(canvas: &mut Canvas, rect: Rect, icon: BootstrapIcon, color: ColorRgba) {
+    draw_glyph_cached(canvas, rect, icon_from_bootstrap(icon), IconVariant::Outline, color, color);
+}
+
+/// Renders a dimensional rounded-squircle Horizon Glass app icon directly into
+/// physical pixel `rect` without double-scaling.
+pub fn draw_app_icon_direct(canvas: &mut Canvas, rect: Rect, id: AppIconId, appearance: Appearance) {
+    let spec = id.spec();
+    let (gt, gb, rim_a) = match appearance {
+        Appearance::Dark => (
+            mix_rgb(spec.grad_top, (14, 17, 26), 0.56),
+            mix_rgb(spec.grad_bottom, (7, 9, 15), 0.68),
+            0.28f32,
+        ),
+        Appearance::Light => (
+            mix_rgb(spec.grad_top, (247, 249, 254), 0.58),
+            mix_rgb(spec.grad_bottom, (220, 228, 245), 0.42),
+            0.72f32,
+        ),
+        Appearance::Adaptive => (spec.grad_top, spec.grad_bottom, 0.48f32),
+    };
+    let size = rect.width.min(rect.height).clamp(16, 512);
+    let ox = rect.x + ((rect.width.saturating_sub(size)) / 2) as i32;
+    let oy = rect.y + ((rect.height.saturating_sub(size)) / 2) as i32;
+    render_app_icon_raw(canvas, ox, oy, size, spec, gt, gb, rim_a);
+}
+
+fn render_app_icon_raw(
+    canvas: &mut Canvas,
+    ox: i32,
+    oy: i32,
+    size: u32,
+    spec: AppIconSpec,
+    gt: (u8, u8, u8),
+    gb: (u8, u8, u8),
+    rim_a: f32,
+) {
+    let glow = spec.glow;
+    let s = size as f32 / 1024.0;
+    let (bx, by, bw, bh, br) = (72.0 * s, 72.0 * s, 880.0 * s, 880.0 * s, 212.0 * s);
+
+    for py in 0..(size as i32 + 2) {
+        let ly = py as f32 + 0.5;
+        let tv = ((ly - by) / bh.max(1.0)).clamp(0.0, 1.0);
+        for px in 0..(size as i32) {
+            let lx = px as f32 + 0.5;
+            let sd = rrect_sdf(lx, ly - 16.0 * s, bx, by, bw, bh, br);
+            let scov = (0.5 - sd / 1.5).clamp(0.0, 1.0);
+            if scov > 0.002 {
+                canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(4, 6, 18), scov * 0.28);
+            }
+            let d = rrect_sdf(lx, ly, bx, by, bw, bh, br);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.002 {
+                let td = (((lx - bx) / bw + (ly - by) / bh) * 0.5).clamp(0.0, 1.0);
+                let mut r = gt.0 as f32 + (gb.0 as f32 - gt.0 as f32) * td;
+                let mut g = gt.1 as f32 + (gb.1 as f32 - gt.1 as f32) * td;
+                let mut b = gt.2 as f32 + (gb.2 as f32 - gt.2 as f32) * td;
+                let gd = ((lx - (bx + bw * 0.28)).hypot(ly - (by + bh * 0.18))) / (bw * 0.72);
+                let ga = (1.0 - gd).max(0.0) * 0.28;
+                r = r * (1.0 - ga) + glow.0 as f32 * ga;
+                g = g * (1.0 - ga) + glow.1 as f32 * ga;
+                b = b * (1.0 - ga) + glow.2 as f32 * ga;
+                if tv < 0.45 {
+                    let sa = (1.0 - tv / 0.45) * 0.16;
+                    r = r * (1.0 - sa) + 255.0 * sa;
+                    g = g * (1.0 - sa) + 255.0 * sa;
+                    b = b * (1.0 - sa) + 255.0 * sa;
+                }
+                canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(r as u8, g as u8, b as u8), cov);
+                let rim_d = (d + 8.0 * s).abs();
+                let rcov = (1.0 - rim_d / (6.0 * s).max(1.0)).clamp(0.0, 1.0);
+                if rcov > 0.002 {
+                    canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(255, 255, 255), rcov * rim_a * (1.0 - tv * 0.72));
+                }
+            }
+        }
+    }
+
+    let sym_sc = 26.0 * s;
+    let sym_ox = 200.0 * s;
+    let sym_oy = 200.0 * s;
+    let aa = 1.0 / sym_sc.max(0.01);
+    let p0 = (120.0 * s) as i32;
+    let p1 = (904.0 * s).ceil() as i32;
+    for &(op, rgb, opacity) in spec.layers {
+        let fg = ColorRgba::rgb(rgb.0, rgb.1, rgb.2);
+        let hsw = 23.0 / 26.0 * op_sw(op);
+        let is_fill = op_filled(op);
+        for py in p0..p1.min(size as i32) {
+            let gy = (py as f32 + 0.5 - sym_oy) / sym_sc;
+            let gys = (py as f32 + 0.5 - (sym_oy + 16.0 * s)) / sym_sc;
+            for px in p0..p1.min(size as i32) {
+                let gx = (px as f32 + 0.5 - sym_ox) / sym_sc;
+                let (ds, df) = if is_fill {
+                    (op_fill_sdf(gx, gys, op), op_fill_sdf(gx, gy, op))
+                } else {
+                    (op_stroke_sdf(gx, gys, op) - hsw, op_stroke_sdf(gx, gy, op) - hsw)
+                };
+                let cs = (0.5 - ds / aa).clamp(0.0, 1.0);
+                if cs > 0.002 {
+                    canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(4, 6, 18), cs * 0.20 * opacity);
+                }
+                let cf = (0.5 - df / aa).clamp(0.0, 1.0);
+                if cf > 0.002 {
+                    canvas.blend_pixel(ox + px, oy + py, fg, cf * opacity);
+                }
+            }
+        }
     }
 }
 

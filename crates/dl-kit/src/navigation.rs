@@ -33,7 +33,7 @@ pub fn draw_sidebar_nav(canvas: &mut Canvas, rect: Rect, items: &[NavItem], acti
             canvas.fill_rounded_rect(sr(r, s), 9.0 * sf, theme.tokens.accent, None);
         }
         let fg = if active { theme.tokens.accent.on_color() } else { theme.tokens.text_primary };
-        canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 10, r.y + 10, 16, 16), s), item.icon, fg);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 10, r.y + 10, 16, 16), s), item.icon, fg);
         let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 12.5 * sf);
         canvas.draw_text_ttf((r.x + 34) * s, ly, &item.label, fg, if active { FontFace::SansBold } else { FontFace::Sans }, 12.5 * sf, Some(r.width.saturating_sub(62) * s as u32));
         if item.badge_count > 0 {
@@ -62,7 +62,7 @@ pub fn draw_breadcrumb(canvas: &mut Canvas, rect: Rect, segments: &[&str], theme
         hits.push(HitEntry { rect: r, action: idx });
         x += tw as i32 + 10;
         if !is_last {
-            canvas.draw_bootstrap_icon(
+            crate::icon_system::draw_bootstrap_compat(canvas, 
                 sr(Rect::new(x, rect.y + (rect.height as i32 - 10) / 2, 10, 10), s),
                 BootstrapIcon::ChevronRight,
                 theme.tokens.text_tertiary,
@@ -106,7 +106,7 @@ pub fn draw_bottom_nav(canvas: &mut Canvas, rect: Rect, items: &[NavItem], activ
         let r = Rect::new(rect.x + idx as i32 * seg_w as i32, rect.y, seg_w, rect.height);
         let active = item.id == active_id;
         let fg = if active { theme.tokens.accent } else { theme.tokens.text_secondary };
-        canvas.draw_bootstrap_icon(sr(Rect::new(r.x + (r.width as i32 - 18) / 2, r.y + 7, 18, 18), s), item.icon, fg);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + (r.width as i32 - 18) / 2, r.y + 7, 18, 18), s), item.icon, fg);
         canvas.draw_text_ttf_centered(sr(Rect::new(r.x, r.y + 27, r.width, 16), s), &item.label, fg, if active { FontFace::SansBold } else { FontFace::Sans }, 10.0 * sf, false);
         hits.push(HitEntry { rect: r, action: item.id });
     }

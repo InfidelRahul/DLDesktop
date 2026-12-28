@@ -87,7 +87,7 @@ pub fn draw_button_variant(
         let id = 14u32;
         let ix = rect.x + 11;
         let iy = rect.y + ((rect.height.saturating_sub(id)) / 2) as i32;
-        canvas.draw_bootstrap_icon(sr(Rect::new(ix, iy, id, id), s), ic, fg);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(ix, iy, id, id), s), ic, fg);
         let atlas = FontAtlas::for_face(face);
         let ty = atlas.centered_text_y(rect.y * s, rect.height * s as u32, 12.5 * sf);
         canvas.draw_text_ttf(
@@ -132,7 +132,7 @@ pub fn draw_icon_button(
     let id = (rect.width.min(rect.height) * 52 / 100).clamp(12, 22);
     let ix = rect.x + ((rect.width.saturating_sub(id)) / 2) as i32;
     let iy = rect.y + ((rect.height.saturating_sub(id)) / 2) as i32;
-    canvas.draw_bootstrap_icon(sr(Rect::new(ix, iy, id, id), s), icon, fg);
+    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(ix, iy, id, id), s), icon, fg);
 }
 
 /// Split button returning `(primary_rect, dropdown_rect)`.
@@ -185,12 +185,12 @@ pub fn draw_checkbox_tristate(
     };
     canvas.fill_rounded_rect(sr(Rect::new(bx, by, box_d, box_d), s), 6.0 * sf, fill, border);
     match check_state {
-        CheckState::Checked => canvas.draw_bootstrap_icon(
+        CheckState::Checked => crate::icon_system::draw_bootstrap_compat(canvas, 
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
             theme.tokens.accent.on_color(),
         ),
-        CheckState::Indeterminate => canvas.draw_bootstrap_icon(
+        CheckState::Indeterminate => crate::icon_system::draw_bootstrap_compat(canvas, 
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Dash,
             theme.tokens.accent.on_color(),
@@ -287,8 +287,8 @@ impl StepperState {
         let dec = Rect::new(rect.x, rect.y, btn_w, rect.height);
         let inc = Rect::new(rect.right() - btn_w as i32, rect.y, btn_w, rect.height);
         let mid = Rect::new(dec.right(), rect.y, rect.width.saturating_sub(btn_w * 2), rect.height);
-        canvas.draw_bootstrap_icon(sr(Rect::new(dec.x + 9, dec.y + (dec.height as i32 - 14) / 2, 14, 14), s), BootstrapIcon::Dash, theme.tokens.text_primary);
-        canvas.draw_bootstrap_icon(sr(Rect::new(inc.x + 9, inc.y + (inc.height as i32 - 14) / 2, 14, 14), s), BootstrapIcon::Plus, theme.tokens.text_primary);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(dec.x + 9, dec.y + (dec.height as i32 - 14) / 2, 14, 14), s), BootstrapIcon::Dash, theme.tokens.text_primary);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(inc.x + 9, inc.y + (inc.height as i32 - 14) / 2, 14, 14), s), BootstrapIcon::Plus, theme.tokens.text_primary);
         canvas.draw_text_ttf_centered(sr(mid, s), &self.value.to_string(), theme.tokens.text_primary, FontFace::SansBold, 12.5 * sf, false);
         (dec, inc)
     }
@@ -332,7 +332,7 @@ pub fn draw_select(canvas: &mut Canvas, rect: Rect, selected_label: &str, open: 
     let sans = FontAtlas::for_face(FontFace::Sans);
     let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, 12.5 * sf);
     canvas.draw_text_ttf((rect.x + 12) * s, ty, selected_label, theme.tokens.text_primary, FontFace::Sans, 12.5 * sf, Some(rect.width.saturating_sub(36) * s as u32));
-    canvas.draw_bootstrap_icon(
+    crate::icon_system::draw_bootstrap_compat(canvas, 
         sr(Rect::new(rect.right() - 22, rect.y + (rect.height as i32 - 12) / 2, 12, 12), s),
         BootstrapIcon::ChevronRight,
         theme.tokens.text_secondary,

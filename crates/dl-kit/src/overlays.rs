@@ -48,7 +48,7 @@ pub fn draw_menu(canvas: &mut Canvas, origin: (i32, i32), width: u32, items: &[M
         let fg = if item.disabled { theme.tokens.text_tertiary } else { theme.tokens.text_primary };
         let mut tx = r.x + 8;
         if let Some(ic) = item.icon {
-            canvas.draw_bootstrap_icon(sr(Rect::new(tx, r.y + 9, 14, 14), s), ic, fg);
+            crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(tx, r.y + 9, 14, 14), s), ic, fg);
             tx += 20;
         }
         let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 12.0 * sf);
@@ -56,7 +56,7 @@ pub fn draw_menu(canvas: &mut Canvas, origin: (i32, i32), width: u32, items: &[M
         if let Some(sc) = &item.shortcut {
             canvas.draw_text_ttf((r.right() - 46) * s, ly, sc, theme.tokens.text_tertiary, FontFace::Mono, 10.0 * sf, Some(40 * s as u32));
         } else if item.has_submenu {
-            canvas.draw_bootstrap_icon(sr(Rect::new(r.right() - 18, r.y + 10, 12, 12), s), BootstrapIcon::ChevronRight, theme.tokens.text_secondary);
+            crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.right() - 18, r.y + 10, 12, 12), s), BootstrapIcon::ChevronRight, theme.tokens.text_secondary);
         }
         if item.separator_after {
             canvas.fill_rect(sr(Rect::new(r.x + 4, r.bottom() - 1, r.width.saturating_sub(8), 1), s), theme.divider);

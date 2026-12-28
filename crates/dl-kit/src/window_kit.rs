@@ -48,7 +48,7 @@ pub fn draw_window_pill_controls(canvas: &mut Canvas, origin: (i32, i32), focuse
     for (i, (icon, bg)) in defs.into_iter().enumerate() {
         let r = Rect::new(origin.0 + i as i32 * (w as i32 + gap), origin.1, w, h);
         canvas.fill_rounded_rect(sr(r, s), 6.0 * sf, bg, Some(theme.divider));
-        canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 5, r.y + 3, 12, 12), s), icon, theme.tokens.text_primary);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 5, r.y + 3, 12, 12), s), icon, theme.tokens.text_primary);
         rects[i] = r;
     }
     (rects[0], rects[1], rects[2])

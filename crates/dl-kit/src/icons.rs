@@ -68,7 +68,7 @@ impl PresenceStatus {
 
 pub fn draw_icon(canvas: &mut Canvas, pos: (i32, i32), size: IconSize, icon: BootstrapIcon, color: ColorRgba, scale: i32) {
     let d = size as u32;
-    canvas.draw_bootstrap_icon(sr(Rect::new(pos.0, pos.1, d, d), scale), icon, color);
+    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(pos.0, pos.1, d, d), scale), icon, color);
 }
 
 pub fn draw_dot_indicator(canvas: &mut Canvas, center: (i32, i32), diameter: u32, color: ColorRgba, scale: i32) {

@@ -81,7 +81,7 @@ impl InputField {
         let mut x = rect.x + 10;
         let mut avail = rect.width.saturating_sub(20);
         if self.is_search {
-            canvas.draw_bootstrap_icon(
+            crate::icon_system::draw_bootstrap_compat(canvas, 
                 sr(Rect::new(x, rect.y + (rect.height as i32 - 14) / 2, 14, 14), s),
                 BootstrapIcon::Search,
                 theme.tokens.text_tertiary,

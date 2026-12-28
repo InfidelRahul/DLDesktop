@@ -15,7 +15,7 @@ pub fn draw_color_swatch(canvas: &mut Canvas, rect: Rect, color: ColorRgba, sele
     let border = if selected { Some(ColorRgba::rgb(255, 255, 255)) } else { Some(theme.divider) };
     canvas.fill_rounded_rect(sr(rect, s), r, color, border);
     if selected {
-        canvas.draw_bootstrap_icon(
+        crate::icon_system::draw_bootstrap_compat(canvas, 
             sr(Rect::new(rect.x + (rect.width as i32 - 12) / 2, rect.y + (rect.height as i32 - 12) / 2, 12, 12), s),
             BootstrapIcon::Check,
             color.on_color(),
@@ -59,10 +59,21 @@ pub fn draw_media_controls(canvas: &mut Canvas, rect: Rect, playing: bool, theme
     let prev = Rect::new(mid - bw as i32 - 8, rect.y, bw, rect.height);
     let play = Rect::new(mid, rect.y, bw, rect.height);
     let next = Rect::new(mid + bw as i32 + 8, rect.y, bw, rect.height);
-    let st = crate::widgets::WidgetState::default();
-    crate::controls::draw_icon_button(canvas, prev, BootstrapIcon::Dash, st, theme);
-    crate::controls::draw_icon_button(canvas, play, if playing { BootstrapIcon::Dash } else { BootstrapIcon::PlayBtn }, crate::widgets::WidgetState { active: true, ..st }, theme);
-    crate::controls::draw_icon_button(canvas, next, BootstrapIcon::ChevronRight, st, theme);
+    let s = theme.scale;
+    let sf = s as f32;
+    let items = [
+        (prev, crate::icon_system::IconName::PreviousTrack, false),
+        (play, if playing { crate::icon_system::IconName::Pause } else { crate::icon_system::IconName::Play }, true),
+        (next, crate::icon_system::IconName::NextTrack, false),
+    ];
+    for (r, icon, active) in items {
+        let bg = if active { theme.tokens.accent } else { theme.control_bg };
+        let fg = if active { theme.tokens.accent.on_color() } else { theme.tokens.text_primary };
+        canvas.fill_rounded_rect(sr(r, s), 9.0 * sf, bg, Some(theme.divider));
+        let id = (r.width.min(r.height) * 54 / 100).clamp(12, 22);
+        let ir = Rect::new(r.x + ((r.width.saturating_sub(id)) / 2) as i32, r.y + ((r.height.saturating_sub(id)) / 2) as i32, id, id);
+        crate::icon_system::draw_glyph_cached(canvas, sr(ir, s), icon, crate::icon_system::IconVariant::Filled, fg, fg);
+    }
     (prev, play, next)
 }
 

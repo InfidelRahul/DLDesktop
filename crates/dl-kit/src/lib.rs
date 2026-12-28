@@ -41,6 +41,7 @@ pub use gestures::{
     PullToRefresh, ScreenEdge, StylusSample, MIN_TOUCH_TARGET_PX,
 };
 pub use icon_system::{
+    draw_app_icon_direct, draw_bootstrap_compat, draw_glyph_cached, icon_from_bootstrap,
     AppIconId, AppIconSpec, Appearance, DLAppIcon, DLGlyph, DLIcon, DLIconAccessibility,
     DLIconAnimation, DLIconCache, DLIconRegistry, DLIconRenderer, DLIconTheme, IconColor, IconName,
     IconVariant,

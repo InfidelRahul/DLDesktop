@@ -37,7 +37,7 @@ pub fn draw_settings_row(
         let vy = sans.centered_text_y(rect.y * s, rect.height * s as u32, 11.5 * sf);
         canvas.draw_text_ttf((rect.right() - 92) * s, vy, val, theme.tokens.text_secondary, FontFace::Sans, 11.5 * sf, Some(68 * s as u32));
     }
-    canvas.draw_bootstrap_icon(
+    crate::icon_system::draw_bootstrap_compat(canvas, 
         sr(Rect::new(rect.right() - 22, rect.y + (rect.height as i32 - 12) / 2, 12, 12), s),
         BootstrapIcon::ChevronRight,
         theme.tokens.text_tertiary,
@@ -64,7 +64,18 @@ pub fn draw_battery_meter(canvas: &mut Canvas, rect: Rect, pct: u8, charging: bo
     }
     // Terminal nub
     canvas.fill_rect(sr(Rect::new(body.right() + 1, body.y + body.height as i32 / 3, 2, (body.height / 3).max(2)), s), theme.tokens.text_secondary);
-    let _ = charging;
+    if charging {
+        let sz = body.height.saturating_sub(2).max(10);
+        let bolt = Rect::new(body.x + (body.width as i32 - sz as i32) / 2, body.y + (body.height as i32 - sz as i32) / 2, sz, sz);
+        crate::icon_system::draw_glyph_cached(
+            canvas,
+            sr(bolt, s),
+            crate::icon_system::IconName::PerformanceMode,
+            crate::icon_system::IconVariant::Filled,
+            ColorRgba::rgb(255, 214, 10),
+            ColorRgba::rgb(255, 214, 10),
+        );
+    }
 }
 
 pub fn draw_storage_bar(canvas: &mut Canvas, rect: Rect, used_frac: f32, theme: &KitTheme) {

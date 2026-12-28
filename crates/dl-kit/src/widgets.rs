@@ -83,7 +83,7 @@ pub fn draw_button(
         let icon_d = 14u32;
         let ix = rect.x + 12;
         let iy = rect.y + ((rect.height.saturating_sub(icon_d)) / 2) as i32;
-        canvas.draw_bootstrap_icon(sr(Rect::new(ix, iy, icon_d, icon_d), s), ic, fg);
+        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(ix, iy, icon_d, icon_d), s), ic, fg);
         let ty = atlas.centered_text_y(rect.y * s, rect.height * s as u32, px);
         canvas.draw_text_ttf(
             (ix + icon_d as i32 + 7) * s,
@@ -129,7 +129,7 @@ pub fn draw_badge(canvas: &mut Canvas, rect: Rect, icon: BootstrapIcon, color: C
     let id = (rect.width.min(rect.height) * 58 / 100).max(12);
     let ix = rect.x + ((rect.width.saturating_sub(id)) / 2) as i32;
     let iy = rect.y + ((rect.height.saturating_sub(id)) / 2) as i32;
-    canvas.draw_bootstrap_icon(sr(Rect::new(ix, iy, id, id), s), icon, color.on_color());
+    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(ix, iy, id, id), s), icon, color.on_color());
 }
 
 pub fn draw_list_row(
@@ -191,7 +191,7 @@ pub fn draw_checkbox(
     };
     canvas.fill_rounded_rect(sr(box_r, s), 6.0 * sf, fill, border);
     if checked {
-        canvas.draw_bootstrap_icon(
+        crate::icon_system::draw_bootstrap_compat(canvas, 
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
             theme.tokens.accent.on_color(),

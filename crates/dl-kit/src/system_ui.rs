@@ -30,7 +30,7 @@ pub fn draw_osd_overlay(canvas: &mut Canvas, viewport: Rect, kind: OsdKind, frac
         OsdKind::Volume => BootstrapIcon::VolumeUp,
         OsdKind::Brightness => BootstrapIcon::BrightnessHigh,
     };
-    canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale), icon, theme.tokens.text_primary);
+    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale), icon, theme.tokens.text_primary);
     crate::feedback::draw_progress_bar(
         canvas,
         Rect::new(r.x + 42, r.y + 20, w.saturating_sub(58), 8),
