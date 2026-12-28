@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Native Linux TTY startup wrapper for DLDesktop (`dl-compositor` + `dl-session`).
+# Note: bare-metal DRM/KMS atomic commit and libinput/seatd device acquisition
+# are not yet wired into dl-compositor; this script probes and starts the
+# Wayland compositor + session socket cleanly for testing and integration.
+
+set -eu
+
+RUNTIME_BASE="${XDG_RUNTIME_DIR:-/tmp/dl-$(id -u)}"
+DL_RUN_DIR="${RUNTIME_BASE}/dl"
+mkdir -p "$DL_RUN_DIR"
+chmod 0700 "$DL_RUN_DIR"
+
+if ! ls /dev/dri/card* >/dev/null 2>&1; then
+    echo "dl-tty-session: warning: no /dev/dri/card* detected; running without DRM hardware" >&2
+fi
+
+if [ ! -S /run/seatd.sock ] && [ ! -d /run/systemd/seats ]; then
+    echo "dl-tty-session: warning: neither seatd nor systemd-logind seat manager detected" >&2
+fi
+
+echo "dl-tty-session: probing capabilities..."
+dl-compositor --print-caps
+
+exec dl-compositor --run-dir "$DL_RUN_DIR" --socket wayland-0 "$@"

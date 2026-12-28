@@ -5,6 +5,12 @@
 //! Linux interfaces (`DRM/KMS`, `libinput`, `XWayland`, `PipeWire`,
 //! `NetworkManager`, `BlueZ`, and XDG Base Directories).
 
+pub mod native;
+pub use native::{
+    enumerate_drm_connectors, find_xwayland, xwayland_launch_args, DrmConnectorInfo,
+    RestartBackoff,
+};
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
