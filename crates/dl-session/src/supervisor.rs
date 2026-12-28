@@ -221,6 +221,10 @@ impl Supervisor {
             if Path::new(wd).is_dir() {
                 cmd.current_dir(wd);
             }
+        } else if let Ok(home) = env::var("HOME") {
+            if !home.is_empty() && Path::new(&home).is_dir() {
+                cmd.current_dir(home);
+            }
         }
         let child = cmd
             .spawn()

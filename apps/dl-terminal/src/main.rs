@@ -442,6 +442,16 @@ impl PtyChild {
             }
             let slave_path = std::ffi::CStr::from_ptr(name_ptr).to_owned();
             let prog_c = CString::new(shell).map_err(|_| "invalid shell path")?;
+            let home_c = std::env::var("HOME")
+                .ok()
+                .filter(|h| !h.is_empty() && std::path::Path::new(h).is_dir())
+                .or_else(|| {
+                    std::env::var("USER")
+                        .ok()
+                        .map(|u| format!("/home/{u}"))
+                        .filter(|h| std::path::Path::new(h).is_dir())
+                })
+                .and_then(|h| CString::new(h).ok());
             let mut argv_c = vec![prog_c.clone()];
             for a in args {
                 argv_c.push(CString::new(*a).map_err(|_| "invalid arg")?);
@@ -467,6 +477,9 @@ impl PtyChild {
                 libc::dup2(slave, 2);
                 if slave > 2 {
                     libc::close(slave);
+                }
+                if let Some(ref dir) = home_c {
+                    let _ = libc::chdir(dir.as_ptr());
                 }
                 libc::execv(prog_c.as_ptr(), argv_ptrs.as_ptr());
                 libc::_exit(127);
