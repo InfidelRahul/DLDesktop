@@ -8,9 +8,16 @@ on:
 
 jobs:
   compliance:
-    runs-on: debian-13
+    runs-on: ubuntu-24.04
+    container: debian:trixie
     steps:
+      - name: Install minimal compliance tooling
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git grep python3 ca-certificates
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Run clean-room, separation & SBOM checks
         run: ./scripts/compliance-check.sh --sbom
       - uses: actions/upload-artifact@v4
@@ -22,34 +29,45 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Install system deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev pkg-config dpkg-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libegl-dev libgles-dev pkg-config dpkg-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-      - run: cargo test --workspace
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo build --release --workspace
-      - name: Run multi-process built-in apps E2E test
-        run: cargo test -p dl-compositor --test apps_e2e -- --nocapture
+          components: clippy, rustfmt
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Workspace tests (default linux-egl)
+        run: cargo test --workspace
+      - name: Workspace tests (headless --no-default-features)
+        run: cargo test --workspace --no-default-features
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Release build
+        run: cargo build --release --workspace
+      - name: Run multi-process built-in apps E2E test (against fresh release binaries)
+        run: cargo test -p dl-compositor --no-default-features --test apps_e2e -- --nocapture
       - name: Build Debian amd64 .deb packages
-        run: |
-          ./scripts/build-dl-session-linux.sh || cp target/release/dl-session target/linux-deps/dl-session
-          ./packaging/debian/build-deb.sh --arch amd64 --bin-dir target/release
+        run: ./packaging/debian/build-deb.sh --arch amd64 --bin-dir target/release
 
   debian-arm64:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Install system deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev pkg-config dpkg-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libegl-dev libgles-dev pkg-config dpkg-dev
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build full glibc apps & session
-        run: RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" cargo build --release -p dl-session -p dl-files -p dl-terminal -p dl-settings -p dl-monitor -p dl-about
+      - name: Build full glibc apps, session & standalone compositor
+        run: |
+          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo build --release -p dl-session -p dl-files -p dl-terminal -p dl-settings -p dl-monitor -p dl-about -p dl-compositor
       - name: Build Debian arm64 .deb packages
         run: ./packaging/debian/build-deb.sh --arch arm64 --bin-dir target/release
       - uses: actions/upload-artifact@v4
