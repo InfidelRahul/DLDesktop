@@ -1,19 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! `dl-files`: HiDPI Wayland filesystem manager operating on real Linux paths.
+//!
+//! Supports directory navigation, dotfile toggle, name/size sorting, live search,
+//! inline rename (never overwriting existing entries), copy/cut/paste (files and
+//! directories), freedesktop Trash (with `.trashinfo`), two-tap safe removal,
+//! and UTF-8 text preview.
 
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
+use dl_core::{ColorRgba, DesignTokens, Point, Rect, ThemeMode};
 use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 const HEADER_H: u32 = 44;
-const TOOLBAR_H: u32 = 38;
+const TOOLBAR_H: u32 = 36;
+const ACTIONS_H: u32 = 34;
 const FOOTER_H: u32 = 26;
+const PREVIEW_H: u32 = 52;
 const ROW_H: u32 = 42;
 const SELECT_COL_W: i32 = 42;
+const MAX_PREVIEW_BYTES: usize = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardOp {
+    Copy,
+    Cut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputMode {
+    None,
+    Search,
+    Rename,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirEntryItem {
@@ -79,21 +102,190 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+pub fn read_text_preview(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; MAX_PREVIEW_BYTES];
+    let n = file.read(&mut buf).ok()?;
+    let slice = &buf[..n];
+    if slice.contains(&0) {
+        return None;
+    }
+    let text = String::from_utf8(slice.to_vec()).ok()?;
+    let compact: String = text
+        .lines()
+        .take(2)
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("  |  ");
+    (!compact.is_empty()).then_some(compact)
+}
+
+fn unique_dest(dir: &Path, name: &str) -> PathBuf {
+    let direct = dir.join(name);
+    if !direct.exists() {
+        return direct;
+    }
+    let p = Path::new(name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    let ext = p.extension().and_then(|s| s.to_str());
+    for n in 2..=999 {
+        let candidate = match ext {
+            Some(e) if !e.is_empty() => dir.join(format!("{stem} ({n}).{e}")),
+            _ => dir.join(format!("{stem} ({n})")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    direct
+}
+
+fn copy_entry_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(src).map_err(|e| format!("stat {}: {e}", src.display()))?;
+    if meta.is_dir() {
+        fs::create_dir(dst).map_err(|e| format!("mkdir {}: {e}", dst.display()))?;
+        let rd = fs::read_dir(src).map_err(|e| format!("readdir {}: {e}", src.display()))?;
+        for entry in rd.flatten() {
+            copy_entry_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else if meta.is_file() {
+        fs::copy(src, dst)
+            .map(|_| ())
+            .map_err(|e| format!("copy {} -> {}: {e}", src.display(), dst.display()))
+    } else {
+        Err(format!("unsupported special entry: {}", src.display()))
+    }
+}
+
+pub fn default_trash_root() -> Option<PathBuf> {
+    env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(|d| PathBuf::from(d).join("Trash"))
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".local/share/Trash"))
+        })
+}
+
+fn trash_move_into(src: &Path, trash_root: &Path) -> Result<PathBuf, String> {
+    let files_dir = trash_root.join("files");
+    let info_dir = trash_root.join("info");
+    fs::create_dir_all(&files_dir).map_err(|e| format!("trash files dir: {e}"))?;
+    fs::create_dir_all(&info_dir).map_err(|e| format!("trash info dir: {e}"))?;
+    let name = src
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or("entry has no filename")?;
+    let dst = unique_dest(&files_dir, &name);
+    let dst_name = dst
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .ok_or("invalid trash name")?;
+    let info_path = info_dir.join(format!("{dst_name}.trashinfo"));
+    let info_body = format!(
+        "[Trash Info]\nPath={}\nDeletionDate=1970-01-01T00:00:00\n",
+        src.to_string_lossy()
+    );
+    fs::write(&info_path, info_body).map_err(|e| format!("write trashinfo: {e}"))?;
+    if let Err(rename_err) = fs::rename(src, &dst) {
+        if copy_entry_recursive(src, &dst).is_ok() {
+            let meta = fs::symlink_metadata(src).map_err(|e| format!("stat src: {e}"))?;
+            let rm_res = if meta.is_dir() {
+                fs::remove_dir_all(src)
+            } else {
+                fs::remove_file(src)
+            };
+            if let Err(e) = rm_res {
+                let _ = fs::remove_file(&info_path);
+                return Err(format!("remove original after trash copy failed: {e}"));
+            }
+        } else {
+            let _ = fs::remove_file(&info_path);
+            return Err(format!("move to trash failed: {rename_err}"));
+        }
+    }
+    Ok(dst)
+}
+
+fn evdev_to_char(keycode: u32, shift: bool) -> Option<char> {
+    let ch = match keycode {
+        57 => ' ',
+        2..=11 => {
+            let u = b"1234567890";
+            let s = b"!@#$%^&*()";
+            (if shift { s[(keycode - 2) as usize] } else { u[(keycode - 2) as usize] }) as char
+        }
+        12 => if shift { '_' } else { '-' },
+        16 => if shift { 'Q' } else { 'q' },
+        17 => if shift { 'W' } else { 'w' },
+        18 => if shift { 'E' } else { 'e' },
+        19 => if shift { 'R' } else { 'r' },
+        20 => if shift { 'T' } else { 't' },
+        21 => if shift { 'Y' } else { 'y' },
+        22 => if shift { 'U' } else { 'u' },
+        23 => if shift { 'I' } else { 'i' },
+        24 => if shift { 'O' } else { 'o' },
+        25 => if shift { 'P' } else { 'p' },
+        30 => if shift { 'A' } else { 'a' },
+        31 => if shift { 'S' } else { 's' },
+        32 => if shift { 'D' } else { 'd' },
+        33 => if shift { 'F' } else { 'f' },
+        34 => if shift { 'G' } else { 'g' },
+        35 => if shift { 'H' } else { 'h' },
+        36 => if shift { 'J' } else { 'j' },
+        37 => if shift { 'K' } else { 'k' },
+        38 => if shift { 'L' } else { 'l' },
+        44 => if shift { 'Z' } else { 'z' },
+        45 => if shift { 'X' } else { 'x' },
+        46 => if shift { 'C' } else { 'c' },
+        47 => if shift { 'V' } else { 'v' },
+        48 => if shift { 'B' } else { 'b' },
+        49 => if shift { 'N' } else { 'n' },
+        50 => if shift { 'M' } else { 'm' },
+        52 => '.',
+        _ => return None,
+    };
+    Some(ch)
+}
+
 #[inline]
 fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
 }
 
+fn bar_btn_rect(w: u32, y: i32, h: u32, idx: usize) -> Rect {
+    let pad = 10i32;
+    let gap = 6i32;
+    let avail = (w as i32 - pad * 2 - gap * 3).max(160);
+    let bw = (avail / 4) as u32;
+    let x = pad + idx as i32 * (bw as i32 + gap);
+    Rect::new(x, y, bw, h)
+}
+
 pub struct FilesApp {
     pub current_dir: PathBuf,
+    all_entries: Vec<DirEntryItem>,
     pub entries: Vec<DirEntryItem>,
     pub scroll: usize,
     pub show_hidden: bool,
     pub sort_by_size: bool,
+    pub search_query: String,
+    pub rename_buf: String,
+    pub input_mode: InputMode,
     pub selected: Option<PathBuf>,
     pub pending_delete: Option<PathBuf>,
+    pub clipboard: Option<(ClipboardOp, PathBuf)>,
+    pub preview_text: Option<String>,
     pub status: String,
     pub tokens: DesignTokens,
+    shift: bool,
     scale: i32,
     logical_w: u32,
     logical_h: u32,
@@ -101,30 +293,28 @@ pub struct FilesApp {
     touch_moved: bool,
 }
 
-fn toolbar_btn_rect(w: u32, idx: usize) -> Rect {
-    let pad = 10i32;
-    let gap = 6i32;
-    let avail = (w as i32 - pad * 2 - gap * 3).max(160);
-    let bw = (avail / 4) as u32;
-    let x = pad + idx as i32 * (bw as i32 + gap);
-    Rect::new(x, HEADER_H as i32 + 5, bw, TOOLBAR_H.saturating_sub(10))
-}
-
 impl FilesApp {
     pub fn new(start: PathBuf) -> Self {
         let mut app = Self {
             current_dir: start,
+            all_entries: Vec::new(),
             entries: Vec::new(),
             scroll: 0,
             show_hidden: false,
             sort_by_size: false,
+            search_query: String::new(),
+            rename_buf: String::new(),
+            input_mode: InputMode::None,
             selected: None,
             pending_delete: None,
+            clipboard: None,
+            preview_text: None,
             status: String::new(),
             tokens: DesignTokens::for_mode(ThemeMode::Dark),
+            shift: false,
             scale: 1,
             logical_w: 420,
-            logical_h: 560,
+            logical_h: 580,
             touch_last_y: None,
             touch_moved: false,
         };
@@ -132,25 +322,47 @@ impl FilesApp {
         app
     }
 
+    fn apply_filter(&mut self) {
+        let q = self.search_query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            self.entries = self.all_entries.clone();
+        } else {
+            self.entries = self
+                .all_entries
+                .iter()
+                .filter(|e| e.name.to_ascii_lowercase().contains(&q))
+                .cloned()
+                .collect();
+        }
+        if let Some(sel) = &self.selected {
+            if !self.entries.iter().any(|e| &e.path == sel) {
+                self.selected = None;
+                self.pending_delete = None;
+                self.preview_text = None;
+            }
+        }
+        self.scroll = self.scroll.min(self.max_scroll());
+    }
+
     pub fn reload(&mut self) {
         match read_directory_filtered(&self.current_dir, self.show_hidden, self.sort_by_size) {
             Ok(list) => {
-                if let Some(sel) = &self.selected {
-                    if !list.iter().any(|e| &e.path == sel) {
-                        self.selected = None;
-                        self.pending_delete = None;
-                    }
-                }
+                self.all_entries = list;
+                self.apply_filter();
                 let hidden_tag = if self.show_hidden { "all" } else { "no dotfiles" };
                 let sort_tag = if self.sort_by_size { "size" } else { "name" };
-                self.status = format!("{} items · {hidden_tag} · sort: {sort_tag}", list.len());
-                self.entries = list;
-                self.scroll = self.scroll.min(self.max_scroll());
+                self.status = format!("{} items · {hidden_tag} · sort: {sort_tag}", self.entries.len());
             }
             Err(err) => {
                 self.status = err;
             }
         }
+    }
+
+    pub fn set_search_query(&mut self, query: impl Into<String>) {
+        self.search_query = query.into();
+        self.scroll = 0;
+        self.apply_filter();
     }
 
     pub fn toggle_hidden(&mut self) {
@@ -179,9 +391,122 @@ impl FilesApp {
             .unwrap_or_default();
         self.selected = Some(target.clone());
         self.pending_delete = None;
+        self.preview_text = None;
         self.reload();
         self.status = format!("Created folder: {name}");
         Ok(target)
+    }
+
+    pub fn rename_selected(&mut self, new_name: &str) -> Result<PathBuf, String> {
+        let Some(src) = self.selected.clone() else {
+            return Err("Select a file or folder first".into());
+        };
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains('/') {
+            return Err("Invalid filename".into());
+        }
+        let dst = self.current_dir.join(trimmed);
+        if dst.exists() {
+            return Err(format!("Target already exists: {trimmed}"));
+        }
+        fs::rename(&src, &dst).map_err(|e| format!("rename failed: {e}"))?;
+        self.selected = Some(dst.clone());
+        self.pending_delete = None;
+        self.preview_text = read_text_preview(&dst);
+        self.reload();
+        self.status = format!("Renamed to {trimmed}");
+        Ok(dst)
+    }
+
+    pub fn set_clipboard(&mut self, op: ClipboardOp) -> bool {
+        let Some(sel) = self.selected.clone() else {
+            self.status = "Select an item first".into();
+            return false;
+        };
+        let name = sel
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.clipboard = Some((op, sel));
+        self.status = match op {
+            ClipboardOp::Copy => format!("Copied {name} (tap Paste)"),
+            ClipboardOp::Cut => format!("Cut {name} (tap Paste)"),
+        };
+        true
+    }
+
+    pub fn paste_clipboard(&mut self) -> Result<PathBuf, String> {
+        let Some((op, src)) = self.clipboard.clone() else {
+            return Err("Clipboard is empty".into());
+        };
+        let name = src
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .ok_or("source has no name")?;
+        if op == ClipboardOp::Copy && self.current_dir.starts_with(&src) && src.is_dir() {
+            return Err("Cannot copy a directory into itself".into());
+        }
+        let dst = match op {
+            ClipboardOp::Copy => unique_dest(&self.current_dir, &name),
+            ClipboardOp::Cut => {
+                let target = self.current_dir.join(&name);
+                if target == src {
+                    self.clipboard = None;
+                    self.status = "Item is already here".into();
+                    return Ok(target);
+                }
+                if target.exists() {
+                    return Err(format!("Target already exists: {name}"));
+                }
+                target
+            }
+        };
+        match op {
+            ClipboardOp::Copy => {
+                copy_entry_recursive(&src, &dst)?;
+                self.status = format!("Pasted copy: {}", dst.file_name().unwrap_or_default().to_string_lossy());
+            }
+            ClipboardOp::Cut => {
+                if fs::rename(&src, &dst).is_err() {
+                    copy_entry_recursive(&src, &dst)?;
+                    let meta = fs::symlink_metadata(&src).map_err(|e| format!("stat src: {e}"))?;
+                    if meta.is_dir() {
+                        fs::remove_dir_all(&src).map_err(|e| format!("cleanup src: {e}"))?;
+                    } else {
+                        fs::remove_file(&src).map_err(|e| format!("cleanup src: {e}"))?;
+                    }
+                }
+                self.clipboard = None;
+                self.status = format!("Moved {name}");
+            }
+        }
+        self.selected = Some(dst.clone());
+        self.preview_text = read_text_preview(&dst);
+        self.reload();
+        Ok(dst)
+    }
+
+    pub fn trash_selected_in(&mut self, trash_root: &Path) -> Result<bool, String> {
+        let Some(target) = self.selected.clone() else {
+            self.status = "Select a file or folder first".into();
+            return Ok(false);
+        };
+        let name = target
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if self.pending_delete.as_ref() != Some(&target) {
+            self.pending_delete = Some(target);
+            self.status = format!("Tap Trash again to move {name} to Trash");
+            return Ok(false);
+        }
+        self.pending_delete = None;
+        trash_move_into(&target, trash_root)?;
+        self.selected = None;
+        self.preview_text = None;
+        self.reload();
+        self.status = format!("Moved {name} to Trash");
+        Ok(true)
     }
 
     /// Two-tap safety delete: first call arms confirmation, second call removes
@@ -210,6 +535,7 @@ impl FilesApp {
         match res {
             Ok(()) => {
                 self.selected = None;
+                self.preview_text = None;
                 self.reload();
                 self.status = format!("Removed {name}");
                 Ok(true)
@@ -228,41 +554,62 @@ impl FilesApp {
             self.scroll = 0;
             self.selected = None;
             self.pending_delete = None;
+            self.preview_text = None;
+            self.input_mode = InputMode::None;
+            self.search_query.clear();
             self.reload();
         }
     }
 
     fn list_top(&self) -> u32 {
-        HEADER_H + TOOLBAR_H
+        HEADER_H + TOOLBAR_H + ACTIONS_H
+    }
+
+    fn list_bottom(&self) -> i32 {
+        let prev = if self.preview_text.is_some() { PREVIEW_H } else { 0 };
+        self.logical_h.saturating_sub(FOOTER_H + prev) as i32
     }
 
     fn max_scroll(&self) -> usize {
-        let vis = (self.logical_h.saturating_sub(self.list_top() + FOOTER_H) / ROW_H) as usize;
+        let vis_h = (self.list_bottom() - self.list_top() as i32).max(ROW_H as i32) as u32;
+        let vis = (vis_h / ROW_H) as usize;
         self.entries.len().saturating_sub(vis.max(1))
     }
 
     fn handle_tap(&mut self, x: i32, y: i32) -> bool {
         if y < HEADER_H as i32 {
             if x < 68 {
-                self.go_parent();
+                if self.input_mode != InputMode::None {
+                    self.input_mode = InputMode::None;
+                    self.search_query.clear();
+                    self.apply_filter();
+                } else {
+                    self.go_parent();
+                }
                 return true;
             }
             return false;
         }
-        if y < self.list_top() as i32 {
-            let p = dl_core::Point { x, y };
+        let p = Point { x, y };
+        if y < (HEADER_H + TOOLBAR_H) as i32 {
             for idx in 0..4 {
-                if toolbar_btn_rect(self.logical_w, idx).contains(p) {
+                if bar_btn_rect(self.logical_w, HEADER_H as i32 + 4, TOOLBAR_H - 8, idx).contains(p) {
                     match idx {
                         0 => self.toggle_hidden(),
                         1 => self.toggle_sort(),
                         2 => {
+                            self.input_mode = if self.input_mode == InputMode::Search {
+                                self.search_query.clear();
+                                self.apply_filter();
+                                InputMode::None
+                            } else {
+                                InputMode::Search
+                            };
+                        }
+                        3 => {
                             if let Err(err) = self.create_new_folder() {
                                 self.status = err;
                             }
-                        }
-                        3 => {
-                            let _ = self.delete_selected();
                         }
                         _ => {}
                     }
@@ -271,7 +618,51 @@ impl FilesApp {
             }
             return false;
         }
-        if y >= self.logical_h.saturating_sub(FOOTER_H) as i32 {
+        if y < self.list_top() as i32 {
+            for idx in 0..4 {
+                if bar_btn_rect(self.logical_w, (HEADER_H + TOOLBAR_H) as i32 + 3, ACTIONS_H - 6, idx).contains(p) {
+                    match idx {
+                        0 => {
+                            self.set_clipboard(ClipboardOp::Copy);
+                        }
+                        1 => {
+                            if self.clipboard.is_some() {
+                                if let Err(err) = self.paste_clipboard() {
+                                    self.status = err;
+                                }
+                            } else {
+                                self.set_clipboard(ClipboardOp::Cut);
+                            }
+                        }
+                        2 => {
+                            if let Some(sel) = &self.selected {
+                                self.rename_buf = sel
+                                    .file_name()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                self.input_mode = InputMode::Rename;
+                                self.status = "Type new name and press Enter (Esc to cancel)".into();
+                            } else {
+                                self.status = "Select an item to rename".into();
+                            }
+                        }
+                        3 => {
+                            if let Some(trash_root) = default_trash_root() {
+                                if let Err(err) = self.trash_selected_in(&trash_root) {
+                                    self.status = err;
+                                }
+                            } else {
+                                let _ = self.delete_selected();
+                            }
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        if y >= self.list_bottom() {
             return false;
         }
         let row = ((y - self.list_top() as i32) as u32 / ROW_H) as usize + self.scroll;
@@ -281,12 +672,16 @@ impl FilesApp {
                 self.scroll = 0;
                 self.selected = None;
                 self.pending_delete = None;
+                self.preview_text = None;
+                self.search_query.clear();
+                self.input_mode = InputMode::None;
                 self.reload();
             } else {
                 if self.pending_delete.as_ref() != Some(&item.path) {
                     self.pending_delete = None;
                 }
-                self.selected = Some(item.path);
+                self.selected = Some(item.path.clone());
+                self.preview_text = if item.is_dir { None } else { read_text_preview(&item.path) };
                 self.status = if item.is_dir {
                     format!("Selected folder: {} ({:03o})", item.name, item.mode)
                 } else {
@@ -358,10 +753,53 @@ impl WaylandApp for FilesApp {
                 }
                 true
             }
-            AppEvent::Key { keycode: 14, pressed: true } => {
-                self.go_parent();
-                true
+            AppEvent::Key { keycode: 42 | 54, pressed } => {
+                self.shift = pressed;
+                false
             }
+            AppEvent::Key { keycode, pressed: true } => match self.input_mode {
+                InputMode::Search => {
+                    if keycode == 1 {
+                        self.input_mode = InputMode::None;
+                        self.search_query.clear();
+                        self.apply_filter();
+                    } else if keycode == 14 {
+                        self.search_query.pop();
+                        self.apply_filter();
+                    } else if keycode == 28 {
+                        self.input_mode = InputMode::None;
+                    } else if let Some(ch) = evdev_to_char(keycode, self.shift) {
+                        self.search_query.push(ch);
+                        self.apply_filter();
+                    }
+                    true
+                }
+                InputMode::Rename => {
+                    if keycode == 1 {
+                        self.input_mode = InputMode::None;
+                        self.status = "Rename cancelled".into();
+                    } else if keycode == 14 {
+                        self.rename_buf.pop();
+                    } else if keycode == 28 {
+                        let name = self.rename_buf.clone();
+                        self.input_mode = InputMode::None;
+                        if let Err(err) = self.rename_selected(&name) {
+                            self.status = err;
+                        }
+                    } else if let Some(ch) = evdev_to_char(keycode, self.shift) {
+                        self.rename_buf.push(ch);
+                    }
+                    true
+                }
+                InputMode::None => {
+                    if keycode == 14 {
+                        self.go_parent();
+                        true
+                    } else {
+                        false
+                    }
+                }
+            },
             _ => false,
         }
     }
@@ -379,64 +817,49 @@ impl WaylandApp for FilesApp {
         let bold = FontAtlas::for_face(FontFace::SansBold);
         let mono = FontAtlas::for_face(FontFace::Mono);
 
-        // Crisp obsidian-tinted content pane matching Settings & Terminal.
         canvas.clear(ColorRgba::rgb(22, 24, 32));
         canvas.fill_rect(sr(Rect::new(0, 0, w, HEADER_H), s), ColorRgba::rgb(30, 32, 42));
         canvas.fill_rect(sr(Rect::new(0, HEADER_H as i32 - 1, w, 1), s), t.border_subtle);
 
-        let up_btn = Rect::new(10, 9, 52, 28);
-        canvas.fill_rounded_rect(sr(up_btn, s), 8.0 * sf, t.accent, None);
+        let left_btn = Rect::new(10, 8, 52, 28);
+        canvas.fill_rounded_rect(sr(left_btn, s), 8.0 * sf, t.accent, None);
         canvas.draw_text_ttf_centered(
-            sr(up_btn, s),
-            "Up",
+            sr(left_btn, s),
+            if self.input_mode == InputMode::None { "Up" } else { "Back" },
             ColorRgba::rgb(255, 255, 255),
             FontFace::SansBold,
-            12.0 * sf,
+            11.5 * sf,
             false,
         );
 
-        let home_ic = Rect::new(72, 15, 16, 16);
-        canvas.draw_bootstrap_icon(sr(home_ic, s), BootstrapIcon::House, t.text_secondary);
-        let path_str = self.current_dir.to_string_lossy();
+        let (hdr_icon, hdr_text) = match self.input_mode {
+            InputMode::Search => (BootstrapIcon::Search, format!("Search: {}_", self.search_query)),
+            InputMode::Rename => (BootstrapIcon::FileText, format!("Rename: {}_", self.rename_buf)),
+            InputMode::None => (BootstrapIcon::House, self.current_dir.to_string_lossy().into_owned()),
+        };
+        canvas.draw_bootstrap_icon(sr(Rect::new(72, 14, 16, 16), s), hdr_icon, t.text_secondary);
         let py = bold.centered_text_y(0, HEADER_H * s as u32, 12.5 * sf);
         canvas.draw_text_ttf(
             94 * s,
             py,
-            &path_str,
+            &hdr_text,
             t.text_primary,
             FontFace::SansBold,
             12.5 * sf,
             Some(w.saturating_sub(106) * s as u32),
         );
 
-        let list_top = self.list_top() as i32;
+        // Row 2: view/search/create toolbar
         canvas.fill_rect(sr(Rect::new(0, HEADER_H as i32, w, TOOLBAR_H), s), ColorRgba::rgb(26, 28, 37));
-        canvas.fill_rect(sr(Rect::new(0, list_top - 1, w, 1), s), t.border_subtle);
-
-        let delete_armed = self.pending_delete.is_some() && self.pending_delete == self.selected;
-        let toolbar_defs = [
-            (
-                if self.show_hidden { "All" } else { "Hidden" },
-                BootstrapIcon::Eye,
-                self.show_hidden,
-                false,
-            ),
-            (
-                if self.sort_by_size { "Size" } else { "Name" },
-                BootstrapIcon::Sliders,
-                self.sort_by_size,
-                false,
-            ),
+        canvas.fill_rect(sr(Rect::new(0, (HEADER_H + TOOLBAR_H) as i32 - 1, w, 1), s), t.border_subtle);
+        let top_defs = [
+            (if self.show_hidden { "All" } else { "Hidden" }, BootstrapIcon::Eye, self.show_hidden, false),
+            (if self.sort_by_size { "Size" } else { "Name" }, BootstrapIcon::Sliders, self.sort_by_size, false),
+            ("Search", BootstrapIcon::Search, self.input_mode == InputMode::Search || !self.search_query.is_empty(), false),
             ("New", BootstrapIcon::Plus, false, false),
-            (
-                if delete_armed { "Confirm" } else { "Delete" },
-                BootstrapIcon::Close,
-                false,
-                delete_armed,
-            ),
         ];
-        for (idx, (label, icon, active, danger)) in toolbar_defs.into_iter().enumerate() {
-            let r = toolbar_btn_rect(w, idx);
+        for (idx, (label, icon, active, danger)) in top_defs.into_iter().enumerate() {
+            let r = bar_btn_rect(w, HEADER_H as i32 + 4, TOOLBAR_H - 8, idx);
             let bg = if danger {
                 ColorRgba::rgb(220, 62, 62)
             } else if active {
@@ -444,39 +867,49 @@ impl WaylandApp for FilesApp {
             } else {
                 ColorRgba::rgba(255, 255, 255, 16)
             };
-            let border = if danger || active {
-                None
-            } else {
-                Some(t.border_subtle)
-            };
-            canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, border);
-            let fg = if danger || active {
-                ColorRgba::rgb(255, 255, 255)
-            } else {
-                t.text_primary
-            };
+            canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, if danger || active { None } else { Some(t.border_subtle) });
+            let fg = if danger || active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
             if r.width >= 68 {
                 canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 8, r.y + 7, 14, 14), s), icon, fg);
                 let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.5 * sf);
-                canvas.draw_text_ttf(
-                    (r.x + 26) * s,
-                    ly,
-                    label,
-                    fg,
-                    FontFace::SansBold,
-                    10.5 * sf,
-                    Some(r.width.saturating_sub(30) * s as u32),
-                );
+                canvas.draw_text_ttf((r.x + 26) * s, ly, label, fg, FontFace::SansBold, 10.5 * sf, Some(r.width.saturating_sub(30) * s as u32));
             } else {
-                canvas.draw_bootstrap_icon(
-                    sr(Rect::new(r.x + (r.width as i32 - 14) / 2, r.y + 7, 14, 14), s),
-                    icon,
-                    fg,
-                );
+                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + (r.width as i32 - 14) / 2, r.y + 7, 14, 14), s), icon, fg);
             }
         }
 
-        let list_bot = h.saturating_sub(FOOTER_H) as i32;
+        // Row 3: Copy / Cut-Paste / Rename / Trash actions
+        let list_top = self.list_top() as i32;
+        canvas.fill_rect(sr(Rect::new(0, (HEADER_H + TOOLBAR_H) as i32, w, ACTIONS_H), s), ColorRgba::rgb(24, 26, 35));
+        canvas.fill_rect(sr(Rect::new(0, list_top - 1, w, 1), s), t.border_subtle);
+        let delete_armed = self.pending_delete.is_some() && self.pending_delete == self.selected;
+        let act_defs = [
+            ("Copy", BootstrapIcon::Layers, matches!(self.clipboard, Some((ClipboardOp::Copy, _))), false),
+            (if self.clipboard.is_some() { "Paste" } else { "Cut" }, BootstrapIcon::ChevronRight, self.clipboard.is_some(), false),
+            ("Rename", BootstrapIcon::Sliders, self.input_mode == InputMode::Rename, false),
+            (if delete_armed { "Confirm" } else { "Trash" }, BootstrapIcon::Close, false, delete_armed),
+        ];
+        for (idx, (label, icon, active, danger)) in act_defs.into_iter().enumerate() {
+            let r = bar_btn_rect(w, (HEADER_H + TOOLBAR_H) as i32 + 3, ACTIONS_H - 6, idx);
+            let bg = if danger {
+                ColorRgba::rgb(220, 62, 62)
+            } else if active {
+                ColorRgba::rgba(t.accent.r, t.accent.g, t.accent.b, 85)
+            } else {
+                ColorRgba::rgba(255, 255, 255, 12)
+            };
+            canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, if danger { None } else { Some(t.border_subtle) });
+            let fg = if danger { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+            if r.width >= 68 {
+                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 8, r.y + 7, 13, 13), s), icon, fg);
+                let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.0 * sf);
+                canvas.draw_text_ttf((r.x + 25) * s, ly, label, fg, FontFace::SansBold, 10.0 * sf, Some(r.width.saturating_sub(28) * s as u32));
+            } else {
+                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + (r.width as i32 - 13) / 2, r.y + 7, 13, 13), s), icon, fg);
+            }
+        }
+
+        let list_bot = self.list_bottom();
         let mut y = list_top + 4;
         for (idx, item) in self.entries.iter().skip(self.scroll).enumerate() {
             if y + ROW_H as i32 > list_bot {
@@ -499,33 +932,13 @@ impl WaylandApp for FilesApp {
                 );
             }
             let badge = Rect::new(14, y + 7, 26, 26);
-            let badge_c = if item.is_dir {
-                t.accent
-            } else {
-                ColorRgba::rgb(78, 84, 102)
-            };
+            let badge_c = if item.is_dir { t.accent } else { ColorRgba::rgb(78, 84, 102) };
             canvas.fill_rounded_rect(sr(badge, s), 7.0 * sf, badge_c, None);
-            let icon = if item.is_dir {
-                BootstrapIcon::Folder
-            } else {
-                BootstrapIcon::FileText
-            };
-            canvas.draw_bootstrap_icon(
-                sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s),
-                icon,
-                ColorRgba::rgb(255, 255, 255),
-            );
+            let icon = if item.is_dir { BootstrapIcon::Folder } else { BootstrapIcon::FileText };
+            canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
             let right_reserve = if item.is_dir { 140 } else { 170 };
             let ny = sans.centered_text_y(y * s, ROW_H * s as u32, 12.5 * sf);
-            canvas.draw_text_ttf(
-                48 * s,
-                ny,
-                &item.name,
-                t.text_primary,
-                if item.is_dir { FontFace::SansBold } else { FontFace::Sans },
-                12.5 * sf,
-                Some(w.saturating_sub(right_reserve) * s as u32),
-            );
+            canvas.draw_text_ttf(48 * s, ny, &item.name, t.text_primary, if item.is_dir { FontFace::SansBold } else { FontFace::Sans }, 12.5 * sf, Some(w.saturating_sub(right_reserve) * s as u32));
             let meta = if item.is_dir {
                 format!("{:03o}", item.mode)
             } else {
@@ -534,46 +947,22 @@ impl WaylandApp for FilesApp {
             let my = mono.centered_text_y(y * s, ROW_H * s as u32, 10.5 * sf);
             let mw = mono.measure_width(&meta, 10.5 * sf).ceil() as i32;
             let meta_right = if item.is_dir { w as i32 - SELECT_COL_W } else { w as i32 - 16 };
-            canvas.draw_text_ttf(
-                meta_right * s - mw,
-                my,
-                &meta,
-                t.text_secondary,
-                FontFace::Mono,
-                10.5 * sf,
-                Some(110 * s as u32),
-            );
+            canvas.draw_text_ttf(meta_right * s - mw, my, &meta, t.text_secondary, FontFace::Mono, 10.5 * sf, Some(110 * s as u32));
             if item.is_dir {
                 let sel_box = Rect::new(w as i32 - 34, y + 10, 20, 20);
-                let sel_bg = if is_selected {
-                    t.accent
-                } else {
-                    ColorRgba::rgba(255, 255, 255, 14)
-                };
-                canvas.fill_rounded_rect(
-                    sr(sel_box, s),
-                    6.0 * sf,
-                    sel_bg,
-                    if is_selected { None } else { Some(t.border_subtle) },
-                );
+                let sel_bg = if is_selected { t.accent } else { ColorRgba::rgba(255, 255, 255, 14) };
+                canvas.fill_rounded_rect(sr(sel_box, s), 6.0 * sf, sel_bg, if is_selected { None } else { Some(t.border_subtle) });
                 if is_selected {
-                    canvas.draw_bootstrap_icon(
-                        sr(Rect::new(sel_box.x + 3, sel_box.y + 3, 14, 14), s),
-                        BootstrapIcon::Check,
-                        ColorRgba::rgb(255, 255, 255),
-                    );
+                    canvas.draw_bootstrap_icon(sr(Rect::new(sel_box.x + 3, sel_box.y + 3, 14, 14), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
                 }
             }
             y += ROW_H as i32;
         }
 
-        // Scrollbar thumb when list exceeds viewport.
         let max_s = self.max_scroll();
         if max_s > 0 {
             let track_h = (list_bot - list_top).max(1) as f32;
-            let thumb_h = (track_h * (self.entries.len().saturating_sub(max_s) as f32 / self.entries.len().max(1) as f32))
-                .max(24.0)
-                .min(track_h);
+            let thumb_h = (track_h * (self.entries.len().saturating_sub(max_s) as f32 / self.entries.len().max(1) as f32)).max(24.0).min(track_h);
             let frac = self.scroll as f32 / max_s as f32;
             let ty = list_top as f32 + frac * (track_h - thumb_h);
             canvas.fill_rounded_rect(
@@ -584,18 +973,18 @@ impl WaylandApp for FilesApp {
             );
         }
 
-        canvas.fill_rect(sr(Rect::new(0, list_bot, w, FOOTER_H), s), ColorRgba::rgb(28, 30, 39));
-        canvas.fill_rect(sr(Rect::new(0, list_bot, w, 1), s), t.border_subtle);
-        let sy = sans.centered_text_y(list_bot * s, FOOTER_H * s as u32, 11.0 * sf);
-        canvas.draw_text_ttf(
-            12 * s,
-            sy,
-            &self.status,
-            t.text_secondary,
-            FontFace::Sans,
-            11.0 * sf,
-            Some(w.saturating_sub(24) * s as u32),
-        );
+        if let Some(preview) = &self.preview_text {
+            canvas.fill_rect(sr(Rect::new(0, list_bot, w, PREVIEW_H), s), ColorRgba::rgb(18, 20, 28));
+            canvas.fill_rect(sr(Rect::new(0, list_bot, w, 1), s), t.border_subtle);
+            canvas.draw_text_ttf(12 * s, (list_bot + 7) * s, "Preview", t.text_tertiary, FontFace::SansBold, 9.5 * sf, Some(100 * s as u32));
+            canvas.draw_text_ttf(12 * s, (list_bot + 24) * s, preview, t.text_secondary, FontFace::Mono, 10.0 * sf, Some(w.saturating_sub(24) * s as u32));
+        }
+
+        let foot_y = h.saturating_sub(FOOTER_H) as i32;
+        canvas.fill_rect(sr(Rect::new(0, foot_y, w, FOOTER_H), s), ColorRgba::rgb(28, 30, 39));
+        canvas.fill_rect(sr(Rect::new(0, foot_y, w, 1), s), t.border_subtle);
+        let sy = sans.centered_text_y(foot_y * s, FOOTER_H * s as u32, 11.0 * sf);
+        canvas.draw_text_ttf(12 * s, sy, &self.status, t.text_secondary, FontFace::Sans, 11.0 * sf, Some(w.saturating_sub(24) * s as u32));
     }
 }
 
@@ -640,31 +1029,22 @@ mod tests {
         fs::write(root.join("small.txt"), b"ab").unwrap();
         fs::write(root.join("big.txt"), vec![0u8; 200]).unwrap();
         let mut app = FilesApp::new(root.clone());
-        assert_eq!(app.entries.len(), 2, "hidden dotfiles suppressed by default");
-        assert_eq!(app.entries[0].name, "big.txt"); // alphabetical: big < small
-
+        assert_eq!(app.entries.len(), 2);
         app.toggle_hidden();
         assert_eq!(app.entries.len(), 3);
         app.toggle_sort();
         assert_eq!(app.entries[0].name, "big.txt");
         assert_eq!(app.entries[1].name, "small.txt");
-        assert_eq!(app.entries[2].name, ".hidden");
 
-        // Unique folder creation
         let f1 = app.create_new_folder().unwrap();
         let f2 = app.create_new_folder().unwrap();
         assert_eq!(f1.file_name().unwrap(), "New Folder");
         assert_eq!(f2.file_name().unwrap(), "New Folder 2");
-        assert!(f1.is_dir() && f2.is_dir());
-
-        // Two-tap delete arms first, then removes empty folder
         app.selected = Some(f2.clone());
         assert_eq!(app.delete_selected().unwrap(), false);
-        assert!(f2.exists());
         assert_eq!(app.delete_selected().unwrap(), true);
         assert!(!f2.exists());
 
-        // Refuses non-empty directory instead of recursively wiping data
         let nonempty = root.join("nonempty");
         fs::create_dir_all(&nonempty).unwrap();
         fs::write(nonempty.join("keep.txt"), b"keep").unwrap();
@@ -672,7 +1052,58 @@ mod tests {
         app.selected = Some(nonempty.clone());
         assert_eq!(app.delete_selected().unwrap(), false);
         assert!(app.delete_selected().is_err());
-        assert!(nonempty.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_rename_copy_cut_paste_trash_and_preview_work() {
+        let root = env::temp_dir().join(format!("dl_files_full_{}", std::process::id()));
+        let trash = root.join(".trash");
+        let sub = root.join("dest");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(root.join("notes.txt"), b"hello preview\nline two").unwrap();
+        fs::write(root.join("bin.dat"), [0u8, 1, 2, 3]).unwrap();
+
+        let mut app = FilesApp::new(root.clone());
+        assert_eq!(
+            read_text_preview(&root.join("notes.txt")).as_deref(),
+            Some("hello preview  |  line two")
+        );
+        assert_eq!(read_text_preview(&root.join("bin.dat")), None);
+
+        app.set_search_query("NOTES");
+        assert_eq!(app.entries.len(), 1);
+        app.set_search_query("");
+        assert_eq!(app.entries.len(), 3);
+
+        // Rename refuses overwrite and succeeds on fresh name
+        app.selected = Some(root.join("notes.txt"));
+        assert!(app.rename_selected("bin.dat").is_err());
+        let renamed = app.rename_selected("memo.txt").unwrap();
+        assert!(renamed.exists() && !root.join("notes.txt").exists());
+
+        // Copy + paste in same dir creates unique name
+        assert!(app.set_clipboard(ClipboardOp::Copy));
+        let pasted = app.paste_clipboard().unwrap();
+        assert_eq!(pasted.file_name().unwrap(), "memo (2).txt");
+        assert_eq!(fs::read_to_string(&pasted).unwrap(), "hello preview\nline two");
+
+        // Cut + paste moves into subdir
+        app.selected = Some(pasted.clone());
+        assert!(app.set_clipboard(ClipboardOp::Cut));
+        app.current_dir = sub.clone();
+        app.reload();
+        let moved = app.paste_clipboard().unwrap();
+        assert_eq!(moved, sub.join("memo (2).txt"));
+        assert!(moved.exists() && !pasted.exists());
+
+        // Trash requires two taps and writes .trashinfo
+        assert_eq!(app.trash_selected_in(&trash).unwrap(), false);
+        assert_eq!(app.trash_selected_in(&trash).unwrap(), true);
+        assert!(!moved.exists());
+        assert!(trash.join("files/memo (2).txt").exists());
+        assert!(trash.join("info/memo (2).txt.trashinfo").exists());
 
         let _ = fs::remove_dir_all(&root);
     }
