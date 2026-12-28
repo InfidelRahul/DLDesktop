@@ -7,10 +7,11 @@
 //! `MemoryRenderBuffer` layers interleaved in exact z-order with real Wayland
 //! client surface textures using `OutputDamageTracker`.
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_int, c_uint, c_void};
 use std::sync::Arc;
 
 use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
+use dl_graphics::{HORIZON_FRAG_GLES2, HORIZON_VERT_GLES2};
 use dl_shell::SceneCommand;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::display::EGLDisplayHandle;
@@ -21,6 +22,7 @@ use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{AsRenderElements, Kind};
+use smithay::backend::renderer::gles::ffi as gles_ffi;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::{Bind, Color32F};
 use smithay::output::Output;
@@ -46,7 +48,7 @@ smithay::backend::renderer::element::render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
 }
 
-enum CachedLayer {
+pub(crate) enum CachedLayer {
     Chrome {
         logical_pos: (i32, i32),
         logical_size: (i32, i32),
@@ -59,7 +61,7 @@ enum CachedLayer {
     },
 }
 
-fn to_color32f(c: ColorRgba) -> Color32F {
+pub(crate) fn to_color32f(c: ColorRgba) -> Color32F {
     let a = c.a as f32 / 255.0;
     Color32F::new(
         (c.r as f32 / 255.0) * a,
@@ -94,6 +96,226 @@ unsafe impl EGLNativeSurface for RawNativeWindow {
     }
 }
 
+/// Compiled Horizon Glass GLES2 program backing two-pass separable Gaussian
+/// backdrop blur and dual-texture refraction on Smithay's `GlesRenderer`.
+pub(crate) struct HorizonBlurPipeline {
+    program: c_uint,
+    a_pos: c_int,
+    u_rect: c_int,
+    u_viewport: c_int,
+    u_uv_rect: c_int,
+    u_tex: c_int,
+    u_sharp_tex: c_int,
+    u_swizzle: c_int,
+    u_rect_size: c_int,
+    u_radius: c_int,
+    u_blur_dir: c_int,
+    u_tint: c_int,
+    u_adaptive_tint: c_int,
+    u_sharp_uv: c_int,
+    u_blur_mix: c_int,
+    u_top_hl: c_int,
+}
+
+impl HorizonBlurPipeline {
+    unsafe fn compile_shader(gl: &gles_ffi::Gles2, ty: c_uint, src: &[u8]) -> Result<c_uint, String> {
+        let sh = gl.CreateShader(ty);
+        let ptr = src.as_ptr() as *const c_char;
+        let len = (src.len().saturating_sub(1)) as c_int;
+        gl.ShaderSource(sh, 1, &ptr, &len);
+        gl.CompileShader(sh);
+        let mut ok: c_int = 0;
+        gl.GetShaderiv(sh, gles_ffi::COMPILE_STATUS, &mut ok);
+        if ok == 0 {
+            let mut log = vec![0u8; 512];
+            let mut out_len: c_int = 0;
+            gl.GetShaderInfoLog(sh, log.len() as c_int, &mut out_len, log.as_mut_ptr() as *mut c_char);
+            gl.DeleteShader(sh);
+            let msg = String::from_utf8_lossy(&log[..out_len.max(0) as usize]).into_owned();
+            return Err(format!("shader compile failed: {msg}"));
+        }
+        Ok(sh)
+    }
+
+    pub(crate) unsafe fn init(gl: &gles_ffi::Gles2) -> Result<Self, String> {
+        let vs = Self::compile_shader(gl, gles_ffi::VERTEX_SHADER, HORIZON_VERT_GLES2)?;
+        let fs = match Self::compile_shader(gl, gles_ffi::FRAGMENT_SHADER, HORIZON_FRAG_GLES2) {
+            Ok(s) => s,
+            Err(e) => {
+                gl.DeleteShader(vs);
+                return Err(e);
+            }
+        };
+        let prog = gl.CreateProgram();
+        gl.AttachShader(prog, vs);
+        gl.AttachShader(prog, fs);
+        gl.LinkProgram(prog);
+        gl.DeleteShader(vs);
+        gl.DeleteShader(fs);
+        let mut linked: c_int = 0;
+        gl.GetProgramiv(prog, gles_ffi::LINK_STATUS, &mut linked);
+        if linked == 0 {
+            gl.DeleteProgram(prog);
+            return Err(String::from("HorizonBlurPipeline link failed"));
+        }
+        Ok(Self {
+            program: prog,
+            a_pos: gl.GetAttribLocation(prog, b"a_pos\0".as_ptr() as *const c_char),
+            u_rect: gl.GetUniformLocation(prog, b"u_rect\0".as_ptr() as *const c_char),
+            u_viewport: gl.GetUniformLocation(prog, b"u_viewport\0".as_ptr() as *const c_char),
+            u_uv_rect: gl.GetUniformLocation(prog, b"u_uv_rect\0".as_ptr() as *const c_char),
+            u_tex: gl.GetUniformLocation(prog, b"u_tex\0".as_ptr() as *const c_char),
+            u_sharp_tex: gl.GetUniformLocation(prog, b"u_sharp_tex\0".as_ptr() as *const c_char),
+            u_swizzle: gl.GetUniformLocation(prog, b"u_swizzle\0".as_ptr() as *const c_char),
+            u_rect_size: gl.GetUniformLocation(prog, b"u_rect_size\0".as_ptr() as *const c_char),
+            u_radius: gl.GetUniformLocation(prog, b"u_radius\0".as_ptr() as *const c_char),
+            u_blur_dir: gl.GetUniformLocation(prog, b"u_blur_dir\0".as_ptr() as *const c_char),
+            u_tint: gl.GetUniformLocation(prog, b"u_tint\0".as_ptr() as *const c_char),
+            u_adaptive_tint: gl.GetUniformLocation(prog, b"u_adaptive_tint\0".as_ptr() as *const c_char),
+            u_sharp_uv: gl.GetUniformLocation(prog, b"u_sharp_uv\0".as_ptr() as *const c_char),
+            u_blur_mix: gl.GetUniformLocation(prog, b"u_blur_mix\0".as_ptr() as *const c_char),
+            u_top_hl: gl.GetUniformLocation(prog, b"u_top_hl\0".as_ptr() as *const c_char),
+        })
+    }
+
+    unsafe fn make_linear_texture(gl: &gles_ffi::Gles2, w: c_int, h: c_int, data: *const c_void) -> c_uint {
+        let mut tex: c_uint = 0;
+        gl.GenTextures(1, &mut tex);
+        gl.BindTexture(gles_ffi::TEXTURE_2D, tex);
+        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_MIN_FILTER, gles_ffi::LINEAR as c_int);
+        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_MAG_FILTER, gles_ffi::LINEAR as c_int);
+        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_WRAP_S, gles_ffi::CLAMP_TO_EDGE as c_int);
+        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_WRAP_T, gles_ffi::CLAMP_TO_EDGE as c_int);
+        gl.TexImage2D(
+            gles_ffi::TEXTURE_2D,
+            0,
+            gles_ffi::RGBA as c_int,
+            w,
+            h,
+            0,
+            gles_ffi::RGBA,
+            gles_ffi::UNSIGNED_BYTE,
+            data,
+        );
+        tex
+    }
+
+    /// Runs a two-pass separable half-resolution Gaussian blur (`u_swizzle == 4`)
+    /// matching `dl-platform-android`'s Horizon Glass backdrop pipeline.
+    pub(crate) unsafe fn build_blurred_backdrop(
+        &self,
+        gl: &gles_ffi::Gles2,
+        src_tex: c_uint,
+        src_uv: (f32, f32, f32, f32),
+        logical_w: u32,
+        logical_h: u32,
+    ) -> Option<c_uint> {
+        let bw = (logical_w / 2).max(128) as c_int;
+        let bh = (logical_h / 2).max(128) as c_int;
+        let mut prev_fbo: c_int = 0;
+        gl.GetIntegerv(gles_ffi::FRAMEBUFFER_BINDING, &mut prev_fbo);
+        let mut prev_vp = [0 as c_int; 4];
+        gl.GetIntegerv(gles_ffi::VIEWPORT, prev_vp.as_mut_ptr());
+
+        let mut fbo: c_uint = 0;
+        gl.GenFramebuffers(1, &mut fbo);
+        let tex_a = Self::make_linear_texture(gl, bw, bh, std::ptr::null());
+        let tex_b = Self::make_linear_texture(gl, bw, bh, std::ptr::null());
+
+        const QUAD: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        gl.UseProgram(self.program);
+        gl.Disable(gles_ffi::BLEND);
+        gl.Uniform1i(self.u_tex, 0);
+        gl.Uniform2f(self.u_viewport, 1.0, 1.0);
+        gl.Uniform4f(self.u_rect, 0.0, 0.0, 1.0, 1.0);
+        gl.EnableVertexAttribArray(self.a_pos as c_uint);
+        gl.VertexAttribPointer(self.a_pos as c_uint, 2, gles_ffi::FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
+        gl.Viewport(0, 0, bw, bh);
+
+        // Pass 1: horizontal Gaussian blur into tex_a.
+        gl.BindFramebuffer(gles_ffi::FRAMEBUFFER, fbo);
+        gl.FramebufferTexture2D(gles_ffi::FRAMEBUFFER, gles_ffi::COLOR_ATTACHMENT0, gles_ffi::TEXTURE_2D, tex_a, 0);
+        if gl.CheckFramebufferStatus(gles_ffi::FRAMEBUFFER) != gles_ffi::FRAMEBUFFER_COMPLETE {
+            gl.BindFramebuffer(gles_ffi::FRAMEBUFFER, prev_fbo as c_uint);
+            gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+            gl.DeleteFramebuffers(1, &fbo);
+            gl.DeleteTextures(1, &tex_a);
+            gl.DeleteTextures(1, &tex_b);
+            gl.Enable(gles_ffi::BLEND);
+            return None;
+        }
+        gl.ActiveTexture(gles_ffi::TEXTURE0);
+        gl.BindTexture(gles_ffi::TEXTURE_2D, src_tex);
+        gl.Uniform4f(self.u_uv_rect, src_uv.0, src_uv.1, src_uv.2, src_uv.3);
+        gl.Uniform2f(self.u_blur_dir, 1.5 / bw as f32, 0.0);
+        gl.Uniform1i(self.u_swizzle, 4);
+        gl.DrawArrays(gles_ffi::TRIANGLE_STRIP, 0, 4);
+
+        // Pass 2: vertical Gaussian blur from tex_a into tex_b.
+        gl.FramebufferTexture2D(gles_ffi::FRAMEBUFFER, gles_ffi::COLOR_ATTACHMENT0, gles_ffi::TEXTURE_2D, tex_b, 0);
+        gl.BindTexture(gles_ffi::TEXTURE_2D, tex_a);
+        gl.Uniform4f(self.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+        gl.Uniform2f(self.u_blur_dir, 0.0, 1.5 / bh as f32);
+        gl.DrawArrays(gles_ffi::TRIANGLE_STRIP, 0, 4);
+
+        gl.BindFramebuffer(gles_ffi::FRAMEBUFFER, prev_fbo as c_uint);
+        gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+        gl.DeleteFramebuffers(1, &fbo);
+        gl.DeleteTextures(1, &tex_a);
+        gl.Enable(gles_ffi::BLEND);
+        Some(tex_b)
+    }
+
+    /// Draws a rounded Horizon Glass panel sampling both sharp and blurred backdrops (`u_swizzle == 3`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn draw_horizon_glass_quad(
+        &self,
+        gl: &gles_ffi::Gles2,
+        viewport: (f32, f32),
+        rect: (f32, f32, f32, f32),
+        radius: f32,
+        sharp_tex: c_uint,
+        blur_tex: c_uint,
+        sharp_uv: (f32, f32, f32, f32),
+        tint: (f32, f32, f32, f32),
+        adaptive_tint: (f32, f32, f32, f32),
+        blur_mix: f32,
+        top_hl: f32,
+    ) {
+        const QUAD: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        gl.UseProgram(self.program);
+        gl.Enable(gles_ffi::BLEND);
+        gl.BlendFunc(gles_ffi::ONE, gles_ffi::ONE_MINUS_SRC_ALPHA);
+        gl.Uniform2f(self.u_viewport, viewport.0, viewport.1);
+        gl.Uniform4f(self.u_rect, rect.0, rect.1, rect.2, rect.3);
+        gl.Uniform2f(self.u_rect_size, rect.2, rect.3);
+        gl.Uniform4f(self.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+        gl.Uniform4f(self.u_sharp_uv, sharp_uv.0, sharp_uv.1, sharp_uv.2, sharp_uv.3);
+        gl.Uniform4f(self.u_tint, tint.0, tint.1, tint.2, tint.3);
+        gl.Uniform4f(self.u_adaptive_tint, adaptive_tint.0, adaptive_tint.1, adaptive_tint.2, adaptive_tint.3);
+        gl.Uniform1f(self.u_radius, radius);
+        gl.Uniform1f(self.u_blur_mix, blur_mix.clamp(0.0, 1.0));
+        gl.Uniform1f(self.u_top_hl, top_hl);
+        gl.Uniform1i(self.u_swizzle, 3);
+        gl.ActiveTexture(gles_ffi::TEXTURE0);
+        gl.BindTexture(gles_ffi::TEXTURE_2D, blur_tex);
+        gl.Uniform1i(self.u_tex, 0);
+        gl.ActiveTexture(gles_ffi::TEXTURE1);
+        gl.BindTexture(gles_ffi::TEXTURE_2D, sharp_tex);
+        gl.Uniform1i(self.u_sharp_tex, 1);
+        gl.ActiveTexture(gles_ffi::TEXTURE0);
+        gl.EnableVertexAttribArray(self.a_pos as c_uint);
+        gl.VertexAttribPointer(self.a_pos as c_uint, 2, gles_ffi::FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
+        gl.DrawArrays(gles_ffi::TRIANGLE_STRIP, 0, 4);
+    }
+
+    pub(crate) unsafe fn destroy(&self, gl: &gles_ffi::Gles2) {
+        if self.program != 0 {
+            gl.DeleteProgram(self.program);
+        }
+    }
+}
+
 pub struct EglPresenter {
     egl_display_raw: ffi::egl::types::EGLDisplay,
     egl_config_raw: ffi::egl::types::EGLConfig,
@@ -101,6 +323,8 @@ pub struct EglPresenter {
     display: EGLDisplay,
     surface: Option<EGLSurface>,
     renderer: GlesRenderer,
+    blur_pipeline: Option<HorizonBlurPipeline>,
+    cached_wallpaper_tex: Option<(u64, c_uint, Option<c_uint>)>,
     damage_tracker: OutputDamageTracker,
     clear_color: Color32F,
     last_scene: Vec<SceneCommand>,
@@ -159,8 +383,12 @@ impl EglPresenter {
                 .map_err(|e| format!("EGLDisplay::from_raw failed: {e}"))?;
             let egl_ctx = EGLContext::from_raw(dpy, config, ctx)
                 .map_err(|e| format!("EGLContext::from_raw failed: {e}"))?;
-            let renderer = GlesRenderer::new(egl_ctx)
+            let mut renderer = GlesRenderer::new(egl_ctx)
                 .map_err(|e| format!("GlesRenderer::new failed: {e}"))?;
+            let blur_pipeline = renderer
+                .with_context(|gl| HorizonBlurPipeline::init(gl))
+                .ok()
+                .and_then(Result::ok);
 
             let bg = DesignTokens::for_mode(mode).background;
             Ok(Self {
@@ -170,6 +398,8 @@ impl EglPresenter {
                 display,
                 surface: None,
                 renderer,
+                blur_pipeline,
+                cached_wallpaper_tex: None,
                 damage_tracker: OutputDamageTracker::from_output(output),
                 clear_color: to_color32f(bg),
                 last_scene: Vec::new(),
@@ -215,6 +445,87 @@ impl EglPresenter {
 
     pub fn detach_surface(&mut self) {
         self.surface = None;
+    }
+
+    pub fn has_blur_pipeline(&self) -> bool {
+        self.blur_pipeline.is_some()
+    }
+
+    /// Uploads an RGBA wallpaper image and computes its two-pass separable
+    /// half-resolution Gaussian blur texture for Horizon Glass refraction.
+    pub fn build_blurred_backdrop_from_rgba(
+        &mut self,
+        revision: u64,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<Option<c_uint>, String> {
+        let expected = width.saturating_mul(height).saturating_mul(4) as usize;
+        if rgba.len() < expected || width == 0 || height == 0 {
+            return Err(String::from("invalid wallpaper RGBA buffer"));
+        }
+        if let Some((rev, _, blur_opt)) = self.cached_wallpaper_tex {
+            if rev == revision {
+                return Ok(blur_opt);
+            }
+        }
+        let Some(ref pipe) = self.blur_pipeline else {
+            return Ok(None);
+        };
+        let old = self.cached_wallpaper_tex.take();
+        let res = self
+            .renderer
+            .with_context(|gl| unsafe {
+                if let Some((_, sharp, blur_opt)) = old {
+                    gl.DeleteTextures(1, &sharp);
+                    if let Some(b) = blur_opt {
+                        gl.DeleteTextures(1, &b);
+                    }
+                }
+                let sharp = HorizonBlurPipeline::make_linear_texture(
+                    gl,
+                    width as c_int,
+                    height as c_int,
+                    rgba.as_ptr() as *const c_void,
+                );
+                let blur = pipe.build_blurred_backdrop(gl, sharp, (0.0, 0.0, 1.0, 1.0), width, height);
+                (sharp, blur)
+            })
+            .map_err(|e| format!("GL blur context error: {e}"))?;
+        let blur_opt = res.1;
+        self.cached_wallpaper_tex = Some((revision, res.0, blur_opt));
+        Ok(blur_opt)
+    }
+
+    /// Renders a rounded Horizon Glass panel using the cached sharp + blurred backdrop textures.
+    pub fn draw_cached_glass_panel(&mut self, viewport: (f32, f32), rect: Rect, radius: f32, tint: ColorRgba, blur_mix: f32) -> Result<bool, String> {
+        let (Some(ref pipe), Some((_, sharp, Some(blur)))) = (&self.blur_pipeline, self.cached_wallpaper_tex) else {
+            return Ok(false);
+        };
+        let t = (
+            tint.r as f32 / 255.0,
+            tint.g as f32 / 255.0,
+            tint.b as f32 / 255.0,
+            tint.a as f32 / 255.0,
+        );
+        self.renderer
+            .with_context(|gl| unsafe {
+                pipe.draw_horizon_glass_quad(
+                    gl,
+                    viewport,
+                    (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32),
+                    radius,
+                    sharp,
+                    blur,
+                    (0.0, 0.0, 1.0, 1.0),
+                    t,
+                    (0.0, 0.0, 0.0, 0.0),
+                    blur_mix,
+                    0.12,
+                );
+            })
+            .map_err(|e| format!("GL glass panel error: {e}"))?;
+        Ok(true)
     }
 
     pub fn has_surface(&self) -> bool {
@@ -364,17 +675,22 @@ impl crate::presenter::PresenterBackend for EglPresenter {
     }
 
     fn caps(&self) -> dl_graphics::PresenterCaps {
+        let exts = self.display.extensions();
+        let dmabuf_import = exts.iter().any(|e| e == "EGL_EXT_image_dma_buf_import");
+        let dmabuf_modifiers = exts.iter().any(|e| e == "EGL_EXT_image_dma_buf_import_modifiers");
+        let explicit_sync = exts.iter().any(|e| e == "EGL_KHR_fence_sync");
+        let format_count = self.display.dmabuf_texture_formats().iter().count();
         dl_graphics::PresenterCaps {
-            dmabuf_import: true,
-            dmabuf_modifiers: true,
+            dmabuf_import,
+            dmabuf_modifiers,
             external_gpu_buffer_interop: false,
-            explicit_sync: false,
-            format_count: 0,
+            explicit_sync,
+            format_count,
         }
     }
 
     fn query_dmabuf_formats(&self) -> Vec<smithay::backend::allocator::Format> {
-        Vec::new()
+        self.display.dmabuf_texture_formats().iter().copied().collect()
     }
 
     fn destroy_buffers(&mut self, _destroyed_ids: Vec<smithay::reexports::wayland_server::backend::ObjectId>) {}
@@ -388,7 +704,7 @@ impl crate::presenter::PresenterBackend for EglPresenter {
     }
 }
 
-fn rasterize_span(cmds: &[&SceneCommand], buf_scale: i32) -> Option<CachedLayer> {
+pub(crate) fn rasterize_span(cmds: &[&SceneCommand], buf_scale: i32) -> Option<CachedLayer> {
     let span = rasterize_span_to_canvas(cmds, buf_scale)?;
     let buffer = MemoryRenderBuffer::from_slice(
         span.canvas.as_bytes(),
@@ -407,6 +723,17 @@ fn rasterize_span(cmds: &[&SceneCommand], buf_scale: i32) -> Option<CachedLayer>
 
 impl Drop for EglPresenter {
     fn drop(&mut self) {
+        if let Some((_, sharp, blur_opt)) = self.cached_wallpaper_tex.take() {
+            let _ = self.renderer.with_context(|gl| unsafe {
+                gl.DeleteTextures(1, &sharp);
+                if let Some(b) = blur_opt {
+                    gl.DeleteTextures(1, &b);
+                }
+            });
+        }
+        if let Some(pipe) = self.blur_pipeline.take() {
+            let _ = self.renderer.with_context(|gl| unsafe { pipe.destroy(gl) });
+        }
         self.surface = None;
         // SAFETY: EGLDisplay::from_raw does not call eglTerminate; clean up after surface/renderer drop.
         unsafe {
