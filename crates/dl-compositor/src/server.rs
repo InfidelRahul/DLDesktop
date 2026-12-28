@@ -261,7 +261,8 @@ impl DlCompositorServer {
                                     let zc = p.caps();
                                     let fmts = p.query_dmabuf_formats();
                                     let fmt_count = fmts.len();
-                                    st.configure_zero_copy_caps(zc.dmabuf_import, zc.explicit_sync, fmts);
+                                    // Presenter attached a live GPU context; promote real negotiated graphics flags.
+                                    st.configure_backend_graphics_caps(true, true, zc.dmabuf_import, zc.explicit_sync, fmts);
                                     st.emit(HostEvent::GpuCapsReported {
                                         dmabuf_import: zc.dmabuf_import,
                                         dmabuf_modifiers: zc.dmabuf_modifiers,

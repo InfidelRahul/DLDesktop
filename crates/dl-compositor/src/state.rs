@@ -521,6 +521,21 @@ impl DlCompositorState {
 
     /// Advertises `zwp_linux_dmabuf_v1` (v4 feedback) only after the live GPU renderer
     /// verifies `EGL_EXT_image_dma_buf_import` support and queries real driver formats.
+    pub fn configure_backend_graphics_caps(
+        &mut self,
+        hardware_acceleration: bool,
+        blur_supported: bool,
+        dmabuf_import: bool,
+        explicit_sync: bool,
+        formats: Vec<DmabufFormat>,
+    ) {
+        self.capabilities.graphics.hardware_acceleration = hardware_acceleration;
+        self.capabilities.graphics.blur_supported = blur_supported;
+        self.shell.capabilities.graphics.hardware_acceleration = hardware_acceleration;
+        self.shell.capabilities.graphics.blur_supported = blur_supported;
+        self.configure_zero_copy_caps(dmabuf_import, explicit_sync, formats);
+    }
+
     pub fn configure_zero_copy_caps(
         &mut self,
         dmabuf_import: bool,
