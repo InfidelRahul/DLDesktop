@@ -35,4 +35,8 @@ Six semantic surface layers govern translucency, blur radius, border lighting, a
 
 ## Shaders
 
-`HORIZON_VERT_GLES2` and `HORIZON_FRAG_GLES2` implement SDF rounded-rectangle clipping, hairline borders, specular rims, and exterior drop shadows in GLES2-compatible GLSL, eliminating jagged software-rasterized window borders during resize.
+`HORIZON_VERT_GLES2` and `HORIZON_FRAG_GLES2` implement SDF rounded-rectangle clipping, hairline borders, specular rims, exterior drop shadows, two-pass separable half-resolution Gaussian blur (`u_swizzle == 4`), and dual-texture backdrop refraction (`u_swizzle == 3`) in GLES2-compatible GLSL.
+
+Backend status:
+- **Android host (`DroidLinux/crates/dl-platform-android/src/renderer_android.rs`):** actively runs both Gaussian blur passes (`build_blurred_backdrop`) and dual-texture Horizon Glass refraction on live EGL contexts.
+- **Native Linux (`dl-compositor/src/renderer.rs`, `linux-egl`):** Smithay GLES presenter does not yet bind the two-pass `build_blurred_backdrop` FBO pipeline; until wired, Linux native blur remains `IMPLEMENTED, VALIDATION PENDING`.
