@@ -36,6 +36,38 @@ pub struct DiskStats {
     pub free_bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcSort {
+    Pid,
+    Rss,
+    Name,
+}
+
+impl ProcSort {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Pid => Self::Rss,
+            Self::Rss => Self::Name,
+            Self::Name => Self::Pid,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pid => "Sort: PID",
+            Self::Rss => "Sort: RAM",
+            Self::Name => "Sort: Name",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcEntry {
+    pub pid: u32,
+    pub comm: String,
+    pub rss_kb: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SystemSnapshot {
     pub cpu_pct: Option<u8>,
@@ -44,7 +76,33 @@ pub struct SystemSnapshot {
     pub disk: Option<DiskStats>,
     pub loadavg: Option<String>,
     pub uptime_secs: Option<u64>,
-    pub top_procs: Vec<(u32, String)>,
+    pub top_procs: Vec<ProcEntry>,
+}
+
+pub fn parse_vm_rss_kb(status_text: &str) -> u64 {
+    for line in status_text.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            return rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+        }
+    }
+    0
+}
+
+pub fn sort_procs(procs: &mut [ProcEntry], sort: ProcSort) {
+    match sort {
+        ProcSort::Pid => procs.sort_by_key(|p| p.pid),
+        ProcSort::Rss => procs.sort_by(|a, b| b.rss_kb.cmp(&a.rss_kb).then_with(|| a.pid.cmp(&b.pid))),
+        ProcSort::Name => procs.sort_by(|a, b| {
+            a.comm
+                .to_ascii_lowercase()
+                .cmp(&b.comm.to_ascii_lowercase())
+                .then_with(|| a.pid.cmp(&b.pid))
+        }),
+    }
 }
 
 pub fn parse_cpu_stat(text: &str) -> Option<CpuSample> {
@@ -166,14 +224,21 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
                 continue;
             };
             if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
-                procs.push((pid, comm.trim().to_owned()));
+                let rss_kb = fs::read_to_string(entry.path().join("status"))
+                    .map(|s| parse_vm_rss_kb(&s))
+                    .unwrap_or(0);
+                procs.push(ProcEntry {
+                    pid,
+                    comm: comm.trim().to_owned(),
+                    rss_kb,
+                });
             }
-            if procs.len() >= 20 {
+            if procs.len() >= 128 {
                 break;
             }
         }
     }
-    procs.sort_by_key(|p| p.0);
+    sort_procs(&mut procs, ProcSort::Pid);
 
     SystemSnapshot { cpu_pct, mem, net, disk, loadavg, uptime_secs, top_procs: procs }
 }
@@ -186,6 +251,8 @@ fn sr(r: Rect, s: i32) -> Rect {
 struct MonitorApp {
     prev_cpu: Option<CpuSample>,
     snap: SystemSnapshot,
+    sort: ProcSort,
+    sort_btn_rect: Rect,
     tokens: DesignTokens,
     scale: i32,
 }
@@ -193,8 +260,17 @@ struct MonitorApp {
 impl MonitorApp {
     fn new() -> Self {
         let mut prev_cpu = None;
-        let snap = sample_system(&mut prev_cpu);
-        Self { prev_cpu, snap, tokens: DesignTokens::for_mode(ThemeMode::Dark), scale: 1 }
+        let mut snap = sample_system(&mut prev_cpu);
+        let sort = ProcSort::Rss;
+        sort_procs(&mut snap.top_procs, sort);
+        Self {
+            prev_cpu,
+            snap,
+            sort,
+            sort_btn_rect: Rect::new(0, 0, 0, 0),
+            tokens: DesignTokens::for_mode(ThemeMode::Dark),
+            scale: 1,
+        }
     }
 }
 
@@ -219,7 +295,16 @@ impl WaylandApp for MonitorApp {
         match ev {
             AppEvent::Tick => {
                 self.snap = sample_system(&mut self.prev_cpu);
+                sort_procs(&mut self.snap.top_procs, self.sort);
                 true
+            }
+            AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
+                if self.sort_btn_rect.contains(dl_core::Point { x, y }) {
+                    self.sort = self.sort.next();
+                    sort_procs(&mut self.snap.top_procs, self.sort);
+                    return true;
+                }
+                false
             }
             AppEvent::Resize { .. } => true,
             _ => false,
@@ -329,20 +414,25 @@ impl WaylandApp for MonitorApp {
         let card_h = h.saturating_sub(py_head as u32 + 12);
         if card_h >= 48 {
             canvas.fill_rounded_rect(sr(Rect::new(pad, py_head, cw, card_h), s), 11.0 * sf, card_bg, card_border);
-            canvas.draw_text_ttf((pad + 12) * s, (py_head + 10) * s, "Processes", t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(24) * s as u32));
-            canvas.fill_rect(sr(Rect::new(pad + 12, py_head + 30, cw.saturating_sub(24), 1), s), t.border_subtle);
-            let mut y = py_head + 38;
-            for (pid, comm) in &self.snap.top_procs {
+            canvas.draw_text_ttf((pad + 12) * s, (py_head + 10) * s, "Processes", t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(120) * s as u32));
+            let sort_rect = Rect::new(pad + cw as i32 - 96, py_head + 6, 86, 22);
+            self.sort_btn_rect = sort_rect;
+            canvas.fill_rounded_rect(sr(sort_rect, s), 6.0 * sf, ColorRgba::rgba(255, 255, 255, 18), Some(t.border_subtle));
+            canvas.draw_text_ttf_centered(sr(sort_rect, s), self.sort.label(), t.text_primary, FontFace::SansBold, 10.0 * sf, false);
+            canvas.fill_rect(sr(Rect::new(pad + 12, py_head + 32, cw.saturating_sub(24), 1), s), t.border_subtle);
+            let mut y = py_head + 40;
+            for proc_item in &self.snap.top_procs {
                 if y + 20 > py_head + card_h as i32 - 6 {
                     break;
                 }
+                let rss = format_bytes_short(proc_item.rss_kb.saturating_mul(1024));
                 canvas.draw_text_ttf(
                     (pad + 12) * s,
                     y * s,
-                    &format!("{pid:>6}  {comm}"),
+                    &format!("{:>6}  {:>6}  {}", proc_item.pid, rss, proc_item.comm),
                     t.text_secondary,
                     FontFace::Mono,
-                    11.0 * sf,
+                    10.5 * sf,
                     Some(cw.saturating_sub(24) * s as u32),
                 );
                 y += 20;
@@ -391,5 +481,23 @@ Inter-|   Receive                                                |  Transmit
         assert_eq!(format_bytes_short(5 * 1024 * 1024), "5.0M");
         assert_eq!(format_bytes_short(3 * 1024 * 1024 * 1024), "3.0G");
         assert!(read_disk_stats("/").map(|d| d.total_bytes > 0).unwrap_or(true));
+    }
+
+    #[test]
+    fn parses_vm_rss_and_sorts_processes() {
+        assert_eq!(parse_vm_rss_kb("Name:\tsh\nVmRSS:\t   12345 kB\n"), 12_345);
+        assert_eq!(parse_vm_rss_kb("Name:\tkthread\n"), 0);
+        let mut procs = vec![
+            ProcEntry { pid: 20, comm: "zeta".into(), rss_kb: 100 },
+            ProcEntry { pid: 5, comm: "alpha".into(), rss_kb: 4000 },
+            ProcEntry { pid: 12, comm: "beta".into(), rss_kb: 800 },
+        ];
+        sort_procs(&mut procs, ProcSort::Rss);
+        assert_eq!(procs[0].pid, 5);
+        sort_procs(&mut procs, ProcSort::Name);
+        assert_eq!(procs[0].comm, "alpha");
+        sort_procs(&mut procs, ProcSort::Pid);
+        assert_eq!(procs[0].pid, 5);
+        assert_eq!(procs[2].pid, 20);
     }
 }
