@@ -1,0 +1,19 @@
+[Icon Theme]
+Name=Horizon Glass
+Comment=Original Horizon Glass vector icon theme for DLDesktop (MIT OR Apache-2.0)
+Inherits=hicolor
+Directories=scalable/glyphs,scalable/applications
+
+[scalable/glyphs]
+Context=Actions
+Size=24
+MinSize=12
+MaxSize=48
+Type=Scalable
+
+[scalable/applications]
+Context=Applications
+Size=1024
+MinSize=32
+MaxSize=1024
+Type=Scalable

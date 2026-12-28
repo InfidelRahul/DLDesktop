@@ -93,13 +93,29 @@ build_fonts_pkg() {
 
 build_icons_pkg() {
     local pkg_root="$STAGE/dl-icons"
-    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/share/dl/icons" "$pkg_root/usr/share/icons/bootstrap"
+    mkdir -p \
+        "$pkg_root/DEBIAN" \
+        "$pkg_root/usr/share/dl/icons" \
+        "$pkg_root/usr/share/dl/icons/horizon-glass" \
+        "$pkg_root/usr/share/icons/bootstrap" \
+        "$pkg_root/usr/share/icons/horizon-glass/scalable/glyphs" \
+        "$pkg_root/usr/share/icons/horizon-glass/scalable/applications"
     sed "s|@ICONS_VERSION@|$ICONS_VERSION|g" "$ROOT/packaging/debian/control.icons.in" > "$pkg_root/DEBIAN/control"
     for f in bootstrap_64.dlia VERSION BOOTSTRAP_ICONS_LICENSE.txt; do
         install -m 0644 "$ROOT/crates/dl-ui/assets/icons/$f" "$pkg_root/usr/share/dl/icons/$f"
     done
     install -m 0644 "$ROOT/packaging/linux/icons/bootstrap-index.theme" \
         "$pkg_root/usr/share/icons/bootstrap/index.theme"
+    # Install complete original Horizon Glass icon library (glyphs, apps, variants, metadata).
+    install -m 0644 "$ROOT/packaging/linux/icons/horizon-glass-index.theme" \
+        "$pkg_root/usr/share/icons/horizon-glass/index.theme"
+    cp -a "$ROOT/assets/icons/glyphs/." "$pkg_root/usr/share/icons/horizon-glass/scalable/glyphs/"
+    cp -a "$ROOT/assets/icons/applications/." "$pkg_root/usr/share/icons/horizon-glass/scalable/applications/"
+    cp -a "$ROOT/assets/icons/variants" "$pkg_root/usr/share/dl/icons/horizon-glass/"
+    cp -a "$ROOT/assets/icons/metadata" "$pkg_root/usr/share/dl/icons/horizon-glass/"
+    cp -a "$ROOT/assets/icons/documentation" "$pkg_root/usr/share/dl/icons/horizon-glass/"
+    find "$pkg_root/usr/share/icons/horizon-glass" "$pkg_root/usr/share/dl/icons/horizon-glass" -type f -exec chmod 0644 {} +
+    echo "==> Bundled Horizon Glass icon library (532 glyphs x5 + 40 app icons x3) in dl-icons"
     if [[ -n "$ICONS_SVG_DIR" ]]; then
         [[ -d "$ICONS_SVG_DIR" ]] || { echo "ERROR: missing --icons-svg-dir: $ICONS_SVG_DIR" >&2; exit 1; }
         mkdir -p "$pkg_root/usr/share/icons/bootstrap/scalable/actions"
