@@ -1,8 +1,11 @@
 //! `dl-monitor`: HiDPI Wayland system monitor reading real `/proc` files
-//! (`/proc/stat`, `/proc/meminfo`, `/proc/uptime`, `/proc/loadavg`, `/proc/<pid>/comm`).
-//! Degrades gracefully to `N/A` if SELinux blocks a `/proc` node on Android.
+//! (`/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, `/proc/uptime`, `/proc/loadavg`,
+//! `/proc/<pid>/comm`) and `statvfs("/")`.
+//! Degrades gracefully to `N/A` if SELinux blocks a node.
 
+use std::ffi::CString;
 use std::fs;
+use std::mem::MaybeUninit;
 use std::time::Duration;
 
 use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
@@ -21,10 +24,24 @@ pub struct MemInfo {
     pub available_kb: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetStats {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskStats {
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SystemSnapshot {
     pub cpu_pct: Option<u8>,
     pub mem: Option<MemInfo>,
+    pub net: Option<NetStats>,
+    pub disk: Option<DiskStats>,
     pub loadavg: Option<String>,
     pub uptime_secs: Option<u64>,
     pub top_procs: Vec<(u32, String)>,
@@ -68,6 +85,61 @@ pub fn parse_meminfo(text: &str) -> Option<MemInfo> {
     })
 }
 
+pub fn parse_net_dev(text: &str) -> Option<NetStats> {
+    let mut rx_total = 0u64;
+    let mut tx_total = 0u64;
+    let mut found = false;
+    for line in text.lines().skip(2) {
+        let Some((iface, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let iface = iface.trim();
+        if iface.is_empty() || iface == "lo" {
+            continue;
+        }
+        let cols: Vec<u64> = rest
+            .split_whitespace()
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        if cols.len() >= 9 {
+            rx_total = rx_total.saturating_add(cols[0]);
+            tx_total = tx_total.saturating_add(cols[8]);
+            found = true;
+        }
+    }
+    found.then_some(NetStats { rx_bytes: rx_total, tx_bytes: tx_total })
+}
+
+pub fn read_disk_stats(path: &str) -> Option<DiskStats> {
+    let c_path = CString::new(path).ok()?;
+    let mut buf = MaybeUninit::<libc::statvfs>::zeroed();
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), buf.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    let st = unsafe { buf.assume_init() };
+    let block = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
+    let total_bytes = (st.f_blocks as u64).saturating_mul(block);
+    let free_bytes = (st.f_bavail as u64).saturating_mul(block);
+    (total_bytes > 0).then_some(DiskStats { total_bytes, free_bytes })
+}
+
+pub fn format_bytes_short(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.1}G", b / GB)
+    } else if b >= MB {
+        format!("{:.1}M", b / MB)
+    } else if b >= KB {
+        format!("{:.0}K", b / KB)
+    } else {
+        format!("{bytes}B")
+    }
+}
+
 pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
     let curr_cpu = fs::read_to_string("/proc/stat").ok().and_then(|s| parse_cpu_stat(&s));
     let cpu_pct = match (*prev_cpu, curr_cpu) {
@@ -77,6 +149,8 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
     *prev_cpu = curr_cpu;
 
     let mem = fs::read_to_string("/proc/meminfo").ok().and_then(|s| parse_meminfo(&s));
+    let net = fs::read_to_string("/proc/net/dev").ok().and_then(|s| parse_net_dev(&s));
+    let disk = read_disk_stats("/");
     let loadavg = fs::read_to_string("/proc/loadavg")
         .ok()
         .map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "));
@@ -101,7 +175,7 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
     }
     procs.sort_by_key(|p| p.0);
 
-    SystemSnapshot { cpu_pct, mem, loadavg, uptime_secs, top_procs: procs }
+    SystemSnapshot { cpu_pct, mem, net, disk, loadavg, uptime_secs, top_procs: procs }
 }
 
 #[inline]
@@ -210,10 +284,36 @@ impl WaylandApp for MonitorApp {
             ColorRgba::rgb(48, 209, 88),
         );
 
+        // Storage & Network compact cards
+        let half_w = (cw.saturating_sub(10)) / 2;
+        let disk_card = Rect::new(pad, 192, half_w, 54);
+        let net_card = Rect::new(pad + half_w as i32 + 10, 192, cw.saturating_sub(half_w + 10), 54);
+        canvas.fill_rounded_rect(sr(disk_card, s), 11.0 * sf, card_bg, card_border);
+        canvas.draw_bootstrap_icon(sr(Rect::new(disk_card.x + 10, disk_card.y + 10, 14, 14), s), BootstrapIcon::Hdd, ColorRgba::rgb(255, 159, 10));
+        canvas.draw_text_ttf((disk_card.x + 28) * s, (disk_card.y + 9) * s, "Storage (/)", t.text_primary, FontFace::SansBold, 11.0 * sf, Some(disk_card.width.saturating_sub(36) * s as u32));
+        let disk_txt = match self.snap.disk {
+            Some(d) => format!(
+                "{} / {}",
+                format_bytes_short(d.total_bytes.saturating_sub(d.free_bytes)),
+                format_bytes_short(d.total_bytes)
+            ),
+            None => "N/A".into(),
+        };
+        canvas.draw_text_ttf((disk_card.x + 10) * s, (disk_card.y + 30) * s, &disk_txt, t.text_secondary, FontFace::Mono, 11.0 * sf, Some(disk_card.width.saturating_sub(18) * s as u32));
+
+        canvas.fill_rounded_rect(sr(net_card, s), 11.0 * sf, card_bg, card_border);
+        canvas.draw_bootstrap_icon(sr(Rect::new(net_card.x + 10, net_card.y + 10, 14, 14), s), BootstrapIcon::Globe, ColorRgba::rgb(100, 210, 255));
+        canvas.draw_text_ttf((net_card.x + 28) * s, (net_card.y + 9) * s, "Network", t.text_primary, FontFace::SansBold, 11.0 * sf, Some(net_card.width.saturating_sub(36) * s as u32));
+        let net_txt = match self.snap.net {
+            Some(n) => format!("RX {} · TX {}", format_bytes_short(n.rx_bytes), format_bytes_short(n.tx_bytes)),
+            None => "N/A".into(),
+        };
+        canvas.draw_text_ttf((net_card.x + 10) * s, (net_card.y + 30) * s, &net_txt, t.text_secondary, FontFace::Mono, 10.5 * sf, Some(net_card.width.saturating_sub(18) * s as u32));
+
         // Load & uptime row
         let load = self.snap.loadavg.as_deref().unwrap_or("N/A");
         let up = self.snap.uptime_secs.map(|u| format!("{u}s")).unwrap_or_else(|| "N/A".into());
-        let meta_y = 192;
+        let meta_y = 254;
         canvas.draw_text_ttf(
             pad * s,
             sans.centered_text_y(meta_y * s, 20 * s as u32, 11.5 * sf),
@@ -225,7 +325,7 @@ impl WaylandApp for MonitorApp {
         );
 
         // Processes card
-        let py_head = 220;
+        let py_head = 280;
         let card_h = h.saturating_sub(py_head as u32 + 12);
         if card_h >= 48 {
             canvas.fill_rounded_rect(sr(Rect::new(pad, py_head, cw, card_h), s), 11.0 * sf, card_bg, card_border);
@@ -272,5 +372,24 @@ mod tests {
         let mem = parse_meminfo("MemTotal:       16000000 kB\nMemFree:        4000000 kB\nMemAvailable:   10000000 kB\n").unwrap();
         assert_eq!(mem.total_kb, 16_000_000);
         assert_eq!(mem.available_kb, 10_000_000);
+    }
+
+    #[test]
+    fn parses_proc_net_dev_skipping_loopback_and_formats_bytes() {
+        let sample = "\
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 999999       10    0    0    0     0          0         0   888888       10    0    0    0     0       0          0
+ wlan0:   2048       12    0    0    0     0          0         0     4096       18    0    0    0     0       0          0
+  eth0:   1024        5    0    0    0     0          0         0      512        3    0    0    0     0       0          0
+";
+        let net = parse_net_dev(sample).unwrap();
+        assert_eq!(net.rx_bytes, 3072);
+        assert_eq!(net.tx_bytes, 4608);
+        assert_eq!(format_bytes_short(512), "512B");
+        assert_eq!(format_bytes_short(2048), "2K");
+        assert_eq!(format_bytes_short(5 * 1024 * 1024), "5.0M");
+        assert_eq!(format_bytes_short(3 * 1024 * 1024 * 1024), "3.0G");
+        assert!(read_disk_stats("/").map(|d| d.total_bytes > 0).unwrap_or(true));
     }
 }

@@ -8,3 +8,4 @@ description = "Real /proc system monitor for DroidLinux Desktop"
 [dependencies]
 dl-core = { path = "../../crates/dl-core" }
 dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }
+libc = "0.2"
