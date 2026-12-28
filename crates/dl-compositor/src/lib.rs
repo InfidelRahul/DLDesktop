@@ -5,6 +5,8 @@
 pub mod chrome;
 pub mod events;
 pub mod keymap;
+#[cfg(feature = "native-linux")]
+pub mod native_linux;
 pub mod presenter;
 #[cfg(feature = "linux-egl")]
 pub mod renderer;

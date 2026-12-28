@@ -48,6 +48,7 @@ struct CliConfig {
     width: u32,
     height: u32,
     refresh_hz: u32,
+    native_tty: bool,
     print_caps: bool,
     show_help: bool,
 }
@@ -72,6 +73,7 @@ where
         width: 1280,
         height: 720,
         refresh_hz: 60,
+        native_tty: false,
         print_caps: false,
         show_help: false,
     };
@@ -81,6 +83,7 @@ where
         match arg.as_str() {
             "--help" | "-h" => cfg.show_help = true,
             "--print-caps" => cfg.print_caps = true,
+            "--native-tty" => cfg.native_tty = true,
             "--run-dir" => {
                 let val = iter.next().ok_or("missing value for --run-dir")?;
                 cfg.run_dir = PathBuf::from(val);
@@ -134,6 +137,7 @@ fn print_usage() {
          \x20 --width <px>         Initial physical width (default: 1280)\n\
          \x20 --height <px>        Initial physical height (default: 720)\n\
          \x20 --refresh-hz <hz>    Initial refresh rate in Hz (default: 60)\n\
+         \x20 --native-tty         Run bare-metal libseat/udev/DRM/GBM/libinput/Xwayland backend\n\
          \x20 --print-caps         Print probed Linux host capabilities and exit\n\
          \x20 -h, --help           Show this help message"
     );
@@ -141,8 +145,10 @@ fn print_usage() {
 
 fn print_probe_summary(probe: &LinuxHostProbe) {
     let caps = probe.to_capabilities();
-    let backend = if cfg!(feature = "linux-egl") {
-        "linux-egl (Smithay GLES)"
+    let backend = if cfg!(feature = "native-linux") {
+        "native-linux (libseat/udev/DRM/GBM/libinput/Xwayland + HorizonBlurPipeline)"
+    } else if cfg!(feature = "linux-egl") {
+        "linux-egl (Smithay GLES + HorizonBlurPipeline)"
     } else {
         "headless-no-egl"
     };
@@ -222,6 +228,22 @@ fn main() {
     print_probe_summary(&probe);
     if cfg.print_caps {
         return;
+    }
+
+    if cfg.native_tty {
+        #[cfg(feature = "native-linux")]
+        {
+            if let Err(err) = dl_compositor::native_linux::run_native_tty(&cfg.run_dir, &cfg.socket) {
+                eprintln!("dl-compositor(native): {err}");
+                process::exit(1);
+            }
+            return;
+        }
+        #[cfg(not(feature = "native-linux"))]
+        {
+            eprintln!("dl-compositor: --native-tty requires compiling with --features native-linux");
+            process::exit(2);
+        }
     }
 
     let caps = probe.to_capabilities();
