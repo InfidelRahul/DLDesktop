@@ -15,7 +15,7 @@ pub use damage::{DamageRect, DamageTracker};
 pub use materials::{MaterialClass, MaterialParams, MaterialTransition};
 pub use metrics::RenderMetrics;
 pub use presenter::{
-    BufferFormat, ExternalBufferDesc, PresenterCaps, SyncFence,
+    BufferFormat, ExternalBufferDesc, PresenterCaps, SyncFence, ZeroCopyPathClass,
 };
 pub use render_graph::{PassKind, RenderGraph, RenderPass};
 pub use shaders::{HORIZON_FRAG_GLES2, HORIZON_VERT_GLES2};
