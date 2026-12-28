@@ -39,4 +39,4 @@ Six semantic surface layers govern translucency, blur radius, border lighting, a
 
 Backend status:
 - **Android host (`DroidLinux/crates/dl-platform-android/src/renderer_android.rs`):** actively runs both Gaussian blur passes (`build_blurred_backdrop`) and dual-texture Horizon Glass refraction on live EGL contexts.
-- **Native Linux (`dl-compositor/src/renderer.rs`, `linux-egl`):** Smithay GLES presenter does not yet bind the two-pass `build_blurred_backdrop` FBO pipeline; until wired, Linux native blur remains `IMPLEMENTED, VALIDATION PENDING`.
+- **Native Linux (`dl-compositor/src/renderer.rs`, `linux-egl` & `native-linux`):** implements `HorizonBlurPipeline` (`build_blurred_backdrop` + `draw_horizon_glass_quad` using `dl_graphics::shaders`) on Smithay's `GlesRenderer` context and queries real EGL DMA-BUF/fence extensions instead of hardcoding `true`. Runtime rendering validation on bare-metal Linux DRM hardware remains pending.

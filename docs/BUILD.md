@@ -6,7 +6,8 @@ DLDesktop builds strictly as a native Linux desktop with **no Android SDK or NDK
 
 ```sh
 sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev \
-    libegl-dev libgles-dev dpkg-dev python3
+    libegl-dev libgles-dev libdrm-dev libgbm-dev libinput-dev libseat-dev libudev-dev \
+    dpkg-dev python3
 ```
 
 ## Workspace Check & Build
@@ -14,6 +15,9 @@ sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-d
 ```sh
 cargo check --workspace
 cargo build --release --workspace
+# Full bare-metal native Linux TTY backend (DRM/KMS + GBM + libinput + libseat + udev + XWayland)
+# On Debian Trixie's apt-packaged Rust 1.85, run `cargo update -p encoding_rs --precise 0.8.35` first (or use rustup stable 1.88+):
+cargo build --release -p dl-compositor --features native-linux
 ```
 
 Headless / non-EGL protocol build (no `libEGL`/`libGLESv2` required):
