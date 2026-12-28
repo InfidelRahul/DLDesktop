@@ -5,6 +5,8 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
+[workspace]
+
 [dependencies]
 dl-core = { path = "../../../crates/dl-core" }
 dl-kit = { path = "../../../crates/dl-kit", features = ["wayland"] }

@@ -1,6 +1,7 @@
 # DLKit Official Component Specification (`v0.2`)
 
 **Crate:** `crates/dl-kit` (`dl-kit` `v0.2.0`, `MIT OR Apache-2.0`)  
+**Retained Framework Spec:** [DLKIT_FRAMEWORK.md](DLKIT_FRAMEWORK.md) ([ADR-0005](ADR/0005-dlkit-retained-framework.md)) — stateful `Component` implementations now live under `crates/dl-kit/src/components/` and run inside `crates/dl-kit/src/runtime/` (`AppRuntime`, `WindowContent`, `ComponentTree`, `Painter`).  
 **Design Language:** Horizon Glass (original, independent, wallpaper-agnostic translucent material system)  
 **Typography & Iconography:** `Inter`, `JetBrains Mono`, `Bootstrap Icons 1.13.2` (via `dl-ui`)  
 **Platform Boundary:** Pure platform-independent Rust — zero Android SDK/NDK, zero distro coupling, zero dependency on `dl-shell` or `dl-compositor` internals (per [ADR-0001](ADR/0001-platform-ownership-separation.md)).
