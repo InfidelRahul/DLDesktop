@@ -3,6 +3,7 @@
 //! `/proc/<pid>/comm`) and `statvfs("/")`.
 //! Degrades gracefully to `N/A` if SELinux blocks a node.
 
+use std::collections::VecDeque;
 use std::ffi::CString;
 use std::fs;
 use std::mem::MaybeUninit;
@@ -248,9 +249,36 @@ fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
 }
 
+const HISTORY_LEN: usize = 40;
+
+fn push_history(buf: &mut VecDeque<u8>, pct: u8) {
+    if buf.len() >= HISTORY_LEN {
+        buf.pop_front();
+    }
+    buf.push_back(pct.min(100));
+}
+
+fn draw_sparkline(canvas: &mut Canvas, rect: Rect, samples: &VecDeque<u8>, color: ColorRgba, s: i32) {
+    if samples.is_empty() || rect.width < 20 || rect.height < 8 {
+        return;
+    }
+    let slots = HISTORY_LEN.max(1) as f32;
+    let bw = ((rect.width as f32 / slots).floor() as u32).max(1);
+    let start_x = rect.right() - (samples.len() as u32 * bw) as i32;
+    for (i, &pct) in samples.iter().enumerate() {
+        let bh = ((rect.height as f32 * (pct as f32 / 100.0)).round() as u32).max(1);
+        let x = start_x + (i as u32 * bw) as i32;
+        let y = rect.bottom() - bh as i32;
+        let bar_w = bw.saturating_sub(1).max(1);
+        canvas.fill_rect(sr(Rect::new(x, y, bar_w, bh), s), color);
+    }
+}
+
 struct MonitorApp {
     prev_cpu: Option<CpuSample>,
     snap: SystemSnapshot,
+    cpu_history: VecDeque<u8>,
+    mem_history: VecDeque<u8>,
     sort: ProcSort,
     sort_btn_rect: Rect,
     tokens: DesignTokens,
@@ -263,9 +291,24 @@ impl MonitorApp {
         let mut snap = sample_system(&mut prev_cpu);
         let sort = ProcSort::Rss;
         sort_procs(&mut snap.top_procs, sort);
+        let mut cpu_history = VecDeque::with_capacity(HISTORY_LEN);
+        let mut mem_history = VecDeque::with_capacity(HISTORY_LEN);
+        if let Some(c) = snap.cpu_pct {
+            push_history(&mut cpu_history, c);
+        }
+        if let Some(m) = &snap.mem {
+            if m.total_kb > 0 {
+                let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8;
+                push_history(&mut mem_history, pct);
+            }
+        }
         Self {
             prev_cpu,
             snap,
+            cpu_history,
+            mem_history,
             sort,
             sort_btn_rect: Rect::new(0, 0, 0, 0),
             tokens: DesignTokens::for_mode(ThemeMode::Dark),
@@ -296,6 +339,17 @@ impl WaylandApp for MonitorApp {
             AppEvent::Tick => {
                 self.snap = sample_system(&mut self.prev_cpu);
                 sort_procs(&mut self.snap.top_procs, self.sort);
+                if let Some(c) = self.snap.cpu_pct {
+                    push_history(&mut self.cpu_history, c);
+                }
+                if let Some(m) = &self.snap.mem {
+                    if m.total_kb > 0 {
+                        let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64) * 100.0)
+                            .round()
+                            .clamp(0.0, 100.0) as u8;
+                        push_history(&mut self.mem_history, pct);
+                    }
+                }
                 true
             }
             AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
@@ -341,7 +395,14 @@ impl WaylandApp for MonitorApp {
             .cpu_pct
             .map(|p| format!("CPU Usage   {p}%"))
             .unwrap_or_else(|| "CPU Usage   N/A (restricted)".into());
-        canvas.draw_text_ttf((pad + 34) * s, 68 * s, &cpu_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(48) * s as u32));
+        canvas.draw_text_ttf((pad + 34) * s, 68 * s, &cpu_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(148) * s as u32));
+        draw_sparkline(
+            canvas,
+            Rect::new(pad + cw as i32 - 110, 62, 98, 22),
+            &self.cpu_history,
+            ColorRgba::rgba(t.accent.r, t.accent.g, t.accent.b, 175),
+            s,
+        );
         canvas.draw_progress_bar(
             sr(Rect::new(pad + 12, 92, cw.saturating_sub(24), 10), s),
             self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0,
@@ -361,7 +422,14 @@ impl WaylandApp for MonitorApp {
             }
             None => ("Memory   N/A".into(), 0.0),
         };
-        canvas.draw_text_ttf((pad + 34) * s, 136 * s, &mem_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(48) * s as u32));
+        canvas.draw_text_ttf((pad + 34) * s, 136 * s, &mem_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(148) * s as u32));
+        draw_sparkline(
+            canvas,
+            Rect::new(pad + cw as i32 - 110, 130, 98, 22),
+            &self.mem_history,
+            ColorRgba::rgba(48, 209, 88, 175),
+            s,
+        );
         canvas.draw_progress_bar(
             sr(Rect::new(pad + 12, 160, cw.saturating_sub(24), 10), s),
             mem_frac,
@@ -499,5 +567,15 @@ Inter-|   Receive                                                |  Transmit
         sort_procs(&mut procs, ProcSort::Pid);
         assert_eq!(procs[0].pid, 5);
         assert_eq!(procs[2].pid, 20);
+    }
+
+    #[test]
+    fn history_ring_buffer_bounds_and_clamps_percentages() {
+        let mut h = VecDeque::new();
+        for i in 0..(HISTORY_LEN + 5) {
+            push_history(&mut h, (i as u8).saturating_add(90));
+        }
+        assert_eq!(h.len(), HISTORY_LEN);
+        assert_eq!(*h.back().unwrap(), 100);
     }
 }
