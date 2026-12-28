@@ -1523,9 +1523,12 @@ mod tests {
         static TEST_XKB_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         let xkb_root = TEST_XKB_DIR.get_or_init(|| {
             let dir = std::env::temp_dir().join(format!("dl-comp-xkb-shared-{}", std::process::id()));
-            crate::keymap::ensure_xkb_config_root(&dir).expect("ensure xkb").expect("xkb root")
+            // Returns `None` on standard Linux installs where system `/usr/share/X11/xkb` exists.
+            crate::keymap::ensure_xkb_config_root(&dir).expect("ensure xkb").unwrap_or_default()
         });
-        std::env::set_var("XKB_CONFIG_ROOT", xkb_root);
+        if !xkb_root.as_os_str().is_empty() {
+            std::env::set_var("XKB_CONFIG_ROOT", xkb_root);
+        }
         let display: Display<DlCompositorState> = Display::new().unwrap();
         let qhd = DisplayPreset::Standard720.output_info(
             1,
