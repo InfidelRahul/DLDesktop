@@ -1,9 +1,11 @@
 //! Shared CPU SDF rasterizer for contiguous `dl-shell` chrome spans
-//! using pre-baked Inter / Inter Display glyph atlases and Bootstrap Icons.
+//! using pre-baked Inter / Inter Display glyph atlases and Horizon Glass
+//! analytical SDF vector icons (`dl-kit::icon_system`).
 
 use dl_core::{ColorRgba, Rect};
+use dl_kit::{draw_glyph_cached, IconName, IconVariant};
 use dl_shell::{IconGlyph, SceneCommand};
-use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace, PixelFormat, ShellIcon};
+use dl_ui::{Canvas, FontAtlas, FontFace, PixelFormat, ShellIcon};
 
 pub struct RasterizedSpan {
     pub logical_pos: (i32, i32),
@@ -35,43 +37,43 @@ fn cmd_rect(cmd: &SceneCommand) -> Option<Rect> {
 }
 
 fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: ColorRgba) {
-    let bi = match glyph {
-        IconGlyph::Launcher => return canvas.draw_icon(rect, ShellIcon::Launcher, color),
-        IconGlyph::Overview => return canvas.draw_icon(rect, ShellIcon::Overview, color),
-        IconGlyph::Files => return canvas.draw_icon(rect, ShellIcon::Files, color),
-        IconGlyph::Terminal => return canvas.draw_icon(rect, ShellIcon::Terminal, color),
-        IconGlyph::Settings => return canvas.draw_icon(rect, ShellIcon::Settings, color),
-        IconGlyph::Monitor => return canvas.draw_icon(rect, ShellIcon::Monitor, color),
+    let name = match glyph {
+        IconGlyph::Launcher => IconName::ApplicationGrid,
+        IconGlyph::Overview => IconName::WindowOverview,
+        IconGlyph::Files => IconName::Folder,
+        IconGlyph::Terminal => IconName::Terminal,
+        IconGlyph::Settings => IconName::Settings,
+        IconGlyph::Monitor => IconName::Activity,
         IconGlyph::AppBadge(ch) => return canvas.draw_icon(rect, ShellIcon::AppBadge(ch), color),
-        IconGlyph::Wifi => BootstrapIcon::Wifi,
-        IconGlyph::Bluetooth => BootstrapIcon::Bluetooth,
-        IconGlyph::Volume => BootstrapIcon::VolumeUp,
-        IconGlyph::Battery => BootstrapIcon::BatteryFull,
-        IconGlyph::BatteryCharging => BootstrapIcon::BatteryCharging,
-        IconGlyph::Brightness => BootstrapIcon::BrightnessHigh,
-        IconGlyph::Bell => BootstrapIcon::Bell,
-        IconGlyph::Sliders => BootstrapIcon::Sliders,
-        IconGlyph::Moon => BootstrapIcon::MoonStars,
-        IconGlyph::Sun => BootstrapIcon::Sun,
-        IconGlyph::Lock => BootstrapIcon::Lock,
-        IconGlyph::Eye => BootstrapIcon::Eye,
-        IconGlyph::Palette => BootstrapIcon::Palette,
-        IconGlyph::Power => BootstrapIcon::Power,
-        IconGlyph::Search => BootstrapIcon::Search,
-        IconGlyph::Close => BootstrapIcon::Close,
-        IconGlyph::Dash => BootstrapIcon::Dash,
-        IconGlyph::Plus => BootstrapIcon::Plus,
-        IconGlyph::Check => BootstrapIcon::Check,
-        IconGlyph::Layers => BootstrapIcon::Layers,
-        IconGlyph::Display => BootstrapIcon::Display,
-        IconGlyph::Phone => BootstrapIcon::Phone,
-        IconGlyph::Globe => BootstrapIcon::Globe,
-        IconGlyph::TextDoc => BootstrapIcon::FileText,
-        IconGlyph::Image => BootstrapIcon::Image,
-        IconGlyph::Music => BootstrapIcon::Music,
-        IconGlyph::Video => BootstrapIcon::PlayBtn,
+        IconGlyph::Wifi => IconName::Wifi,
+        IconGlyph::Bluetooth => IconName::Bluetooth,
+        IconGlyph::Volume => IconName::VolumeUp,
+        IconGlyph::Battery => IconName::BatteryFull,
+        IconGlyph::BatteryCharging => IconName::BatteryCharging,
+        IconGlyph::Brightness => IconName::Brightness,
+        IconGlyph::Bell => IconName::NotificationBell,
+        IconGlyph::Sliders => IconName::SettingsSliders,
+        IconGlyph::Moon => IconName::DoNotDisturb,
+        IconGlyph::Sun => IconName::BrightnessUp,
+        IconGlyph::Lock => IconName::Lock,
+        IconGlyph::Eye => IconName::Preview,
+        IconGlyph::Palette => IconName::ColorProfile,
+        IconGlyph::Power => IconName::Power,
+        IconGlyph::Search => IconName::Search,
+        IconGlyph::Close => IconName::WindowClose,
+        IconGlyph::Dash => IconName::Minus,
+        IconGlyph::Plus => IconName::Plus,
+        IconGlyph::Check => IconName::Check,
+        IconGlyph::Layers => IconName::Graphics,
+        IconGlyph::Display => IconName::Display,
+        IconGlyph::Phone => IconName::Device,
+        IconGlyph::Globe => IconName::Internet,
+        IconGlyph::TextDoc => IconName::Document,
+        IconGlyph::Image => IconName::ImageFile,
+        IconGlyph::Music => IconName::Music,
+        IconGlyph::Video => IconName::Play,
     };
-    canvas.draw_bootstrap_icon(rect, bi, color);
+    draw_glyph_cached(canvas, rect, name, IconVariant::Outline, color, color);
 }
 
 pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i32, i32), (i32, i32), u64)> {

@@ -27,6 +27,7 @@ native-linux = [
 dl-core = { path = "../dl-core" }
 dl-graphics = { path = "../dl-graphics" }
 dl-ipc = { path = "../dl-ipc" }
+dl-kit = { path = "../dl-kit" }
 dl-platform-linux = { path = "../dl-platform-linux" }
 dl-shell = { path = "../dl-shell" }
 dl-ui = { path = "../dl-ui" }
