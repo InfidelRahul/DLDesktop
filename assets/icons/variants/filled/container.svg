@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="container">
+  <defs>
+    <mask id="cut_container">
+      <rect x="0" y="0" width="24" height="24" fill="#FFFFFF"/>
+      <line x1="8" y1="9.5" x2="8" y2="17" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="12" y1="11.5" x2="12" y2="19" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="16" y1="9.5" x2="16" y2="17" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#cut_container)">
+    <polygon points="12,3 20,7.2 20,16.8 12,21 4,16.8 4,7.2" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="0.88" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

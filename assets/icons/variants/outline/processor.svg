@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="processor">
+  <rect x="6.5" y="6.5" width="11" height="11" rx="2" ry="2" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="9.8" y="9.8" width="4.4" height="4.4" rx="0.8" ry="0.8" fill="#1D1D1F" stroke="none"/>
+  <line x1="9.5" y1="3" x2="9.5" y2="6.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="14.5" y1="3" x2="14.5" y2="6.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="9.5" y1="17.5" x2="9.5" y2="21" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="14.5" y1="17.5" x2="14.5" y2="21" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="3" y1="9.5" x2="6.5" y2="9.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="3" y1="14.5" x2="6.5" y2="14.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="17.5" y1="9.5" x2="21" y2="9.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="17.5" y1="14.5" x2="21" y2="14.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="headset">
+  <path d="M 4.2 11.5 A 7.8 7.8 0 0 1 19.8 11.5" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="3.8" y="11.5" width="3" height="5.5" rx="1.4" ry="1.4" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.24"/>
+  <rect x="17.2" y="11.5" width="3" height="5.5" rx="1.4" ry="1.4" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.24"/>
+  <polyline points="18.5,17 18.5,19.5 12.5,20.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.56"/>
+</svg>

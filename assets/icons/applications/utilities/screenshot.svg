@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="screenshot">
+  <defs>
+    <linearGradient id="bg_screenshot" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <radialGradient id="glow_screenshot" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_screenshot" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_screenshot" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_screenshot)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_screenshot)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_screenshot)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_screenshot)"/>
+  <polyline points="304,437 304,333 408,333" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="304,421 304,317 408,317" fill="none" stroke="#FFFFFF" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="616,333 720,333 720,437" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="616,317 720,317 720,421" fill="none" stroke="#FFFFFF" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="720,619 720,723 616,723" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="720,603 720,707 616,707" fill="none" stroke="#FFFFFF" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="408,723 304,723 304,619" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="408,707 304,707 304,603" fill="none" stroke="#FFFFFF" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="530" r="88.4" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="512" cy="512" r="88.4" fill="#FFFFFF" stroke="none"/>
+</svg>

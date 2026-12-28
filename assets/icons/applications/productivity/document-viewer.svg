@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="document-viewer">
+  <defs>
+    <linearGradient id="bg_document_viewer" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <radialGradient id="glow_document_viewer" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_document_viewer" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_document_viewer" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_document_viewer)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_document_viewer)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_document_viewer)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_document_viewer)"/>
+  <polygon points="330,290.8 584.8,290.8 694,400 694,769.2 330,769.2" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.96"/>
+  <polygon points="330,272.8 584.8,272.8 694,382 694,751.2 330,751.2" fill="#FFFFFF" stroke="none" opacity="0.96"/>
+  <line x1="408" y1="481.2" x2="610.8" y2="481.2" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="408" y1="465.2" x2="610.8" y2="465.2" fill="none" stroke="#475569" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="408" y1="569.6" x2="610.8" y2="569.6" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="408" y1="553.6" x2="610.8" y2="553.6" fill="none" stroke="#94A3B8" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="408" y1="658" x2="538" y2="658" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="408" y1="642" x2="538" y2="642" fill="none" stroke="#94A3B8" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

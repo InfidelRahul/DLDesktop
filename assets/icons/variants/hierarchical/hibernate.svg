@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="hibernate">
+  <circle cx="12" cy="12" r="8.8" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="12" y1="6.5" x2="12" y2="17.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.56"/>
+  <line x1="7.2" y1="9.2" x2="16.8" y2="14.8" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.56"/>
+  <line x1="16.8" y1="9.2" x2="7.2" y2="14.8" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.56"/>
+</svg>

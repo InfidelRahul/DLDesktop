@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="contacts">
+  <defs>
+    <linearGradient id="bg_contacts" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8E9AAF"/>
+      <stop offset="100%" stop-color="#57627A"/>
+    </linearGradient>
+    <radialGradient id="glow_contacts" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#D8E2F2" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#D8E2F2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_contacts" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_contacts" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_contacts)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_contacts)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_contacts)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_contacts)"/>
+  <rect x="309.2" y="296" width="405.6" height="468" rx="78" ry="78" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.92"/>
+  <rect x="309.2" y="278" width="405.6" height="468" rx="78" ry="78" fill="#FFFFFF" stroke="none" opacity="0.92"/>
+  <circle cx="512" cy="467.6" r="85.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="512" cy="449.6" r="85.8" fill="#4F6280" stroke="none"/>
+  <path d="M 372.04 675.07 A 145.6 145.6 0 0 1 651.96 675.07" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="96.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 372.04 659.07 A 145.6 145.6 0 0 1 651.96 659.07" fill="none" stroke="#4F6280" stroke-width="96.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

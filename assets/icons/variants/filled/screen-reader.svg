@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="screen-reader">
+  <defs>
+    <mask id="cut_screen_reader">
+      <rect x="0" y="0" width="24" height="24" fill="#FFFFFF"/>
+      <line x1="6" y1="9" x2="12" y2="9" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="6" y1="13" x2="10" y2="13" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#cut_screen_reader)">
+    <rect x="3" y="5" width="12" height="14" rx="2" ry="2" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="0.88" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 17.84 9.38 A 3.2 3.2 0 0 1 17.84 14.62" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 19.69 7.27 A 6 6 0 0 1 19.69 16.73" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="gallery">
+  <defs>
+    <linearGradient id="bg_gallery" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+    <radialGradient id="glow_gallery" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#99F6E4" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#99F6E4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_gallery" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_gallery" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_gallery)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_gallery)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_gallery)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_gallery)"/>
+  <rect x="278" y="335" width="468" height="390" rx="72.8" ry="72.8" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.95"/>
+  <rect x="278" y="317" width="468" height="390" rx="72.8" ry="72.8" fill="#FFFFFF" stroke="none" opacity="0.95"/>
+  <circle cx="413.2" cy="457.2" r="44.2" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="413.2" cy="439.2" r="44.2" fill="#F59E0B" stroke="none"/>
+  <polygon points="317,686 454.8,524.8 548.4,628.8 626.4,545.6 707,686" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.95"/>
+  <polygon points="317,668 454.8,506.8 548.4,610.8 626.4,527.6 707,668" fill="#0F766E" stroke="none" opacity="0.95"/>
+</svg>

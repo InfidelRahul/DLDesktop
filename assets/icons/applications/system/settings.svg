@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="settings">
+  <defs>
+    <linearGradient id="bg_settings" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8A96AB"/>
+      <stop offset="100%" stop-color="#424B5C"/>
+    </linearGradient>
+    <radialGradient id="glow_settings" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#D0DCED" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#D0DCED" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_settings" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_settings" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_settings)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_settings)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_settings)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_settings)"/>
+  <circle cx="512" cy="530" r="197.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.25"/>
+  <circle cx="512" cy="512" r="197.6" fill="#E8EDF5" stroke="none" opacity="0.25"/>
+  <circle cx="512" cy="528" r="161.2" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="512" r="161.2" fill="none" stroke="#FFFFFF" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="530" r="67.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.95"/>
+  <circle cx="512" cy="512" r="67.6" fill="#3E4A60" stroke="none" opacity="0.95"/>
+  <line x1="512" y1="273.2" x2="512" y2="346" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="512" y1="257.2" x2="512" y2="330" fill="none" stroke="#FFFFFF" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="512" y1="710" x2="512" y2="782.8" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="512" y1="694" x2="512" y2="766.8" fill="none" stroke="#FFFFFF" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="257.2" y1="528" x2="330" y2="528" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="257.2" y1="512" x2="330" y2="512" fill="none" stroke="#FFFFFF" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="694" y1="528" x2="766.8" y2="528" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="694" y1="512" x2="766.8" y2="512" fill="none" stroke="#FFFFFF" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="332.6" y1="348.6" x2="384.6" y2="400.6" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="332.6" y1="332.6" x2="384.6" y2="384.6" fill="none" stroke="#E2E9F4" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="639.4" y1="655.4" x2="691.4" y2="707.4" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="639.4" y1="639.4" x2="691.4" y2="691.4" fill="none" stroke="#E2E9F4" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="691.4" y1="348.6" x2="639.4" y2="400.6" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="691.4" y1="332.6" x2="639.4" y2="384.6" fill="none" stroke="#E2E9F4" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="384.6" y1="655.4" x2="332.6" y2="707.4" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="384.6" y1="639.4" x2="332.6" y2="691.4" fill="none" stroke="#E2E9F4" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

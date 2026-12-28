@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="thread">
+  <line x1="4" y1="7" x2="20" y2="7" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="4,12 8,9.5 12,14.5 16,9.5 20,12" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.56"/>
+  <line x1="4" y1="17" x2="20" y2="17" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

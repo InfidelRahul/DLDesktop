@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="color-profile">
+  <circle cx="12" cy="9" r="4.5" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="0.88" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="8.8" cy="14.5" r="4.5" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.35"/>
+  <circle cx="15.2" cy="14.5" r="4.5" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.35"/>
+</svg>

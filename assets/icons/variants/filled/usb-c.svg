@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="usb-c">
+  <defs>
+    <mask id="cut_usb_c">
+      <rect x="0" y="0" width="24" height="24" fill="#FFFFFF"/>
+      <line x1="7.5" y1="12" x2="16.5" y2="12" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#cut_usb_c)">
+    <rect x="3" y="8.5" width="18" height="7" rx="3.5" ry="3.5" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="0.88" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

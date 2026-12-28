@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="battery-charging">
+  <defs>
+    <mask id="cut_battery_charging">
+      <rect x="0" y="0" width="24" height="24" fill="#FFFFFF"/>
+      <polygon points="11.4,8.8 8.4,12.6 11,12.6 10,15.6 13.4,11.4 10.8,11.4" fill="#000000" stroke="none"/>
+    </mask>
+  </defs>
+  <g mask="url(#cut_battery_charging)">
+    <rect x="2.5" y="7" width="16.5" height="10" rx="2.2" ry="2.2" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="0.88" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="20" y="10" width="1.5" height="4" rx="0.6" ry="0.6" fill="#1D1D1F" stroke="none"/>
+  </g>
+</svg>

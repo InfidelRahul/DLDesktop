@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="archive-manager">
+  <defs>
+    <linearGradient id="bg_archive_manager" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B45309"/>
+      <stop offset="100%" stop-color="#78350F"/>
+    </linearGradient>
+    <radialGradient id="glow_archive_manager" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#FCD34D" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#FCD34D" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_archive_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_archive_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_archive_manager)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_archive_manager)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_archive_manager)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_archive_manager)"/>
+  <rect x="291" y="322" width="442" height="429" rx="72.8" ry="72.8" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.94"/>
+  <rect x="291" y="304" width="442" height="429" rx="72.8" ry="72.8" fill="#FFFFFF" stroke="none" opacity="0.94"/>
+  <rect x="465.2" y="322" width="93.6" height="291.2" rx="15.6" ry="15.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.85"/>
+  <rect x="465.2" y="304" width="93.6" height="291.2" rx="15.6" ry="15.6" fill="#92400E" stroke="none" opacity="0.85"/>
+  <rect x="444.4" y="561.2" width="135.2" height="109.2" rx="31.2" ry="31.2" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.98"/>
+  <rect x="444.4" y="543.2" width="135.2" height="109.2" rx="31.2" ry="31.2" fill="#F59E0B" stroke="none" opacity="0.98"/>
+</svg>

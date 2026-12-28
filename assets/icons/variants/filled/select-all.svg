@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="select-all">
+  <rect x="3.5" y="3.5" width="17" height="17" rx="2.6" ry="2.6" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.35"/>
+  <rect x="7" y="7" width="10" height="10" rx="1.5" ry="1.5" fill="#1D1D1F" stroke="none"/>
+</svg>

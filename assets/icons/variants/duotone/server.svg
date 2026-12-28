@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="server">
+  <rect x="3.5" y="4" width="17" height="6.8" rx="2" ry="2" fill="#0A84FF" stroke="none" opacity="0.18"/>
+  <rect x="3.5" y="4" width="17" height="6.8" rx="2" ry="2" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="3.5" y="13.2" width="17" height="6.8" rx="2" ry="2" fill="#0A84FF" stroke="none" opacity="0.18"/>
+  <rect x="3.5" y="13.2" width="17" height="6.8" rx="2" ry="2" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="7.2" cy="7.4" r="1" fill="#0A84FF" stroke="none"/>
+  <circle cx="7.2" cy="16.6" r="1" fill="#0A84FF" stroke="none"/>
+  <line x1="11" y1="7.4" x2="17.5" y2="7.4" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+  <line x1="11" y1="16.6" x2="17.5" y2="16.6" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+</svg>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="image-file">
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2.4" ry="2.4" fill="#0A84FF" stroke="none" opacity="0.18"/>
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2.4" ry="2.4" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="8.8" cy="9.2" r="1.5" fill="#0A84FF" stroke="none"/>
+  <polyline points="4.5,18.2 10,12.2 13.6,15.8 16.4,13 20,17.2" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+</svg>

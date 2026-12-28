@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="bluetooth-manager">
+  <defs>
+    <linearGradient id="bg_bluetooth_manager" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9FBAF6"/>
+      <stop offset="100%" stop-color="#6E81B7"/>
+    </linearGradient>
+    <radialGradient id="glow_bluetooth_manager" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#93C5FD" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_bluetooth_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.92)"/>
+      <stop offset="100%" stop-color="rgba(18,22,40,0.14)"/>
+    </linearGradient>
+    <linearGradient id="sheen_bluetooth_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_bluetooth_manager)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_bluetooth_manager)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_bluetooth_manager)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_bluetooth_manager)"/>
+  <polyline points="387.2,403.2 629,632 512,749 512,307 629,424 387.2,652.8" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="87.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="387.2,387.2 629,616 512,733 512,291 629,408 387.2,636.8" fill="none" stroke="#FFFFFF" stroke-width="87.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

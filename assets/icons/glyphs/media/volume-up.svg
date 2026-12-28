@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="volume-up">
+  <polygon points="3.5,9 7.5,9 12.2,4.8 12.2,19.2 7.5,15 3.5,15" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 15.45 9.21 A 3.4 3.4 0 0 1 15.45 14.79" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 17.69 6.64 A 6.8 6.8 0 0 1 17.69 17.36" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

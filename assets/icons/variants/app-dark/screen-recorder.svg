@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="screen-recorder">
+  <defs>
+    <linearGradient id="bg_screen_recorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#71272C"/>
+      <stop offset="100%" stop-color="#2D0F13"/>
+    </linearGradient>
+    <radialGradient id="glow_screen_recorder" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#FECACA" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FECACA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_screen_recorder" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.06)"/>
+    </linearGradient>
+    <linearGradient id="sheen_screen_recorder" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_screen_recorder)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_screen_recorder)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_screen_recorder)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_screen_recorder)"/>
+  <rect x="278" y="348" width="468" height="364" rx="78" ry="78" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.24"/>
+  <rect x="278" y="330" width="468" height="364" rx="78" ry="78" fill="#FFFFFF" stroke="none" opacity="0.24"/>
+  <circle cx="512" cy="528" r="135.2" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="64.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="512" r="135.2" fill="none" stroke="#FFFFFF" stroke-width="64.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="530" r="75.4" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="512" cy="512" r="75.4" fill="#FFFFFF" stroke="none"/>
+</svg>

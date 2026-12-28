@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="face-recognition">
+  <polyline points="4,8 4,4 8,4" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="16,4 20,4 20,8" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="20,16 20,20 16,20" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="8,20 4,20 4,16" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="9.2" cy="10" r="0.9" fill="#1D1D1F" stroke="none"/>
+  <circle cx="14.8" cy="10" r="0.9" fill="#1D1D1F" stroke="none"/>
+  <path d="M 14.9 14.35 A 3.2 3.2 0 0 1 9.1 14.35" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

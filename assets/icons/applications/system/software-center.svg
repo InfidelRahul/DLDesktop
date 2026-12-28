@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="software-center">
+  <defs>
+    <linearGradient id="bg_software_center" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3DA5FF"/>
+      <stop offset="100%" stop-color="#6956FF"/>
+    </linearGradient>
+    <radialGradient id="glow_software_center" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#B8B0FF" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#B8B0FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_software_center" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_software_center" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_software_center)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_software_center)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_software_center)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_software_center)"/>
+  <polygon points="335.2,439 688.8,439 725.2,743.2 298.8,743.2" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.94"/>
+  <polygon points="335.2,421 688.8,421 725.2,725.2 298.8,725.2" fill="#FFFFFF" stroke="none" opacity="0.94"/>
+  <path d="M 413.2 437 A 98.8 98.8 0 0 1 610.8 437" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 413.2 421 A 98.8 98.8 0 0 1 610.8 421" fill="none" stroke="#FFFFFF" stroke-width="69" stroke-linecap="round" stroke-linejoin="round"/>
+  <polygon points="512,509.2 603,561.2 603,660 512,712 421,660 421,561.2" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.95"/>
+  <polygon points="512,491.2 603,543.2 603,642 512,694 421,642 421,543.2" fill="#5568FF" stroke="none" opacity="0.95"/>
+</svg>

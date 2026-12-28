@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="droidlinux">
+  <defs>
+    <linearGradient id="bg_droidlinux" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#98E2CF"/>
+      <stop offset="100%" stop-color="#638DA7"/>
+    </linearGradient>
+    <radialGradient id="glow_droidlinux" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#7FFFD4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#7FFFD4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_droidlinux" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.92)"/>
+      <stop offset="100%" stop-color="rgba(18,22,40,0.14)"/>
+    </linearGradient>
+    <linearGradient id="sheen_droidlinux" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_droidlinux)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_droidlinux)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_droidlinux)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_droidlinux)"/>
+  <polygon points="512,283 720,405.2 720,654.8 512,777 304,654.8 304,405.2" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.22"/>
+  <polygon points="512,265 720,387.2 720,636.8 512,759 304,636.8 304,387.2" fill="#FFFFFF" stroke="none" opacity="0.22"/>
+  <polygon points="512,327.2 681,426 512,524.8 343,426" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.92"/>
+  <polygon points="512,309.2 681,408 512,506.8 343,408" fill="#B8FFE8" stroke="none" opacity="0.92"/>
+  <polygon points="343,426 512,524.8 512,727.6 343,628.8" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.88"/>
+  <polygon points="343,408 512,506.8 512,709.6 343,610.8" fill="#FFFFFF" stroke="none" opacity="0.88"/>
+  <polygon points="512,524.8 681,426 681,628.8 512,727.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.72"/>
+  <polygon points="512,506.8 681,408 681,610.8 512,709.6" fill="#0A3A52" stroke="none" opacity="0.72"/>
+  <polyline points="558.8,543.6 626.4,580 558.8,616.4" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="558.8,527.6 626.4,564 558.8,600.4" fill="none" stroke="#7FFFD4" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

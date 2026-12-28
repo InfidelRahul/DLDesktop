@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="power-manager">
+  <defs>
+    <linearGradient id="bg_power_manager" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#176038"/>
+      <stop offset="100%" stop-color="#0B2F1E"/>
+    </linearGradient>
+    <radialGradient id="glow_power_manager" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#BBF7D0" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#BBF7D0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_power_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.06)"/>
+    </linearGradient>
+    <linearGradient id="sheen_power_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_power_manager)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_power_manager)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_power_manager)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_power_manager)"/>
+  <rect x="272.8" y="398" width="421.2" height="260" rx="65" ry="65" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="272.8" y="382" width="421.2" height="260" rx="65" ry="65" fill="none" stroke="#FFFFFF" stroke-width="73.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="709.6" y="478" width="46.8" height="104" rx="18.2" ry="18.2" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <rect x="709.6" y="460" width="46.8" height="104" rx="18.2" ry="18.2" fill="#FFFFFF" stroke="none"/>
+  <polygon points="499,431.2 413.2,545.6 486,545.6 454.8,639.2 564,514.4 486,514.4" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <polygon points="499,413.2 413.2,527.6 486,527.6 454.8,621.2 564,496.4 486,496.4" fill="#FEF08A" stroke="none"/>
+</svg>

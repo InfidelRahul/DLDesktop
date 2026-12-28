@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="photos">
+  <defs>
+    <linearGradient id="bg_photos" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#783D4D"/>
+      <stop offset="100%" stop-color="#1E3D5B"/>
+    </linearGradient>
+    <radialGradient id="glow_photos" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#FFE29F" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FFE29F" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_photos" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.06)"/>
+    </linearGradient>
+    <linearGradient id="sheen_photos" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_photos)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_photos)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_photos)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_photos)"/>
+  <circle cx="512" cy="405.2" r="93.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.92"/>
+  <circle cx="512" cy="387.2" r="93.6" fill="#FFBE0B" stroke="none" opacity="0.92"/>
+  <circle cx="636.8" cy="530" r="93.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.88"/>
+  <circle cx="636.8" cy="512" r="93.6" fill="#3A86FF" stroke="none" opacity="0.88"/>
+  <circle cx="512" cy="654.8" r="93.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.88"/>
+  <circle cx="512" cy="636.8" r="93.6" fill="#FF006E" stroke="none" opacity="0.88"/>
+  <circle cx="387.2" cy="530" r="93.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.88"/>
+  <circle cx="387.2" cy="512" r="93.6" fill="#06D6A0" stroke="none" opacity="0.88"/>
+  <circle cx="512" cy="530" r="49.4" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.95"/>
+  <circle cx="512" cy="512" r="49.4" fill="#FFFFFF" stroke="none" opacity="0.95"/>
+</svg>

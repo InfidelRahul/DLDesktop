@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="music-player">
+  <defs>
+    <linearGradient id="bg_music_player" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#BE123C"/>
+    </linearGradient>
+    <radialGradient id="glow_music_player" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#FDA4AF" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#FDA4AF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_music_player" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_music_player" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_music_player)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_music_player)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_music_player)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_music_player)"/>
+  <line x1="447" y1="645" x2="447" y2="359" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="447" y1="629" x2="447" y2="343" fill="none" stroke="#FFFFFF" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="681" y1="593" x2="681" y2="320" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="681" y1="577" x2="681" y2="304" fill="none" stroke="#FFFFFF" stroke-width="78.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="447" y1="359" x2="681" y2="320" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="96.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="447" y1="343" x2="681" y2="304" fill="none" stroke="#FFFFFF" stroke-width="96.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="387.2" cy="660" r="72.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="387.2" cy="642" r="72.8" fill="#FFFFFF" stroke="none"/>
+  <circle cx="621.2" cy="608" r="72.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="621.2" cy="590" r="72.8" fill="#FFFFFF" stroke="none"/>
+</svg>

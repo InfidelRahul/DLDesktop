@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="microphone-off">
+  <rect x="9" y="3" width="6" height="11" rx="3" ry="3" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.35"/>
+  <path d="M 17.8 11 A 5.8 5.8 0 0 1 6.2 11" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="4" y1="4" x2="20" y2="20" fill="none" stroke="#1D1D1F" stroke-width="2.19" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

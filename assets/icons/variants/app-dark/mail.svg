@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="mail">
+  <defs>
+    <linearGradient id="bg_mail" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#224F7F"/>
+      <stop offset="100%" stop-color="#0E1F4F"/>
+    </linearGradient>
+    <radialGradient id="glow_mail" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#9BD4FF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#9BD4FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_mail" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.06)"/>
+    </linearGradient>
+    <linearGradient id="sheen_mail" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_mail)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_mail)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_mail)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_mail)"/>
+  <rect x="278" y="361" width="468" height="338" rx="67.6" ry="67.6" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.96"/>
+  <rect x="278" y="343" width="468" height="338" rx="67.6" ry="67.6" fill="#FFFFFF" stroke="none" opacity="0.96"/>
+  <polyline points="304,392.8 512,559.2 720,392.8" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="59.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="304,376.8 512,543.2 720,376.8" fill="none" stroke="#1D4ED8" stroke-width="59.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

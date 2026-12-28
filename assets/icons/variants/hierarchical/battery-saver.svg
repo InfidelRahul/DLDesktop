@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="battery-saver">
+  <rect x="2.5" y="7" width="16.5" height="10" rx="2.2" ry="2.2" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="20" y="10" width="1.5" height="4" rx="0.6" ry="0.6" fill="#1D1D1F" stroke="none" opacity="0.56"/>
+  <polyline points="7.5,14 11.5,9.8 14,12.5" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.56"/>
+</svg>

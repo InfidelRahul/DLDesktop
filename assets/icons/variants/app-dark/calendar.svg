@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="calendar">
+  <defs>
+    <linearGradient id="bg_calendar" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#787A7F"/>
+      <stop offset="100%" stop-color="#4E5259"/>
+    </linearGradient>
+    <radialGradient id="glow_calendar" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#FF5E57" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FF5E57" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_calendar" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.06)"/>
+    </linearGradient>
+    <linearGradient id="sheen_calendar" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_calendar)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_calendar)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_calendar)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_calendar)"/>
+  <rect x="291" y="322" width="442" height="429" rx="78" ry="78" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.96"/>
+  <rect x="291" y="304" width="442" height="429" rx="78" ry="78" fill="#FFFFFF" stroke="none" opacity="0.96"/>
+  <rect x="291" y="322" width="442" height="135.2" rx="57.2" ry="57.2" fill="rgba(4,6,18,0.22)" stroke="none" opacity="0.98"/>
+  <rect x="291" y="304" width="442" height="135.2" rx="57.2" ry="57.2" fill="#EF4444" stroke="none" opacity="0.98"/>
+  <line x1="408" y1="281" x2="408" y2="361.6" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="55.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="408" y1="265" x2="408" y2="345.6" fill="none" stroke="#FFFFFF" stroke-width="55.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="616" y1="281" x2="616" y2="361.6" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="55.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="616" y1="265" x2="616" y2="345.6" fill="none" stroke="#FFFFFF" stroke-width="55.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="387.2" y="517" width="98.8" height="83.2" rx="20.8" ry="20.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <rect x="387.2" y="499" width="98.8" height="83.2" rx="20.8" ry="20.8" fill="#EF4444" stroke="none"/>
+  <rect x="538" y="517" width="98.8" height="83.2" rx="20.8" ry="20.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <rect x="538" y="499" width="98.8" height="83.2" rx="20.8" ry="20.8" fill="#CBD5E1" stroke="none"/>
+  <rect x="387.2" y="634" width="98.8" height="67.6" rx="20.8" ry="20.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <rect x="387.2" y="616" width="98.8" height="67.6" rx="20.8" ry="20.8" fill="#CBD5E1" stroke="none"/>
+  <rect x="538" y="634" width="98.8" height="67.6" rx="20.8" ry="20.8" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <rect x="538" y="616" width="98.8" height="67.6" rx="20.8" ry="20.8" fill="#CBD5E1" stroke="none"/>
+</svg>

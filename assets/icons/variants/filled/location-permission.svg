@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="location-permission">
+  <defs>
+    <mask id="cut_location_permission">
+      <rect x="0" y="0" width="24" height="24" fill="#FFFFFF"/>
+      <circle cx="12" cy="9.8" r="2.6" fill="none" stroke="#000000" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <g mask="url(#cut_location_permission)">
+    <polygon points="12,21 18,13 18,8.8 15.5,4.5 12,3.2 8.5,4.5 6,8.8 6,13" fill="#1D1D1F" stroke="#1D1D1F" stroke-width="0.88" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

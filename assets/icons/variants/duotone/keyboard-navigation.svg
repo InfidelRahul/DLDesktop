@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="keyboard-navigation">
+  <rect x="2.5" y="5.5" width="19" height="13" rx="2.4" ry="2.4" fill="#0A84FF" stroke="none" opacity="0.18"/>
+  <rect x="2.5" y="5.5" width="19" height="13" rx="2.4" ry="2.4" fill="none" stroke="#1D1D1F" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="5.5" y="8.5" width="3" height="2.5" rx="0.5" ry="0.5" fill="#0A84FF" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <rect x="10.5" y="8.5" width="3" height="2.5" rx="0.5" ry="0.5" fill="#0A84FF" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <rect x="15.5" y="8.5" width="3" height="2.5" rx="0.5" ry="0.5" fill="#0A84FF" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+  <line x1="6.5" y1="15" x2="17.5" y2="15" fill="none" stroke="#0A84FF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+</svg>

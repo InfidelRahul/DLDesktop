@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="network-manager">
+  <defs>
+    <linearGradient id="bg_network_manager" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1E40AF"/>
+    </linearGradient>
+    <radialGradient id="glow_network_manager" cx="28%" cy="18%" r="72%">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim_network_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.12)"/>
+    </linearGradient>
+    <linearGradient id="sheen_network_manager" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="72" y="88" width="880" height="880" rx="212" ry="212" fill="rgba(5,8,20,0.34)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#bg_network_manager)"/>
+  <rect x="72" y="72" width="880" height="880" rx="212" ry="212" fill="url(#glow_network_manager)"/>
+  <rect x="82" y="82" width="860" height="860" rx="202" ry="202" fill="none" stroke="url(#rim_network_manager)" stroke-width="10"/>
+  <rect x="116" y="102" width="792" height="390" rx="176" ry="176" fill="url(#sheen_network_manager)"/>
+  <path d="M 278.21 458.24 A 325 325 0 0 1 745.79 458.24" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 278.21 442.24 A 325 325 0 0 1 745.79 442.24" fill="none" stroke="#FFFFFF" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 358.64 535.9 A 213.2 213.2 0 0 1 665.36 535.9" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 358.64 519.9 A 213.2 213.2 0 0 1 665.36 519.9" fill="none" stroke="#CBEBFF" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 430.85 610.93 A 109.2 109.2 0 0 1 593.15 610.93" fill="none" stroke="rgba(4,6,18,0.20)" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 430.85 594.93 A 109.2 109.2 0 0 1 593.15 594.93" fill="none" stroke="#FFFFFF" stroke-width="82.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="512" cy="680.8" r="41.6" fill="rgba(4,6,18,0.22)" stroke="none"/>
+  <circle cx="512" cy="662.8" r="41.6" fill="#FFFFFF" stroke="none"/>
+</svg>
