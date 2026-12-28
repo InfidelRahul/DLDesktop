@@ -8,9 +8,14 @@ pub enum A11yRole {
     Window,
     Button,
     Switch,
+    Checkbox,
+    Radio,
+    Tab,
     Slider,
     ListItem,
     TextInput,
+    Dialog,
+    Popover,
     Heading,
     Label,
     Card,
@@ -49,6 +54,54 @@ impl A11yNode {
             focused: false,
             disabled: false,
             checked: Some(on),
+        }
+    }
+
+    pub fn checkbox(id: u64, label: impl Into<String>, bounds: Rect, checked: bool) -> Self {
+        Self {
+            id,
+            role: A11yRole::Checkbox,
+            label: label.into(),
+            bounds,
+            focused: false,
+            disabled: false,
+            checked: Some(checked),
+        }
+    }
+
+    pub fn radio(id: u64, label: impl Into<String>, bounds: Rect, selected: bool) -> Self {
+        Self {
+            id,
+            role: A11yRole::Radio,
+            label: label.into(),
+            bounds,
+            focused: false,
+            disabled: false,
+            checked: Some(selected),
+        }
+    }
+
+    pub fn tab(id: u64, label: impl Into<String>, bounds: Rect, active: bool) -> Self {
+        Self {
+            id,
+            role: A11yRole::Tab,
+            label: label.into(),
+            bounds,
+            focused: active,
+            disabled: false,
+            checked: Some(active),
+        }
+    }
+
+    pub fn text_input(id: u64, label: impl Into<String>, bounds: Rect, focused: bool) -> Self {
+        Self {
+            id,
+            role: A11yRole::TextInput,
+            label: label.into(),
+            bounds,
+            focused,
+            disabled: false,
+            checked: None,
         }
     }
 }

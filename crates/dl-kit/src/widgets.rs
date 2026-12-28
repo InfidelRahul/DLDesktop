@@ -167,6 +167,313 @@ pub fn draw_list_row(
     );
 }
 
+pub fn draw_checkbox(
+    canvas: &mut Canvas,
+    rect: Rect,
+    label: &str,
+    checked: bool,
+    state: WidgetState,
+    theme: &KitTheme,
+) {
+    let s = theme.scale;
+    let sf = s as f32;
+    let box_d = 20u32;
+    let bx = rect.x + 2;
+    let by = rect.y + ((rect.height.saturating_sub(box_d)) / 2) as i32;
+    let box_r = Rect::new(bx, by, box_d, box_d);
+    let fill = if checked { theme.tokens.accent } else { theme.control_bg };
+    let border = if state.focused {
+        Some(theme.tokens.accent)
+    } else if checked {
+        None
+    } else {
+        Some(theme.divider)
+    };
+    canvas.fill_rounded_rect(sr(box_r, s), 6.0 * sf, fill, border);
+    if checked {
+        canvas.draw_bootstrap_icon(
+            sr(Rect::new(bx + 3, by + 3, 14, 14), s),
+            BootstrapIcon::Check,
+            theme.tokens.accent.on_color(),
+        );
+    }
+    let sans = FontAtlas::for_face(FontFace::Sans);
+    let px = 12.5 * sf;
+    let ly = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
+    let fg = if state.disabled {
+        theme.tokens.text_tertiary
+    } else {
+        theme.tokens.text_primary
+    };
+    canvas.draw_text_ttf(
+        (bx + box_d as i32 + 10) * s,
+        ly,
+        label,
+        fg,
+        FontFace::Sans,
+        px,
+        Some(rect.width.saturating_sub(box_d + 16) * s as u32),
+    );
+}
+
+pub fn draw_radio(
+    canvas: &mut Canvas,
+    rect: Rect,
+    label: &str,
+    selected: bool,
+    state: WidgetState,
+    theme: &KitTheme,
+) {
+    let s = theme.scale;
+    let sf = s as f32;
+    let d = 20u32;
+    let rx = rect.x + 2;
+    let ry = rect.y + ((rect.height.saturating_sub(d)) / 2) as i32;
+    let border = if selected || state.focused {
+        Some(theme.tokens.accent)
+    } else {
+        Some(theme.divider)
+    };
+    canvas.fill_rounded_rect(
+        sr(Rect::new(rx, ry, d, d), s),
+        d as f32 * 0.5 * sf,
+        theme.control_bg,
+        border,
+    );
+    if selected {
+        let dot = 10u32;
+        canvas.fill_rounded_rect(
+            sr(Rect::new(rx + 5, ry + 5, dot, dot), s),
+            dot as f32 * 0.5 * sf,
+            theme.tokens.accent,
+            None,
+        );
+    }
+    let sans = FontAtlas::for_face(FontFace::Sans);
+    let px = 12.5 * sf;
+    let ly = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
+    let fg = if state.disabled {
+        theme.tokens.text_tertiary
+    } else {
+        theme.tokens.text_primary
+    };
+    canvas.draw_text_ttf(
+        (rx + d as i32 + 10) * s,
+        ly,
+        label,
+        fg,
+        FontFace::Sans,
+        px,
+        Some(rect.width.saturating_sub(d + 16) * s as u32),
+    );
+}
+
+pub fn draw_tabs(
+    canvas: &mut Canvas,
+    rect: Rect,
+    labels: &[&str],
+    active_idx: usize,
+    theme: &KitTheme,
+) -> Vec<HitEntry<usize>> {
+    if labels.is_empty() {
+        return Vec::new();
+    }
+    let s = theme.scale;
+    let sf = s as f32;
+    canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, theme.control_bg, Some(theme.divider));
+    let pad = 3i32;
+    let inner_w = rect.width.saturating_sub((pad * 2) as u32);
+    let seg_w = inner_w / labels.len() as u32;
+    let seg_h = rect.height.saturating_sub((pad * 2) as u32);
+    let mut hits = Vec::with_capacity(labels.len());
+    for (idx, label) in labels.iter().enumerate() {
+        let sx = rect.x + pad + idx as i32 * seg_w as i32;
+        let sw = if idx + 1 == labels.len() {
+            (rect.right() - pad - sx).max(1) as u32
+        } else {
+            seg_w
+        };
+        let seg = Rect::new(sx, rect.y + pad, sw, seg_h);
+        let active = idx == active_idx;
+        if active {
+            canvas.fill_rounded_rect(sr(seg, s), 8.0 * sf, theme.tokens.accent, None);
+        }
+        let fg = if active {
+            theme.tokens.accent.on_color()
+        } else {
+            theme.tokens.text_secondary
+        };
+        canvas.draw_text_ttf_centered(
+            sr(seg, s),
+            label,
+            fg,
+            if active { FontFace::SansBold } else { FontFace::Sans },
+            12.0 * sf,
+            false,
+        );
+        hits.push(HitEntry { rect: seg, action: idx });
+    }
+    hits
+}
+
+/// Stateful single-line text input widget with character-safe cursor editing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextField {
+    pub text: String,
+    pub cursor: usize,
+    pub placeholder: String,
+    pub focused: bool,
+}
+
+impl TextField {
+    pub fn new(placeholder: impl Into<String>) -> Self {
+        Self {
+            text: String::new(),
+            cursor: 0,
+            placeholder: placeholder.into(),
+            focused: false,
+        }
+    }
+
+    pub fn set_text(&mut self, value: impl Into<String>) {
+        self.text = value.into();
+        self.cursor = self.text.chars().count();
+    }
+
+    pub fn insert_char(&mut self, ch: char) {
+        if ch.is_control() {
+            return;
+        }
+        let byte_idx = self.char_to_byte(self.cursor);
+        self.text.insert(byte_idx, ch);
+        self.cursor += 1;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        self.cursor -= 1;
+        let byte_idx = self.char_to_byte(self.cursor);
+        self.text.remove(byte_idx);
+    }
+
+    pub fn delete(&mut self) {
+        let len = self.text.chars().count();
+        if self.cursor >= len {
+            return;
+        }
+        let byte_idx = self.char_to_byte(self.cursor);
+        self.text.remove(byte_idx);
+    }
+
+    pub fn move_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn move_right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.text.chars().count());
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.cursor = 0;
+    }
+
+    fn char_to_byte(&self, char_idx: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(char_idx)
+            .map(|(i, _)| i)
+            .unwrap_or(self.text.len())
+    }
+
+    pub fn draw(&self, canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
+        let s = theme.scale;
+        let sf = s as f32;
+        let border = if self.focused {
+            Some(theme.tokens.accent)
+        } else {
+            Some(theme.divider)
+        };
+        canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg, border);
+        let sans = FontAtlas::for_face(FontFace::Sans);
+        let px = 12.5 * sf;
+        let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
+        let (display, fg) = if self.text.is_empty() {
+            (self.placeholder.as_str(), theme.tokens.text_tertiary)
+        } else {
+            (self.text.as_str(), theme.tokens.text_primary)
+        };
+        let tx = (rect.x + 12) * s;
+        canvas.draw_text_ttf(tx, ty, display, fg, FontFace::Sans, px, Some(rect.width.saturating_sub(24) * s as u32));
+        if self.focused {
+            let prefix: String = self.text.chars().take(self.cursor).collect();
+            let cx = tx + sans.measure_width(&prefix, px).ceil() as i32;
+            let max_cx = (rect.right() - 10) * s;
+            let ch = (rect.height.saturating_sub(14).max(12)) * s as u32;
+            let cy = rect.y * s + ((rect.height * s as u32 - ch) / 2) as i32;
+            canvas.fill_rect(Rect::new(cx.min(max_cx), cy, (2 * s).max(1) as u32, ch), theme.tokens.accent);
+        }
+    }
+}
+
+pub fn draw_popover(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
+    let s = theme.scale;
+    let sf = s as f32;
+    canvas.fill_rounded_rect_shadow(sr(rect, s), 14.0 * sf, 12.0 * sf, s, 96);
+    draw_card(canvas, rect, 14.0, theme);
+}
+
+/// Renders a modal confirmation dialog centered inside `viewport` and returns
+/// `(dialog_rect, secondary_btn_rect, primary_btn_rect)`.
+pub fn draw_dialog(
+    canvas: &mut Canvas,
+    viewport: Rect,
+    title: &str,
+    body: &str,
+    secondary_label: &str,
+    primary_label: &str,
+    theme: &KitTheme,
+) -> (Rect, Rect, Rect) {
+    let s = theme.scale;
+    let sf = s as f32;
+    canvas.fill_rect(sr(viewport, s), ColorRgba::rgba(8, 10, 18, 132));
+    let dw = viewport.width.saturating_sub(40).clamp(240, 380);
+    let dh = 162u32.min(viewport.height.saturating_sub(40));
+    let dx = viewport.x + ((viewport.width.saturating_sub(dw)) / 2) as i32;
+    let dy = viewport.y + ((viewport.height.saturating_sub(dh)) / 2) as i32;
+    let dialog = Rect::new(dx, dy, dw, dh);
+    draw_popover(canvas, dialog, theme);
+
+    canvas.draw_text_ttf(
+        (dx + 20) * s,
+        (dy + 20) * s,
+        title,
+        theme.tokens.text_primary,
+        FontFace::SansBold,
+        15.0 * sf,
+        Some(dw.saturating_sub(40) * s as u32),
+    );
+    canvas.draw_text_ttf(
+        (dx + 20) * s,
+        (dy + 52) * s,
+        body,
+        theme.tokens.text_secondary,
+        FontFace::Sans,
+        12.5 * sf,
+        Some(dw.saturating_sub(40) * s as u32),
+    );
+
+    let bw = ((dw.saturating_sub(52)) / 2).max(90);
+    let by = dy + dh as i32 - 54;
+    let sec = Rect::new(dx + 20, by, bw, 36);
+    let pri = Rect::new(dx + 32 + bw as i32, by, bw, 36);
+    draw_button(canvas, sec, secondary_label, None, false, WidgetState::default(), theme);
+    draw_button(canvas, pri, primary_label, None, true, WidgetState::default(), theme);
+    (dialog, sec, pri)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +515,51 @@ mod tests {
         let a11y = A11yNode::switch(1, "Blur", Rect::new(240, 140, 40, 22), true);
         assert_eq!(a11y.role, A11yRole::Switch);
         assert_eq!(a11y.checked, Some(true));
+    }
+
+    #[test]
+    fn checkbox_radio_tabs_textfield_popover_and_dialog_work() {
+        let theme = KitTheme::new(
+            ThemeMode::Light,
+            AccentColor::Blue,
+            MaterialPolicy::resolve(PlatformCapabilities::minimal(), false, false),
+            1,
+        );
+        let mut canvas = Canvas::new(480, 360, PixelFormat::Argb8888);
+        draw_checkbox(&mut canvas, Rect::new(16, 16, 180, 32), "Hidden", true, WidgetState::default(), &theme);
+        draw_radio(&mut canvas, Rect::new(16, 56, 180, 32), "Dark", false, WidgetState::default(), &theme);
+        let hits = draw_tabs(&mut canvas, Rect::new(16, 96, 300, 36), &["General", "Display", "About"], 1, &theme);
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[1].action, 1);
+
+        let mut tf = TextField::new("Search...");
+        tf.focused = true;
+        tf.insert_char('h');
+        tf.insert_char('i');
+        tf.move_left();
+        tf.insert_char('!');
+        assert_eq!(tf.text, "h!i");
+        tf.backspace();
+        assert_eq!(tf.text, "hi");
+        tf.delete();
+        assert_eq!(tf.text, "h");
+        tf.draw(&mut canvas, Rect::new(16, 144, 240, 36), &theme);
+        tf.clear();
+        assert!(tf.text.is_empty() && tf.cursor == 0);
+
+        let (dlg, sec, pri) = draw_dialog(
+            &mut canvas,
+            Rect::new(0, 0, 480, 360),
+            "Confirm",
+            "Proceed with action?",
+            "Cancel",
+            "OK",
+            &theme,
+        );
+        assert!(dlg.width >= 240 && sec.right() < pri.x);
+        assert_eq!(A11yNode::checkbox(2, "Hidden", Rect::new(0, 0, 10, 10), true).role, A11yRole::Checkbox);
+        assert_eq!(A11yNode::radio(3, "Dark", Rect::new(0, 0, 10, 10), false).role, A11yRole::Radio);
+        assert_eq!(A11yNode::tab(4, "Display", Rect::new(0, 0, 10, 10), true).role, A11yRole::Tab);
+        assert_eq!(A11yNode::text_input(5, "Search", Rect::new(0, 0, 10, 10), true).role, A11yRole::TextInput);
     }
 }
