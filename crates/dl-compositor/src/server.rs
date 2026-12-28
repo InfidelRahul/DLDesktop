@@ -1,5 +1,6 @@
-//! Single-threaded `calloop` Wayland server with `SO_PEERCRED` verification
-//! and zero idle polling wakeups.
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Single-threaded `calloop` Wayland server with `SO_PEERCRED` verification,
+//! pluggable `PresenterBackend`, and optional auxiliary loop hooks.
 
 use std::cell::RefCell;
 use std::env;
@@ -20,7 +21,7 @@ use smithay::reexports::wayland_server::Display;
 
 use crate::events::{HostCommand, HostEvent};
 use crate::keymap::ensure_xkb_config_root;
-use crate::renderer::EglPresenter;
+use crate::presenter::{AuxLoopSetup, PresenterBackend, PresenterFactory};
 use crate::state::{ClientState, DlCompositorState, EventCallback};
 
 const SOL_SOCKET: i32 = 1;
@@ -38,7 +39,8 @@ extern "C" {
     fn geteuid() -> u32;
 }
 
-fn verify_peer_same_uid(stream: &UnixStream) -> bool {
+/// Verifies that a connected Unix-domain peer runs under the same effective UID.
+pub fn verify_peer_same_uid(stream: &UnixStream) -> bool {
     let mut cred = UCred { pid: 0, uid: u32::MAX, gid: u32::MAX };
     let mut len = std::mem::size_of::<UCred>() as u32;
     let rc = unsafe {
@@ -53,7 +55,7 @@ fn verify_peer_same_uid(stream: &UnixStream) -> bool {
     rc == 0 && len as usize == std::mem::size_of::<UCred>() && cred.uid == unsafe { geteuid() }
 }
 
-/// Cloneable handle used by Android or Linux host adapters to push input,
+/// Cloneable handle used by Linux or external host adapters to push input,
 /// output changes, VSync ticks, and window commands into the compositor loop.
 #[derive(Clone)]
 pub struct CompositorHandle {
@@ -66,7 +68,7 @@ impl CompositorHandle {
         self.tx.send(cmd).map_err(|e| format!("compositor channel closed: {e}"))
     }
 
-    /// Attaches an opaque native window pointer (`ANativeWindow*` on Android).
+    /// Attaches an opaque native window pointer (`EGLNativeWindowType`, etc.).
     ///
     /// # Safety
     ///
@@ -96,14 +98,12 @@ pub struct DlCompositorServer {
     run_dir: PathBuf,
     socket_path: PathBuf,
     listener: UnixListener,
-    #[cfg(target_os = "android")]
-    ahb_socket_path: PathBuf,
-    #[cfg(target_os = "android")]
-    ahb_listener: UnixListener,
     display: Display<DlCompositorState>,
     state: DlCompositorState,
     cmd_rx: Channel<HostCommand>,
     handle: CompositorHandle,
+    presenter_factory: Option<PresenterFactory>,
+    aux_hook: Option<AuxLoopSetup>,
 }
 
 impl DlCompositorServer {
@@ -118,7 +118,7 @@ impl DlCompositorServer {
         fs::create_dir_all(&run_dir)?;
         let _ = fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700));
 
-        // Ensure libxkbcommon finds a valid US keymap even on Android without /usr/share/X11/xkb.
+        // Ensure libxkbcommon finds a valid US keymap even on minimal rootfs installs.
         if let Some(xkb_root) = ensure_xkb_config_root(&run_dir)? {
             if env::var_os("XKB_CONFIG_ROOT").is_none() {
                 env::set_var("XKB_CONFIG_ROOT", &xkb_root);
@@ -133,18 +133,6 @@ impl DlCompositorServer {
         listener.set_nonblocking(true)?;
         let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600));
 
-        #[cfg(target_os = "android")]
-        let (ahb_socket_path, ahb_listener) = {
-            let p = run_dir.join(crate::dmabuf_android::AHB_BRIDGE_SOCKET);
-            if p.exists() {
-                fs::remove_file(&p)?;
-            }
-            let l = UnixListener::bind(&p)?;
-            l.set_nonblocking(true)?;
-            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
-            (p, l)
-        };
-
         let display: Display<DlCompositorState> = Display::new()
             .map_err(|e| io::Error::other(format!("display init: {e}")))?;
         let dh = display.handle();
@@ -154,19 +142,36 @@ impl DlCompositorServer {
         let (tx, cmd_rx) = channel::channel::<HostCommand>();
         let handle = CompositorHandle { tx, socket_path: socket_path.clone() };
 
+        #[cfg(feature = "linux-egl")]
+        let default_factory: Option<PresenterFactory> = Some(Box::new(|output, mode| {
+            crate::renderer::EglPresenter::new(output, mode).map(|p| Box::new(p) as Box<dyn PresenterBackend>)
+        }));
+        #[cfg(not(feature = "linux-egl"))]
+        let default_factory: Option<PresenterFactory> = None;
+
         Ok(Self {
             run_dir,
             socket_path,
             listener,
-            #[cfg(target_os = "android")]
-            ahb_socket_path,
-            #[cfg(target_os = "android")]
-            ahb_listener,
             display,
             state,
             cmd_rx,
             handle,
+            presenter_factory: default_factory,
+            aux_hook: None,
         })
+    }
+
+    /// Overrides the default presenter backend (used by external host adapters).
+    pub fn with_presenter_factory(mut self, factory: PresenterFactory) -> Self {
+        self.presenter_factory = Some(factory);
+        self
+    }
+
+    /// Registers an optional auxiliary event-loop extension (e.g. host buffer IPC socket).
+    pub fn with_aux_hook(mut self, hook: AuxLoopSetup) -> Self {
+        self.aux_hook = Some(hook);
+        self
     }
 
     pub fn handle(&self) -> CompositorHandle {
@@ -224,9 +229,9 @@ impl DlCompositorServer {
             )
             .map_err(|e| io::Error::other(format!("insert display: {e}")))?;
 
-        // 3. Receive host commands (input, VSync, output resize, native surface, shutdown) instantly.
-        //    `EglPresenter` stays strictly local to this loop thread (thread-local GLES context).
-        let presenter: Rc<RefCell<Option<EglPresenter>>> = Rc::new(RefCell::new(None));
+        // 3. Host commands share a thread-local presenter backend inside this single loop thread.
+        let presenter: Rc<RefCell<Option<Box<dyn PresenterBackend>>>> = Rc::new(RefCell::new(None));
+        let mut presenter_factory = self.presenter_factory.take();
         let presenter_cmd = Rc::clone(&presenter);
         let sig_cmd = signal.clone();
         loop_handle
@@ -235,33 +240,36 @@ impl DlCompositorServer {
                     HostCommand::AttachNativeWindow { native_window_ptr } => {
                         let mut slot = presenter_cmd.borrow_mut();
                         if slot.is_none() {
-                            match EglPresenter::new(&st.output, dl_core::ThemeMode::Dark) {
-                                Ok(p) => *slot = Some(p),
-                                Err(err) => {
-                                    st.emit(HostEvent::Error(err));
-                                    return;
+                            if let Some(factory) = presenter_factory.take() {
+                                match factory(&st.output, dl_core::ThemeMode::Dark) {
+                                    Ok(p) => *slot = Some(p),
+                                    Err(err) => {
+                                        st.emit(HostEvent::Error(err));
+                                        return;
+                                    }
                                 }
+                            } else {
+                                st.emit(HostEvent::Error("no presenter backend configured".into()));
+                                return;
                             }
                         }
                         if let Some(ref mut p) = *slot {
-                            // Safety: contract enforced by `CompositorHandle::attach_native_window`
-                            // paired with synchronous `DetachNativeWindow`.
                             match unsafe {
                                 p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
                             } {
                                 Ok(()) => {
-                                    let zc = p.zero_copy_caps();
+                                    let zc = p.caps();
                                     let fmts = p.query_dmabuf_formats();
                                     let fmt_count = fmts.len();
                                     st.configure_zero_copy_caps(zc.dmabuf_import, zc.explicit_sync, fmts);
                                     st.emit(HostEvent::GpuCapsReported {
                                         dmabuf_import: zc.dmabuf_import,
                                         dmabuf_modifiers: zc.dmabuf_modifiers,
-                                        ahb_interop: zc.ahb_interop,
+                                        external_gpu_interop: zc.external_gpu_buffer_interop,
                                         explicit_sync: zc.explicit_sync,
                                         format_count: fmt_count,
                                     });
-                                    sync_output_to_surface(p, st);
+                                    sync_output_to_surface(p.as_ref(), st);
                                     p.destroy_buffers(st.take_destroyed_buffers());
                                     match p.render_scene(st) {
                                         Ok(true) => {
@@ -284,7 +292,7 @@ impl DlCompositorServer {
                     }
                     HostCommand::Vsync { timestamp_ms } => {
                         if let Some(ref mut p) = *presenter_cmd.borrow_mut() {
-                            sync_output_to_surface(p, st);
+                            sync_output_to_surface(p.as_ref(), st);
                             p.destroy_buffers(st.take_destroyed_buffers());
                             match p.render_scene(st) {
                                 Ok(true) => {
@@ -314,40 +322,13 @@ impl DlCompositorServer {
             })
             .map_err(|e| io::Error::other(format!("insert cmd channel: {e}")))?;
 
-        // 4. Android zero-copy AHardwareBuffer + native fence bridge (`ahb-bridge.sock`, 0600, SO_PEERCRED).
-        #[cfg(target_os = "android")]
-        {
-            let ahb_listener = self.ahb_listener;
-            let lh_ahb = loop_handle.clone();
-            let presenter_ahb = Rc::clone(&presenter);
-            loop_handle
-                .insert_source(
-                    Generic::new(ahb_listener, Interest::READ, Mode::Level),
-                    move |_, sock, _st| {
-                        loop {
-                            match sock.accept() {
-                                Ok((stream, _)) => {
-                                    if !verify_peer_same_uid(&stream) {
-                                        continue;
-                                    }
-                                    let _ = stream.set_nonblocking(true);
-                                    let pres_client = Rc::clone(&presenter_ahb);
-                                    let _ = lh_ahb.insert_source(
-                                        Generic::new(stream, Interest::READ, Mode::Level),
-                                        move |_, client, st| Ok(handle_ahb_client_readable(client, &pres_client, st)),
-                                    );
-                                }
-                                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                                Err(_) => break,
-                            }
-                        }
-                        Ok(PostAction::Continue)
-                    },
-                )
-                .map_err(|e| io::Error::other(format!("insert ahb listener: {e}")))?;
-        }
+        // 4. Optional host-provided auxiliary event sources (e.g. external buffer bridge sockets).
+        let aux_cleanup = if let Some(setup) = self.aux_hook.take() {
+            Some(setup(&self.run_dir, loop_handle.clone(), Rc::clone(&presenter))?)
+        } else {
+            None
+        };
 
-        // Note: display_fd stays alive for the lifetime of this run() call.
         while !self.state.should_stop {
             event_loop
                 .dispatch(None, &mut self.state)
@@ -356,99 +337,24 @@ impl DlCompositorServer {
         }
         drop(display_fd);
 
+        if let Some(cleanup) = aux_cleanup {
+            cleanup();
+        }
         let _ = fs::remove_file(&self.socket_path);
-        #[cfg(target_os = "android")]
-        let _ = fs::remove_file(&self.ahb_socket_path);
-        let _ = &self.run_dir;
         self.state.emit(HostEvent::Stopped);
         Ok(())
     }
 }
 
-#[cfg(target_os = "android")]
-fn handle_ahb_client_readable(
-    mut client: &UnixStream,
-    presenter: &Rc<RefCell<Option<EglPresenter>>>,
-    st: &mut DlCompositorState,
-) -> PostAction {
-    use std::io::{Read, Write};
-    use dl_core::WindowId;
-    use crate::dmabuf_android::{send_fd_with_tag, AhbFrameHeader, AHB_HEADER_BYTES};
-
-    let _ = client.set_nonblocking(false);
-    let timeout = Some(std::time::Duration::from_secs(1));
-    let _ = client.set_read_timeout(timeout);
-    let _ = client.set_write_timeout(timeout);
-
-    let mut hdr_buf = [0u8; AHB_HEADER_BYTES];
-    if let Err(e) = client.read_exact(&mut hdr_buf) {
-        if e.kind() != io::ErrorKind::UnexpectedEof {
-            st.emit(HostEvent::Error(format!("ahb read header: {e}")));
-        }
-        return PostAction::Remove;
-    }
-    let hdr = match AhbFrameHeader::decode(&hdr_buf) {
-        Ok(h) => h,
-        Err(err) => {
-            let _ = client.write_all(&[0, 0, 0, 0]);
-            st.emit(HostEvent::Error(format!("ahb header: {err}")));
-            return PostAction::Remove;
-        }
-    };
-
-    let mut slot = presenter.borrow_mut();
-    let Some(ref mut p) = *slot else {
-        let _ = client.write_all(&[0, 0, 0, 0]);
-        return PostAction::Remove;
-    };
-    if !p.has_surface() {
-        let _ = client.write_all(&[0, 0, 0, 0]);
-        return PostAction::Remove;
-    }
-    if let Err(err) = p.import_ahb_frame_from_socket(
-        WindowId(hdr.window_id),
-        client.as_raw_fd(),
-        hdr.has_acquire_fence,
-    ) {
-        let _ = client.write_all(&[0, 0, 0, 0]);
-        st.emit(HostEvent::Error(format!("ahb import: {err}")));
-        return PostAction::Remove;
-    }
-    sync_output_to_surface(p, st);
-    p.destroy_buffers(st.take_destroyed_buffers());
-    match p.render_scene(st) {
-        Ok(true) => {
-            st.frames_committed += 1;
-            st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
-        }
-        Ok(false) => {}
-        Err(err) => {
-            let _ = client.write_all(&[0, 0, 0, 0]);
-            st.emit(HostEvent::Error(err));
-            return PostAction::Remove;
-        }
-    }
-    let rel_fence = p.export_release_fence();
-    if client.write_all(&[1, rel_fence.is_some() as u8, 0, 0]).is_err() {
-        return PostAction::Remove;
-    }
-    if let Some(ref rf) = rel_fence {
-        if send_fd_with_tag(client.as_raw_fd(), 1, rf.as_raw_fd()).is_err() {
-            return PostAction::Remove;
-        }
-    }
-    PostAction::Continue
-}
-
-/// Keeps compositor physical mode and logical geometry strictly synced to the live EGL surface,
-/// including same-aspect-ratio transitions such as `3168x1440 <-> 2376x1080`.
-fn sync_output_to_surface(presenter: &EglPresenter, st: &mut DlCompositorState) {
-    let Some((vw, vh)) = presenter.query_surface_size() else { return };
-    if vw < 320 || vh < 240 {
+/// Keeps compositor physical mode and logical geometry synced to the live surface dimensions,
+/// including same-aspect-ratio transitions.
+pub fn sync_output_to_surface(presenter: &dyn PresenterBackend, st: &mut DlCompositorState) {
+    let Some(sz) = presenter.query_surface_size() else { return };
+    if sz.width < 320 || sz.height < 240 {
         return;
     }
     let cur_phys = st.output_info.effective_physical_size();
-    if cur_phys.width == vw && cur_phys.height == vh {
+    if cur_phys.width == sz.width && cur_phys.height == sz.height {
         return;
     }
     let safe_phys = dl_core::Insets::new(
@@ -459,8 +365,8 @@ fn sync_output_to_surface(presenter: &EglPresenter, st: &mut DlCompositorState) 
     );
     let next = st.display_preset.output_info(
         st.output_info.id,
-        vw,
-        vh,
+        sz.width,
+        sz.height,
         st.scale_override,
         st.output_info.refresh_mhz,
         st.output_info.rotation,
@@ -487,82 +393,5 @@ fn dup_cloexec(fd: i32) -> io::Result<i32> {
         Err(io::Error::last_os_error())
     } else {
         Ok(dup)
-    }
-}
-
-#[cfg(all(test, target_os = "android"))]
-mod tests {
-    use super::*;
-    use std::io::{Read, Write};
-    use std::os::unix::fs::PermissionsExt;
-    use dl_core::{
-        DisplayCapabilities, GraphicsCapabilities, InputCapabilities, Insets,
-        IntegrationCapabilities, Rotation, Size, SystemCapabilities,
-    };
-
-    #[test]
-    fn ahb_bridge_socket_lifecycle_and_peer_check() {
-        let run_dir = std::env::temp_dir().join(format!("dl-ahb-srv-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&run_dir);
-        let output_info = OutputInfo::from_physical(
-            1,
-            Size::new(720, 1280),
-            120,
-            60_000,
-            Rotation::Normal,
-            Insets::zero(),
-        );
-        let caps = PlatformCapabilities {
-            graphics: GraphicsCapabilities {
-                hardware_acceleration: true,
-                dmabuf_import: false,
-                explicit_sync: true,
-                blur_supported: true,
-            },
-            display: DisplayCapabilities {
-                rotation: true,
-                multiple_outputs: false,
-                refresh_rate_control: false,
-                safe_area_insets: true,
-            },
-            input: InputCapabilities { touch: true, pointer: true, keyboard: true, stylus: false },
-            system: SystemCapabilities {
-                audio: false,
-                networking: false,
-                battery: false,
-                notifications: false,
-            },
-            integration: IntegrationCapabilities {
-                clipboard: false,
-                ime: false,
-                file_portal: false,
-            },
-        };
-        let srv = DlCompositorServer::new(&run_dir, "wayland-0", output_info, caps, None)
-            .expect("create DlCompositorServer");
-        let handle = srv.handle();
-        let ahb_sock = run_dir.join(crate::dmabuf_android::AHB_BRIDGE_SOCKET);
-        assert!(ahb_sock.exists(), "ahb-bridge.sock must be created");
-        let mode = fs::metadata(&ahb_sock).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "ahb-bridge.sock must be mode 0600");
-
-        let join = std::thread::spawn(move || srv.run().expect("server run"));
-        let mut client = UnixStream::connect(&ahb_sock).expect("connect ahb-bridge.sock");
-        client.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
-        let hdr = crate::dmabuf_android::AhbFrameHeader {
-            window_id: 1,
-            width: 64,
-            height: 64,
-            has_acquire_fence: false,
-        };
-        client.write_all(&hdr.encode()).expect("write header");
-        let mut reply = [9u8; 4];
-        client.read_exact(&mut reply).expect("read reply");
-        assert_eq!(reply, [0, 0, 0, 0], "no active EGL surface must cleanly reject AHB frame");
-
-        handle.shutdown();
-        join.join().expect("server thread join");
-        assert!(!ahb_sock.exists(), "ahb-bridge.sock must be removed on shutdown");
-        let _ = fs::remove_dir_all(&run_dir);
     }
 }

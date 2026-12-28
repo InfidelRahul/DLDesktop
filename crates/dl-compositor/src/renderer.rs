@@ -69,7 +69,7 @@ fn to_color32f(c: ColorRgba) -> Color32F {
     )
 }
 
-/// Wrapper for an opaque host native window (`ANativeWindow*` on Android).
+/// Wrapper for an opaque host native window handle (`EGLNativeWindowType`, etc.).
 struct RawNativeWindow {
     ptr: *mut c_void,
 }
@@ -184,7 +184,7 @@ impl EglPresenter {
         self.last_scene.clear();
     }
 
-    /// Attaches a native host window (`ANativeWindow*` on Android).
+    /// Attaches a native host window handle.
     ///
     /// # Safety
     ///
@@ -333,6 +333,58 @@ impl EglPresenter {
             .swap_buffers(damage.as_deref_mut())
             .map_err(|e| format!("swap_buffers failed: {e}"))?;
         Ok(true)
+    }
+}
+
+impl crate::presenter::PresenterBackend for EglPresenter {
+    fn set_theme_mode(&mut self, mode: ThemeMode) {
+        Self::set_theme_mode(self, mode);
+    }
+
+    unsafe fn attach_native_window(
+        &mut self,
+        output: &Output,
+        native_window: *mut c_void,
+    ) -> Result<(), String> {
+        Self::attach_native_window(self, output, native_window)
+    }
+
+    fn detach_surface(&mut self) {
+        Self::detach_surface(self);
+    }
+
+    fn has_surface(&self) -> bool {
+        Self::has_surface(self)
+    }
+
+    fn query_surface_size(&self) -> Option<dl_core::Size> {
+        let s = self.surface.as_ref()?;
+        let sz = s.get_size()?;
+        (sz.w > 0 && sz.h > 0).then(|| dl_core::Size::new(sz.w as u32, sz.h as u32))
+    }
+
+    fn caps(&self) -> dl_graphics::PresenterCaps {
+        dl_graphics::PresenterCaps {
+            dmabuf_import: true,
+            dmabuf_modifiers: true,
+            external_gpu_buffer_interop: false,
+            explicit_sync: false,
+            format_count: 0,
+        }
+    }
+
+    fn query_dmabuf_formats(&self) -> Vec<smithay::backend::allocator::Format> {
+        Vec::new()
+    }
+
+    fn destroy_buffers(&mut self, _destroyed_ids: Vec<smithay::reexports::wayland_server::backend::ObjectId>) {}
+
+    fn render_scene(&mut self, state: &DlCompositorState) -> Result<bool, String> {
+        Self::render_scene(self, state)
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
     }
 }
 

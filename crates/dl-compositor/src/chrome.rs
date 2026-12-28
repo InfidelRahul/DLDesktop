@@ -5,7 +5,7 @@ use dl_core::{ColorRgba, Rect};
 use dl_shell::{IconGlyph, SceneCommand};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace, PixelFormat, ShellIcon};
 
-pub(crate) struct RasterizedSpan {
+pub struct RasterizedSpan {
     pub logical_pos: (i32, i32),
     pub logical_size: (i32, i32),
     pub canvas: Canvas,
@@ -74,7 +74,7 @@ fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: Col
     canvas.draw_bootstrap_icon(rect, bi, color);
 }
 
-pub(crate) fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i32, i32), (i32, i32), u64)> {
+pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i32, i32), (i32, i32), u64)> {
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
@@ -186,7 +186,7 @@ pub(crate) fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Opt
     Some(((min_x, min_y), (lw, lh), h))
 }
 
-pub(crate) fn rasterize_span_to_canvas(
+pub fn rasterize_span_to_canvas(
     cmds: &[&SceneCommand],
     buf_scale: i32,
 ) -> Option<RasterizedSpan> {

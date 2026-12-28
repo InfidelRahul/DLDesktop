@@ -1,19 +1,22 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 [package]
 name = "dl-compositor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Portable Smithay-based multi-client Wayland compositor driven by dl-core"
+description = "Portable Smithay-based multi-client Wayland compositor driven by dl-core and dl-graphics"
+
+[features]
+default = ["linux-egl"]
+linux-egl = ["smithay/renderer_gl", "smithay/backend_egl"]
 
 [dependencies]
 dl-core = { path = "../dl-core" }
+dl-graphics = { path = "../dl-graphics" }
 dl-ipc = { path = "../dl-ipc" }
 dl-shell = { path = "../dl-shell" }
 dl-ui = { path = "../dl-ui" }
 smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop"] }
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop", "renderer_gl", "backend_egl"] }
 
 [dev-dependencies]
 wayland-client = "0.31"

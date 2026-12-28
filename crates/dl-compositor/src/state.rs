@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_core::{
-    DisplayPreset, DisplayScaleOverride, LayoutEngine, LayoutInputs, OutputInfo,
-    PlatformCapabilities, Point as DlPoint, Rect, Rotation, WindowId, WindowManager, WindowRole,
+    DisplayPreset, DisplayScaleOverride, GestureArbiter, GestureKind, GestureOwner, LayoutEngine,
+    LayoutInputs, OutputInfo, PlatformCapabilities, Point as DlPoint, Rect, Rotation, ScreenEdge,
+    WindowId, WindowManager, WindowRole,
 };
 use dl_shell::{SceneBuilder, SceneCommand, ShellAction, ShellState};
 use smithay::backend::input::ButtonState;
@@ -122,6 +123,7 @@ pub struct DlCompositorState {
     cascade_index: usize,
     pointer_pos: Point<f64, Logical>,
     grabbed_touch_slot: Option<i32>,
+    gesture_arbiter: GestureArbiter,
     last_resize_configure: HashMap<WindowId, Instant>,
     pending_resize_configures: HashMap<WindowId, Rect>,
     pub clients_connected: u64,
@@ -243,6 +245,7 @@ impl DlCompositorState {
             cascade_index: 0,
             pointer_pos: (0.0, 0.0).into(),
             grabbed_touch_slot: None,
+            gesture_arbiter: GestureArbiter::new(output_info.logical_size.width, output_info.logical_size.height),
             last_resize_configure: HashMap::new(),
             pending_resize_configures: HashMap::new(),
             clients_connected: 0,
@@ -297,7 +300,7 @@ impl DlCompositorState {
         });
         if changed {
             let _ = self.wm.set_metadata(id, title, app_id.clone());
-            // Apply macOS-style tall narrow initial geometry once `org.dl.settings` identifies itself.
+            // Apply balanced Horizon Glass initial geometry once `org.dl.settings` identifies itself.
             if !self.sized_windows.contains(&id) {
                 if let Some(aid) = app_id.as_deref().filter(|a| !a.is_empty()) {
                     self.sized_windows.insert(id);
@@ -559,6 +562,7 @@ impl DlCompositorState {
             || prev.safe_area != next.safe_area;
 
         self.output_info = next;
+        self.gesture_arbiter.set_viewport(next.logical_size.width, next.logical_size.height);
         self.shell.on_output_changed(self.output_info);
         let inputs = self.layout_inputs();
         self.top_bar_height = inputs.top_bar_height;
@@ -738,20 +742,24 @@ impl DlCompositorState {
             }
             HostCommand::TouchDown { slot, x, y, time_ms } => {
                 let loc: Point<f64, Logical> = (x, y).into();
+                let dl_pt = DlPoint { x: x as i32, y: y as i32 };
+                let _ = self.gesture_arbiter.touch_down(slot, dl_pt, time_ms);
                 if self.grabbed_touch_slot.is_none() {
                     let all = self.wm.all_windows();
                     let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
                     let actions = self.shell.on_pointer_down(
-                        DlPoint { x: x as i32, y: y as i32 },
+                        dl_pt,
                         self.wm.workspaces(),
                         &all,
                         self.wm.active_workspace(),
                         &top_first,
                     );
                     if !self.apply_shell_actions(actions) {
+                        self.gesture_arbiter.claim(GestureOwner::ShellChrome);
                         self.grabbed_touch_slot = Some(slot);
                         return;
                     }
+                    self.gesture_arbiter.claim(GestureOwner::Application);
                 } else if self.grabbed_touch_slot != Some(slot) {
                     return;
                 }
@@ -777,6 +785,13 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchMotion { slot, x, y, time_ms } => {
+                let gesture = self.gesture_arbiter.touch_motion(slot, DlPoint { x: x as i32, y: y as i32 }, time_ms);
+                if let Some(GestureKind::EdgeSwipe { edge: ScreenEdge::Right, delta }) = gesture {
+                    if delta > 64.0 && self.grabbed_touch_slot.is_none() {
+                        self.shell.mode = dl_shell::ShellMode::QuickSettings;
+                        return;
+                    }
+                }
                 if self.grabbed_touch_slot == Some(slot) {
                     let all = self.wm.all_windows();
                     let actions = self.shell.on_pointer_move(DlPoint { x: x as i32, y: y as i32 }, &all);
@@ -802,6 +817,7 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchUp { slot, time_ms } => {
+                let _ = self.gesture_arbiter.touch_up(slot, time_ms);
                 if self.grabbed_touch_slot == Some(slot) {
                     self.grabbed_touch_slot = None;
                     let actions = self.shell.on_pointer_up();
@@ -823,6 +839,7 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchCancel => {
+                let _ = self.gesture_arbiter.cancel_all();
                 self.grabbed_touch_slot = None;
                 let _ = self.shell.on_pointer_up();
                 self.flush_pending_resizes(true);

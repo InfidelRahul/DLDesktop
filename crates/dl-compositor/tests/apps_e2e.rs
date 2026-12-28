@@ -129,7 +129,7 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
             &format!("{bin} wl_shm commit"),
         );
 
-        // Tap real shell titlebar Close button (left-side macOS-style traffic light) -> app exits cleanly.
+        // Tap real shell titlebar Close button -> app exits cleanly.
         let close_x = updated.geometry.x as f64 + 22.0;
         let close_y = updated.geometry.y as f64 + 20.0;
         handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 100 }).unwrap();
