@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! High-level DLKit drawing context (`Painter`) built over `dl-ui::Canvas` and
+//! `dl-graphics` (`DamageTracker`, `RenderMetrics`, Horizon Glass materials).
+
+use dl_core::{ColorRgba, Point, Rect};
+use dl_graphics::{DamageTracker, MaterialClass, MaterialParams, RenderMetrics};
+use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
+
+use crate::focus::draw_focus_ring;
+use crate::icon_system::{draw_app_icon_direct, draw_bootstrap_compat, draw_glyph_cached, AppIconId, Appearance, IconName, IconVariant};
+use crate::runtime::text_input::TextDirection;
+use crate::theme::KitTheme;
+use crate::tokens::ElevationToken;
+
+#[derive(Clone, Copy, Debug)]
+struct PainterState {
+    tx: i32,
+    ty: i32,
+    clip: Option<Rect>,
+    opacity: f32,
+}
+
+/// High-level DPI-aware painting context with clip, transform, opacity stacks,
+/// partial damage tracking, and Horizon Glass rendering primitives.
+pub struct Painter<'a> {
+    canvas: &'a mut Canvas,
+    theme: &'a KitTheme,
+    damage: Option<&'a mut DamageTracker>,
+    metrics: Option<&'a mut RenderMetrics>,
+    stack: Vec<PainterState>,
+    current: PainterState,
+    direction: TextDirection,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(
+        canvas: &'a mut Canvas,
+        theme: &'a KitTheme,
+        damage: Option<&'a mut DamageTracker>,
+        metrics: Option<&'a mut RenderMetrics>,
+    ) -> Self {
+        let vp = Rect::new(
+            0,
+            0,
+            (canvas.width() as i32 / theme.scale.max(1)).max(1) as u32,
+            (canvas.height() as i32 / theme.scale.max(1)).max(1) as u32,
+        );
+        Self {
+            canvas,
+            theme,
+            damage,
+            metrics,
+            stack: Vec::new(),
+            current: PainterState { tx: 0, ty: 0, clip: Some(vp), opacity: 1.0 },
+            direction: TextDirection::Ltr,
+        }
+    }
+
+    pub fn theme(&self) -> &KitTheme {
+        self.theme
+    }
+
+    pub fn scale(&self) -> i32 {
+        self.theme.scale.max(1)
+    }
+
+    pub fn canvas_mut(&mut self) -> &mut Canvas {
+        self.canvas
+    }
+
+    pub fn direction(&self) -> TextDirection {
+        self.direction
+    }
+
+    pub fn set_direction(&mut self, dir: TextDirection) {
+        self.direction = dir;
+    }
+
+    pub fn current_opacity(&self) -> f32 {
+        self.current.opacity
+    }
+
+    pub fn current_clip(&self) -> Option<Rect> {
+        self.current.clip
+    }
+
+    pub fn save(&mut self) {
+        self.stack.push(self.current);
+    }
+
+    pub fn restore(&mut self) {
+        if let Some(prev) = self.stack.pop() {
+            self.current = prev;
+        }
+    }
+
+    pub fn translate(&mut self, dx: i32, dy: i32) {
+        self.current.tx = self.current.tx.saturating_add(dx);
+        self.current.ty = self.current.ty.saturating_add(dy);
+    }
+
+    pub fn push_clip(&mut self, rect: Rect) {
+        self.save();
+        let abs = self.to_logical_abs(rect);
+        self.current.clip = match self.current.clip {
+            Some(c) => intersect_rect(c, abs),
+            None => Some(abs),
+        };
+    }
+
+    pub fn push_opacity(&mut self, alpha: f32) {
+        self.save();
+        self.current.opacity = (self.current.opacity * alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    }
+
+    pub fn record_damage(&mut self, rect: Rect) {
+        let abs = self.to_logical_abs(rect);
+        if let Some(d) = self.damage.as_deref_mut() {
+            d.add_rect(abs);
+        }
+    }
+
+    pub fn clear(&mut self, color: ColorRgba) {
+        self.canvas.clear(self.apply_opacity(color));
+        if let Some(d) = self.damage.as_deref_mut() {
+            d.mark_full();
+        }
+    }
+
+    pub fn fill_rect(&mut self, rect: Rect, color: ColorRgba) {
+        let Some(clipped) = self.clip_logical(rect) else {
+            return;
+        };
+        let c = self.apply_opacity(color);
+        self.canvas.fill_rect(self.to_phys(clipped), c);
+    }
+
+    pub fn fill_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        fill: ColorRgba,
+        border: Option<ColorRgba>,
+    ) {
+        if self.clip_logical(rect).is_none() || self.current.opacity <= 0.002 {
+            return;
+        }
+        let s = self.scale();
+        let sf = s as f32;
+        let abs = self.to_logical_abs(rect);
+        let fill_c = self.apply_opacity(fill);
+        let border_c = border.map(|b| self.apply_opacity(b));
+        self.canvas.fill_rounded_rect(self.to_phys(abs), radius * sf, fill_c, border_c);
+    }
+
+    pub fn fill_rounded_gradient(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        top: ColorRgba,
+        bottom: ColorRgba,
+        border: Option<ColorRgba>,
+    ) {
+        if self.clip_logical(rect).is_none() || self.current.opacity <= 0.002 {
+            return;
+        }
+        let s = self.scale();
+        let sf = s as f32;
+        let abs = self.to_logical_abs(rect);
+        self.canvas.fill_rounded_rect_gradient(
+            self.to_phys(abs),
+            radius * sf,
+            self.apply_opacity(top),
+            self.apply_opacity(bottom),
+            border.map(|b| self.apply_opacity(b)),
+            None,
+        );
+    }
+
+    pub fn draw_elevation_shadow(&mut self, rect: Rect, radius: f32, elev: ElevationToken) {
+        if elev.alpha == 0 || self.current.opacity <= 0.002 {
+            return;
+        }
+        let s = self.scale();
+        let sf = s as f32;
+        let abs = self.to_logical_abs(Rect::new(rect.x, rect.y + elev.offset_y, rect.width, rect.height));
+        let alpha = ((elev.alpha as f32) * self.current.opacity).round().clamp(0.0, 255.0) as u8;
+        self.canvas.fill_rounded_rect_shadow(self.to_phys(abs), radius * sf, elev.blur_px * sf, s, alpha);
+    }
+
+    /// Draws a Horizon Glass surface resolving material tint, alpha, border, and specular edge.
+    pub fn draw_material(&mut self, rect: Rect, radius: f32, class: MaterialClass, elevation: ElevationToken) {
+        let params: MaterialParams = class.resolve(self.theme.mode, 76, dl_core::MaterialPolicy {
+            quality: dl_core::MaterialQuality::TranslucentFlat,
+            reduced_motion: false,
+            high_contrast: false,
+        });
+        let dark = self.theme.mode == dl_core::ThemeMode::Dark;
+        let base_alpha = (params.tint_alpha * 255.0).round().clamp(40.0, 250.0) as u8;
+        let top = if dark {
+            ColorRgba::rgba(36, 40, 52, base_alpha)
+        } else {
+            ColorRgba::rgba(255, 255, 255, base_alpha)
+        };
+        let bot = if dark {
+            ColorRgba::rgba(24, 27, 36, base_alpha.saturating_add(10))
+        } else {
+            ColorRgba::rgba(242, 245, 252, base_alpha.saturating_add(6))
+        };
+        let border = ColorRgba::rgba(
+            if dark { 255 } else { 18 },
+            if dark { 255 } else { 22 },
+            if dark { 255 } else { 40 },
+            (params.border_alpha * 255.0).round() as u8,
+        );
+        self.draw_elevation_shadow(rect, radius, elevation);
+        self.fill_rounded_gradient(rect, radius, top, bot, Some(border));
+    }
+
+    pub fn draw_line(&mut self, p0: Point, p1: Point, color: ColorRgba) {
+        let c = self.apply_opacity(color);
+        if c.a == 0 {
+            return;
+        }
+        let s = self.scale();
+        let a = Point { x: (p0.x + self.current.tx) * s, y: (p0.y + self.current.ty) * s };
+        let b = Point { x: (p1.x + self.current.tx) * s, y: (p1.y + self.current.ty) * s };
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let steps = dx.abs().max(dy.abs()).max(1);
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let px = (a.x as f32 + dx as f32 * t).round() as i32;
+            let py = (a.y as f32 + dy as f32 * t).round() as i32;
+            self.canvas.blend_pixel(px, py, c, 1.0);
+        }
+    }
+
+    pub fn draw_polyline(&mut self, pts: &[Point], color: ColorRgba) {
+        for pair in pts.windows(2) {
+            self.draw_line(pair[0], pair[1], color);
+        }
+    }
+
+    /// Renders a circular progress arc or indeterminate spinner ring.
+    pub fn draw_arc_ring(
+        &mut self,
+        center: Point,
+        radius: f32,
+        thickness: f32,
+        start_rad: f32,
+        sweep_rad: f32,
+        color: ColorRgba,
+    ) {
+        let c = self.apply_opacity(color);
+        if c.a == 0 || radius <= 0.5 || sweep_rad.abs() <= 0.001 {
+            return;
+        }
+        let s = self.scale();
+        let sf = s as f32;
+        let cx = (center.x + self.current.tx) as f32 * sf;
+        let cy = (center.y + self.current.ty) as f32 * sf;
+        let r = radius * sf;
+        let half_t = (thickness * sf * 0.5).max(0.75);
+        let steps = ((r * sweep_rad.abs()) * 1.5).ceil().max(12.0) as usize;
+        for i in 0..=steps {
+            let a = start_rad + sweep_rad * (i as f32 / steps as f32);
+            let px = cx + a.cos() * r;
+            let py = cy + a.sin() * r;
+            let d = half_t.ceil() as i32;
+            for oy in -d..=d {
+                for ox in -d..=d {
+                    let dist = ((ox * ox + oy * oy) as f32).sqrt();
+                    let cov = (half_t + 0.5 - dist).clamp(0.0, 1.0);
+                    if cov > 0.01 {
+                        self.canvas.blend_pixel(px.round() as i32 + ox, py.round() as i32 + oy, c, cov);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn draw_text(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: ColorRgba,
+        face: FontFace,
+        px: f32,
+        max_width: Option<u32>,
+    ) {
+        let c = self.apply_opacity(color);
+        if c.a == 0 || text.is_empty() {
+            return;
+        }
+        let s = self.scale();
+        let sf = s as f32;
+        let abs_x = (x + self.current.tx) * s;
+        let abs_y = (y + self.current.ty) * s;
+        let mw = max_width.map(|w| w.saturating_mul(s as u32));
+        self.canvas.draw_text_ttf(abs_x, abs_y, text, c, face, px * sf, mw);
+    }
+
+    pub fn draw_text_centered(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        color: ColorRgba,
+        face: FontFace,
+        px: f32,
+    ) {
+        if self.clip_logical(rect).is_none() || text.is_empty() {
+            return;
+        }
+        let c = self.apply_opacity(color);
+        let abs = self.to_logical_abs(rect);
+        self.canvas.draw_text_ttf_centered(self.to_phys(abs), text, c, face, px * self.scale() as f32, false);
+    }
+
+    pub fn measure_text(&self, text: &str, face: FontFace, px: f32) -> f32 {
+        FontAtlas::for_face(face).measure_width(text, px)
+    }
+
+    pub fn draw_text_vcentered(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        color: ColorRgba,
+        face: FontFace,
+        px: f32,
+    ) {
+        if self.clip_logical(rect).is_none() || text.is_empty() {
+            return;
+        }
+        let s = self.scale();
+        let sf = s as f32;
+        let atlas = FontAtlas::for_face(face);
+        let abs = self.to_logical_abs(rect);
+        let ty = atlas.centered_text_y(abs.y * s, abs.height * s as u32, px * sf);
+        let x = if self.direction.is_rtl() {
+            let tw = atlas.measure_width(text, px * sf).ceil() as i32;
+            ((abs.right() * s) - tw).max(abs.x * s)
+        } else {
+            abs.x * s
+        };
+        self.canvas.draw_text_ttf(
+            x,
+            ty,
+            text,
+            self.apply_opacity(color),
+            face,
+            px * sf,
+            Some(abs.width.saturating_mul(s as u32)),
+        );
+    }
+
+    pub fn draw_icon(&mut self, rect: Rect, icon: IconName, variant: IconVariant, color: ColorRgba) {
+        if self.clip_logical(rect).is_none() {
+            return;
+        }
+        let abs = self.to_logical_abs(rect);
+        let c = self.apply_opacity(color);
+        draw_glyph_cached(self.canvas, self.to_phys(abs), icon, variant, c, self.theme.tokens.accent);
+    }
+
+    pub fn draw_bootstrap_icon(&mut self, rect: Rect, icon: BootstrapIcon, color: ColorRgba) {
+        if self.clip_logical(rect).is_none() {
+            return;
+        }
+        let abs = self.to_logical_abs(rect);
+        draw_bootstrap_compat(self.canvas, self.to_phys(abs), icon, self.apply_opacity(color));
+    }
+
+    pub fn draw_app_icon(&mut self, rect: Rect, id: AppIconId) {
+        if self.clip_logical(rect).is_none() {
+            return;
+        }
+        let appearance = if self.theme.mode == dl_core::ThemeMode::Dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        };
+        let abs = self.to_logical_abs(rect);
+        draw_app_icon_direct(self.canvas, self.to_phys(abs), id, appearance);
+    }
+
+    pub fn draw_focus_ring(&mut self, rect: Rect, radius: f32) {
+        let abs = self.to_logical_abs(rect);
+        draw_focus_ring(self.canvas, abs, radius, self.theme);
+    }
+
+    pub fn record_frame_time(&mut self, elapsed_us: u64) {
+        if let Some(m) = self.metrics.as_deref_mut() {
+            m.record_frame(elapsed_us);
+        }
+    }
+
+    pub fn to_logical_abs(&self, rect: Rect) -> Rect {
+        Rect::new(
+            rect.x.saturating_add(self.current.tx),
+            rect.y.saturating_add(self.current.ty),
+            rect.width,
+            rect.height,
+        )
+    }
+
+    fn clip_logical(&self, rect: Rect) -> Option<Rect> {
+        let abs = self.to_logical_abs(rect);
+        match self.current.clip {
+            Some(c) => intersect_rect(abs, c),
+            None => Some(abs),
+        }
+    }
+
+    fn to_phys(&self, logical: Rect) -> Rect {
+        let s = self.scale();
+        Rect::new(
+            logical.x * s,
+            logical.y * s,
+            logical.width.saturating_mul(s as u32),
+            logical.height.saturating_mul(s as u32),
+        )
+    }
+
+    fn apply_opacity(&self, c: ColorRgba) -> ColorRgba {
+        let a = ((c.a as f32) * self.current.opacity).round().clamp(0.0, 255.0) as u8;
+        c.with_alpha(a)
+    }
+}
+
+fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = a.right().min(b.right());
+    let y1 = a.bottom().min(b.bottom());
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
+}

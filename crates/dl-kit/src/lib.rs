@@ -6,6 +6,7 @@
 //! `dl-shell` or `dl-compositor` internals.
 
 pub mod a11y;
+pub mod components;
 pub mod controls;
 pub mod data;
 pub mod feedback;
@@ -19,6 +20,7 @@ pub mod layout;
 pub mod media;
 pub mod navigation;
 pub mod overlays;
+pub mod runtime;
 pub mod settings;
 pub mod surfaces;
 pub mod system_ui;
@@ -26,6 +28,12 @@ pub mod theme;
 pub mod tokens;
 pub mod widgets;
 pub mod window_kit;
+
+#[cfg(feature = "wayland")]
+pub mod wayland_host;
+
+#[cfg(feature = "wayland")]
+pub use wayland_host::run_application;
 
 pub use a11y::{A11yNode, A11yRole, A11yTree, LiveRegion};
 pub use controls::{

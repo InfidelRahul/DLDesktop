@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Comprehensive display-free tests for the DLKit retained application framework.
+
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use dl_core::{AccentColor, Point, Rect, Size, ThemeMode};
+use dl_kit::components::*;
+use dl_kit::controls::{ButtonVariant, CheckState};
+use dl_kit::layout::InsetsPx;
+use dl_kit::overlays::DialogKind;
+use dl_kit::runtime::*;
+use dl_ui::{Canvas, PixelFormat};
+
+struct LifecycleTracker {
+    mounts: Rc<Cell<usize>>,
+    updates: Rc<Cell<usize>>,
+    unmounts: Rc<Cell<usize>>,
+    env_changes: Rc<Cell<usize>>,
+    events: Rc<RefCell<Vec<EventPhase>>>,
+    stop_at_capture: bool,
+}
+
+impl Component for LifecycleTracker {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(120), constraints.max_h.min(48))
+    }
+
+    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
+        vec![bounds; children.len()]
+    }
+
+    fn on_mount(&mut self, _: NodeId, _: &Environment) {
+        self.mounts.set(self.mounts.get() + 1);
+    }
+
+    fn on_update(&mut self, _: NodeId, _: &Environment) {
+        self.updates.set(self.updates.get() + 1);
+    }
+
+    fn on_unmount(&mut self, _: NodeId) {
+        self.unmounts.set(self.unmounts.get() + 1);
+    }
+
+    fn on_environment_changed(&mut self, _: &Environment) {
+        self.env_changes.set(self.env_changes.get() + 1);
+    }
+
+    fn handle_event(&mut self, _: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        self.events.borrow_mut().push(ctx.phase);
+        if self.stop_at_capture && ctx.phase == EventPhase::Capture {
+            EventOutcome::StopPropagation
+        } else {
+            EventOutcome::Ignored
+        }
+    }
+}
+
+struct DemoApp {
+    started: bool,
+    activated: usize,
+    suspended: usize,
+    resumed: usize,
+    shut_down: bool,
+    saved_count: Rc<Cell<usize>>,
+    win_a: Option<WindowId>,
+    win_b: Option<WindowId>,
+}
+
+impl Application for DemoApp {
+    fn on_startup(&mut self, ctx: &mut AppContext) {
+        self.started = true;
+        let saved_ref = Rc::clone(&self.saved_count);
+        ctx.commands.register(
+            CommandDescriptor::new(std_commands::file_save(), "Save")
+                .shortcut(Shortcut::ctrl(keycode::KEY_S, "S")),
+            move |_| saved_ref.set(saved_ref.get() + 1),
+        );
+        ctx.menu_bar = MenuBarModel::new().add_menu(
+            MenuModel::new("File")
+                .push(MenuNode::action(std_commands::file_save()))
+                .separator()
+                .push(MenuNode::action(std_commands::app_quit())),
+        );
+        let a = ctx.create_window(WindowOptions {
+            title: "Main".into(),
+            restore_key: Some("main".into()),
+            initial_size: Size::new(640, 480),
+            ..WindowOptions::default()
+        });
+        let b = ctx.create_window(WindowOptions {
+            title: "Inspector".into(),
+            restore_key: Some("inspector".into()),
+            initial_size: Size::new(320, 480),
+            ..WindowOptions::default()
+        });
+        self.win_a = Some(a);
+        self.win_b = Some(b);
+
+        if let Some(win) = ctx.window_mut(a) {
+            let root = win.tree.insert(StackComponent::column(12).padding(InsetsPx::all(16)));
+            let title = win.tree.insert(LabelComponent::heading("Workspace", 18.0));
+            let btn = win.tree.insert(
+                ButtonComponent::primary("Save")
+                    .command(std_commands::file_save()),
+            );
+            let sw = win.tree.insert(SwitchComponent::new("Dark Mode", true));
+            let tf = win.tree.insert(TextFieldComponent::new("Name"));
+            win.tree.add_child(root, title);
+            win.tree.add_child(root, btn);
+            win.tree.add_child(root, sw);
+            win.tree.add_child(root, tf);
+            win.set_root(root);
+        }
+    }
+
+    fn on_activate(&mut self, _: &mut AppContext) { self.activated += 1; }
+    fn on_suspend(&mut self, _: &mut AppContext) { self.suspended += 1; }
+    fn on_resume(&mut self, _: &mut AppContext) { self.resumed += 1; }
+    fn on_shutdown(&mut self, _: &mut AppContext) { self.shut_down = true; }
+}
+
+#[test]
+fn app_lifecycle_multi_window_commands_menus_and_restore() {
+    let saved = Rc::new(Cell::new(0));
+    let app = DemoApp {
+        started: false,
+        activated: 0,
+        suspended: 0,
+        resumed: 0,
+        shut_down: false,
+        saved_count: Rc::clone(&saved),
+        win_a: None,
+        win_b: None,
+    };
+    let mut harness = TestHarness::new(app, Size::new(640, 480));
+    assert!(harness.runtime.app.started);
+    assert_eq!(harness.runtime.ctx.phase, AppPhase::Active);
+    assert_eq!(harness.runtime.ctx.window_ids().len(), 2);
+
+    // Shortcut command routing.
+    harness.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_S,
+        text: None,
+        modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
+        repeat: false,
+    });
+    assert_eq!(saved.get(), 1);
+
+    // Dynamic menu resolves against live command registry.
+    let file_menu = harness.runtime.ctx.menu_bar.find_menu("File").unwrap();
+    let entries = file_menu.resolve(&harness.runtime.ctx.commands);
+    assert_eq!(entries.len(), 3);
+    assert!(matches!(&entries[0], ResolvedMenuEntry::Action { label, shortcut: Some(sc), enabled: true, .. } if label == "Save" && sc == "Ctrl+S"));
+
+    // Suspend/resume/active window switch.
+    let wb = harness.runtime.app.win_b.unwrap();
+    harness.runtime.ctx.set_active_window(wb);
+    assert_eq!(harness.runtime.ctx.active_window(), Some(wb));
+    harness.runtime.suspend();
+    assert_eq!(harness.runtime.ctx.phase, AppPhase::Suspended);
+    harness.runtime.resume();
+    assert_eq!(harness.runtime.ctx.phase, AppPhase::Active);
+    assert_eq!(harness.runtime.app.suspended, 1);
+    assert_eq!(harness.runtime.app.resumed, 1);
+
+    // Theme + scale propagation.
+    harness.runtime.ctx.set_theme(ThemeMode::Light, AccentColor::Purple);
+    harness.runtime.ctx.window_mut(harness.runtime.app.win_a.unwrap()).unwrap().set_scale(2);
+    let env = *harness.runtime.ctx.window(harness.runtime.app.win_a.unwrap()).unwrap().tree.environment();
+    assert_eq!(env.theme_mode, ThemeMode::Light);
+    assert_eq!(env.accent, AccentColor::Purple);
+    assert_eq!(env.scale, 2);
+
+    // Graceful shutdown captures session restore metadata.
+    harness.runtime.shutdown();
+    assert!(harness.runtime.app.shut_down);
+    assert_eq!(harness.runtime.ctx.phase, AppPhase::Terminated);
+    assert_eq!(harness.runtime.ctx.restored_windows.len(), 2);
+}
+
+#[test]
+fn component_lifecycle_capture_bubble_and_generational_removal() {
+    let mounts = Rc::new(Cell::new(0));
+    let updates = Rc::new(Cell::new(0));
+    let unmounts = Rc::new(Cell::new(0));
+    let envs = Rc::new(Cell::new(0));
+    let phases = Rc::new(RefCell::new(Vec::new()));
+
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(LifecycleTracker {
+        mounts: Rc::clone(&mounts),
+        updates: Rc::clone(&updates),
+        unmounts: Rc::clone(&unmounts),
+        env_changes: Rc::clone(&envs),
+        events: Rc::clone(&phases),
+        stop_at_capture: false,
+    });
+    let child = tree.insert(LifecycleTracker {
+        mounts: Rc::clone(&mounts),
+        updates: Rc::clone(&updates),
+        unmounts: Rc::clone(&unmounts),
+        env_changes: Rc::clone(&envs),
+        events: Rc::clone(&phases),
+        stop_at_capture: false,
+    });
+    tree.add_child(root, child);
+    tree.set_root(root);
+    tree.layout(Size::new(200, 100));
+    assert_eq!(mounts.get(), 2);
+    // Viewport width 200 transitions default Expanded -> Compact responsive class.
+    assert_eq!(envs.get(), 2);
+
+    // Verify Capture -> Target -> Bubble order.
+    tree.dispatch_event(UiEvent::PointerDown {
+        pos: Point { x: 10, y: 10 },
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::NONE,
+        click_count: 1,
+    });
+    assert_eq!(*phases.borrow(), vec![EventPhase::Capture, EventPhase::Target, EventPhase::Bubble]);
+
+    // Clean layout pass skipped when nothing changed.
+    let before = tree.layout_passes();
+    tree.layout(Size::new(200, 100));
+    assert_eq!(tree.layout_passes(), before);
+
+    // Environment propagation notifies every node.
+    let mut env = *tree.environment();
+    env.high_contrast = true;
+    env.reduce_motion = true;
+    tree.set_environment(env);
+    assert_eq!(envs.get(), 4);
+
+    // Update triggers `on_update`.
+    tree.update::<LifecycleTracker, _>(child, DirtyFlags::PAINT, |_| {});
+    assert_eq!(updates.get(), 1);
+
+    // Capture StopPropagation halts before Target/Bubble.
+    phases.borrow_mut().clear();
+    tree.update::<LifecycleTracker, _>(root, DirtyFlags::NONE, |t| t.stop_at_capture = true);
+    tree.dispatch_event(UiEvent::PointerDown {
+        pos: Point { x: 10, y: 10 },
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::NONE,
+        click_count: 1,
+    });
+    assert_eq!(*phases.borrow(), vec![EventPhase::Capture]);
+
+    // Removal invokes `on_unmount` and invalidates stale generational handle.
+    tree.remove(child);
+    assert_eq!(unmounts.get(), 1);
+    assert!(!tree.is_alive(child));
+}
+
+#[test]
+fn modal_dialog_traps_keyboard_pointer_and_accessibility_focus() {
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(OverlayContainerComponent);
+    let bg_btn = tree.insert(ButtonComponent::new("Background"));
+    let modal = tree.insert(DialogComponent::new(DialogKind::Confirm, "Delete?", "Cannot undo"));
+    let cancel_btn = tree.insert(ButtonComponent::new("Cancel"));
+    let ok_btn = tree.insert(ButtonComponent::new("Delete").variant(ButtonVariant::Destructive));
+
+    tree.add_child(root, bg_btn);
+    tree.add_child(modal, cancel_btn);
+    tree.add_child(modal, ok_btn);
+    tree.add_child(root, modal);
+    tree.set_root(root);
+    tree.layout(Size::new(640, 480));
+
+    assert!(tree.is_modal_active());
+    // Tab traversal cycles strictly inside modal (never escapes to `bg_btn`).
+    let f1 = tree.focus_next();
+    let f2 = tree.focus_next();
+    let f3 = tree.focus_next();
+    assert_ne!(f1, Some(bg_btn));
+    assert_ne!(f2, Some(bg_btn));
+    assert_eq!(f1, f3);
+
+    // Accessibility tree excludes background button behind active modal.
+    let labels: Vec<String> = tree.last_a11y_tree.nodes.iter().map(|n| n.label.clone()).collect();
+    assert!(labels.contains(&"Delete?".to_owned()));
+    assert!(labels.contains(&"Cancel".to_owned()));
+    assert!(!labels.contains(&"Background".to_owned()));
+
+    // Hiding modal restores focusable background + semantics.
+    tree.set_visible(modal, false);
+    assert!(!tree.is_modal_active());
+    tree.rebuild_semantics();
+    assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Background"));
+}
+
+#[test]
+fn controls_text_clipboard_virtualized_list_and_command_palette() {
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(StackComponent::column(8));
+    let tf = tree.insert(TextFieldComponent::new("Email"));
+    let cb = tree.insert(CheckboxComponent::new("Agree", CheckState::Indeterminate));
+    let list_data: Vec<(String, String)> = (0..10_000).map(|i| (format!("Row {i}"), "payload".into())).collect();
+    let lv = tree.insert(ListViewComponent::new(list_data, 40));
+    let sp = tree.insert(SpinnerComponent::default());
+
+    tree.add_child(root, tf);
+    tree.add_child(root, cb);
+    tree.add_child(root, lv);
+    tree.add_child(root, sp);
+    tree.set_root(root);
+    tree.layout(Size::new(500, 480));
+
+    // Focus TextField, type, select all, copy, paste.
+    tree.set_focus(tf);
+    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_A, text: Some("hi".into()), modifiers: Modifiers::NONE, repeat: false });
+    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_A, text: None, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, repeat: false });
+    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_C, text: None, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, repeat: false });
+    assert_eq!(tree.take_clipboard_mirror().as_deref(), Some("hi"));
+    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::END, text: None, modifiers: Modifiers::NONE, repeat: false });
+    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_V, text: None, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, repeat: false });
+    assert_eq!(tree.get::<TextFieldComponent>(tf).unwrap().buffer.text(), "hihi");
+
+    // IME preedit/commit inside TextField.
+    tree.dispatch_event(UiEvent::Ime(ImeEvent::Commit("!".into())));
+    assert_eq!(tree.get::<TextFieldComponent>(tf).unwrap().buffer.text(), "hihi!");
+
+    // Indeterminate checkbox toggles cleanly to Checked.
+    tree.set_focus(cb);
+    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::SPACE, text: None, modifiers: Modifiers::NONE, repeat: false });
+    assert_eq!(tree.get::<CheckboxComponent>(cb).unwrap().state, CheckState::Checked);
+
+    // Virtualized 10,000-item list paints strictly the visible viewport window.
+    let mut canvas = Canvas::new(500, 480, PixelFormat::Argb8888);
+    let theme = tree.environment().to_kit_theme();
+    {
+        let mut painter = Painter::new(&mut canvas, &theme, None, None);
+        tree.paint(&mut painter);
+    }
+    let rendered = tree.get::<ListViewComponent>(lv).unwrap().last_rendered_count.get();
+    assert!(rendered > 0 && rendered < 25, "expected O(visible) rows, got {rendered}");
+
+    // Touch target check honors >=48px on touch-first environment.
+    assert!(tree.environment().min_hit_target() >= 48);
+
+    // Command palette matches registered descriptors fuzzily.
+    let pal = CommandPaletteComponent {
+        query: "sv".into(),
+        commands: vec![
+            CommandDescriptor::new(std_commands::file_save(), "Save Document"),
+            CommandDescriptor::new(std_commands::app_quit(), "Quit App"),
+        ],
+        selected: 0,
+    };
+    assert_eq!(pal.matches()[0].title, "Save Document");
+}
+
+#[test]
+fn performance_baseline_layout_and_virtual_scroll_benchmark() {
+    let items: Vec<(String, String)> = (0..10_000).map(|i| (format!("Item {i}"), format!("Value {i}"))).collect();
+    let mut tree = ComponentTree::new(Environment::default());
+    let lv = tree.insert(ListViewComponent::new(items, 40));
+    tree.set_root(lv);
+
+    let t0 = std::time::Instant::now();
+    tree.layout(Size::new(720, 600));
+    let layout_us = t0.elapsed().as_micros();
+
+    let mut canvas = Canvas::new(720, 600, PixelFormat::Argb8888);
+    let theme = tree.environment().to_kit_theme();
+    let t1 = std::time::Instant::now();
+    {
+        let mut painter = Painter::new(&mut canvas, &theme, None, None);
+        tree.paint(&mut painter);
+    }
+    let paint_us = t1.elapsed().as_micros();
+    let rendered = tree.get::<ListViewComponent>(lv).unwrap().last_rendered_count.get();
+    println!("bench: 10k virtualized list layout={layout_us}us paint={paint_us}us rendered_rows={rendered}");
+    assert!(rendered <= 20);
+}

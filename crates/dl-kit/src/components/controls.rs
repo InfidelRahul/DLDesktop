@@ -1,0 +1,1068 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Stateful interactive standard controls implementing `Component`.
+
+use std::any::Any;
+
+use dl_core::{ColorRgba, Point, Rect};
+use dl_ui::FontFace;
+
+use crate::a11y::{A11yNode, A11yRole};
+use crate::controls::{ButtonVariant, CheckState};
+use crate::icon_system::{IconName, IconVariant};
+use crate::runtime::command::CommandId;
+use crate::runtime::event::{keycode, A11yAction, EventOutcome, EventPhase, PointerButton, UiEvent};
+use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
+use crate::runtime::painter::Painter;
+use crate::runtime::tree::{Component, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction};
+use crate::tokens::RadiusScale;
+
+/// Button supporting variants, icon-only mode, loading state, keyboard activation,
+/// command dispatch, and optional callback.
+pub struct ButtonComponent {
+    pub label: String,
+    pub icon: Option<IconName>,
+    pub variant: ButtonVariant,
+    pub loading: bool,
+    pub command: Option<CommandId>,
+    pub on_click: Option<Box<dyn FnMut()>>,
+}
+
+impl ButtonComponent {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            variant: ButtonVariant::Secondary,
+            loading: false,
+            command: None,
+            on_click: None,
+        }
+    }
+
+    pub fn variant(mut self, v: ButtonVariant) -> Self {
+        self.variant = v;
+        self
+    }
+
+    pub fn primary(label: impl Into<String>) -> Self {
+        Self::new(label).variant(ButtonVariant::Primary)
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn command(mut self, cmd: impl Into<CommandId>) -> Self {
+        self.command = Some(cmd.into());
+        self
+    }
+
+    pub fn on_click(mut self, cb: impl FnMut() + 'static) -> Self {
+        self.on_click = Some(Box::new(cb));
+        self
+    }
+
+    fn activate(&mut self, ctx: &mut EventContext<'_>) {
+        if self.loading || !ctx.interaction.enabled {
+            return;
+        }
+        if let Some(cmd) = &self.command {
+            ctx.emit_command(cmd.clone());
+        }
+        if let Some(cb) = &mut self.on_click {
+            cb();
+        }
+        ctx.request_repaint();
+    }
+}
+
+impl Component for ButtonComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let px = env.text_base_px;
+        let text_w = dl_ui::FontAtlas::for_face(FontFace::SansBold).measure_width(&self.label, px).ceil() as u32;
+        let icon_w = if self.icon.is_some() { if self.label.is_empty() { 20 } else { 22 } } else { 0 };
+        let pad_x = if self.label.is_empty() { 20 } else { 28 };
+        let w = (text_w + icon_w + pad_x).max(env.min_hit_target());
+        let h = env.min_hit_target().max(36);
+        let sz = constraints.clamp(w, h);
+        MeasureResult::with_baseline(sz.width, sz.height, sz.height / 2 + 4)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let (bg, fg, border) = match self.variant {
+            ButtonVariant::Primary => {
+                let b = if state.pressed { theme.tokens.accent.scale_brightness(0.84) } else if state.hovered { theme.tokens.accent.scale_brightness(1.08) } else { theme.tokens.accent };
+                (b, b.on_color(), None)
+            }
+            ButtonVariant::Secondary => (
+                if state.pressed || state.hovered { theme.control_hover } else { theme.control_bg },
+                theme.tokens.text_primary,
+                Some(theme.divider),
+            ),
+            ButtonVariant::Tertiary => (
+                if state.pressed || state.hovered { theme.control_bg } else { ColorRgba::rgba(0, 0, 0, 0) },
+                theme.tokens.accent,
+                None,
+            ),
+            ButtonVariant::Destructive => {
+                let red = ColorRgba::rgb(220, 62, 62);
+                let b = if state.pressed { red.scale_brightness(0.84) } else { red };
+                (b, ColorRgba::rgb(255, 255, 255), None)
+            }
+        };
+        let bg = if !state.enabled { bg.with_alpha(bg.a / 2) } else { bg };
+        let fg = if !state.enabled { theme.tokens.text_tertiary } else { fg };
+        if bg.a > 0 || border.is_some() {
+            painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, bg, border);
+        }
+        let text = if self.loading { "Loading..." } else { self.label.as_str() };
+        let face = if matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Destructive) {
+            FontFace::SansBold
+        } else {
+            FontFace::Sans
+        };
+        if let Some(ic) = self.icon.filter(|_| !self.loading) {
+            let id = 16u32;
+            let iy = bounds.y + ((bounds.height.saturating_sub(id)) / 2) as i32;
+            if text.is_empty() {
+                let ix = bounds.x + ((bounds.width.saturating_sub(id)) / 2) as i32;
+                painter.draw_icon(Rect::new(ix, iy, id, id), ic, IconVariant::Outline, fg);
+            } else {
+                let ix = bounds.x + 12;
+                painter.draw_icon(Rect::new(ix, iy, id, id), ic, IconVariant::Outline, fg);
+                let tr = Rect::new(ix + id as i32 + 7, bounds.y, bounds.width.saturating_sub(id + 26), bounds.height);
+                painter.draw_text_vcentered(tr, text, fg, face, env.text_base_px);
+            }
+        } else {
+            painter.draw_text_centered(bounds, text, fg, face, env.text_base_px);
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerUp { button: PointerButton::Primary, pos, .. }
+            | UiEvent::TouchUp { pos, .. } => {
+                if ctx.bounds.contains(*pos) {
+                    self.activate(ctx);
+                    return EventOutcome::StopPropagation;
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::KeyDown { keycode: code, .. } if matches!(*code, keycode::ENTER | keycode::SPACE) => {
+                self.activate(ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::Accessibility(A11yAction::Activate) => {
+                self.activate(ctx);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::button(id.raw(), if self.label.is_empty() { "Button" } else { &self.label }, bounds, state.focused);
+        n.disabled = !state.enabled || self.loading;
+        Some(n)
+    }
+}
+
+/// Split button exposing independent primary and dropdown actions.
+pub struct SplitButtonComponent {
+    pub label: String,
+    pub variant: ButtonVariant,
+    pub primary_command: Option<CommandId>,
+    pub dropdown_command: Option<CommandId>,
+    pub dropdown_open: bool,
+}
+
+impl Component for SplitButtonComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold).measure_width(&self.label, env.text_base_px).ceil() as u32;
+        let sz = constraints.clamp((tw + 62).max(96), env.min_hit_target().max(36));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let drop_w = 32u32.min(bounds.width / 3);
+        let main_r = Rect::new(bounds.x, bounds.y, bounds.width.saturating_sub(drop_w + 1), bounds.height);
+        let drop_r = Rect::new(main_r.right() + 1, bounds.y, drop_w, bounds.height);
+        let theme = *painter.theme();
+        let bg = match self.variant {
+            ButtonVariant::Primary => theme.tokens.accent,
+            ButtonVariant::Destructive => ColorRgba::rgb(220, 62, 62),
+            _ => theme.control_bg,
+        };
+        let fg = bg.on_color();
+        painter.fill_rounded_rect(main_r, RadiusScale::DEFAULT.control, bg, Some(theme.divider));
+        painter.fill_rounded_rect(drop_r, RadiusScale::DEFAULT.control, bg, Some(theme.divider));
+        painter.draw_text_centered(main_r, &self.label, fg, FontFace::SansBold, env.text_base_px);
+        let ic = Rect::new(drop_r.x + (drop_r.width as i32 - 14) / 2, drop_r.y + (drop_r.height as i32 - 14) / 2, 14, 14);
+        painter.draw_icon(ic, IconName::ChevronDown, IconVariant::Outline, fg);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        let drop_w = 32u32.min(ctx.bounds.width / 3);
+        let split_x = ctx.bounds.right() - drop_w as i32;
+        if let UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } = event {
+            if pos.x >= split_x {
+                self.dropdown_open = !self.dropdown_open;
+                if let Some(cmd) = &self.dropdown_command {
+                    ctx.emit_command(cmd.clone());
+                }
+            } else if let Some(cmd) = &self.primary_command {
+                ctx.emit_command(cmd.clone());
+            }
+            ctx.request_repaint();
+            return EventOutcome::StopPropagation;
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::button(id.raw(), &self.label, bounds, state.focused);
+        n.value_text = Some(if self.dropdown_open { "expanded" } else { "collapsed" }.into());
+        Some(n)
+    }
+}
+
+/// Interactive switch / toggle with optional label and description.
+pub struct SwitchComponent {
+    pub label: String,
+    pub description: Option<String>,
+    pub checked: bool,
+    pub on_change: Option<Box<dyn FnMut(bool)>>,
+}
+
+impl SwitchComponent {
+    pub fn new(label: impl Into<String>, checked: bool) -> Self {
+        Self { label: label.into(), description: None, checked, on_change: None }
+    }
+
+    pub fn description(mut self, desc: impl Into<String>) -> Self {
+        self.description = Some(desc.into());
+        self
+    }
+
+    pub fn on_change(mut self, cb: impl FnMut(bool) + 'static) -> Self {
+        self.on_change = Some(Box::new(cb));
+        self
+    }
+
+    fn toggle(&mut self, ctx: &mut EventContext<'_>) {
+        self.checked = !self.checked;
+        if let Some(cb) = &mut self.on_change {
+            cb(self.checked);
+        }
+        ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        ctx.announce(format!("{} {}", self.label, if self.checked { "on" } else { "off" }), false);
+    }
+}
+
+impl Component for SwitchComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let h = if self.description.is_some() { 52 } else { env.min_hit_target().max(40) };
+        let w = constraints.max_w.min(480).max(160);
+        let sz = constraints.clamp(w, h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let sw_w = 44u32;
+        let sw_h = 24u32;
+        let sw_x = if env.direction.is_rtl() { bounds.x } else { bounds.right() - sw_w as i32 };
+        let sw_r = Rect::new(sw_x, bounds.y + (bounds.height as i32 - sw_h as i32) / 2, sw_w, sw_h);
+        let text_x = if env.direction.is_rtl() { bounds.x + sw_w as i32 + 12 } else { bounds.x };
+        let text_w = bounds.width.saturating_sub(sw_w + 14);
+        let fg = if state.enabled { theme.tokens.text_primary } else { theme.tokens.text_tertiary };
+        if let Some(desc) = &self.description {
+            painter.draw_text(text_x, bounds.y + 6, &self.label, fg, FontFace::SansBold, env.text_base_px, Some(text_w));
+            painter.draw_text(text_x, bounds.y + 26, desc, theme.tokens.text_secondary, FontFace::Sans, (env.text_base_px - 1.5).max(10.0), Some(text_w));
+        } else {
+            painter.draw_text_vcentered(Rect::new(text_x, bounds.y, text_w, bounds.height), &self.label, fg, FontFace::SansBold, env.text_base_px);
+        }
+        let s = painter.scale();
+        let phys = Rect::new(sw_r.x * s, sw_r.y * s, sw_r.width * s as u32, sw_r.height * s as u32);
+        painter.canvas_mut().draw_toggle_switch(phys, self.checked, theme.tokens.accent, theme.track_off);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerUp { button: PointerButton::Primary, .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::Accessibility(A11yAction::Activate) => {
+                self.toggle(ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: code, .. } if matches!(*code, keycode::ENTER | keycode::SPACE) => {
+                self.toggle(ctx);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::switch(id.raw(), &self.label, bounds, self.checked);
+        n.description = self.description.clone();
+        n.disabled = !state.enabled;
+        Some(n)
+    }
+}
+
+/// Tri-state checkbox (`Unchecked`, `Checked`, `Indeterminate`).
+pub struct CheckboxComponent {
+    pub label: String,
+    pub state: CheckState,
+    pub on_change: Option<Box<dyn FnMut(CheckState)>>,
+}
+
+impl CheckboxComponent {
+    pub fn new(label: impl Into<String>, state: CheckState) -> Self {
+        Self { label: label.into(), state, on_change: None }
+    }
+
+    pub fn on_change(mut self, cb: impl FnMut(CheckState) + 'static) -> Self {
+        self.on_change = Some(Box::new(cb));
+        self
+    }
+
+    fn toggle(&mut self, ctx: &mut EventContext<'_>) {
+        self.state = self.state.toggle();
+        if let Some(cb) = &mut self.on_change {
+            cb(self.state);
+        }
+        ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+    }
+}
+
+impl Component for CheckboxComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let tw = dl_ui::FontAtlas::for_face(FontFace::Sans).measure_width(&self.label, env.text_base_px).ceil() as u32;
+        let sz = constraints.clamp(tw + 38, env.min_hit_target().max(32));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let d = 20u32;
+        let bx = bounds.x + 2;
+        let by = bounds.y + (bounds.height as i32 - d as i32) / 2;
+        let active = !matches!(self.state, CheckState::Unchecked);
+        let fill = if active { theme.tokens.accent } else { theme.control_bg };
+        painter.fill_rounded_rect(Rect::new(bx, by, d, d), 6.0, fill, if active { None } else { Some(theme.divider) });
+        match self.state {
+            CheckState::Checked => painter.draw_icon(Rect::new(bx + 3, by + 3, 14, 14), IconName::Check, IconVariant::Outline, theme.tokens.accent.on_color()),
+            CheckState::Indeterminate => painter.draw_icon(Rect::new(bx + 3, by + 3, 14, 14), IconName::Remove, IconVariant::Outline, theme.tokens.accent.on_color()),
+            CheckState::Unchecked => {}
+        }
+        let fg = if state.enabled { theme.tokens.text_primary } else { theme.tokens.text_tertiary };
+        painter.draw_text_vcentered(Rect::new(bx + d as i32 + 10, bounds.y, bounds.width.saturating_sub(d + 16), bounds.height), &self.label, fg, FontFace::Sans, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerUp { button: PointerButton::Primary, .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::Accessibility(A11yAction::Activate) => {
+                self.toggle(ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: code, .. } if matches!(*code, keycode::ENTER | keycode::SPACE) => {
+                self.toggle(ctx);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::checkbox(id.raw(), &self.label, bounds, self.state == CheckState::Checked);
+        if self.state == CheckState::Indeterminate {
+            n.value_text = Some("mixed".into());
+        }
+        n.disabled = !state.enabled;
+        Some(n)
+    }
+}
+
+/// Mutually exclusive radio button group.
+pub struct RadioGroupComponent {
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub on_change: Option<Box<dyn FnMut(usize)>>,
+}
+
+impl RadioGroupComponent {
+    pub fn new(options: Vec<String>, selected: usize) -> Self {
+        Self { options, selected, on_change: None }
+    }
+
+    pub fn on_change(mut self, cb: impl FnMut(usize) + 'static) -> Self {
+        self.on_change = Some(Box::new(cb));
+        self
+    }
+
+    fn select(&mut self, idx: usize, ctx: &mut EventContext<'_>) {
+        if idx < self.options.len() && idx != self.selected {
+            self.selected = idx;
+            if let Some(cb) = &mut self.on_change {
+                cb(idx);
+            }
+            ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        }
+    }
+}
+
+impl Component for RadioGroupComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let row_h = env.min_hit_target().max(32);
+        let h = row_h * self.options.len().max(1) as u32;
+        let sz = constraints.clamp(constraints.max_w.min(320).max(120), h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let row_h = (bounds.height / self.options.len().max(1) as u32).max(24);
+        for (i, label) in self.options.iter().enumerate() {
+            let ry = bounds.y + (i as u32 * row_h) as i32;
+            let d = 20u32;
+            let cy = ry + (row_h as i32 - d as i32) / 2;
+            let sel = i == self.selected;
+            painter.fill_rounded_rect(Rect::new(bounds.x + 2, cy, d, d), 10.0, theme.control_bg, Some(if sel { theme.tokens.accent } else { theme.divider }));
+            if sel {
+                painter.fill_rounded_rect(Rect::new(bounds.x + 7, cy + 5, 10, 10), 5.0, theme.tokens.accent, None);
+            }
+            painter.draw_text_vcentered(Rect::new(bounds.x + 30, ry, bounds.width.saturating_sub(34), row_h), label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target || self.options.is_empty() {
+            return EventOutcome::Ignored;
+        }
+        let row_h = (ctx.bounds.height / self.options.len() as u32).max(1);
+        match event {
+            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
+                let idx = ((pos.y - ctx.bounds.y).max(0) as u32 / row_h) as usize;
+                self.select(idx.min(self.options.len() - 1), ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::DOWN, .. } => {
+                self.select((self.selected + 1) % self.options.len(), ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::UP, .. } => {
+                self.select((self.selected + self.options.len() - 1) % self.options.len(), ctx);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Radio, "Options", bounds);
+        n.value_text = self.options.get(self.selected).cloned();
+        Some(n)
+    }
+}
+
+/// Interactive single-value slider (`0.0..=1.0`).
+pub struct SliderComponent {
+    pub label: String,
+    pub value: f32,
+    pub dragging: bool,
+    pub on_change: Option<Box<dyn FnMut(f32)>>,
+}
+
+impl SliderComponent {
+    pub fn new(label: impl Into<String>, value: f32) -> Self {
+        Self { label: label.into(), value: value.clamp(0.0, 1.0), dragging: false, on_change: None }
+    }
+
+    pub fn on_change(mut self, cb: impl FnMut(f32) + 'static) -> Self {
+        self.on_change = Some(Box::new(cb));
+        self
+    }
+
+    fn set_from_x(&mut self, x: i32, bounds: Rect, ctx: &mut EventContext<'_>) {
+        let frac = ((x - bounds.x) as f32 / bounds.width.max(1) as f32).clamp(0.0, 1.0);
+        if (frac - self.value).abs() > 0.002 {
+            self.value = frac;
+            if let Some(cb) = &mut self.on_change {
+                cb(self.value);
+            }
+            ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        }
+    }
+}
+
+impl Component for SliderComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp(constraints.max_w.min(260).max(120), env.min_hit_target().max(28));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let theme = *painter.theme();
+        let th = 4u32;
+        let ty = bounds.y + (bounds.height as i32 - th as i32) / 2;
+        painter.fill_rounded_rect(Rect::new(bounds.x, ty, bounds.width, th), 2.0, theme.track_off, None);
+        let fw = (bounds.width as f32 * self.value).round() as u32;
+        if fw > 0 {
+            painter.fill_rounded_rect(Rect::new(bounds.x, ty, fw, th), 2.0, theme.tokens.accent, None);
+        }
+        let kd = 18u32;
+        let kx = (bounds.x + fw as i32 - (kd / 2) as i32).clamp(bounds.x, bounds.right() - kd as i32);
+        let ky = bounds.y + (bounds.height as i32 - kd as i32) / 2;
+        painter.draw_elevation_shadow(Rect::new(kx, ky, kd, kd), 9.0, crate::tokens::ElevationToken::LOW);
+        painter.fill_rounded_rect(Rect::new(kx, ky, kd, kd), 9.0, ColorRgba::rgb(255, 255, 255), Some(ColorRgba::rgba(0, 0, 0, 32)));
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerDown { pos, button: PointerButton::Primary, .. } | UiEvent::TouchDown { pos, .. } => {
+                self.dragging = true;
+                ctx.capture_pointer = true;
+                self.set_from_x(pos.x, ctx.bounds, ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerMove { pos, .. } | UiEvent::TouchMotion { pos, .. } if self.dragging => {
+                self.set_from_x(pos.x, ctx.bounds, ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel | UiEvent::TouchCancel { .. } => {
+                self.dragging = false;
+                ctx.release_pointer = true;
+                EventOutcome::Handled
+            }
+            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } | UiEvent::Accessibility(A11yAction::Increment) => {
+                self.value = (self.value + 0.05).min(1.0);
+                if let Some(cb) = &mut self.on_change { cb(self.value); }
+                ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::LEFT, .. } | UiEvent::Accessibility(A11yAction::Decrement) => {
+                self.value = (self.value - 0.05).max(0.0);
+                if let Some(cb) = &mut self.on_change { cb(self.value); }
+                ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Slider, &self.label, bounds);
+        n.value_text = Some(format!("{}%", (self.value * 100.0).round() as u32));
+        n.focused = state.focused;
+        n.disabled = !state.enabled;
+        Some(n)
+    }
+}
+
+/// Interactive dual-thumb range slider (`start..=end` in `0.0..=1.0`).
+pub struct RangeSliderComponent {
+    pub label: String,
+    pub start: f32,
+    pub end: f32,
+    dragging_thumb: Option<bool>, // Some(true)=start, Some(false)=end
+}
+
+impl RangeSliderComponent {
+    pub fn new(label: impl Into<String>, start: f32, end: f32) -> Self {
+        let s = start.clamp(0.0, 1.0);
+        Self { label: label.into(), start: s, end: end.clamp(s, 1.0), dragging_thumb: None }
+    }
+}
+
+impl Component for RangeSliderComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp(constraints.max_w.min(260).max(120), env.min_hit_target().max(28));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let theme = *painter.theme();
+        let ty = bounds.y + (bounds.height as i32 - 4) / 2;
+        painter.fill_rounded_rect(Rect::new(bounds.x, ty, bounds.width, 4), 2.0, theme.track_off, None);
+        let x0 = bounds.x + (bounds.width as f32 * self.start).round() as i32;
+        let x1 = bounds.x + (bounds.width as f32 * self.end).round() as i32;
+        painter.fill_rounded_rect(Rect::new(x0, ty, (x1 - x0).max(2) as u32, 4), 2.0, theme.tokens.accent, None);
+        let ky = bounds.y + (bounds.height as i32 - 16) / 2;
+        for kx in [x0 - 8, x1 - 8] {
+            painter.fill_rounded_rect(Rect::new(kx, ky, 16, 16), 8.0, ColorRgba::rgb(255, 255, 255), Some(ColorRgba::rgba(0, 0, 0, 38)));
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                let frac = ((pos.x - ctx.bounds.x) as f32 / ctx.bounds.width.max(1) as f32).clamp(0.0, 1.0);
+                let pick_start = (frac - self.start).abs() <= (frac - self.end).abs();
+                self.dragging_thumb = Some(pick_start);
+                if pick_start { self.start = frac.min(self.end); } else { self.end = frac.max(self.start); }
+                ctx.capture_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerMove { pos, .. } | UiEvent::TouchMotion { pos, .. } => {
+                if let Some(is_start) = self.dragging_thumb {
+                    let frac = ((pos.x - ctx.bounds.x) as f32 / ctx.bounds.width.max(1) as f32).clamp(0.0, 1.0);
+                    if is_start { self.start = frac.min(self.end); } else { self.end = frac.max(self.start); }
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } => {
+                self.dragging_thumb = None;
+                ctx.release_pointer = true;
+                EventOutcome::Handled
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Slider, &self.label, bounds);
+        n.value_text = Some(format!("{}%..{}%", (self.start * 100.0).round() as u32, (self.end * 100.0).round() as u32));
+        Some(n)
+    }
+}
+
+/// Interactive numeric stepper control.
+pub struct StepperComponent {
+    pub label: String,
+    pub value: i32,
+    pub min: i32,
+    pub max: i32,
+    pub step: i32,
+    pub on_change: Option<Box<dyn FnMut(i32)>>,
+}
+
+impl StepperComponent {
+    pub fn new(label: impl Into<String>, value: i32, min: i32, max: i32, step: i32) -> Self {
+        Self { label: label.into(), value: value.clamp(min, max), min, max, step: step.max(1), on_change: None }
+    }
+
+    fn delta(&mut self, dir: i32, ctx: &mut EventContext<'_>) {
+        let next = self.value.saturating_add(self.step * dir).clamp(self.min, self.max);
+        if next != self.value {
+            self.value = next;
+            if let Some(cb) = &mut self.on_change { cb(next); }
+            ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        }
+    }
+}
+
+impl Component for StepperComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp(132, env.min_hit_target().max(36));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, theme.control_bg, Some(theme.divider));
+        let bw = 36u32.min(bounds.width / 3);
+        let dec = Rect::new(bounds.x, bounds.y, bw, bounds.height);
+        let inc = Rect::new(bounds.right() - bw as i32, bounds.y, bw, bounds.height);
+        let mid = Rect::new(dec.right(), bounds.y, bounds.width.saturating_sub(bw * 2), bounds.height);
+        painter.draw_icon(Rect::new(dec.x + (bw as i32 - 14) / 2, dec.y + (dec.height as i32 - 14) / 2, 14, 14), IconName::Remove, IconVariant::Outline, theme.tokens.text_primary);
+        painter.draw_icon(Rect::new(inc.x + (bw as i32 - 14) / 2, inc.y + (inc.height as i32 - 14) / 2, 14, 14), IconName::Add, IconVariant::Outline, theme.tokens.text_primary);
+        painter.draw_text_centered(mid, &self.value.to_string(), theme.tokens.text_primary, FontFace::SansBold, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        let bw = 36i32.min(ctx.bounds.width as i32 / 3);
+        match event {
+            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
+                if pos.x < ctx.bounds.x + bw { self.delta(-1, ctx); }
+                else if pos.x >= ctx.bounds.right() - bw { self.delta(1, ctx); }
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::UP | keycode::RIGHT, .. } | UiEvent::Accessibility(A11yAction::Increment) => {
+                self.delta(1, ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::DOWN | keycode::LEFT, .. } | UiEvent::Accessibility(A11yAction::Decrement) => {
+                self.delta(-1, ctx);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Stepper, &self.label, bounds);
+        n.value_text = Some(self.value.to_string());
+        Some(n)
+    }
+}
+
+/// Interactive segmented control with single active segment.
+pub struct SegmentedControlComponent {
+    pub segments: Vec<String>,
+    pub active: usize,
+    pub on_change: Option<Box<dyn FnMut(usize)>>,
+}
+
+impl SegmentedControlComponent {
+    pub fn new(segments: Vec<String>, active: usize) -> Self {
+        Self { segments, active, on_change: None }
+    }
+
+    pub fn on_change(mut self, cb: impl FnMut(usize) + 'static) -> Self {
+        self.on_change = Some(Box::new(cb));
+        self
+    }
+
+    fn select(&mut self, idx: usize, ctx: &mut EventContext<'_>) {
+        if idx < self.segments.len() && idx != self.active {
+            self.active = idx;
+            if let Some(cb) = &mut self.on_change { cb(idx); }
+            ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        }
+    }
+}
+
+impl Component for SegmentedControlComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp((self.segments.len().max(1) as u32 * 96).min(constraints.max_w), env.min_hit_target().max(36));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, Some(theme.divider));
+        if self.segments.is_empty() { return; }
+        let seg_w = bounds.width.saturating_sub(6) / self.segments.len() as u32;
+        for (i, label) in self.segments.iter().enumerate() {
+            let sr = Rect::new(bounds.x + 3 + (i as u32 * seg_w) as i32, bounds.y + 3, seg_w, bounds.height.saturating_sub(6));
+            let active = i == self.active;
+            if active {
+                painter.fill_rounded_rect(sr, 7.0, theme.tokens.accent, None);
+            }
+            let fg = if active { theme.tokens.accent.on_color() } else { theme.tokens.text_secondary };
+            painter.draw_text_centered(sr, label, fg, if active { FontFace::SansBold } else { FontFace::Sans }, (env.text_base_px - 0.5).max(11.0));
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target || self.segments.is_empty() {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
+                let seg_w = (ctx.bounds.width / self.segments.len() as u32).max(1);
+                let idx = ((pos.x - ctx.bounds.x).max(0) as u32 / seg_w) as usize;
+                self.select(idx.min(self.segments.len() - 1), ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => {
+                self.select((self.active + 1) % self.segments.len(), ctx);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => {
+                self.select((self.active + self.segments.len() - 1) % self.segments.len(), ctx);
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::TabList, "Segmented control", bounds);
+        n.value_text = self.segments.get(self.active).cloned();
+        Some(n)
+    }
+}
+
+/// Interactive Select dropdown expanding inline options on tap/Enter.
+pub struct SelectComponent {
+    pub label: String,
+    pub options: Vec<String>,
+    pub selected: usize,
+    pub open: bool,
+    pub on_change: Option<Box<dyn FnMut(usize)>>,
+}
+
+impl SelectComponent {
+    pub fn new(label: impl Into<String>, options: Vec<String>, selected: usize) -> Self {
+        Self { label: label.into(), options, selected, open: false, on_change: None }
+    }
+}
+
+impl Component for SelectComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let base_h = env.min_hit_target().max(36);
+        let h = if self.open { base_h + self.options.len() as u32 * 34 + 6 } else { base_h };
+        let sz = constraints.clamp(constraints.max_w.min(240).max(120), h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let pill_h = env.min_hit_target().max(36).min(bounds.height);
+        let pill = Rect::new(bounds.x, bounds.y, bounds.width, pill_h);
+        painter.fill_rounded_rect(pill, RadiusScale::DEFAULT.control, theme.control_bg, Some(if self.open { theme.tokens.accent } else { theme.divider }));
+        let shown = self.options.get(self.selected).map(String::as_str).unwrap_or("Select...");
+        painter.draw_text_vcentered(Rect::new(pill.x + 12, pill.y, pill.width.saturating_sub(36), pill.height), shown, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        painter.draw_icon(Rect::new(pill.right() - 22, pill.y + (pill.height as i32 - 14) / 2, 14, 14), IconName::ChevronDown, IconVariant::Outline, theme.tokens.text_secondary);
+        if self.open && bounds.height > pill_h + 10 {
+            let menu_r = Rect::new(bounds.x, pill.bottom() + 4, bounds.width, bounds.height.saturating_sub(pill_h + 4));
+            painter.fill_rounded_rect(menu_r, RadiusScale::DEFAULT.menu, theme.control_bg, Some(theme.divider));
+            for (i, opt) in self.options.iter().enumerate() {
+                let row = Rect::new(menu_r.x + 4, menu_r.y + 4 + i as i32 * 34, menu_r.width.saturating_sub(8), 32);
+                if i == self.selected {
+                    painter.fill_rounded_rect(row, 6.0, theme.tokens.accent.with_alpha(48), None);
+                }
+                painter.draw_text_vcentered(Rect::new(row.x + 8, row.y, row.width.saturating_sub(16), row.height), opt, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        let pill_h = ctx.env.min_hit_target().max(36) as i32;
+        match event {
+            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
+                if self.open && pos.y >= ctx.bounds.y + pill_h {
+                    let idx = ((pos.y - ctx.bounds.y - pill_h - 4).max(0) / 34) as usize;
+                    if idx < self.options.len() {
+                        self.selected = idx;
+                        if let Some(cb) = &mut self.on_change { cb(idx); }
+                    }
+                    self.open = false;
+                } else {
+                    self.open = !self.open;
+                }
+                ctx.request_relayout();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::ENTER | keycode::SPACE, .. } => {
+                self.open = !self.open;
+                ctx.request_relayout();
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Select, &self.label, bounds);
+        n.value_text = self.options.get(self.selected).cloned();
+        Some(n)
+    }
+}
+
+/// Hold-to-confirm destructive action control with progress fill bar.
+pub struct HoldToConfirmComponent {
+    pub label: String,
+    pub model: crate::controls::HoldToConfirm,
+    pub holding: bool,
+    pub on_confirm: Option<Box<dyn FnMut()>>,
+}
+
+impl HoldToConfirmComponent {
+    pub fn new(label: impl Into<String>, required_ms: u32) -> Self {
+        Self { label: label.into(), model: crate::controls::HoldToConfirm::new(required_ms), holding: false, on_confirm: None }
+    }
+
+    pub fn tick(&mut self, delta_ms: u32) -> bool {
+        if self.model.advance(delta_ms, self.holding) {
+            if let Some(cb) = &mut self.on_confirm { cb(); }
+            self.holding = false;
+            return true;
+        }
+        self.holding
+    }
+}
+
+impl Component for HoldToConfirmComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp(168, env.min_hit_target().max(40));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let red = ColorRgba::rgb(220, 62, 62);
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, painter.theme().control_bg, Some(red));
+        let prog_w = (bounds.width as f32 * self.model.progress()).round() as u32;
+        if prog_w > 0 {
+            painter.fill_rounded_rect(Rect::new(bounds.x, bounds.y, prog_w, bounds.height), RadiusScale::DEFAULT.control, red, None);
+        }
+        painter.draw_text_centered(bounds, &self.label, painter.theme().tokens.text_primary, FontFace::SansBold, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        match event {
+            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } => {
+                self.holding = true;
+                ctx.capture_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel => {
+                self.holding = false;
+                self.model.advance(0, false);
+                ctx.release_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::Handled
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::button(id.raw(), &self.label, bounds, state.focused))
+    }
+}
+
+/// Repeat button emitting clicks continuously while held.
+pub struct RepeatButtonComponent {
+    pub label: String,
+    pub command: Option<CommandId>,
+    pub interval_ms: u32,
+    elapsed_ms: u32,
+    pub pressed_count: u64,
+    holding: bool,
+}
+
+impl RepeatButtonComponent {
+    pub fn new(label: impl Into<String>, interval_ms: u32) -> Self {
+        Self { label: label.into(), command: None, interval_ms: interval_ms.max(40), elapsed_ms: 0, pressed_count: 0, holding: false }
+    }
+
+    pub fn tick(&mut self, dt_ms: u32) -> bool {
+        if !self.holding { return false; }
+        self.elapsed_ms = self.elapsed_ms.saturating_add(dt_ms);
+        if self.elapsed_ms >= self.interval_ms {
+            self.elapsed_ms -= self.interval_ms;
+            self.pressed_count += 1;
+            return true;
+        }
+        false
+    }
+}
+
+impl Component for RepeatButtonComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp(120, env.min_hit_target().max(36));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let bg = if state.pressed || self.holding { theme.control_hover } else { theme.control_bg };
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, bg, Some(theme.divider));
+        painter.draw_text_centered(bounds, &self.label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        match event {
+            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } => {
+                self.holding = true;
+                self.elapsed_ms = 0;
+                self.pressed_count += 1;
+                if let Some(cmd) = &self.command { ctx.emit_command(cmd.clone()); }
+                ctx.capture_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel => {
+                self.holding = false;
+                ctx.release_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::Handled
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::button(id.raw(), &self.label, bounds, state.focused))
+    }
+}
+
+/// Ensures unused imports warning doesn't trigger if Point is used in tests.
+#[allow(dead_code)]
+fn _point_check(_p: Point) {}

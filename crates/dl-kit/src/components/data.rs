@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Data presentation components: virtualized `ListViewComponent`, `ListItemComponent`,
+//! sortable `DataTableComponent`, `TreeViewComponent`, `TimelineComponent`,
+//! `EmptyStateComponent`, `SkeletonComponent`, `ProgressBarComponent`, and `SpinnerComponent`.
+
+use std::any::Any;
+
+use dl_core::Rect;
+use dl_ui::FontFace;
+
+use crate::a11y::{A11yNode, A11yRole};
+use crate::data::{SelectionModel, SortOrder, TableColumn, TimelineItem, TreeRow};
+use crate::icon_system::{IconName, IconVariant};
+use crate::layout::ScrollState;
+use crate::runtime::event::{EventOutcome, EventPhase, PointerButton, UiEvent};
+use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
+use crate::runtime::painter::Painter;
+use crate::runtime::tree::{Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction};
+use crate::tokens::RadiusScale;
+
+/// Key/value list row component.
+pub struct ListItemComponent {
+    pub title: String,
+    pub value: String,
+    pub selected: bool,
+}
+
+impl ListItemComponent {
+    pub fn new(title: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { title: title.into(), value: value.into(), selected: false }
+    }
+}
+
+impl Component for ListItemComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, env.min_hit_target().max(42))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let bg = if self.selected { theme.tokens.accent.with_alpha(52) } else { theme.control_bg };
+        painter.fill_rounded_rect(bounds, 10.0, bg, Some(theme.divider));
+        let key_w = (bounds.width * 36 / 100).clamp(96, 180);
+        painter.draw_text_vcentered(Rect::new(bounds.x + 14, bounds.y, key_w, bounds.height), &self.title, theme.tokens.text_secondary, FontFace::SansBold, env.text_base_px);
+        painter.draw_text_vcentered(Rect::new(bounds.x + 22 + key_w as i32, bounds.y, bounds.width.saturating_sub(key_w + 36), bounds.height), &self.value, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::ListItem, &self.title, bounds);
+        n.value_text = Some(self.value.clone());
+        n.checked = Some(self.selected);
+        Some(n)
+    }
+}
+
+/// Virtualized list rendering only visible items (scales cleanly to 10,000+ rows).
+pub struct ListViewComponent {
+    pub items: Vec<(String, String)>,
+    pub row_height: u32,
+    pub scroll: ScrollState,
+    pub selection: SelectionModel,
+    pub last_rendered_count: std::cell::Cell<usize>,
+    pub on_activate: Option<Box<dyn FnMut(usize)>>,
+}
+
+impl ListViewComponent {
+    pub fn new(items: Vec<(String, String)>, row_height: u32) -> Self {
+        Self {
+            items,
+            row_height: row_height.max(28),
+            scroll: ScrollState::default(),
+            selection: SelectionModel::default(),
+            last_rendered_count: std::cell::Cell::new(0),
+            on_activate: None,
+        }
+    }
+}
+
+impl Component for ListViewComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn clips_children(&self) -> bool { true }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        self.scroll.content_len_px = self.items.len() as u32 * self.row_height;
+        let h = self.scroll.content_len_px.min(constraints.max_h).max(constraints.min_h);
+        self.scroll.viewport_len_px = h;
+        MeasureResult::new(constraints.max_w, h)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let mut sc = self.scroll;
+        sc.viewport_len_px = bounds.height;
+        sc.content_len_px = self.items.len() as u32 * self.row_height;
+        let range = sc.visible_range(self.items.len(), self.row_height, 1);
+        self.last_rendered_count.set(range.len());
+        for idx in range {
+            let (ref title, ref subtitle) = self.items[idx];
+            let y = bounds.y + (idx as u32 * self.row_height) as i32 - sc.offset_px as i32;
+            let row = Rect::new(bounds.x, y, bounds.width, self.row_height.saturating_sub(2));
+            let bg = if self.selection.contains(idx) { theme.tokens.accent.with_alpha(58) } else { theme.control_bg };
+            painter.fill_rounded_rect(row, 8.0, bg, Some(theme.divider));
+            painter.draw_text_vcentered(Rect::new(row.x + 12, row.y, row.width * 4 / 10, row.height), title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px);
+            painter.draw_text_vcentered(Rect::new(row.x + 12 + (row.width * 4 / 10) as i32, row.y, row.width * 55 / 100, row.height), subtitle, theme.tokens.text_secondary, FontFace::Sans, env.text_base_px);
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        match event {
+            UiEvent::Scroll { dy, .. } => {
+                self.scroll.content_len_px = self.items.len() as u32 * self.row_height;
+                self.scroll.viewport_len_px = ctx.bounds.height;
+                self.scroll.scroll_by(dy.round() as i32);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
+                let idx = ((pos.y - ctx.bounds.y + self.scroll.offset_px as i32).max(0) as u32 / self.row_height) as usize;
+                if idx < self.items.len() {
+                    self.selection.select_single(idx);
+                    if let Some(cb) = &mut self.on_activate { cb(idx); }
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    return EventOutcome::StopPropagation;
+                }
+                EventOutcome::Ignored
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::List, "List", bounds);
+        n.value_text = Some(format!("{} items", self.items.len()));
+        Some(n)
+    }
+}
+
+/// Sortable, selectable data table component.
+pub struct DataTableComponent {
+    pub columns: Vec<TableColumn>,
+    pub rows: Vec<Vec<String>>,
+    pub sort: Option<(usize, SortOrder)>,
+    pub selection: SelectionModel,
+    pub on_sort: Option<Box<dyn FnMut(usize, SortOrder)>>,
+}
+
+impl Component for DataTableComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn clips_children(&self) -> bool { true }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        let h = 34 + self.rows.len() as u32 * 32;
+        MeasureResult::new(constraints.max_w, h.min(constraints.max_h))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let hdr = Rect::new(bounds.x, bounds.y, bounds.width, 32);
+        painter.fill_rounded_rect(hdr, 8.0, theme.control_hover, Some(theme.divider));
+        let mut x = hdr.x + 8;
+        for (ci, col) in self.columns.iter().enumerate() {
+            let label = match self.sort {
+                Some((sc, SortOrder::Ascending)) if sc == ci => format!("{} ^", col.title),
+                Some((sc, SortOrder::Descending)) if sc == ci => format!("{} v", col.title),
+                _ => col.title.clone(),
+            };
+            painter.draw_text_vcentered(Rect::new(x, hdr.y, col.width_px, hdr.height), &label, theme.tokens.text_secondary, FontFace::SansBold, 11.5);
+            x += col.width_px as i32;
+        }
+        for (ri, row) in self.rows.iter().enumerate() {
+            let y = hdr.bottom() + ri as i32 * 32;
+            if y > bounds.bottom() { break; }
+            let rr = Rect::new(bounds.x, y, bounds.width, 30);
+            if self.selection.contains(ri) {
+                painter.fill_rounded_rect(rr, 6.0, theme.tokens.accent.with_alpha(52), None);
+            }
+            let mut rx = rr.x + 8;
+            for (ci, col) in self.columns.iter().enumerate() {
+                if let Some(cell) = row.get(ci) {
+                    painter.draw_text_vcentered(Rect::new(rx, rr.y, col.width_px, rr.height), cell, theme.tokens.text_primary, FontFace::Sans, (env.text_base_px - 0.5).max(11.0));
+                }
+                rx += col.width_px as i32;
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
+            if pos.y < ctx.bounds.y + 32 {
+                let mut x = ctx.bounds.x + 8;
+                for (ci, col) in self.columns.iter().enumerate() {
+                    if pos.x >= x && pos.x < x + col.width_px as i32 {
+                        let next_order = match self.sort {
+                            Some((sc, SortOrder::Ascending)) if sc == ci => SortOrder::Descending,
+                            _ => SortOrder::Ascending,
+                        };
+                        self.sort = Some((ci, next_order));
+                        if let Some(cb) = &mut self.on_sort { cb(ci, next_order); }
+                        ctx.request_repaint();
+                        return EventOutcome::StopPropagation;
+                    }
+                    x += col.width_px as i32;
+                }
+            } else {
+                let ri = ((pos.y - ctx.bounds.y - 32).max(0) / 32) as usize;
+                if ri < self.rows.len() {
+                    self.selection.select_single(ri);
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
+            }
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(id.raw(), A11yRole::Table, "Data Table", bounds))
+    }
+}
+
+/// Interactive collapsible tree view component.
+pub struct TreeViewComponent {
+    pub rows: Vec<TreeRow>,
+    pub selected_id: Option<u64>,
+}
+
+impl Component for TreeViewComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, (self.rows.len() as u32 * 30).min(constraints.max_h))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        for (i, row) in self.rows.iter().enumerate() {
+            let y = bounds.y + i as i32 * 30;
+            if y > bounds.bottom() { break; }
+            let indent = (row.depth as i32) * 18;
+            if self.selected_id == Some(row.id) {
+                painter.fill_rounded_rect(Rect::new(bounds.x, y, bounds.width, 28), 6.0, theme.tokens.accent.with_alpha(54), None);
+            }
+            if row.has_children {
+                painter.draw_icon(Rect::new(bounds.x + indent + 4, y + 8, 12, 12), if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight }, IconVariant::Outline, theme.tokens.text_secondary);
+            }
+            painter.draw_text_vcentered(Rect::new(bounds.x + indent + 22, y, bounds.width.saturating_sub((indent + 28) as u32), 28), &row.label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
+            let idx = ((pos.y - ctx.bounds.y).max(0) / 30) as usize;
+            if let Some(row) = self.rows.get_mut(idx) {
+                if row.has_children { row.expanded = !row.expanded; }
+                self.selected_id = Some(row.id);
+                ctx.request_repaint();
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
+    }
+}
+
+/// Chronological event timeline component.
+pub struct TimelineComponent {
+    pub items: Vec<TimelineItem>,
+}
+
+impl Component for TimelineComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, self.items.len() as u32 * 48)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        for (i, it) in self.items.iter().enumerate() {
+            let y = bounds.y + i as i32 * 48;
+            painter.fill_rounded_rect(Rect::new(bounds.x + 8, y + 10, 10, 10), 5.0, theme.tokens.accent, None);
+            if i + 1 < self.items.len() {
+                painter.fill_rect(Rect::new(bounds.x + 12, y + 22, 2, 32), theme.divider);
+            }
+            painter.draw_text(bounds.x + 28, y + 4, &it.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px, Some(bounds.width.saturating_sub(110)));
+            painter.draw_text(bounds.x + 28, y + 24, &it.detail, theme.tokens.text_secondary, FontFace::Sans, 11.5, Some(bounds.width.saturating_sub(40)));
+            painter.draw_text(bounds.right() - 78, y + 4, &it.timestamp, theme.tokens.text_tertiary, FontFace::Mono, 10.5, Some(72));
+        }
+    }
+}
+
+/// Empty-state placeholder card.
+pub struct EmptyStateComponent {
+    pub icon: IconName,
+    pub title: String,
+    pub subtitle: String,
+}
+
+impl Component for EmptyStateComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, 120)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let cx = bounds.x + bounds.width as i32 / 2;
+        painter.draw_icon(Rect::new(cx - 18, bounds.y + 16, 36, 36), self.icon, IconVariant::Outline, painter.theme().tokens.text_tertiary);
+        painter.draw_text_centered(Rect::new(bounds.x, bounds.y + 60, bounds.width, 24), &self.title, painter.theme().tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0);
+        painter.draw_text_centered(Rect::new(bounds.x, bounds.y + 84, bounds.width, 22), &self.subtitle, painter.theme().tokens.text_secondary, FontFace::Sans, 12.0);
+    }
+}
+
+/// Loading skeleton shimmer placeholder.
+pub struct SkeletonComponent {
+    pub height_px: u32,
+}
+
+impl Component for SkeletonComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, self.height_px.max(12))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.xs, painter.theme().control_hover, None);
+    }
+}
+
+/// Linear progress bar component (`0.0..=1.0`).
+pub struct ProgressBarComponent {
+    pub label: String,
+    pub fraction: f32,
+    pub color: Option<dl_core::ColorRgba>,
+}
+
+impl ProgressBarComponent {
+    pub fn new(label: impl Into<String>, fraction: f32) -> Self {
+        Self { label: label.into(), fraction: fraction.clamp(0.0, 1.0), color: None }
+    }
+}
+
+impl Component for ProgressBarComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, 10)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let theme = *painter.theme();
+        let r = bounds.height as f32 * 0.5;
+        painter.fill_rounded_rect(bounds, r, theme.track_off, None);
+        let fw = (bounds.width as f32 * self.fraction.clamp(0.0, 1.0)).round() as u32;
+        if fw > 0 {
+            painter.fill_rounded_rect(Rect::new(bounds.x, bounds.y, fw, bounds.height), r, self.color.unwrap_or(theme.tokens.accent), None);
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::ProgressBar, &self.label, bounds);
+        n.value_text = Some(format!("{}%", (self.fraction * 100.0).round() as u32));
+        Some(n)
+    }
+}
+
+/// Indeterminate circular spinner rendered via `Painter::draw_arc_ring`.
+pub struct SpinnerComponent {
+    pub phase_rad: f32,
+    pub radius_px: f32,
+}
+
+impl Default for SpinnerComponent {
+    fn default() -> Self { Self { phase_rad: 0.0, radius_px: 12.0 } }
+}
+
+impl Component for SpinnerComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, _: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        let d = (self.radius_px * 2.0 + 6.0).ceil() as u32;
+        MeasureResult::new(d, d)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let center = dl_core::Point { x: bounds.x + bounds.width as i32 / 2, y: bounds.y + bounds.height as i32 / 2 };
+        painter.draw_arc_ring(center, self.radius_px, 2.5, 0.0, std::f32::consts::TAU, painter.theme().track_off);
+        painter.draw_arc_ring(center, self.radius_px, 2.5, self.phase_rad, std::f32::consts::PI * 0.9, painter.theme().tokens.accent);
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::ProgressBar, "Loading", bounds);
+        n.value_text = Some("busy".into());
+        Some(n)
+    }
+}
