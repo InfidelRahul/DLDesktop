@@ -24,13 +24,27 @@ const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
 
 fn sidebar_width(w: u32) -> u32 {
-    if w >= 620 {
-        215
+    if w >= 640 {
+        200
     } else if w >= 460 {
-        176
+        164
     } else {
-        138
+        132
     }
+}
+
+fn display_bridge_dir() -> PathBuf {
+    if let Ok(dir) = env::var("DL_DISPLAY_BRIDGE_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    if let Ok(xdg) = env::var("XDG_RUNTIME_DIR") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("dl");
+        }
+    }
+    PathBuf::from("/tmp/dl-runtime")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +80,8 @@ fn parse_hardware_modes_text(text: &str) -> Vec<HardwareMode> {
 }
 
 fn load_hardware_modes(active: HardwareMode) -> Vec<HardwareMode> {
-    let mut modes = fs::read_to_string("/run/android-bridge/display-modes.txt")
+    let modes_path = display_bridge_dir().join("display-modes.txt");
+    let mut modes = fs::read_to_string(modes_path)
         .map(|s| parse_hardware_modes_text(&s))
         .unwrap_or_default();
     if active.width >= 320 && active.height >= 240 {
@@ -93,7 +108,7 @@ fn load_hardware_modes(active: HardwareMode) -> Vec<HardwareMode> {
 }
 
 fn request_hardware_mode_switch(mode: HardwareMode) {
-    let bridge = Path::new("/run/android-bridge");
+    let bridge = display_bridge_dir();
     if !bridge.is_dir() {
         return;
     }
@@ -772,7 +787,7 @@ impl WaylandApp for SettingsApp {
         let sans = FontAtlas::for_face(FontFace::Sans);
         let bold = FontAtlas::for_face(FontFace::SansBold);
 
-        // macOS System Settings hierarchy: frosted translucent sidebar + crisp clean content pane.
+        // Horizon Glass Settings hierarchy: frosted translucent rail + clean content pane.
         let pct = self.settings.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX) as u16;
         let side_a = ((pct * 150) / 100 + 28).clamp(42, 206) as u8;
         let bg = if dark {
@@ -1539,12 +1554,12 @@ impl WaylandApp for SettingsApp {
             );
         }
 
-        // Always-visible frosted sidebar matching macOS System Settings proportions (215px on 715px).
+        // Always-visible frosted navigation rail (200px on 760px balanced Horizon Glass panel).
         let pages = self.filtered_pages();
         canvas.fill_rect(sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s), sidebar_bg);
         canvas.fill_rect(sr(Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)), s), divider);
 
-        // macOS System Settings search pill at top of sidebar.
+        // Search field at top of navigation rail.
         let sbox = Rect::new(10, 10, sidebar_w.saturating_sub(20), 26);
         let sborder = if self.search_focused { Some(t.accent) } else { border };
         canvas.fill_rounded_rect(sr(sbox, s), 8.0 * sf, pill_off, sborder);
@@ -1803,7 +1818,7 @@ mod tests {
         assert_eq!((parsed[0].width, parsed[0].height, parsed[0].refresh_hz), (3168, 1440, 144));
         assert_eq!((parsed[1].width, parsed[1].height, parsed[1].refresh_hz), (2376, 1080, 120));
 
-        assert_eq!(sidebar_width(715), 215);
+        assert_eq!(sidebar_width(760), 200);
         let mut app = SettingsApp::new(dir.clone());
         app.apply_hit(HitTarget::ScaleOverride(DisplayScaleOverride::Scale200.id()));
         assert_eq!(load_settings(&dir).scale_override, DisplayScaleOverride::Scale200.id());

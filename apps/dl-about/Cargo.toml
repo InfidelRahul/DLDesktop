@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dl-about"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "About DLDesktop application built on the independent DLKit toolkit"
+
+[dependencies]
+dl-core = { path = "../../crates/dl-core" }
+dl-graphics = { path = "../../crates/dl-graphics" }
+dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
+dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }

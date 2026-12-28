@@ -1,4 +1,4 @@
-//! `dl-terminal`: macOS-inspired HiDPI Linux PTY terminal emulator using
+//! `dl-terminal`: Horizon Glass HiDPI Linux PTY terminal emulator using
 //! `posix_openpt`, `TIOCSWINSZ`, VT100/ANSI SGR 16-color parsing, scrollback,
 //! and razor-sharp pixel-aligned `JetBrains Mono` typography.
 
@@ -27,7 +27,7 @@ const DEFAULT_FG: ColorRgba = ColorRgba::rgb(0xE8, 0xEC, 0xF4);
 const DIM_FG: ColorRgba = ColorRgba::rgb(0x8A, 0x92, 0xA2);
 const CURSOR_COLOR: ColorRgba = ColorRgba::rgb(0x0A, 0x84, 0xFF);
 
-/// Vibrant macOS-inspired ANSI 16-color dark palette.
+/// Vibrant high-contrast ANSI 16-color dark palette.
 const ANSI_PALETTE: [ColorRgba; 16] = [
     ColorRgba::rgb(0x2A, 0x2D, 0x38), // 0 black
     ColorRgba::rgb(0xFF, 0x45, 0x3A), // 1 red
@@ -720,7 +720,7 @@ impl WaylandApp for TerminalApp {
 
         canvas.clear(TERM_BG);
 
-        // macOS-inspired subtle single-tab info strip separated by a 1px hairline.
+        // Subtle single-tab info strip separated by a 1px hairline.
         let hdr_h = HEADER_H * s as u32;
         canvas.fill_rect(Rect::new(0, 0, w, hdr_h), HEADER_BG);
         canvas.fill_rect(Rect::new(0, hdr_h as i32 - 1, w, 1), HAIRLINE);
