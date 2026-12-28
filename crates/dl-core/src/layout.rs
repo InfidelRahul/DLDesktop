@@ -84,6 +84,17 @@ impl LayoutEngine {
     /// Computes initial floating placement for a newly opened window while keeping
     /// desktop background visible around windows on phones, tablets, and laptops.
     pub fn initial_floating_rect(inputs: &LayoutInputs, min_size: Size, cascade_index: usize) -> Rect {
+        Self::initial_floating_rect_for_app(inputs, "", min_size, cascade_index)
+    }
+
+    /// Computes initial floating placement with app-specific macOS proportions where appropriate
+    /// (e.g. tall, narrow `715px` System Settings window matching macOS proportions).
+    pub fn initial_floating_rect_for_app(
+        inputs: &LayoutInputs,
+        app_id: &str,
+        min_size: Size,
+        cascade_index: usize,
+    ) -> Rect {
         let area = inputs.work_area();
         if area.width == 0 || area.height == 0 {
             return Rect::new(0, 0, min_size.width, min_size.height);
@@ -92,6 +103,20 @@ impl LayoutEngine {
             min_size.width.min(area.width),
             min_size.height.min(area.height),
         );
+
+        let is_settings = app_id.to_ascii_lowercase().contains("settings");
+        if is_settings && matches!(inputs.layout_class(), LayoutClass::WideDesktop | LayoutClass::Tablet) {
+            let target_w = 715u32.min(area.width.saturating_sub(24)).max(eff_min.width).min(area.width);
+            let target_h = area.height.saturating_sub(24).min(860).max(eff_min.height).min(area.height);
+            let offset = (cascade_index as i32 % 4) * 20;
+            let base_x = area.x + ((area.width - target_w) as i32) / 2;
+            let base_y = area.y + ((area.height - target_h) as i32) / 2;
+            return Self::clamp_into(
+                Rect::new(base_x + offset, base_y + (offset / 2), target_w, target_h),
+                area,
+                eff_min,
+            );
+        }
 
         let (raw_w, raw_h, margin, step) = match inputs.layout_class() {
             LayoutClass::WideDesktop => (
@@ -163,5 +188,28 @@ impl LayoutEngine {
                 Rect::new(area.x + (w1 + gap) as i32, area.y, w2, area.height),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Insets, Rotation};
+
+    #[test]
+    fn settings_window_uses_macos_tall_narrow_proportions_on_wide_desktop() {
+        let out = OutputInfo::from_logical(1, Size::new(1584, 720), 240, 144_000, Rotation::Normal, Insets::zero());
+        let inputs = LayoutInputs {
+            output: out,
+            top_bar_height: 30,
+            dock_reserved_height: 76,
+            has_touch: true,
+            has_pointer: true,
+            has_keyboard: true,
+            window_count: 1,
+        };
+        let r = LayoutEngine::initial_floating_rect_for_app(&inputs, "org.dl.settings", Size::new(200, 140), 0);
+        assert_eq!(r.width, 715);
+        assert!(r.height >= 580 && r.height <= inputs.work_area().height);
     }
 }
