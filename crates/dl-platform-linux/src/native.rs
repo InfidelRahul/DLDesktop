@@ -112,6 +112,73 @@ impl RestartBackoff {
     }
 }
 
+/// Parsed Linux `/sys/class/input/event*/device/capabilities/*` summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputCapsSummary {
+    pub has_touchscreen: bool,
+    pub has_stylus: bool,
+    pub has_pointer: bool,
+    pub has_keyboard: bool,
+}
+
+fn bit_set_hex_words(hex_line: &str, bit: usize) -> bool {
+    let words: Vec<u64> = hex_line
+        .split_whitespace()
+        .filter_map(|w| u64::from_str_radix(w, 16).ok())
+        .collect();
+    // Linux sysfs exports capability bitmasks most-significant word first.
+    let word_bits = usize::BITS as usize;
+    let idx_from_lsb = bit / word_bits;
+    let bit_in_word = bit % word_bits;
+    if idx_from_lsb >= words.len() {
+        return false;
+    }
+    let word = words[words.len() - 1 - idx_from_lsb];
+    (word & (1u64 << bit_in_word)) != 0
+}
+
+/// Discovers real input capabilities from Linux sysfs without assuming that any
+/// `/dev/input/event*` node implies a touchscreen.
+pub fn probe_input_caps(sysfs_input_root: &Path) -> InputCapsSummary {
+    const ABS_MT_POSITION_X: usize = 0x35;
+    const BTN_LEFT: usize = 0x110;
+    const BTN_TOOL_PEN: usize = 0x140;
+    const BTN_TOUCH: usize = 0x14a;
+    const KEY_A: usize = 30;
+
+    let mut summary = InputCapsSummary::default();
+    let Ok(rd) = fs::read_dir(sysfs_input_root) else {
+        return summary;
+    };
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("event") {
+            continue;
+        }
+        let caps_dir = entry.path().join("device/capabilities");
+        if let Ok(abs) = fs::read_to_string(caps_dir.join("abs")) {
+            if bit_set_hex_words(&abs, ABS_MT_POSITION_X) {
+                summary.has_touchscreen = true;
+            }
+        }
+        if let Ok(key) = fs::read_to_string(caps_dir.join("key")) {
+            if bit_set_hex_words(&key, BTN_TOUCH) && !bit_set_hex_words(&key, BTN_TOOL_PEN) {
+                summary.has_touchscreen = true;
+            }
+            if bit_set_hex_words(&key, BTN_TOOL_PEN) {
+                summary.has_stylus = true;
+            }
+            if bit_set_hex_words(&key, BTN_LEFT) {
+                summary.has_pointer = true;
+            }
+            if bit_set_hex_words(&key, KEY_A) {
+                summary.has_keyboard = true;
+            }
+        }
+    }
+    summary
+}
+
 /// Finds an installed `Xwayland` executable on `$PATH`.
 pub fn find_xwayland(path_env: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     let pv = path_env?;
@@ -164,5 +231,29 @@ mod tests {
         b.record_success();
         assert_eq!(b.failures, 0);
         assert_eq!(b.record_failure(), Some(Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn probes_real_input_capability_bitmasks_without_faking_touch() {
+        let root = std::env::temp_dir().join(format!("dl_input_caps_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // event0: keyboard only (KEY_A = bit 30 => 0x40000000)
+        let kbd = root.join("event0/device/capabilities");
+        fs::create_dir_all(&kbd).unwrap();
+        fs::write(kbd.join("key"), "40000000\n").unwrap();
+        let c1 = probe_input_caps(&root);
+        assert!(c1.has_keyboard && !c1.has_touchscreen && !c1.has_stylus && !c1.has_pointer);
+
+        // event1: multitouch screen (ABS_MT_POSITION_X = bit 0x35 = 53 => 1 << 53 = 0x20000000000000)
+        let ts = root.join("event1/device/capabilities");
+        fs::create_dir_all(&ts).unwrap();
+        fs::write(ts.join("abs"), "20000000000000\n").unwrap();
+        // event2: stylus pen (BTN_TOOL_PEN = bit 0x140 = 320 => word 5 LSB = 1 => "1 0 0 0 0 0")
+        let pen = root.join("event2/device/capabilities");
+        fs::create_dir_all(&pen).unwrap();
+        fs::write(pen.join("key"), "1 0 0 0 0 0\n").unwrap();
+        let c2 = probe_input_caps(&root);
+        assert!(c2.has_keyboard && c2.has_touchscreen && c2.has_stylus && !c2.has_pointer);
+        let _ = fs::remove_dir_all(&root);
     }
 }

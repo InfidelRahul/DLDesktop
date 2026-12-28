@@ -7,8 +7,8 @@
 
 pub mod native;
 pub use native::{
-    enumerate_drm_connectors, find_xwayland, xwayland_launch_args, DrmConnectorInfo,
-    RestartBackoff,
+    enumerate_drm_connectors, find_xwayland, probe_input_caps, xwayland_launch_args,
+    DrmConnectorInfo, InputCapsSummary, RestartBackoff,
 };
 
 use std::env;
@@ -24,6 +24,9 @@ use dl_core::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinuxHostProbe {
     pub drm_cards: Vec<PathBuf>,
+    pub render_nodes: Vec<PathBuf>,
+    pub connected_connectors: Vec<DrmConnectorInfo>,
+    pub input_caps: InputCapsSummary,
     pub has_input_devices: bool,
     pub has_xwayland: bool,
     pub has_pipewire: bool,
@@ -42,6 +45,13 @@ impl LinuxHostProbe {
     /// Probes the running Linux host using standard non-privileged interfaces.
     pub fn detect() -> Self {
         let drm_cards = list_matching("/dev/dri", "card");
+        let render_nodes = list_matching("/dev/dri", "renderD");
+        let connected_connectors: Vec<DrmConnectorInfo> =
+            enumerate_drm_connectors(Path::new("/sys/class/drm"))
+                .into_iter()
+                .filter(|c| c.connected)
+                .collect();
+        let input_caps = probe_input_caps(Path::new("/sys/class/input"));
         let has_input_devices = !list_matching("/dev/input", "event").is_empty();
         let has_xwayland = find_in_path("Xwayland").is_some();
         let has_pipewire = find_in_path("pipewire").is_some();
@@ -62,6 +72,9 @@ impl LinuxHostProbe {
 
         Self {
             drm_cards,
+            render_nodes,
+            connected_connectors,
+            input_caps,
             has_input_devices,
             has_xwayland,
             has_pipewire,
@@ -78,26 +91,31 @@ impl LinuxHostProbe {
     }
 
     /// Converts probed Linux host facilities into the shared capability model.
+    ///
+    /// Never promotes `hardware_acceleration`, `dmabuf_import`, `explicit_sync`, or
+    /// `blur_supported` solely from `/dev/dri/card*` file existence; the active GPU
+    /// backend must confirm those after EGL/DRM negotiation succeeds.
     pub fn to_capabilities(&self) -> PlatformCapabilities {
-        let hw_accel = !self.drm_cards.is_empty();
+        let connected_count = self.connected_connectors.len();
+        let has_modes = self.connected_connectors.iter().any(|c| !c.modes.is_empty());
         PlatformCapabilities {
             graphics: GraphicsCapabilities {
-                hardware_acceleration: hw_accel,
-                dmabuf_import: hw_accel,
-                explicit_sync: hw_accel,
-                blur_supported: hw_accel,
+                hardware_acceleration: false,
+                dmabuf_import: false,
+                explicit_sync: false,
+                blur_supported: false,
             },
             display: DisplayCapabilities {
                 rotation: true,
-                multiple_outputs: !self.drm_cards.is_empty(),
-                refresh_rate_control: !self.drm_cards.is_empty(),
+                multiple_outputs: connected_count >= 2,
+                refresh_rate_control: connected_count >= 1 && has_modes,
                 safe_area_insets: false,
             },
             input: InputCapabilities {
-                touch: self.has_input_devices,
-                pointer: true,
-                keyboard: true,
-                stylus: false,
+                touch: self.input_caps.has_touchscreen,
+                pointer: self.input_caps.has_pointer,
+                keyboard: self.input_caps.has_keyboard,
+                stylus: self.input_caps.has_stylus,
             },
             system: SystemCapabilities {
                 audio: self.has_pipewire,
@@ -234,6 +252,9 @@ mod tests {
     fn maps_probe_to_capabilities_without_faking_missing_services() {
         let minimal = LinuxHostProbe {
             drm_cards: Vec::new(),
+            render_nodes: Vec::new(),
+            connected_connectors: Vec::new(),
+            input_caps: InputCapsSummary::default(),
             has_input_devices: false,
             has_xwayland: false,
             has_pipewire: false,
@@ -249,13 +270,33 @@ mod tests {
         };
         let caps = minimal.to_capabilities();
         assert!(!caps.graphics.hardware_acceleration);
+        assert!(!caps.graphics.dmabuf_import);
+        assert!(!caps.graphics.explicit_sync);
+        assert!(!caps.display.multiple_outputs);
+        assert!(!caps.input.touch && !caps.input.pointer && !caps.input.keyboard);
         assert!(!caps.system.audio);
         assert!(!caps.system.networking);
         assert!(!caps.system.battery);
         assert!(!caps.system.notifications);
 
-        let full = LinuxHostProbe {
+        // Even with /dev/dri/card0 and /dev/input/event0 present, static probe MUST NOT
+        // fabricate GPU acceleration, DMA-BUF, explicit sync, blur, or touchscreen flags.
+        let card_only = LinuxHostProbe {
             drm_cards: vec![PathBuf::from("/dev/dri/card0")],
+            render_nodes: vec![PathBuf::from("/dev/dri/renderD128")],
+            connected_connectors: vec![DrmConnectorInfo {
+                name: "card0-eDP-1".into(),
+                connected: true,
+                enabled: true,
+                preferred_mode: Some("1920x1080".into()),
+                modes: vec!["1920x1080".into()],
+            }],
+            input_caps: InputCapsSummary {
+                has_touchscreen: false,
+                has_stylus: false,
+                has_pointer: false,
+                has_keyboard: true,
+            },
             has_input_devices: true,
             has_xwayland: true,
             has_pipewire: true,
@@ -269,9 +310,24 @@ mod tests {
             runtime_dir: Some(PathBuf::from("/run/user/1000")),
             session_bus: Some(String::from("unix:path=/run/user/1000/bus")),
         };
-        let fc = full.to_capabilities();
-        assert!(fc.graphics.hardware_acceleration && fc.supports_translucent_blur());
-        assert!(fc.system.audio && fc.system.networking && fc.system.battery && fc.system.notifications);
+        let cc = card_only.to_capabilities();
+        assert!(!cc.graphics.hardware_acceleration, "must wait for backend negotiation");
+        assert!(!cc.graphics.dmabuf_import && !cc.graphics.explicit_sync && !cc.graphics.blur_supported);
+        assert!(!cc.display.multiple_outputs, "1 connected connector is single output");
+        assert!(cc.display.refresh_rate_control);
+        assert!(!cc.input.touch && cc.input.keyboard);
+        assert!(cc.system.audio && cc.system.networking && cc.system.battery && cc.system.notifications);
+
+        // Two connected connectors genuinely advertise multiple_outputs.
+        let mut dual = card_only;
+        dual.connected_connectors.push(DrmConnectorInfo {
+            name: "card0-HDMI-A-1".into(),
+            connected: true,
+            enabled: false,
+            preferred_mode: Some("2560x1440".into()),
+            modes: vec!["2560x1440".into()],
+        });
+        assert!(dual.to_capabilities().display.multiple_outputs);
     }
 
     #[test]
