@@ -5,18 +5,25 @@
 //! (`PixelFormat::Argb8888`) into an anonymous SHM pool, and forwards
 //! pointer, touch, keyboard, resize, and close events cleanly to the app.
 
+use std::collections::HashMap;
 use std::fs::OpenOptions;
+use std::io::Read;
 use std::os::unix::io::AsFd;
 use std::os::unix::net::UnixStream;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
     wl_shm_pool, wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::text_input::zv3::client::{
+    zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -60,6 +67,22 @@ pub trait WaylandApp {
     fn take_damage_rects(&mut self) -> Option<Vec<dl_core::Rect>> {
         None
     }
+    /// Optional UTF-8 text to publish to the Wayland system clipboard (`wl_data_device`).
+    fn take_clipboard_write(&mut self) -> Option<String> {
+        None
+    }
+    /// Delivered when the Wayland compositor updates the system clipboard selection.
+    fn on_clipboard_text(&mut self, _text: String) {}
+    /// Delivered when `zwp_text_input_v3` finishes a double-buffered preedit update.
+    fn on_ime_preedit(&mut self, _text: String, _cursor_begin: i32, _cursor_end: i32) {}
+    /// Delivered when `zwp_text_input_v3` commits UTF-8 text.
+    fn on_ime_commit(&mut self, _text: String) {}
+    /// Delivered when `zwp_text_input_v3` requests surrounding deletion.
+    fn on_ime_delete_surrounding(&mut self, _before: u32, _after: u32) {}
+    /// Returns `Some((enabled, cursor_rect))` to sync `zwp_text_input_v3` focus/caret state.
+    fn ime_request(&mut self) -> Option<(bool, Option<dl_core::Rect>)> {
+        None
+    }
 }
 
 struct State {
@@ -83,7 +106,27 @@ struct State {
     pending_events: Vec<AppEvent>,
     pending_modifiers: Option<(bool, bool, bool, bool)>,
     frame_pending: bool,
+    frame_sent_at: Option<Instant>,
     released_buffers: Vec<wl_buffer::WlBuffer>,
+    data_device_mgr: Option<wl_data_device_manager::WlDataDeviceManager>,
+    data_device: Option<wl_data_device::WlDataDevice>,
+    active_data_source: Option<(wl_data_source::WlDataSource, String)>,
+    offer_mimes: HashMap<u32, Vec<String>>,
+    clipboard_inbox: Arc<Mutex<Option<String>>>,
+    last_seat_serial: u32,
+    text_input_mgr: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3>,
+    text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
+    ime_pending_preedit: Option<(String, i32, i32)>,
+    ime_pending_commit: Option<String>,
+    ime_pending_delete: Option<(u32, u32)>,
+    ime_events: Vec<PendingIme>,
+}
+
+#[derive(Clone, Debug)]
+enum PendingIme {
+    Preedit(String, i32, i32),
+    Commit(String),
+    DeleteSurrounding(u32, u32),
 }
 
 impl Default for State {
@@ -109,7 +152,20 @@ impl Default for State {
             pending_events: Vec::new(),
             pending_modifiers: None,
             frame_pending: false,
+            frame_sent_at: None,
             released_buffers: Vec::new(),
+            data_device_mgr: None,
+            data_device: None,
+            active_data_source: None,
+            offer_mimes: HashMap::new(),
+            clipboard_inbox: Arc::new(Mutex::new(None)),
+            last_seat_serial: 0,
+            text_input_mgr: None,
+            text_input: None,
+            ime_pending_preedit: None,
+            ime_pending_commit: None,
+            ime_pending_delete: None,
+            ime_events: Vec::new(),
         }
     }
 }
@@ -137,6 +193,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 }
                 "wp_viewporter" => {
                     state.viewporter = Some(registry.bind(name, version.min(1), qh, ()));
+                }
+                "wl_data_device_manager" => {
+                    state.data_device_mgr = Some(registry.bind(name, version.min(3), qh, ()));
+                }
+                "zwp_text_input_manager_v3" => {
+                    state.text_input_mgr = Some(registry.bind(name, version.min(1), qh, ()));
                 }
                 _ => {}
             }
@@ -200,6 +262,110 @@ impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, ()> for State {
     fn event(state: &mut Self, _: &wayland_client::protocol::wl_callback::WlCallback, event: wayland_client::protocol::wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if matches!(event, wayland_client::protocol::wl_callback::Event::Done { .. }) {
             state.frame_pending = false;
+            state.frame_sent_at = None;
+        }
+    }
+}
+impl Dispatch<wl_data_device_manager::WlDataDeviceManager, ()> for State {
+    fn event(_: &mut Self, _: &wl_data_device_manager::WlDataDeviceManager, _: wl_data_device_manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_data_source::WlDataSource, ()> for State {
+    fn event(state: &mut Self, source: &wl_data_source::WlDataSource, event: wl_data_source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => {
+                if let Some((ref cur, ref text)) = state.active_data_source {
+                    if cur == source {
+                        use std::io::Write;
+                        let mut file = std::fs::File::from(fd);
+                        let _ = file.write_all(text.as_bytes());
+                    }
+                }
+            }
+            wl_data_source::Event::Cancelled => {
+                source.destroy();
+                if state.active_data_source.as_ref().is_some_and(|(s, _)| s == source) {
+                    state.active_data_source = None;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_data_offer::WlDataOffer, ()> for State {
+    fn event(state: &mut Self, offer: &wl_data_offer::WlDataOffer, event: wl_data_offer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            use wayland_client::Proxy;
+            state.offer_mimes.entry(offer.id().protocol_id()).or_default().push(mime_type);
+        }
+    }
+}
+impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
+    fn event(state: &mut Self, _: &wl_data_device::WlDataDevice, event: wl_data_device::Event, _: &(), conn: &Connection, _: &QueueHandle<Self>) {
+        if let wl_data_device::Event::Selection { id } = event {
+            let Some(offer) = id else {
+                state.offer_mimes.clear();
+                return;
+            };
+            use wayland_client::Proxy;
+            let oid = offer.id().protocol_id();
+            let chosen = state.offer_mimes.remove(&oid).and_then(|mimes| {
+                mimes
+                    .iter()
+                    .find(|m| m.as_str() == "text/plain;charset=utf-8")
+                    .or_else(|| mimes.iter().find(|m| m.as_str() == "text/plain"))
+                    .cloned()
+            });
+            state.offer_mimes.clear();
+            let Some(mime) = chosen else {
+                offer.destroy();
+                return;
+            };
+            if let Ok((reader, writer)) = UnixStream::pair() {
+                offer.receive(mime, writer.as_fd());
+                let _ = conn.flush();
+                drop(writer);
+                let inbox = Arc::clone(&state.clipboard_inbox);
+                let _ = std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = reader.take(1024 * 1024).read_to_end(&mut buf);
+                    if let Ok(text) = String::from_utf8(buf) {
+                        if let Ok(mut slot) = inbox.lock() {
+                            *slot = Some(text);
+                        }
+                    }
+                });
+            }
+            offer.destroy();
+        }
+    }
+}
+impl Dispatch<zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for State {
+    fn event(_: &mut Self, _: &zwp_text_input_manager_v3::ZwpTextInputManagerV3, _: zwp_text_input_manager_v3::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
+    fn event(state: &mut Self, _: &zwp_text_input_v3::ZwpTextInputV3, event: zwp_text_input_v3::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
+                state.ime_pending_preedit = Some((text.unwrap_or_default(), cursor_begin, cursor_end));
+            }
+            zwp_text_input_v3::Event::CommitString { text } => {
+                state.ime_pending_commit = text;
+            }
+            zwp_text_input_v3::Event::DeleteSurroundingText { before_length, after_length } => {
+                state.ime_pending_delete = Some((before_length, after_length));
+            }
+            zwp_text_input_v3::Event::Done { .. } => {
+                if let Some((b, a)) = state.ime_pending_delete.take() {
+                    state.ime_events.push(PendingIme::DeleteSurrounding(b, a));
+                }
+                if let Some(txt) = state.ime_pending_commit.take() {
+                    state.ime_events.push(PendingIme::Commit(txt));
+                }
+                if let Some((txt, cb, ce)) = state.ime_pending_preedit.take() {
+                    state.ime_events.push(PendingIme::Preedit(txt, cb, ce));
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -259,7 +425,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 state.pointer_pos = (surface_x as i32, surface_y as i32);
                 state.pending_events.push(AppEvent::PointerMove { x: surface_x as i32, y: surface_y as i32 });
             }
-            wl_pointer::Event::Button { button, state: WEnum::Value(bs), .. } => {
+            wl_pointer::Event::Button { serial, button, state: WEnum::Value(bs), .. } => {
+                state.last_seat_serial = serial;
                 let (x, y) = state.pointer_pos;
                 if bs == wl_pointer::ButtonState::Pressed {
                     state.pending_events.push(AppEvent::PointerDown { x, y, button });
@@ -277,7 +444,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
     fn event(state: &mut Self, _: &wl_keyboard::WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } => {
+            wl_keyboard::Event::Key { serial, key, state: WEnum::Value(ks), .. } => {
+                state.last_seat_serial = serial;
                 state.pending_events.push(AppEvent::Key {
                     keycode: key,
                     pressed: ks == wl_keyboard::KeyState::Pressed,
@@ -299,7 +467,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
 impl Dispatch<wl_touch::WlTouch, ()> for State {
     fn event(state: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_touch::Event::Down { id, x, y, .. } => {
+            wl_touch::Event::Down { serial, id, x, y, .. } => {
+                state.last_seat_serial = serial;
                 state.pending_events.push(AppEvent::TouchDown { slot: id, x: x as i32, y: y as i32 });
             }
             wl_touch::Event::Motion { id, x, y, .. } => {
@@ -412,6 +581,12 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
     let comp = state.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
     let wm_base = state.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
     let shm = state.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    if let (Some(seat), Some(ddm)) = (state.seat.as_ref(), state.data_device_mgr.as_ref()) {
+        state.data_device = Some(ddm.get_data_device(seat, &qh, ()));
+    }
+    if let (Some(seat), Some(tim)) = (state.seat.as_ref(), state.text_input_mgr.as_ref()) {
+        state.text_input = Some(tim.get_text_input(seat, &qh, ()));
+    }
 
     let surface = comp.create_surface(&qh, ());
     let _frac_obj = state
@@ -489,6 +664,14 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             }
             dirty = true;
         }
+        if state.frame_pending {
+            if let Some(sent) = state.frame_sent_at {
+                if sent.elapsed() > Duration::from_millis(250) {
+                    state.frame_pending = false;
+                    state.frame_sent_at = None;
+                }
+            }
+        }
         if dirty && !state.frame_pending {
             let lw = state.pending_size.0.max(64) as usize;
             let lh = state.pending_size.1.max(64) as usize;
@@ -525,10 +708,61 @@ pub fn run_app<A: WaylandApp>(app: &mut A, tick_interval: Option<Duration>) -> R
             }
             let _cb = surface.frame(&qh, ());
             state.frame_pending = true;
+            state.frame_sent_at = Some(Instant::now());
             surface.commit();
             let _ = conn.flush();
             last_rendered_size = (lw as u32, lh as u32);
             dirty = false;
+        }
+
+        // Flush outgoing clipboard selection writes to `wl_data_device`.
+        if let Some(clip_text) = app.take_clipboard_write() {
+            if let (Some(ddm), Some(dd)) = (state.data_device_mgr.as_ref(), state.data_device.as_ref()) {
+                if let Some((old_src, _)) = state.active_data_source.take() {
+                    old_src.destroy();
+                }
+                let src = ddm.create_data_source(&qh, ());
+                src.offer("text/plain;charset=utf-8".into());
+                src.offer("text/plain".into());
+                dd.set_selection(Some(&src), state.last_seat_serial);
+                state.active_data_source = Some((src, clip_text));
+                let _ = conn.flush();
+            }
+        }
+
+        // Sync `zwp_text_input_v3` enable/disable and caret rect.
+        if let Some((enabled, cursor_rect)) = app.ime_request() {
+            if let Some(ti) = state.text_input.as_ref() {
+                if enabled {
+                    ti.enable();
+                    if let Some(r) = cursor_rect {
+                        ti.set_cursor_rectangle(r.x, r.y, r.width as i32, r.height as i32);
+                    }
+                } else {
+                    ti.disable();
+                }
+                ti.commit();
+                let _ = conn.flush();
+            }
+        }
+
+        // Deliver incoming Wayland clipboard text read on background pipe thread.
+        if let Ok(mut slot) = state.clipboard_inbox.try_lock() {
+            if let Some(text) = slot.take() {
+                drop(slot);
+                app.on_clipboard_text(text);
+                dirty = true;
+            }
+        }
+
+        // Deliver buffered `zwp_text_input_v3` IME events.
+        for ime in state.ime_events.drain(..) {
+            match ime {
+                PendingIme::Preedit(t, cb, ce) => app.on_ime_preedit(t, cb, ce),
+                PendingIme::Commit(t) => app.on_ime_commit(t),
+                PendingIme::DeleteSurrounding(b, a) => app.on_ime_delete_surrounding(b, a),
+            }
+            dirty = true;
         }
 
         let _ = queue.dispatch_pending(&mut state);
