@@ -102,6 +102,83 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+pub fn mime_type_for(path: &Path) -> &'static str {
+    if path.is_dir() {
+        return "inode/directory";
+    }
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        return "application/x-compressed-tar";
+    }
+    if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+        return "application/x-xz-compressed-tar";
+    }
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("tar") => "application/x-tar",
+        Some("zip") => "application/zip",
+        Some("txt" | "md" | "rs" | "toml" | "json" | "yml" | "yaml" | "sh" | "c" | "h" | "py" | "log") => "text/plain",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("mp3" | "wav" | "flac" | "ogg") => "audio/mpeg",
+        Some("mp4" | "mkv" | "webm") => "video/mp4",
+        Some("deb") => "application/vnd.debian.binary-package",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Validates that an archive entry path cannot escape the extraction directory.
+pub fn is_safe_archive_entry(entry: &str) -> bool {
+    if entry.is_empty() || entry.starts_with('/') || entry.contains('\0') {
+        return false;
+    }
+    !Path::new(entry)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+}
+
+/// Safely extracts a `.tar`, `.tar.gz`/`.tgz`, or `.tar.xz`/`.txz` archive using
+/// the host `tar` binary (no shell interpolation) after validating every member path.
+pub fn extract_tar_safely(archive: &Path, dest_dir: &Path) -> Result<usize, String> {
+    let listing = std::process::Command::new("tar")
+        .arg("-tf")
+        .arg(archive)
+        .output()
+        .map_err(|e| format!("tar list failed: {e}"))?;
+    if !listing.status.success() {
+        return Err(format!("invalid archive: {}", String::from_utf8_lossy(&listing.stderr).trim()));
+    }
+    let stdout = String::from_utf8_lossy(&listing.stdout);
+    let mut count = 0usize;
+    for line in stdout.lines().filter(|l| !l.is_empty()) {
+        if !is_safe_archive_entry(line) {
+            return Err(format!("refusing unsafe archive member: {line}"));
+        }
+        count += 1;
+    }
+    fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir dest: {e}"))?;
+    let extract = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest_dir)
+        .output()
+        .map_err(|e| format!("tar extract failed: {e}"))?;
+    if !extract.status.success() {
+        return Err(format!("tar extract failed: {}", String::from_utf8_lossy(&extract.stderr).trim()));
+    }
+    Ok(count)
+}
+
 pub fn read_text_preview(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 {
@@ -685,7 +762,13 @@ impl FilesApp {
                 self.status = if item.is_dir {
                     format!("Selected folder: {} ({:03o})", item.name, item.mode)
                 } else {
-                    format!("{} ({:03o}, {})", item.name, item.mode, format_size(item.size_bytes))
+                    format!(
+                        "{} · {} ({:03o}, {})",
+                        item.name,
+                        mime_type_for(&item.path),
+                        item.mode,
+                        format_size(item.size_bytes)
+                    )
                 };
             }
             return true;
@@ -1104,6 +1187,15 @@ mod tests {
         assert!(!moved.exists());
         assert!(trash.join("files/memo (2).txt").exists());
         assert!(trash.join("info/memo (2).txt.trashinfo").exists());
+
+        // MIME typing and safe archive path validation
+        assert_eq!(mime_type_for(&PathBuf::from("bundle.tar.gz")), "application/x-compressed-tar");
+        assert_eq!(mime_type_for(&PathBuf::from("readme.md")), "text/plain");
+        assert_eq!(mime_type_for(&PathBuf::from("photo.png")), "image/png");
+        assert!(is_safe_archive_entry("dir/file.txt"));
+        assert!(!is_safe_archive_entry("../escape.txt"));
+        assert!(!is_safe_archive_entry("/etc/passwd"));
+        assert!(!is_safe_archive_entry("dir/../../escape"));
 
         let _ = fs::remove_dir_all(&root);
     }
