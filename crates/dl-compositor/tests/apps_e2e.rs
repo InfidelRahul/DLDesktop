@@ -115,11 +115,14 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
             HostEvent::WindowMapped(w) => w,
             _ => unreachable!(),
         };
-        let _ = wait_for(
+        let updated = match wait_for(
             &ev_rx,
             |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped.id && w.app_id == expected_app_id && w.title == expected_title),
             &format!("{bin} metadata ({expected_app_id}/{expected_title})"),
-        );
+        ) {
+            HostEvent::WindowUpdated(w) => w,
+            _ => unreachable!(),
+        };
         let _ = wait_for(
             &ev_rx,
             |e| matches!(e, HostEvent::FrameCommitted { .. }),
@@ -127,8 +130,8 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
         );
 
         // Tap real shell titlebar Close button (left-side macOS-style traffic light) -> app exits cleanly.
-        let close_x = mapped.geometry.x as f64 + 22.0;
-        let close_y = mapped.geometry.y as f64 + 20.0;
+        let close_x = updated.geometry.x as f64 + 22.0;
+        let close_y = updated.geometry.y as f64 + 20.0;
         handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 100 }).unwrap();
         handle.send(HostCommand::TouchUp { slot: 0, time_ms: 110 }).unwrap();
 

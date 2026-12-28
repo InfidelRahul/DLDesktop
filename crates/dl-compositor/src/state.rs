@@ -1,6 +1,6 @@
 //! Smithay compositor state wired directly to `dl_core::WindowManager` and `LayoutEngine`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::io::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -116,6 +116,7 @@ pub struct DlCompositorState {
     pub shell: ShellState,
 
     window_map: HashMap<WindowId, Window>,
+    sized_windows: HashSet<WindowId>,
     surface_to_window: HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowId>,
     destroyed_buffers: Vec<smithay::reexports::wayland_server::backend::ObjectId>,
     cascade_index: usize,
@@ -236,6 +237,7 @@ impl DlCompositorState {
             wm: WindowManager::new(),
             shell,
             window_map: HashMap::new(),
+            sized_windows: HashSet::new(),
             surface_to_window: HashMap::new(),
             destroyed_buffers: Vec::new(),
             cascade_index: 0,
@@ -294,7 +296,26 @@ impl DlCompositorState {
                 || app_id.as_deref().is_some_and(|a| a != w.app_id)
         });
         if changed {
-            let _ = self.wm.set_metadata(id, title, app_id);
+            let _ = self.wm.set_metadata(id, title, app_id.clone());
+            // Apply macOS-style tall narrow initial geometry once `org.dl.settings` identifies itself.
+            if !self.sized_windows.contains(&id) {
+                if let Some(aid) = app_id.as_deref().filter(|a| !a.is_empty()) {
+                    self.sized_windows.insert(id);
+                    if aid.to_ascii_lowercase().contains("settings") {
+                        let inputs = self.layout_inputs();
+                        if matches!(
+                            inputs.layout_class(),
+                            dl_core::LayoutClass::WideDesktop | dl_core::LayoutClass::Tablet
+                        ) {
+                            let min = self.wm.window(id).map(|w| w.min_size).unwrap_or(dl_core::Size::new(200, 140));
+                            let target = LayoutEngine::initial_floating_rect_for_app(&inputs, aid, min, 0);
+                            if self.wm.move_resize(id, target).is_ok() {
+                                self.configure_toplevel(id, target);
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(snap) = self.snapshot(id) {
                 self.emit(HostEvent::WindowUpdated(snap));
             }
@@ -394,7 +415,7 @@ impl DlCompositorState {
                     || self
                         .last_resize_configure
                         .get(id)
-                        .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(32))
+                        .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(16))
             })
             .map(|(id, rect)| (*id, *rect))
             .collect();
@@ -983,12 +1004,12 @@ impl DlCompositorState {
                         self.space.map_element(window, (content.x, content.y), false);
                     }
                     if size_changed {
-                        // Coalesce resize configures to ~31Hz so guest SHM apps never build a stale backlog.
+                        // Coalesce resize configures to ~60Hz so guest SHM apps track smoothly without backlog.
                         let now = Instant::now();
                         let send_now = self
                             .last_resize_configure
                             .get(&id)
-                            .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(32));
+                            .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(16));
                         if send_now {
                             self.pending_resize_configures.remove(&id);
                             self.configure_toplevel(id, clamped);
@@ -1215,6 +1236,9 @@ impl XdgShellHandler for DlCompositorState {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let oid = surface.wl_surface().id();
         if let Some(id) = self.surface_to_window.remove(&oid) {
+            self.sized_windows.remove(&id);
+            self.pending_resize_configures.remove(&id);
+            self.last_resize_configure.remove(&id);
             if let Some(window) = self.window_map.remove(&id) {
                 self.space.unmap_elem(&window);
             }
