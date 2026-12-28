@@ -5,5 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Conventional Linux host capability discovery and XDG session adapter for DroidLinux Desktop"
 
+[features]
+default = []
+services = ["dep:dl-kit"]
+
 [dependencies]
 dl-core = { path = "../dl-core" }
+dl-kit = { path = "../dl-kit", optional = true }

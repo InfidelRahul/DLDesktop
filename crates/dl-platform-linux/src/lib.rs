@@ -6,6 +6,8 @@
 //! `NetworkManager`, `BlueZ`, and XDG Base Directories).
 
 pub mod native;
+#[cfg(feature = "services")]
+pub mod services;
 pub use native::{
     enumerate_drm_connectors, find_xwayland, probe_input_caps, xwayland_launch_args,
     DrmConnectorInfo, InputCapsSummary, RestartBackoff,
