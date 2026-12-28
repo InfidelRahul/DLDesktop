@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 description = "Portable Smithay-based multi-client Wayland compositor driven by dl-core and dl-graphics"
 
+[[bin]]
+name = "dl-compositor"
+path = "src/main.rs"
+
 [features]
 default = ["linux-egl"]
 linux-egl = ["smithay/renderer_gl", "smithay/backend_egl"]
@@ -14,6 +18,7 @@ linux-egl = ["smithay/renderer_gl", "smithay/backend_egl"]
 dl-core = { path = "../dl-core" }
 dl-graphics = { path = "../dl-graphics" }
 dl-ipc = { path = "../dl-ipc" }
+dl-platform-linux = { path = "../dl-platform-linux" }
 dl-shell = { path = "../dl-shell" }
 dl-ui = { path = "../dl-ui" }
 smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop"] }
