@@ -504,15 +504,29 @@ impl PtyChild {
 
 impl Drop for PtyChild {
     fn drop(&mut self) {
-        // SAFETY: terminates and reaps the direct PTY child owned by `self`.
+        // SAFETY: closes the PTY master fd first (delivering SIGHUP/EOF to an
+        // interactive shell that ignores SIGTERM by POSIX default), then reaps
+        // the owned child with a bounded wait escalating to SIGKILL if needed.
         unsafe {
-            if self.pid > 1 {
-                libc::kill(self.pid, libc::SIGTERM);
-                let mut status = 0;
-                libc::waitpid(self.pid, &mut status, 0);
-            }
             if self.master_fd >= 0 {
                 libc::close(self.master_fd);
+                self.master_fd = -1;
+            }
+            if self.pid > 1 {
+                libc::kill(self.pid, libc::SIGHUP);
+                let mut status = 0;
+                let mut reaped = false;
+                for _ in 0..20 {
+                    if libc::waitpid(self.pid, &mut status, libc::WNOHANG) == self.pid {
+                        reaped = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if !reaped {
+                    libc::kill(self.pid, libc::SIGKILL);
+                    libc::waitpid(self.pid, &mut status, 0);
+                }
             }
         }
     }
