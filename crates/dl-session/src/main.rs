@@ -30,7 +30,10 @@ fn install_signal_handlers() {
 }
 
 fn parse_args() -> Result<(PathBuf, SupervisorConfig), String> {
-    let mut run_dir = PathBuf::from("/run/android-bridge");
+    let mut run_dir = env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(v).join("dl"))
+        .unwrap_or_else(|| PathBuf::from("/tmp/dl-runtime"));
     let mut socket_path: Option<PathBuf> = None;
     let mut power_file: Option<PathBuf> = None;
     let mut start_daemons = true;

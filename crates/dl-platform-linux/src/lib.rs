@@ -10,8 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use dl_core::{
-    DisplayCapabilities, GraphicsCapabilities, InputCapabilities, IntegrationCapabilities,
-    PlatformCapabilities, SystemCapabilities,
+    DisplayCapabilities, DisplayPreset, DisplayScaleOverride, GraphicsCapabilities,
+    InputCapabilities, Insets, IntegrationCapabilities, OutputInfo, PlatformCapabilities,
+    PresetTransaction, Rotation, SystemCapabilities,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,9 @@ pub struct LinuxHostProbe {
     pub has_network_manager: bool,
     pub has_bluez: bool,
     pub has_battery: bool,
+    pub has_polkit: bool,
+    pub has_xdg_portal: bool,
+    pub has_seat_mgr: bool,
     pub config_dir: PathBuf,
     pub runtime_dir: Option<PathBuf>,
     pub session_bus: Option<String>,
@@ -39,6 +43,11 @@ impl LinuxHostProbe {
             || Path::new("/run/NetworkManager").exists();
         let has_bluez = find_in_path("bluetoothd").is_some() || Path::new("/sys/class/bluetooth").exists();
         let has_battery = has_battery_supply("/sys/class/power_supply");
+        let has_polkit = find_in_path("pkexec").is_some() || Path::new("/usr/lib/polkit-1").exists();
+        let has_xdg_portal = Path::new("/usr/libexec/xdg-desktop-portal").exists()
+            || Path::new("/usr/lib/xdg-desktop-portal").exists();
+        let has_seat_mgr = Path::new("/run/seatd.sock").exists()
+            || Path::new("/run/systemd/seats").exists();
         let config_dir = xdg_config_dir();
         let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
             .filter(|v| !v.is_empty())
@@ -53,6 +62,9 @@ impl LinuxHostProbe {
             has_network_manager,
             has_bluez,
             has_battery,
+            has_polkit,
+            has_xdg_portal,
+            has_seat_mgr,
             config_dir,
             runtime_dir,
             session_bus,
@@ -90,9 +102,67 @@ impl LinuxHostProbe {
             integration: IntegrationCapabilities {
                 clipboard: true,
                 ime: true,
-                file_portal: find_in_path("xdg-open").is_some(),
+                file_portal: self.has_xdg_portal || find_in_path("xdg-open").is_some(),
             },
         }
+    }
+}
+
+/// Validates and atomically persists runtime display preset changes with rollback support.
+pub struct LinuxDisplayService {
+    current: OutputInfo,
+    config_path: PathBuf,
+}
+
+impl LinuxDisplayService {
+    pub fn new(initial: OutputInfo, config_dir: PathBuf) -> Self {
+        Self { current: initial, config_path: config_dir.join("display.toml") }
+    }
+
+    pub fn current(&self) -> OutputInfo {
+        self.current
+    }
+
+    pub fn apply_preset<F>(
+        &mut self,
+        preset: DisplayPreset,
+        scale_override: DisplayScaleOverride,
+        apply_output: F,
+    ) -> Result<OutputInfo, String>
+    where
+        F: FnOnce(OutputInfo) -> Result<(), String>,
+    {
+        let phys = self.current.effective_physical_size();
+        let candidate = preset.output_info(
+            self.current.id,
+            phys.width,
+            phys.height,
+            scale_override,
+            self.current.refresh_mhz,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let mut tx = PresetTransaction::begin(self.current, candidate)
+            .map_err(|e| e.to_owned())?;
+        if let Err(err) = apply_output(candidate) {
+            self.current = tx.rollback();
+            return Err(format!("rolled back display preset: {err}"));
+        }
+        let body = format!(
+            "preset = {}\nscale_override = {}\n",
+            preset.id(),
+            scale_override.id()
+        );
+        if let Some(parent) = self.config_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp = self.config_path.with_extension("toml.tmp");
+        if let Err(err) = fs::write(&tmp, body).and_then(|_| fs::rename(&tmp, &self.config_path)) {
+            self.current = tx.rollback();
+            return Err(format!("rolled back display preset after persist error: {err}"));
+        }
+        self.current = tx.commit();
+        Ok(self.current)
     }
 }
 
@@ -164,6 +234,9 @@ mod tests {
             has_network_manager: false,
             has_bluez: false,
             has_battery: false,
+            has_polkit: false,
+            has_xdg_portal: false,
+            has_seat_mgr: false,
             config_dir: PathBuf::from("/tmp/dl"),
             runtime_dir: None,
             session_bus: None,
@@ -183,6 +256,9 @@ mod tests {
             has_network_manager: true,
             has_bluez: true,
             has_battery: true,
+            has_polkit: true,
+            has_xdg_portal: true,
+            has_seat_mgr: true,
             config_dir: PathBuf::from("/tmp/dl"),
             runtime_dir: Some(PathBuf::from("/run/user/1000")),
             session_bus: Some(String::from("unix:path=/run/user/1000/bus")),
@@ -190,5 +266,25 @@ mod tests {
         let fc = full.to_capabilities();
         assert!(fc.graphics.hardware_acceleration && fc.supports_translucent_blur());
         assert!(fc.system.audio && fc.system.networking && fc.system.battery && fc.system.notifications);
+    }
+
+    #[test]
+    fn display_service_rolls_back_on_error_and_persists_on_success() {
+        let dir = env::temp_dir().join(format!("dl_linux_disp_svc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let init = DisplayPreset::Standard720.output_info(
+            1, 2560, 1440, DisplayScaleOverride::Auto, 60_000, Rotation::Normal, Insets::zero(),
+        );
+        let mut svc = LinuxDisplayService::new(init, dir.clone());
+        let err = svc.apply_preset(DisplayPreset::Standard720, DisplayScaleOverride::Scale200, |_| {
+            Err("simulated compositor rejection".into())
+        });
+        assert!(err.is_err());
+        assert_eq!(svc.current(), init, "failed apply must roll back cleanly");
+
+        let ok = svc.apply_preset(DisplayPreset::Standard720, DisplayScaleOverride::Scale150, |_| Ok(())).unwrap();
+        assert_eq!(ok.scale_120, 180);
+        assert!(dir.join("display.toml").is_file());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

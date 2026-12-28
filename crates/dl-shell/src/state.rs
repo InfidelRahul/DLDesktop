@@ -563,7 +563,7 @@ impl ShellState {
         let bar_h = self.top_bar_height().min(safe.height);
         let top_bar = Rect::new(safe.x, safe.y, safe.width, bar_h);
         // Detect a top-center camera punch-hole cutout so the Top Bar hugs both sides
-        // symmetrically (macOS-style) instead of wasting an entire bar height above it.
+        // symmetrically around the cutout instead of wasting an entire bar height above it.
         let center_notch = self.top_notch.filter(|n| {
             n.width > 0
                 && n.height > 0

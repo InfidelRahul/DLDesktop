@@ -326,7 +326,7 @@ mod tests {
         }
         shell.set_apps(apps);
 
-        // Desktop mode (default): clean macOS-style wallpaper with zero icons.
+        // Desktop mode (default): clean Horizon Glass wallpaper with zero icons.
         let desktop_regions = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
         assert_eq!(shell.ui_style, dl_core::UiStyle::Desktop);
         assert!(desktop_regions.desktop_icons.is_empty());

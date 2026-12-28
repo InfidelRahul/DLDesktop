@@ -433,31 +433,43 @@ impl SceneBuilder {
                     dimmed: !win.focused,
                 });
 
-                // §9 exact 12px traffic lights (gap 8px), gray when unfocused.
+                // Original Horizon Glass rounded-square pill window controls (close/min/max)
+                // with crisp monochrome surfaces and restrained semantic close accent on focus.
                 let controls = [
-                    (chrome.close_btn, ColorRgba::rgb(0xFF, 0x5F, 0x57)),
-                    (chrome.min_btn, ColorRgba::rgb(0xFE, 0xBC, 0x2E)),
-                    (chrome.max_btn, ColorRgba::rgb(0x28, 0xC8, 0x40)),
+                    (chrome.close_btn, IconGlyph::Close, ColorRgba::rgba(0xE0, 0x52, 0x52, 210)),
+                    (chrome.min_btn, IconGlyph::Dash, ColorRgba::rgba(255, 255, 255, if dark { 38 } else { 200 })),
+                    (chrome.max_btn, IconGlyph::Plus, ColorRgba::rgba(255, 255, 255, if dark { 38 } else { 200 })),
                 ];
-                let dot_d = 12u32;
-                for (btn, active_c) in controls {
+                let btn_d = 16u32;
+                for (btn, glyph, active_c) in controls {
                     let fill = if win.focused {
                         active_c
                     } else {
-                        ColorRgba::rgba(0x88, 0x8B, 0x96, 200)
+                        ColorRgba::rgba(140, 148, 166, 72)
                     };
-                    let dot = Rect::new(
-                        btn.x + ((btn.width.saturating_sub(dot_d)) / 2) as i32,
-                        btn.y + ((btn.height.saturating_sub(dot_d)) / 2) as i32,
-                        dot_d,
-                        dot_d,
+                    let pill = Rect::new(
+                        btn.x + ((btn.width.saturating_sub(btn_d)) / 2) as i32,
+                        btn.y + ((btn.height.saturating_sub(btn_d)) / 2) as i32,
+                        btn_d,
+                        btn_d,
                     );
                     cmds.push(SceneCommand::RoundedRect {
-                        rect: dot,
+                        rect: pill,
                         color: fill,
-                        border: Some(ColorRgba::rgba(0, 0, 0, if win.focused { 60 } else { 32 })),
-                        radius: (dot_d / 2) as u16,
+                        border: Some(if win.focused { tokens.border_strong } else { tokens.border_subtle }),
+                        radius: 5,
                         blur_hint: false,
+                    });
+                    cmds.push(SceneCommand::Icon {
+                        rect: Rect::new(pill.x + 3, pill.y + 3, btn_d - 6, btn_d - 6),
+                        glyph,
+                        color: if win.focused && matches!(glyph, IconGlyph::Close) {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else if win.focused {
+                            tokens.text_primary
+                        } else {
+                            tokens.text_tertiary
+                        },
                     });
                 }
                 cmds.push(SceneCommand::WindowSurfaceSlot {
