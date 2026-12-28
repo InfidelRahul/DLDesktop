@@ -10,8 +10,8 @@ Statuses reflect verified repository state (see [AUDIT.md](AUDIT.md)).
 | M3 | `dl-compositor` Smithay 0.7 library + `PresenterBackend` + `AuxLoopSetup` + standalone `dl-compositor` binary | `COMPLETE AND VERIFIED` |
 | M4 | Strict separation from `DroidLinux` (zero Android code/deps/scripts in `DLDesktop`) | `COMPLETE AND VERIFIED` |
 | M5 | `dl-shell` Horizon Glass pill controls, responsive portrait & landscape layout | `COMPLETE AND VERIFIED` |
-| M6 | `dl-kit` v0.2 layout, theme, widgets, `A11yNode`, `dlkit-hello` example | `PARTIALLY IMPLEMENTED` (dialogs/popovers/text inputs/DnD remain) |
-| M7 | First-party apps (`dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor`, `dl-about`) | `PARTIALLY IMPLEMENTED` (`dl-files` copy/move/rename/archive & `dl-terminal` tabs/clipboard remain) |
+| M6 | `dl-kit` v0.2 layout (`row`/`col`/`grid`), theme, buttons/switch/slider/checkbox/radio/tabs/`TextField`/popover/dialog, `A11yNode` | `PARTIALLY IMPLEMENTED` (multi-line text area, clipboard/DnD remain) |
+| M7 | First-party apps (`dl-files` search/rename/copy/cut/paste/Trash/preview, `dl-terminal` multi-tab/internal copy-paste, `dl-settings`, `dl-monitor` `VmRSS` sort, `dl-about`) | `PARTIALLY IMPLEMENTED` (archives & Wayland `wl_data_device` clipboard remain) |
 | M8 | Original Horizon & Prism wallpapers + SHA-256 provenance ledger | `IMPLEMENTED, VALIDATION PENDING` (confirm generator terms pre-release) |
 | M9 | Debian 13 (Trixie) ARM64 `glibc` `.deb` suite | `COMPLETE AND VERIFIED` |
 | M10 | Native Linux DRM/KMS + GBM + `libinput`/`seatd` + XWayland backend | `MISSING` (probes only; hardware required) |
