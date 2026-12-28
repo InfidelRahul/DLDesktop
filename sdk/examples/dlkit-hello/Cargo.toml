@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dlkit-hello"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+dl-core = { path = "../../../crates/dl-core" }
+dl-kit = { path = "../../../crates/dl-kit", features = ["wayland"] }
+dl-ui = { path = "../../../crates/dl-ui", features = ["wayland"] }

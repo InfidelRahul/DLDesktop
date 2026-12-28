@@ -494,7 +494,7 @@ impl Canvas {
         }
     }
 
-    /// Draws an original atmospheric Golden Gate-inspired coastal twilight or daylight wallpaper
+    /// Draws an original atmospheric Horizon twilight or daylight gradient wallpaper
     /// with smooth vertical gradient, horizon sun/glow, and layered coastal ridge silhouettes.
     pub fn draw_wallpaper(&mut self, rect: Rect, dark: bool) {
         let x0 = rect.x.max(0);
@@ -725,7 +725,7 @@ impl Canvas {
         }
     }
 
-    /// Draws a glossy macOS/iOS-style pill toggle switch with white knob and soft drop shadow.
+    /// Draws a glossy Horizon Glass pill toggle switch with white knob and soft drop shadow.
     pub fn draw_toggle_switch(&mut self, rect: Rect, on: bool, accent: ColorRgba, off_bg: ColorRgba) {
         let r = rect.height as f32 * 0.5;
         let track_top = if on {

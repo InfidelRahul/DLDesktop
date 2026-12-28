@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dl-kit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Independent touch-first Rust UI toolkit for DLDesktop and compatible Wayland compositors"
+
+[features]
+default = []
+wayland = ["dl-ui/wayland"]
+
+[dependencies]
+dl-core = { path = "../dl-core" }
+dl-graphics = { path = "../dl-graphics" }
+dl-ui = { path = "../dl-ui" }
