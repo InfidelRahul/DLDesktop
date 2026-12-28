@@ -44,7 +44,7 @@ No parallel renderer or competing compositor is introduced. `Painter` writes dir
 | `document.rs` | `Document`, `DocumentId`, `DocumentType`, `DocumentController` (dirty confirm, autosave, revert, session snapshot) | Automated-test verified |
 | `window.rs` | `WindowId`, `WindowOptions`, `WindowPresentation`, `WindowContent`, `WindowRestoration` | Automated-test verified |
 | `app.rs` | `AppConfig`, `AppPhase`, `AppContext`, `Application`, `AppRuntime`, `TestHarness` | Automated-test verified |
-| `wayland_host.rs` | `run_application` bridge over `dl_ui::wayland_app` (frame callbacks, `wl_buffer.release`, modifiers, dynamic title, partial `damage_buffer`) | Integrated (compile-verified; hardware run pending) |
+| `wayland_host.rs` | `run_application` bridge over `dl_ui::wayland_app` (frame callbacks w/ 250ms watchdog, `wl_buffer.release`, modifiers, dynamic title, partial `damage_buffer`, `wl_data_device` clipboard, `zwp_text_input_v3` IME) | Integrated (compile-verified; hardware run pending) |
 
 ---
 
@@ -63,7 +63,7 @@ No parallel renderer or competing compositor is introduced. `Painter` writes dir
 ## 4. Platform Services & Honest Limitations
 
 - **`dl-platform-linux::services` (feature `services`):** implements `LinuxSystemInfoService` (`/etc/os-release`, `/proc`), `LinuxUrlOpener` (`xdg-open`), `LinuxNotificationService` (`notify-send` + `DBUS_SESSION_BUS_ADDRESS`), and `LinuxSettingsService` (atomic XDG `appearance.toml`).
-- **Unbacked services return `ServiceError::Unsupported`:** `PrintService`, `FileDialogService` (portal bridge pending), `DragDropService` (`wl_data_device` pending), `ClipboardService` (Wayland `wl_data_device` bridge pending; `InMemoryClipboard` provided for tests/fallback), `A11yBridge` (AT-SPI2 DBus bridge pending), and `TextInputBridge` (`zwp_text_input_v3` client binding pending).
+- **Unbacked services return `ServiceError::Unsupported`:** `PrintService`, `FileDialogService` (portal bridge pending), `DragDropService` (`wl_data_device` DnD offer handling pending), and `A11yBridge` (AT-SPI2 DBus registration pending; bus probe exposed via `dl_platform_linux::services::at_spi_bus_available()`). System clipboard (`wl_data_device`) and IME (`zwp_text_input_v3`) are wired inside `dl-ui::wayland_app` + `dl-kit::wayland_host` (with `InMemoryClipboard` fallback for headless tests).
 - **Font shaping:** `dl-ui` embedded `.dlfa` atlases cover ASCII (`0x20..=0x7E`). `TextBuffer` is fully Unicode-safe for editing, selection, IME preedit/commit, and undo/redo; non-ASCII glyph rasterization awaits FreeType/HarfBuzz shaping or extended atlases.
 
 ---
@@ -75,9 +75,9 @@ No parallel renderer or competing compositor is introduced. `Painter` writes dir
 | `apps/dl-about` | **Integrated & Automated-test verified** | Fully migrated to `AppRuntime`, retained `ComponentTree`, `CommandRegistry`, `MenuBarModel`, `ListViewComponent`, and `linux_service_registry()`. Zero manual hit-testing. |
 | `apps/dl-monitor` | **Integrated & Automated-test verified** | Fully migrated to `AppRuntime`, retained `ComponentTree` (`ProgressBarComponent`, `DataTableComponent`, `ButtonComponent`), `CommandRegistry`, `on_tick` incremental updates. |
 | `crates/dl-shell` | **Integrated & Automated-test verified** | Reuses `dl_kit::overlays::fuzzy_score` in `filtered_apps()` and `filtered_windows()`. |
-| `apps/dl-files` | **Partially integrated** | Keycode constants & decoding unified onto `dl_kit::runtime::event::keycode`; full retained component tree migration pending. |
-| `apps/dl-settings` | **Partially integrated** | Keycode constants & decoding unified onto `dl_kit::runtime::event::keycode`; full retained component tree migration pending (atomic TOML & live display IPC preserved). |
-| `apps/dl-terminal` | **Partially integrated** | Modifier keycodes unified onto `dl_kit::runtime::event::keycode`; PTY/VT100 canvas remains custom for grid performance. |
+| `apps/dl-files` | **Integrated & Automated-test verified** | Runs on `AppRuntime` + `ComponentTree` (`FilesViewportComponent`) + `CommandRegistry` + `MenuBarModel` + `linux_service_registry()` + `zwp_text_input_v3` IME commit; all 4 tests pass (preserving full real filesystem/Trash/preview behavior). |
+| `apps/dl-settings` | **Integrated & Automated-test verified** | Runs on `AppRuntime` + `ComponentTree` (`SettingsViewportComponent`) + `CommandRegistry` + `MenuBarModel` + `linux_service_registry()` + IME commit; all 7 tests pass (preserving atomic TOML & live display IPC). |
+| `apps/dl-terminal` | **Integrated & Automated-test verified** | Runs on `AppRuntime` + `ComponentTree` (`TerminalViewportComponent`) + `CommandRegistry` + `MenuBarModel` + `linux_service_registry()` + clipboard sync + IME commit to PTY; all tests pass. |
 | `crates/dl-compositor` | **Integrated** | Uses `dl_kit::draw_glyph_cached` for Horizon Glass shell chrome. |
 
 ---

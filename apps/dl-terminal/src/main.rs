@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use dl_core::{ColorRgba, Rect};
-use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
+use dl_ui::wayland_app::{AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 const HEADER_H: u32 = 28;
@@ -1139,15 +1139,213 @@ impl WaylandApp for TerminalApp {
     }
 }
 
+struct TerminalViewportComponent {
+    inner: std::cell::RefCell<TerminalApp>,
+}
+
+impl dl_kit::runtime::Component for TerminalViewportComponent {
+    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
+
+    fn measure(
+        &mut self,
+        constraints: dl_kit::runtime::LayoutConstraints,
+        _: &[dl_kit::runtime::MeasureResult],
+        _: &dl_kit::runtime::Environment,
+    ) -> dl_kit::runtime::MeasureResult {
+        dl_kit::runtime::MeasureResult::new(constraints.max_w, constraints.max_h)
+    }
+
+    fn paint(
+        &self,
+        painter: &mut dl_kit::runtime::Painter<'_>,
+        bounds: Rect,
+        _: dl_kit::runtime::NodeInteraction,
+        env: &dl_kit::runtime::Environment,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        inner.on_scale_changed(env.scale);
+        inner.logical_w = bounds.width.max(64);
+        inner.logical_h = bounds.height.max(64);
+        inner.render(painter.canvas_mut());
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &dl_kit::runtime::UiEvent,
+        ctx: &mut dl_kit::runtime::EventContext<'_>,
+    ) -> dl_kit::runtime::EventOutcome {
+        let mut inner = self.inner.borrow_mut();
+        let dirty = match event {
+            dl_kit::runtime::UiEvent::PointerDown { pos, .. } => inner.on_event(AppEvent::PointerDown { x: pos.x, y: pos.y, button: 0 }),
+            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
+            dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
+            dl_kit::runtime::UiEvent::KeyDown { keycode, modifiers, .. } => {
+                inner.ctrl = modifiers.ctrl;
+                inner.shift = modifiers.shift;
+                inner.on_event(AppEvent::Key { keycode: *keycode, pressed: true })
+            }
+            dl_kit::runtime::UiEvent::KeyUp { keycode, modifiers, .. } => {
+                inner.ctrl = modifiers.ctrl;
+                inner.shift = modifiers.shift;
+                inner.on_event(AppEvent::Key { keycode: *keycode, pressed: false })
+            }
+            dl_kit::runtime::UiEvent::Ime(dl_kit::runtime::ImeEvent::Commit(text)) => {
+                if !text.is_empty() {
+                    let tab = inner.current_mut();
+                    tab.scroll_offset = 0;
+                    tab.pty.write_bytes(text.as_bytes());
+                    true
+                } else {
+                    false
+                }
+            }
+            dl_kit::runtime::UiEvent::WindowResized(sz) => inner.on_event(AppEvent::Resize { width: sz.width, height: sz.height }),
+            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
+            _ => false,
+        };
+        if dirty {
+            ctx.dirty.insert(dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS);
+            dl_kit::runtime::EventOutcome::StopPropagation
+        } else {
+            dl_kit::runtime::EventOutcome::Ignored
+        }
+    }
+
+    fn semantics(
+        &self,
+        id: dl_kit::runtime::NodeId,
+        bounds: Rect,
+        state: dl_kit::runtime::NodeInteraction,
+    ) -> Option<dl_kit::a11y::A11yNode> {
+        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), dl_kit::a11y::A11yRole::TextArea, "Terminal", bounds);
+        n.focused = state.focused;
+        Some(n)
+    }
+}
+
+struct TerminalRuntimeApp {
+    initial: Option<TerminalApp>,
+    viewport_node: Option<dl_kit::runtime::NodeId>,
+    window_id: Option<dl_kit::runtime::WindowId>,
+    last_synced_clip: String,
+}
+
+impl dl_kit::runtime::Application for TerminalRuntimeApp {
+    fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
+        use dl_kit::runtime::{std_commands, CommandDescriptor, MenuBarModel, MenuModel, MenuNode, WindowOptions};
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.new_tab", "New Tab").category("Shell"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.select_line", "Select Active Line").category("Edit"));
+        ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_copy(), "Copy").category("Edit"));
+        ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_paste(), "Paste").category("Edit"));
+        ctx.menu_bar = MenuBarModel::new()
+            .add_menu(MenuModel::new("Shell").push(MenuNode::action("terminal.new_tab")))
+            .add_menu(
+                MenuModel::new("Edit")
+                    .push(MenuNode::action("terminal.select_line"))
+                    .push(MenuNode::action(std_commands::edit_copy()))
+                    .push(MenuNode::action(std_commands::edit_paste())),
+            );
+        let wid = ctx.create_window(WindowOptions {
+            app_id: "org.dl.terminal".into(),
+            title: "Terminal".into(),
+            initial_size: dl_core::Size::new(680, 440),
+            min_size: dl_core::Size::new(300, 200),
+            restore_key: Some("terminal-main".into()),
+            ..WindowOptions::default()
+        });
+        self.window_id = Some(wid);
+        if let (Some(win), Some(term)) = (ctx.window_mut(wid), self.initial.take()) {
+            let vp = win.tree.insert(TerminalViewportComponent { inner: std::cell::RefCell::new(term) });
+            win.set_root(vp);
+            win.tree.set_focus(vp);
+            self.viewport_node = Some(vp);
+        }
+    }
+
+    fn on_tick(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: f32) -> bool {
+        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
+        let Some(win) = ctx.window_mut(wid) else { return false };
+        let (dirty, clip_opt) = win.tree.update::<TerminalViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::NONE, |comp| {
+            let mut app = comp.inner.borrow_mut();
+            let d = app.on_event(AppEvent::Tick);
+            let clip = if app.internal_clipboard != self.last_synced_clip && !app.internal_clipboard.is_empty() {
+                self.last_synced_clip = app.internal_clipboard.clone();
+                Some(app.internal_clipboard.clone())
+            } else {
+                None
+            };
+            (d, clip)
+        }).unwrap_or((false, None));
+        if let Some(c) = clip_opt {
+            let _ = ctx.services.clipboard.write_text(&c);
+        }
+        if dirty {
+            if let Some(win) = ctx.window_mut(wid) {
+                win.tree.mark_dirty(vp, dl_kit::runtime::DirtyFlags::PAINT);
+                win.mark_dirty();
+            }
+        }
+        dirty
+    }
+
+    fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
+        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
+        let incoming = ctx.services.clipboard.read_text().ok().flatten();
+        let Some(win) = ctx.window_mut(wid) else { return false };
+        let (handled, write_clip) = win.tree.update::<TerminalViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT, |comp| {
+            let mut app = comp.inner.borrow_mut();
+            match cmd.as_str() {
+                "terminal.new_tab" => { app.open_new_tab(); (true, None) }
+                "terminal.select_line" => { app.select_active_line(); (true, None) }
+                "edit.copy" => {
+                    app.copy_selected_line();
+                    (true, (!app.internal_clipboard.is_empty()).then(|| app.internal_clipboard.clone()))
+                }
+                "edit.paste" => {
+                    if let Some(text) = incoming {
+                        app.internal_clipboard = text;
+                    }
+                    app.paste_internal();
+                    (true, None)
+                }
+                _ => (false, None),
+            }
+        }).unwrap_or((false, None));
+        if let Some(text) = write_clip {
+            self.last_synced_clip = text.clone();
+            let _ = ctx.services.clipboard.write_text(&text);
+        }
+        if handled {
+            if let Some(win) = ctx.window_mut(wid) { win.mark_dirty(); }
+        }
+        handled
+    }
+}
+
 fn main() {
-    let mut app = match TerminalApp::new() {
+    let app = match TerminalApp::new() {
         Ok(a) => a,
         Err(err) => {
             eprintln!("dl-terminal: {err}");
             std::process::exit(1);
         }
     };
-    if let Err(err) = run_app(&mut app, Some(Duration::from_millis(33))) {
+    let runtime = dl_kit::runtime::AppRuntime::new(
+        TerminalRuntimeApp { initial: Some(app), viewport_node: None, window_id: None, last_synced_clip: String::new() },
+        dl_kit::runtime::AppConfig {
+            app_id: "org.dl.terminal".into(),
+            name: "Terminal".into(),
+            version: "0.2.0".into(),
+            restore_session: true,
+        },
+        dl_kit::runtime::Environment::default(),
+        dl_platform_linux::services::linux_service_registry().with_in_memory_clipboard(),
+    );
+    if let Err(err) = dl_kit::run_application(runtime, Some(Duration::from_millis(33))) {
         eprintln!("dl-terminal: {err}");
         std::process::exit(1);
     }

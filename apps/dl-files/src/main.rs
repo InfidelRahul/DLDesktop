@@ -13,7 +13,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use dl_core::{ColorRgba, DesignTokens, Point, Rect, ThemeMode};
-use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
+use dl_ui::wayland_app::{AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 const HEADER_H: u32 = 44;
@@ -1030,14 +1030,173 @@ impl WaylandApp for FilesApp {
     }
 }
 
+struct FilesViewportComponent {
+    inner: std::cell::RefCell<FilesApp>,
+}
+
+impl dl_kit::runtime::Component for FilesViewportComponent {
+    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
+
+    fn measure(
+        &mut self,
+        constraints: dl_kit::runtime::LayoutConstraints,
+        _: &[dl_kit::runtime::MeasureResult],
+        _: &dl_kit::runtime::Environment,
+    ) -> dl_kit::runtime::MeasureResult {
+        dl_kit::runtime::MeasureResult::new(constraints.max_w, constraints.max_h)
+    }
+
+    fn paint(
+        &self,
+        painter: &mut dl_kit::runtime::Painter<'_>,
+        bounds: Rect,
+        _: dl_kit::runtime::NodeInteraction,
+        env: &dl_kit::runtime::Environment,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        inner.on_scale_changed(env.scale);
+        inner.logical_w = bounds.width.max(64);
+        inner.logical_h = bounds.height.max(64);
+        inner.render(painter.canvas_mut());
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &dl_kit::runtime::UiEvent,
+        ctx: &mut dl_kit::runtime::EventContext<'_>,
+    ) -> dl_kit::runtime::EventOutcome {
+        let mut inner = self.inner.borrow_mut();
+        let dirty = match event {
+            dl_kit::runtime::UiEvent::PointerDown { pos, .. } => inner.on_event(AppEvent::PointerDown { x: pos.x, y: pos.y, button: 0 }),
+            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
+            dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
+            dl_kit::runtime::UiEvent::KeyDown { keycode, .. } => inner.on_event(AppEvent::Key { keycode: *keycode, pressed: true }),
+            dl_kit::runtime::UiEvent::KeyUp { keycode, .. } => inner.on_event(AppEvent::Key { keycode: *keycode, pressed: false }),
+            dl_kit::runtime::UiEvent::Ime(dl_kit::runtime::ImeEvent::Commit(text)) => {
+                match inner.input_mode {
+                    InputMode::Search => {
+                        inner.search_query.push_str(text);
+                        inner.apply_filter();
+                        true
+                    }
+                    InputMode::Rename => {
+                        inner.rename_buf.push_str(text);
+                        true
+                    }
+                    InputMode::None => false,
+                }
+            }
+            dl_kit::runtime::UiEvent::WindowResized(sz) => inner.on_event(AppEvent::Resize { width: sz.width, height: sz.height }),
+            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
+            _ => false,
+        };
+        if dirty {
+            ctx.dirty.insert(dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS);
+            dl_kit::runtime::EventOutcome::StopPropagation
+        } else {
+            dl_kit::runtime::EventOutcome::Ignored
+        }
+    }
+
+    fn semantics(
+        &self,
+        id: dl_kit::runtime::NodeId,
+        bounds: Rect,
+        state: dl_kit::runtime::NodeInteraction,
+    ) -> Option<dl_kit::a11y::A11yNode> {
+        let inner = self.inner.borrow();
+        let role = match inner.input_mode {
+            InputMode::None => dl_kit::a11y::A11yRole::List,
+            InputMode::Search | InputMode::Rename => dl_kit::a11y::A11yRole::TextInput,
+        };
+        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), role, format!("Files: {}", inner.current_dir.display()), bounds);
+        n.focused = state.focused;
+        Some(n)
+    }
+}
+
+struct FilesRuntimeApp {
+    start_dir: PathBuf,
+    viewport_node: Option<dl_kit::runtime::NodeId>,
+    window_id: Option<dl_kit::runtime::WindowId>,
+}
+
+impl dl_kit::runtime::Application for FilesRuntimeApp {
+    fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
+        use dl_kit::runtime::{CommandDescriptor, MenuBarModel, MenuModel, MenuNode, Shortcut, WindowOptions, keycode};
+        ctx.commands.register_descriptor(CommandDescriptor::new("files.new_folder", "New Folder").category("File").shortcut(Shortcut::ctrl(keycode::KEY_N, "N")));
+        ctx.commands.register_descriptor(CommandDescriptor::new("files.refresh", "Refresh").category("View").shortcut(Shortcut::ctrl(keycode::KEY_R, "R")));
+        ctx.commands.register_descriptor(CommandDescriptor::new("files.toggle_hidden", "Toggle Hidden Files").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("files.sort_size", "Toggle Sort by Size").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("files.parent", "Parent Directory").category("Go"));
+        ctx.menu_bar = MenuBarModel::new()
+            .add_menu(MenuModel::new("File").push(MenuNode::action("files.new_folder")))
+            .add_menu(
+                MenuModel::new("View")
+                    .push(MenuNode::action("files.refresh"))
+                    .push(MenuNode::action("files.toggle_hidden"))
+                    .push(MenuNode::action("files.sort_size")),
+            );
+        let wid = ctx.create_window(WindowOptions {
+            app_id: "org.dl.files".into(),
+            title: "Files".into(),
+            initial_size: dl_core::Size::new(720, 520),
+            min_size: dl_core::Size::new(320, 260),
+            restore_key: Some("files-main".into()),
+            ..WindowOptions::default()
+        });
+        self.window_id = Some(wid);
+        if let Some(win) = ctx.window_mut(wid) {
+            let vp = win.tree.insert(FilesViewportComponent {
+                inner: std::cell::RefCell::new(FilesApp::new(self.start_dir.clone())),
+            });
+            win.set_root(vp);
+            win.tree.set_focus(vp);
+            self.viewport_node = Some(vp);
+        }
+    }
+
+    fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
+        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
+        let Some(win) = ctx.window_mut(wid) else { return false };
+        let handled = win.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS, |comp| {
+            let mut app = comp.inner.borrow_mut();
+            match cmd.as_str() {
+                "files.new_folder" => { let _ = app.create_new_folder(); true }
+                "files.refresh" => { app.reload(); true }
+                "files.toggle_hidden" => { app.toggle_hidden(); true }
+                "files.sort_size" => { app.toggle_sort(); true }
+                "files.parent" => { app.go_parent(); true }
+                _ => false,
+            }
+        }).unwrap_or(false);
+        if handled { win.mark_dirty(); }
+        handled
+    }
+}
+
 fn main() {
     let start = env::args()
         .nth(1)
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/"));
-    let mut app = FilesApp::new(start);
-    if let Err(err) = run_app(&mut app, None) {
+    let runtime = dl_kit::runtime::AppRuntime::new(
+        FilesRuntimeApp { start_dir: start, viewport_node: None, window_id: None },
+        dl_kit::runtime::AppConfig {
+            app_id: "org.dl.files".into(),
+            name: "Files".into(),
+            version: "0.2.0".into(),
+            restore_session: true,
+        },
+        dl_kit::runtime::Environment::default(),
+        dl_platform_linux::services::linux_service_registry(),
+    );
+    if let Err(err) = dl_kit::run_application(runtime, None) {
         eprintln!("dl-files: {err}");
         std::process::exit(1);
     }
@@ -1156,6 +1315,23 @@ mod tests {
         assert!(!is_safe_archive_entry("/etc/passwd"));
         assert!(!is_safe_archive_entry("dir/../../escape"));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn retained_files_runtime_executes_commands_and_renders() {
+        use dl_kit::runtime::Application;
+        let root = env::temp_dir().join(format!("dl_files_rt_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut h = dl_kit::runtime::TestHarness::new(
+            FilesRuntimeApp { start_dir: root.clone(), viewport_node: None, window_id: None },
+            dl_core::Size::new(640, 480),
+        );
+        let wid = h.runtime.ctx.active_window().unwrap();
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.new_folder")));
+        assert!(root.join("New Folder").is_dir());
+        assert!(!h.render().is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 }

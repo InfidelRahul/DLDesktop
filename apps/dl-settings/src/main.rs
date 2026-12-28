@@ -15,7 +15,7 @@ use dl_core::{
     AccentColor, ColorRgba, DesignTokens, DisplayPreset, DisplayScaleOverride, Point, Rect,
     ThemeMode, UiStyle,
 };
-use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
+use dl_ui::wayland_app::{AppEvent, WaylandApp};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 pub const CONFIG_VERSION: u32 = 4;
@@ -1686,9 +1686,159 @@ impl WaylandApp for SettingsApp {
     }
 }
 
+struct SettingsViewportComponent {
+    inner: std::cell::RefCell<SettingsApp>,
+}
+
+impl dl_kit::runtime::Component for SettingsViewportComponent {
+    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
+
+    fn measure(
+        &mut self,
+        constraints: dl_kit::runtime::LayoutConstraints,
+        _: &[dl_kit::runtime::MeasureResult],
+        _: &dl_kit::runtime::Environment,
+    ) -> dl_kit::runtime::MeasureResult {
+        dl_kit::runtime::MeasureResult::new(constraints.max_w, constraints.max_h)
+    }
+
+    fn paint(
+        &self,
+        painter: &mut dl_kit::runtime::Painter<'_>,
+        bounds: Rect,
+        _: dl_kit::runtime::NodeInteraction,
+        env: &dl_kit::runtime::Environment,
+    ) {
+        let mut inner = self.inner.borrow_mut();
+        inner.on_scale_changed(env.scale);
+        inner.logical_w = bounds.width.max(64);
+        inner.logical_h = bounds.height.max(64);
+        inner.render(painter.canvas_mut());
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &dl_kit::runtime::UiEvent,
+        ctx: &mut dl_kit::runtime::EventContext<'_>,
+    ) -> dl_kit::runtime::EventOutcome {
+        let mut inner = self.inner.borrow_mut();
+        let dirty = match event {
+            dl_kit::runtime::UiEvent::PointerDown { pos, .. } => inner.on_event(AppEvent::PointerDown { x: pos.x, y: pos.y, button: 0 }),
+            dl_kit::runtime::UiEvent::PointerMove { pos, .. } => inner.on_event(AppEvent::PointerMove { x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::PointerUp { pos, .. } => inner.on_event(AppEvent::PointerUp { x: pos.x, y: pos.y, button: 0 }),
+            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
+            dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
+            dl_kit::runtime::UiEvent::KeyDown { keycode, .. } => inner.on_event(AppEvent::Key { keycode: *keycode, pressed: true }),
+            dl_kit::runtime::UiEvent::Ime(dl_kit::runtime::ImeEvent::Commit(text)) => {
+                if inner.search_focused {
+                    for ch in text.chars() {
+                        if inner.search_query.len() < 32 {
+                            inner.search_query.push(ch);
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            dl_kit::runtime::UiEvent::WindowResized(sz) => inner.on_event(AppEvent::Resize { width: sz.width, height: sz.height }),
+            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
+            _ => false,
+        };
+        if dirty {
+            ctx.dirty.insert(dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS);
+            dl_kit::runtime::EventOutcome::StopPropagation
+        } else {
+            dl_kit::runtime::EventOutcome::Ignored
+        }
+    }
+
+    fn semantics(
+        &self,
+        id: dl_kit::runtime::NodeId,
+        bounds: Rect,
+        state: dl_kit::runtime::NodeInteraction,
+    ) -> Option<dl_kit::a11y::A11yNode> {
+        let inner = self.inner.borrow();
+        let role = if inner.search_focused { dl_kit::a11y::A11yRole::TextInput } else { dl_kit::a11y::A11yRole::Card };
+        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), role, "Settings", bounds);
+        n.focused = state.focused;
+        Some(n)
+    }
+}
+
+struct SettingsRuntimeApp {
+    config_dir: PathBuf,
+    viewport_node: Option<dl_kit::runtime::NodeId>,
+    window_id: Option<dl_kit::runtime::WindowId>,
+}
+
+impl dl_kit::runtime::Application for SettingsRuntimeApp {
+    fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
+        use dl_kit::runtime::{CommandDescriptor, MenuBarModel, MenuModel, MenuNode, WindowOptions};
+        ctx.commands.register_descriptor(CommandDescriptor::new("settings.apply", "Apply Changes").category("Settings"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("settings.reset", "Reset Defaults").category("Settings"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("settings.toggle_blur", "Toggle Glass Blur").category("View"));
+        ctx.menu_bar = MenuBarModel::new().add_menu(
+            MenuModel::new("Settings")
+                .push(MenuNode::action("settings.apply"))
+                .push(MenuNode::action("settings.toggle_blur"))
+                .separator()
+                .push(MenuNode::action("settings.reset")),
+        );
+        let wid = ctx.create_window(WindowOptions {
+            app_id: "org.dl.settings".into(),
+            title: "Settings".into(),
+            initial_size: dl_core::Size::new(760, 560),
+            min_size: dl_core::Size::new(360, 320),
+            restore_key: Some("settings-main".into()),
+            ..WindowOptions::default()
+        });
+        self.window_id = Some(wid);
+        if let Some(win) = ctx.window_mut(wid) {
+            let vp = win.tree.insert(SettingsViewportComponent {
+                inner: std::cell::RefCell::new(SettingsApp::new(self.config_dir.clone())),
+            });
+            win.set_root(vp);
+            win.tree.set_focus(vp);
+            self.viewport_node = Some(vp);
+        }
+    }
+
+    fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
+        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
+        let Some(win) = ctx.window_mut(wid) else { return false };
+        let handled = win.tree.update::<SettingsViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS, |comp| {
+            let mut app = comp.inner.borrow_mut();
+            match cmd.as_str() {
+                "settings.apply" => { app.apply_hit(HitTarget::ApplyChanges); true }
+                "settings.reset" => { app.apply_hit(HitTarget::ResetDefaults); true }
+                "settings.toggle_blur" => { app.apply_hit(HitTarget::BlurToggle); true }
+                _ => false,
+            }
+        }).unwrap_or(false);
+        if handled { win.mark_dirty(); }
+        handled
+    }
+}
+
 fn main() {
-    let mut app = SettingsApp::new(default_config_dir());
-    if let Err(err) = run_app(&mut app, None) {
+    let runtime = dl_kit::runtime::AppRuntime::new(
+        SettingsRuntimeApp { config_dir: default_config_dir(), viewport_node: None, window_id: None },
+        dl_kit::runtime::AppConfig {
+            app_id: "org.dl.settings".into(),
+            name: "Settings".into(),
+            version: "0.2.0".into(),
+            restore_session: true,
+        },
+        dl_kit::runtime::Environment::default(),
+        dl_platform_linux::services::linux_service_registry(),
+    );
+    if let Err(err) = dl_kit::run_application(runtime, None) {
         eprintln!("dl-settings: {err}");
         std::process::exit(1);
     }
@@ -1847,6 +1997,23 @@ mod tests {
         let saved = load_settings(&dir);
         assert_eq!(saved.scale_override, DisplayScaleOverride::Auto.id());
         assert_eq!(saved.resolution_preset, DisplayPreset::Standard720.id());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retained_settings_runtime_toggles_blur_via_command() {
+        use dl_kit::runtime::Application;
+        let dir = env::temp_dir().join(format!("dl_settings_rt_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut h = dl_kit::runtime::TestHarness::new(
+            SettingsRuntimeApp { config_dir: dir.clone(), viewport_node: None, window_id: None },
+            dl_core::Size::new(760, 560),
+        );
+        let wid = h.runtime.ctx.active_window().unwrap();
+        let before = load_settings(&dir).blur_enabled;
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("settings.toggle_blur")));
+        assert_ne!(load_settings(&dir).blur_enabled, before);
+        assert!(!h.render().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }
