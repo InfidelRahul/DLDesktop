@@ -11,6 +11,8 @@ pub mod data;
 pub mod feedback;
 pub mod focus;
 pub mod gestures;
+pub mod icon_catalog;
+pub mod icon_system;
 pub mod icons;
 pub mod inputs;
 pub mod layout;
@@ -37,6 +39,11 @@ pub use focus::{draw_focus_ring, FocusManager};
 pub use gestures::{
     ensure_touch_target, DragDropSession, GestureArbiter, GestureKind, GestureOwner, HapticKind,
     PullToRefresh, ScreenEdge, StylusSample, MIN_TOUCH_TARGET_PX,
+};
+pub use icon_system::{
+    AppIconId, AppIconSpec, Appearance, DLAppIcon, DLGlyph, DLIcon, DLIconAccessibility,
+    DLIconAnimation, DLIconCache, DLIconRegistry, DLIconRenderer, DLIconTheme, IconColor, IconName,
+    IconVariant,
 };
 pub use icons::{draw_counter_badge, draw_dot_indicator, draw_icon, draw_shortcut_chip, icon_for_extension, IconSize, PresenceStatus, Severity};
 pub use inputs::{filter_autocomplete, ColorPickerModel, DateValue, InputField, TextArea, TimeValue, TokenInput, ValidationState};
