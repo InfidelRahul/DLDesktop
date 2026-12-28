@@ -83,10 +83,12 @@ uniform vec4 u_uv_rect;\n\
 varying vec2 v_uv;\n\
 varying vec2 v_local;\n\
 varying vec2 v_screen;\n\
+varying vec2 v_px;\n\
 void main() {\n\
     v_local = a_pos;\n\
     v_uv = u_uv_rect.xy + a_pos * u_uv_rect.zw;\n\
     vec2 px = u_rect.xy + a_pos * u_rect.zw;\n\
+    v_px = px;\n\
     v_screen = vec2(px.x / u_viewport.x, px.y / u_viewport.y);\n\
     vec2 ndc = vec2(v_screen.x * 2.0 - 1.0, 1.0 - v_screen.y * 2.0);\n\
     gl_Position = vec4(ndc, 0.0, 1.0);\n\
@@ -103,11 +105,14 @@ void main() {\n\
 //   7 = BGRX -> RGB1 clipped to bottom-rounded window corners
 //   8 = zero-copy RGBA/DMA-BUF clipped to bottom-rounded window corners
 //   9 = zero-copy opaque RGB1/DMA-BUF clipped to bottom-rounded window corners
+//  10 = GPU SDF rounded gradient rect + optional 1px hairline border + top specular rim
+//  11 = GPU SDF soft exterior ambient drop shadow (strictly outside inner rounded box)
 const FRAG_SRC: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
 varying vec2 v_local;\n\
 varying vec2 v_screen;\n\
+varying vec2 v_px;\n\
 uniform sampler2D u_tex;\n\
 uniform sampler2D u_sharp_tex;\n\
 uniform int u_swizzle;\n\
@@ -185,6 +190,41 @@ void main() {\n\
         vec4 c = texture2D(u_tex, v_uv);\n\
         float a = (u_swizzle == 9) ? 1.0 : c.a;\n\
         gl_FragColor = vec4(c.r * mask, c.g * mask, c.b * mask, a * mask);\n\
+    } else if (u_swizzle == 10) {\n\
+        vec2 halfSz = u_rect_size * 0.5;\n\
+        float r = min(u_radius, min(halfSz.x, halfSz.y));\n\
+        vec2 p = (v_local - 0.5) * u_rect_size;\n\
+        float d = sdRoundBox(p, halfSz, r);\n\
+        float cov = clamp(0.5 - d, 0.0, 1.0);\n\
+        vec4 col = mix(u_tint, u_adaptive_tint, clamp(v_local.y, 0.0, 1.0));\n\
+        vec3 out_rgb = col.rgb * col.a * cov;\n\
+        float out_a = col.a * cov;\n\
+        if (u_blur_mix > 0.5) {\n\
+            float ring = clamp(0.5 - abs(d + 0.5), 0.0, 1.0) * u_sharp_uv.a;\n\
+            out_rgb = u_sharp_uv.rgb * ring + out_rgb * (1.0 - ring);\n\
+            out_a = ring + out_a * (1.0 - ring);\n\
+        }\n\
+        if (u_top_hl > 0.001) {\n\
+            float rim = (1.0 - smoothstep(0.0, 1.0, v_local.y * u_rect_size.y)) * cov * u_top_hl;\n\
+            out_rgb = vec3(rim) + out_rgb * (1.0 - rim);\n\
+            out_a = rim + out_a * (1.0 - rim);\n\
+        }\n\
+        gl_FragColor = vec4(out_rgb, out_a);\n\
+    } else if (u_swizzle == 11) {\n\
+        vec2 halfSz = u_rect_size * 0.5;\n\
+        float r = min(u_radius, min(halfSz.x, halfSz.y));\n\
+        vec2 c_rect = u_sharp_uv.xy + halfSz;\n\
+        vec2 c_shad = c_rect + vec2(0.0, u_sharp_uv.w);\n\
+        float d_rect = sdRoundBox(v_px - c_rect, halfSz, r);\n\
+        if (d_rect <= 0.0) {\n\
+            gl_FragColor = vec4(0.0);\n\
+        } else {\n\
+            float spread = max(u_sharp_uv.z, 0.5);\n\
+            float d_shad = sdRoundBox(v_px - c_shad, halfSz, r);\n\
+            float t = clamp(1.0 - max(d_shad, 0.0) / spread, 0.0, 1.0);\n\
+            float a = t * t * u_tint.a;\n\
+            gl_FragColor = vec4(u_tint.rgb * a, a);\n\
+        }\n\
     } else {\n\
         gl_FragColor = texture2D(u_tex, v_uv);\n\
     }\n\
@@ -451,6 +491,17 @@ enum CachedLayer {
         rect: Rect,
         radius: f32,
         surface: GlassSurface,
+    },
+    GpuGradientRect {
+        rect: Rect,
+        top: ColorRgba,
+        bottom: ColorRgba,
+        border: Option<ColorRgba>,
+        top_highlight: Option<ColorRgba>,
+        radius: f32,
+        shadow_spread: f32,
+        shadow_offset_y: f32,
+        shadow_alpha: u8,
     },
     Chrome {
         logical_pos: (i32, i32),
@@ -1154,6 +1205,46 @@ impl EglPresenter {
                         surface: *surface,
                     });
                 }
+                SceneCommand::GradientRect {
+                    rect,
+                    top,
+                    bottom,
+                    border,
+                    top_highlight,
+                    radius,
+                    shadow_spread,
+                    shadow_offset_y,
+                    shadow_alpha,
+                } => {
+                    // Render rounded boxes and ambient drop shadows directly on GPU to eliminate
+                    // multi-MB CPU SDF rasterization & texture uploads during window resize/drag.
+                    flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
+                    layers.push(CachedLayer::GpuGradientRect {
+                        rect: *rect,
+                        top: *top,
+                        bottom: *bottom,
+                        border: *border,
+                        top_highlight: *top_highlight,
+                        radius: *radius as f32,
+                        shadow_spread: *shadow_spread as f32,
+                        shadow_offset_y: *shadow_offset_y as f32,
+                        shadow_alpha: *shadow_alpha,
+                    });
+                }
+                SceneCommand::RoundedRect { rect, color, border: None, radius: 0, blur_hint: false } => {
+                    flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
+                    layers.push(CachedLayer::GpuGradientRect {
+                        rect: *rect,
+                        top: *color,
+                        bottom: *color,
+                        border: None,
+                        top_highlight: None,
+                        radius: 0.0,
+                        shadow_spread: 0.0,
+                        shadow_offset_y: 0.0,
+                        shadow_alpha: 0,
+                    });
+                }
                 SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
                     flush_pending(&self.gl, &mut self.chrome_cache, &mut pending, &mut pending_bbox, &mut layers);
                     layers.push(CachedLayer::WindowSlot {
@@ -1665,6 +1756,79 @@ impl EglPresenter {
                             (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                             (self.gl.active_texture)(GL_TEXTURE0);
                         }
+                    }
+                    CachedLayer::GpuGradientRect {
+                        rect,
+                        top,
+                        bottom,
+                        border,
+                        top_highlight,
+                        radius,
+                        shadow_spread,
+                        shadow_offset_y,
+                        shadow_alpha,
+                    } => {
+                        let Some(ref prog) = self.program else { break };
+                        let rx = (rect.x as f32 * px_scale_x).round() / px_scale_x;
+                        let ry = (rect.y as f32 * px_scale_y).round() / px_scale_y;
+                        let rw = rect.width.max(1) as f32;
+                        let rh = rect.height.max(1) as f32;
+                        if shadow_spread > 0.5 && shadow_alpha > 0 {
+                            let pad = shadow_spread.ceil();
+                            let oy = shadow_offset_y;
+                            let sx0 = rx - pad;
+                            let sy0 = (ry + oy - pad).min(ry - pad);
+                            let sx1 = rx + rw + pad;
+                            let sy1 = (ry + rh + oy + pad).max(ry + rh + pad);
+                            (self.gl.uniform_4f)(prog.u_rect, sx0, sy0, (sx1 - sx0).max(1.0), (sy1 - sy0).max(1.0));
+                            (self.gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+                            (self.gl.uniform_2f)(prog.u_rect_size, rw, rh);
+                            (self.gl.uniform_1f)(prog.u_radius, radius);
+                            (self.gl.uniform_4f)(prog.u_sharp_uv, rx, ry, shadow_spread, oy);
+                            (self.gl.uniform_4f)(
+                                prog.u_tint,
+                                4.0 / 255.0,
+                                8.0 / 255.0,
+                                18.0 / 255.0,
+                                shadow_alpha as f32 / 255.0,
+                            );
+                            (self.gl.uniform_1i)(prog.u_swizzle, 11);
+                            (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
+                        }
+                        (self.gl.uniform_4f)(prog.u_rect, rx, ry, rw, rh);
+                        (self.gl.uniform_4f)(prog.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
+                        (self.gl.uniform_2f)(prog.u_rect_size, rw, rh);
+                        (self.gl.uniform_1f)(prog.u_radius, radius);
+                        (self.gl.uniform_4f)(
+                            prog.u_tint,
+                            top.r as f32 / 255.0,
+                            top.g as f32 / 255.0,
+                            top.b as f32 / 255.0,
+                            top.a as f32 / 255.0,
+                        );
+                        (self.gl.uniform_4f)(
+                            prog.u_adaptive_tint,
+                            bottom.r as f32 / 255.0,
+                            bottom.g as f32 / 255.0,
+                            bottom.b as f32 / 255.0,
+                            bottom.a as f32 / 255.0,
+                        );
+                        if let Some(bc) = border {
+                            (self.gl.uniform_4f)(
+                                prog.u_sharp_uv,
+                                bc.r as f32 / 255.0,
+                                bc.g as f32 / 255.0,
+                                bc.b as f32 / 255.0,
+                                bc.a as f32 / 255.0,
+                            );
+                            (self.gl.uniform_1f)(prog.u_blur_mix, 1.0);
+                        } else {
+                            (self.gl.uniform_1f)(prog.u_blur_mix, 0.0);
+                        }
+                        let hl_a = top_highlight.map(|c| c.a as f32 / 255.0).unwrap_or(0.0);
+                        (self.gl.uniform_1f)(prog.u_top_hl, hl_a);
+                        (self.gl.uniform_1i)(prog.u_swizzle, 10);
+                        (self.gl.draw_arrays)(GL_TRIANGLE_STRIP, 0, 4);
                     }
                     CachedLayer::Chrome { logical_pos, logical_size, tex_id } => {
                         let Some(ref prog) = self.program else { break };
