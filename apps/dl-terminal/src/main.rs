@@ -372,6 +372,50 @@ impl TermBuffer {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// Extracts trimmed text from a visible row (counted from bottom-most active row = 0)
+    /// or a range of rows inside the combined scrollback + screen buffer.
+    pub fn extract_visible_lines(&self, scroll_offset: usize, row_start: usize, row_end: usize) -> String {
+        let sb_len = self.scrollback.len();
+        let off = scroll_offset.min(sb_len);
+        let total = sb_len + self.rows;
+        let top = total.saturating_sub(self.rows + off);
+        let mut out = Vec::new();
+        for r in row_start..=row_end.min(self.rows.saturating_sub(1)) {
+            let g = top + r;
+            let line = if g < sb_len {
+                self.scrollback.get(g)
+            } else {
+                self.lines.get(g - sb_len)
+            };
+            if let Some(l) = line {
+                let s: String = l.iter().map(|c| c.ch).collect();
+                out.push(s.trim_end().to_owned());
+            }
+        }
+        out.join("\n")
+    }
+
+    pub fn last_non_empty_row(&self, scroll_offset: usize) -> Option<usize> {
+        let sb_len = self.scrollback.len();
+        let off = scroll_offset.min(sb_len);
+        let total = sb_len + self.rows;
+        let top = total.saturating_sub(self.rows + off);
+        for r in (0..self.rows).rev() {
+            let g = top + r;
+            let line = if g < sb_len {
+                self.scrollback.get(g)
+            } else {
+                self.lines.get(g - sb_len)
+            };
+            if let Some(l) = line {
+                if l.iter().any(|c| c.ch != ' ') {
+                    return Some(r);
+                }
+            }
+        }
+        None
+    }
 }
 
 pub struct PtyChild {
@@ -545,23 +589,21 @@ fn evdev_to_bytes(keycode: u32, shift: bool, ctrl: bool) -> Option<Vec<u8>> {
     Some(vec![ch as u8])
 }
 
-struct TerminalApp {
+const MAX_TABS: usize = 6;
+
+struct TerminalTab {
+    id: u32,
     pty: PtyChild,
     shell_name: String,
     buf: Arc<Mutex<TermBuffer>>,
     dirty: Arc<Mutex<bool>>,
-    shift: bool,
-    ctrl: bool,
-    scale: i32,
-    logical_w: u32,
-    logical_h: u32,
     last_grid: (usize, usize),
     scroll_offset: usize,
-    touch_drag_y: Option<(i32, usize)>,
+    selected_row: Option<usize>,
 }
 
-impl TerminalApp {
-    fn new() -> Result<Self, String> {
+impl TerminalTab {
+    fn spawn_default(id: u32) -> Result<Self, String> {
         let shell = env::var("SHELL")
             .ok()
             .filter(|s| std::path::Path::new(s).is_file())
@@ -603,19 +645,115 @@ impl TerminalApp {
         });
 
         Ok(Self {
+            id,
             pty,
             shell_name,
             buf,
             dirty,
+            last_grid: (80, 24),
+            scroll_offset: 0,
+            selected_row: None,
+        })
+    }
+}
+
+struct TerminalApp {
+    tabs: Vec<TerminalTab>,
+    active_tab: usize,
+    next_tab_id: u32,
+    internal_clipboard: String,
+    tab_rects: Vec<(Rect, Option<Rect>)>,
+    new_tab_rect: Rect,
+    sel_rect: Rect,
+    copy_rect: Rect,
+    paste_rect: Rect,
+    shift: bool,
+    ctrl: bool,
+    scale: i32,
+    logical_w: u32,
+    logical_h: u32,
+    touch_drag_y: Option<(i32, usize)>,
+}
+
+impl TerminalApp {
+    fn new() -> Result<Self, String> {
+        let first = TerminalTab::spawn_default(1)?;
+        Ok(Self {
+            tabs: vec![first],
+            active_tab: 0,
+            next_tab_id: 2,
+            internal_clipboard: String::new(),
+            tab_rects: Vec::new(),
+            new_tab_rect: Rect::new(0, 0, 0, 0),
+            sel_rect: Rect::new(0, 0, 0, 0),
+            copy_rect: Rect::new(0, 0, 0, 0),
+            paste_rect: Rect::new(0, 0, 0, 0),
             shift: false,
             ctrl: false,
             scale: 1,
             logical_w: 640,
             logical_h: 400,
-            last_grid: (80, 24),
-            scroll_offset: 0,
             touch_drag_y: None,
         })
+    }
+
+    fn current_mut(&mut self) -> &mut TerminalTab {
+        let idx = self.active_tab.min(self.tabs.len() - 1);
+        &mut self.tabs[idx]
+    }
+
+    fn open_new_tab(&mut self) {
+        if self.tabs.len() >= MAX_TABS {
+            return;
+        }
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        if let Ok(tab) = TerminalTab::spawn_default(id) {
+            self.tabs.push(tab);
+            self.active_tab = self.tabs.len() - 1;
+        }
+    }
+
+    fn close_tab(&mut self, idx: usize) {
+        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(idx);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+    }
+
+    fn select_active_line(&mut self) {
+        let tab = self.current_mut();
+        if let Ok(buf) = tab.buf.lock() {
+            tab.selected_row = match tab.selected_row {
+                None => buf.last_non_empty_row(tab.scroll_offset),
+                Some(r) if r > 0 => Some(r - 1),
+                Some(_) => None,
+            };
+        }
+    }
+
+    fn copy_selected_line(&mut self) {
+        let tab = self.current_mut();
+        let text = tab.buf.lock().ok().and_then(|buf| {
+            let row = tab.selected_row.or_else(|| buf.last_non_empty_row(tab.scroll_offset))?;
+            Some(buf.extract_visible_lines(tab.scroll_offset, row, row))
+        });
+        if let Some(t) = text {
+            self.internal_clipboard = t;
+            self.current_mut().selected_row = None;
+        }
+    }
+
+    fn paste_internal(&mut self) {
+        if !self.internal_clipboard.is_empty() {
+            let data = self.internal_clipboard.as_bytes().to_vec();
+            let tab = self.current_mut();
+            tab.scroll_offset = 0;
+            tab.pty.write_bytes(&data);
+        }
     }
 
     fn cell_metrics(scale: i32) -> (f32, f32, f32) {
@@ -657,32 +795,71 @@ impl WaylandApp for TerminalApp {
             }
             AppEvent::Key { keycode, pressed: true } => {
                 if let Some(bytes) = evdev_to_bytes(keycode, self.shift, self.ctrl) {
-                    self.scroll_offset = 0;
-                    self.pty.write_bytes(&bytes);
+                    let tab = self.current_mut();
+                    tab.scroll_offset = 0;
+                    tab.selected_row = None;
+                    tab.pty.write_bytes(&bytes);
+                }
+                false
+            }
+            AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
+                let p = dl_core::Point { x, y };
+                if y < HEADER_H as i32 {
+                    if self.new_tab_rect.contains(p) {
+                        self.open_new_tab();
+                        return true;
+                    }
+                    if self.sel_rect.contains(p) {
+                        self.select_active_line();
+                        return true;
+                    }
+                    if self.copy_rect.contains(p) {
+                        self.copy_selected_line();
+                        return true;
+                    }
+                    if self.paste_rect.contains(p) {
+                        self.paste_internal();
+                        return true;
+                    }
+                    for (idx, (tab_r, close_r)) in self.tab_rects.clone().into_iter().enumerate() {
+                        if let Some(cr) = close_r {
+                            if cr.contains(p) {
+                                self.close_tab(idx);
+                                return true;
+                            }
+                        }
+                        if tab_r.contains(p) {
+                            self.active_tab = idx;
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                if matches!(ev, AppEvent::TouchDown { .. }) {
+                    let off = self.current_mut().scroll_offset;
+                    self.touch_drag_y = Some((y, off));
                 }
                 false
             }
             AppEvent::Scroll { dy } => {
-                let max_sb = self.buf.lock().map(|b| b.scrollback.len()).unwrap_or(0);
+                let tab = self.current_mut();
+                let max_sb = tab.buf.lock().map(|b| b.scrollback.len()).unwrap_or(0);
                 let step = (dy / 12.0).round() as i32;
-                let next = (self.scroll_offset as i32 - step).clamp(0, max_sb as i32) as usize;
-                if next != self.scroll_offset {
-                    self.scroll_offset = next;
+                let next = (tab.scroll_offset as i32 - step).clamp(0, max_sb as i32) as usize;
+                if next != tab.scroll_offset {
+                    tab.scroll_offset = next;
                     return true;
                 }
                 false
             }
-            AppEvent::TouchDown { y, .. } => {
-                self.touch_drag_y = Some((y, self.scroll_offset));
-                false
-            }
             AppEvent::TouchMotion { y, .. } => {
                 if let Some((sy, start_off)) = self.touch_drag_y {
-                    let max_sb = self.buf.lock().map(|b| b.scrollback.len()).unwrap_or(0);
+                    let tab = self.current_mut();
+                    let max_sb = tab.buf.lock().map(|b| b.scrollback.len()).unwrap_or(0);
                     let delta_rows = (y - sy) / 18;
                     let next = (start_off as i32 + delta_rows).clamp(0, max_sb as i32) as usize;
-                    if next != self.scroll_offset {
-                        self.scroll_offset = next;
+                    if next != tab.scroll_offset {
+                        tab.scroll_offset = next;
                         return true;
                     }
                 }
@@ -693,6 +870,7 @@ impl WaylandApp for TerminalApp {
                 false
             }
             AppEvent::Tick => self
+                .current_mut()
                 .dirty
                 .lock()
                 .map(|mut d| {
@@ -715,15 +893,89 @@ impl WaylandApp for TerminalApp {
         let sf = s as f32;
         let w = canvas.width() as u32;
         let h = canvas.height() as u32;
-        self.logical_w = w / s as u32;
+        let lw = w / s as u32;
+        self.logical_w = lw;
         self.logical_h = h / s as u32;
 
         canvas.clear(TERM_BG);
 
-        // Subtle single-tab info strip separated by a 1px hairline.
+        // Multi-tab header bar + in-app Sel/Copy/Paste controls (separated by 1px hairline).
         let hdr_h = HEADER_H * s as u32;
         canvas.fill_rect(Rect::new(0, 0, w, hdr_h), HEADER_BG);
         canvas.fill_rect(Rect::new(0, hdr_h as i32 - 1, w, 1), HAIRLINE);
+
+        let sans = FontAtlas::for_face(FontFace::Sans);
+        let mut rx = lw as i32 - 6;
+        let paste_r = Rect::new(rx - 40, 4, 40, 20);
+        rx -= 44;
+        let copy_r = Rect::new(rx - 36, 4, 36, 20);
+        rx -= 40;
+        let sel_r = Rect::new(rx - 30, 4, 30, 20);
+        self.paste_rect = paste_r;
+        self.copy_rect = copy_r;
+        self.sel_rect = sel_r;
+
+        for (r, lbl, active) in [
+            (sel_r, "Sel", self.tabs[self.active_tab].selected_row.is_some()),
+            (copy_r, "Copy", false),
+            (paste_r, "Paste", !self.internal_clipboard.is_empty()),
+        ] {
+            let sr = Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32);
+            let bg = if active {
+                ColorRgba::rgba(10, 132, 255, 80)
+            } else {
+                ColorRgba::rgba(255, 255, 255, 16)
+            };
+            canvas.fill_rounded_rect(sr, 5.0 * sf, bg, Some(HAIRLINE));
+            canvas.draw_text_ttf_centered(sr, lbl, DEFAULT_FG, FontFace::SansBold, 9.0 * sf, false);
+        }
+
+        let tabs_right = (sel_r.x - 30).max(80);
+        let tab_count = self.tabs.len();
+        let tab_w = ((tabs_right - 8) / tab_count as i32 - 4).clamp(44, 112);
+        self.tab_rects.clear();
+        let mut tx = 6i32;
+        for (idx, t) in self.tabs.iter().enumerate() {
+            let tr = Rect::new(tx, 4, tab_w as u32, 20);
+            let tsr = Rect::new(tr.x * s, tr.y * s, tr.width * s as u32, tr.height * s as u32);
+            let active = idx == self.active_tab;
+            let bg = if active {
+                ColorRgba::rgba(255, 255, 255, 28)
+            } else {
+                ColorRgba::rgba(255, 255, 255, 8)
+            };
+            canvas.fill_rounded_rect(tsr, 5.0 * sf, bg, Some(HAIRLINE));
+            let label = format!("{} {}", t.id, t.shell_name);
+            let ly = sans.centered_text_y(4 * s, 20 * s as u32, 9.5 * sf);
+            canvas.draw_text_ttf(
+                (tx + 6) * s,
+                ly,
+                &label,
+                if active { DEFAULT_FG } else { DIM_FG },
+                if active { FontFace::SansBold } else { FontFace::Sans },
+                9.5 * sf,
+                Some(tr.width.saturating_sub(if tab_count > 1 { 22 } else { 10 }) * s as u32),
+            );
+            let close_r = if tab_count > 1 {
+                let cr = Rect::new(tr.right() - 18, 6, 16, 16);
+                let csr = Rect::new(cr.x * s, cr.y * s, cr.width * s as u32, cr.height * s as u32);
+                canvas.draw_bootstrap_icon(csr, BootstrapIcon::Close, DIM_FG);
+                Some(cr)
+            } else {
+                None
+            };
+            self.tab_rects.push((tr, close_r));
+            tx += tab_w + 4;
+        }
+        let new_r = Rect::new(tx, 4, 22, 20);
+        self.new_tab_rect = new_r;
+        let nsr = Rect::new(new_r.x * s, new_r.y * s, new_r.width * s as u32, new_r.height * s as u32);
+        canvas.fill_rounded_rect(nsr, 5.0 * sf, ColorRgba::rgba(255, 255, 255, 16), Some(HAIRLINE));
+        canvas.draw_bootstrap_icon(
+            Rect::new((new_r.x + 5) * s, (new_r.y + 4) * s, 12 * s as u32, 12 * s as u32),
+            BootstrapIcon::Plus,
+            DEFAULT_FG,
+        );
 
         let (font_px, cell_w, cell_h) = Self::cell_metrics(s);
         let px0 = PAD_X * s;
@@ -733,41 +985,19 @@ impl WaylandApp for TerminalApp {
         let cols = (avail_w / cell_w).floor().max(10.0) as usize;
         let rows = (avail_h / cell_h).floor().max(4.0) as usize;
 
-        if (cols, rows) != self.last_grid {
-            self.last_grid = (cols, rows);
-            if let Ok(mut b) = self.buf.lock() {
+        let active_tab = self.current_mut();
+        if (cols, rows) != active_tab.last_grid {
+            active_tab.last_grid = (cols, rows);
+            if let Ok(mut b) = active_tab.buf.lock() {
                 b.resize(cols, rows);
             }
-            self.pty.set_window_size(cols as u16, rows as u16);
+            active_tab.pty.set_window_size(cols as u16, rows as u16);
         }
 
-        let sans = FontAtlas::for_face(FontFace::Sans);
-        let header_title = self
-            .buf
-            .lock()
-            .ok()
-            .and_then(|b| b.window_title.clone())
-            .unwrap_or_else(|| format!("{}  —  {}×{}", self.shell_name, cols, rows));
-        canvas.draw_bootstrap_icon(
-            Rect::new(12 * s, 7 * s, 14 * s as u32, 14 * s as u32),
-            BootstrapIcon::Terminal,
-            DIM_FG,
-        );
-        let hy = sans.centered_text_y(0, hdr_h, 11.5 * sf);
-        canvas.draw_text_ttf(
-            32 * s,
-            hy,
-            &header_title,
-            DEFAULT_FG,
-            FontFace::SansBold,
-            11.5 * sf,
-            Some(w.saturating_sub(48 * s as u32)),
-        );
-
         // Render visible lines (combining scrollback tail + active screen rows).
-        if let Ok(buf) = self.buf.lock() {
+        if let Ok(buf) = active_tab.buf.lock() {
             let sb_len = buf.scrollback.len();
-            let off = self.scroll_offset.min(sb_len);
+            let off = active_tab.scroll_offset.min(sb_len);
             let total_lines = sb_len + buf.rows;
             let start_line = total_lines.saturating_sub(buf.rows + off);
             let mono = FontAtlas::for_face(FontFace::Mono);
@@ -785,6 +1015,12 @@ impl WaylandApp for TerminalApp {
                 };
                 let y = py0 + (r as f32 * cell_h).round() as i32;
                 let is_cursor_row = off == 0 && buf.cursor_visible && global_idx == sb_len + buf.cy;
+                if active_tab.selected_row == Some(r) {
+                    canvas.fill_rect(
+                        Rect::new(px0 - 2 * s, y, (cols as f32 * cell_w).ceil() as u32 + 4 * s as u32, cell_h.ceil() as u32),
+                        ColorRgba::rgba(10, 132, 255, 62),
+                    );
+                }
 
                 // Draw non-default cell backgrounds + batch contiguous runs of the same foreground color.
                 let mut c = 0usize;
@@ -946,5 +1182,17 @@ mod tests {
         assert_eq!(evdev_to_bytes(26, false, false), Some(b"[".to_vec()));
         assert_eq!(evdev_to_bytes(43, true, false), Some(b"|".to_vec()));
         assert_eq!(evdev_to_bytes(103, false, false), Some(b"\x1b[A".to_vec()));
+    }
+
+    #[test]
+    fn extracts_visible_lines_and_last_non_empty_row() {
+        let mut tb = TermBuffer::new(32, 4);
+        tb.feed(b"first\r\nsecond\r\nthird");
+        assert_eq!(tb.last_non_empty_row(0), Some(2));
+        assert_eq!(tb.extract_visible_lines(0, 1, 2), "second\nthird");
+        tb.feed(b"\r\nfourth\r\nfifth");
+        // "first" scrolled into scrollback[0]
+        assert_eq!(tb.scrollback.len(), 1);
+        assert_eq!(tb.extract_visible_lines(1, 0, 1), "first\nsecond");
     }
 }
