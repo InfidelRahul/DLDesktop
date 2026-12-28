@@ -920,7 +920,7 @@ impl WaylandApp for FilesApp {
             InputMode::Rename => (BootstrapIcon::FileText, format!("Rename: {}_", self.rename_buf)),
             InputMode::None => (BootstrapIcon::House, self.current_dir.to_string_lossy().into_owned()),
         };
-        canvas.draw_bootstrap_icon(sr(Rect::new(72, 14, 16, 16), s), hdr_icon, t.text_secondary);
+        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(72, 14, 16, 16), s), hdr_icon, t.text_secondary);
         let py = bold.centered_text_y(0, HEADER_H * s as u32, 12.5 * sf);
         canvas.draw_text_ttf(
             94 * s,
@@ -953,11 +953,11 @@ impl WaylandApp for FilesApp {
             canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, if danger || active { None } else { Some(t.border_subtle) });
             let fg = if danger || active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
             if r.width >= 68 {
-                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 8, r.y + 7, 14, 14), s), icon, fg);
+                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 8, r.y + 7, 14, 14), s), icon, fg);
                 let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.5 * sf);
                 canvas.draw_text_ttf((r.x + 26) * s, ly, label, fg, FontFace::SansBold, 10.5 * sf, Some(r.width.saturating_sub(30) * s as u32));
             } else {
-                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + (r.width as i32 - 14) / 2, r.y + 7, 14, 14), s), icon, fg);
+                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + (r.width as i32 - 14) / 2, r.y + 7, 14, 14), s), icon, fg);
             }
         }
 
@@ -984,11 +984,11 @@ impl WaylandApp for FilesApp {
             canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, if danger { None } else { Some(t.border_subtle) });
             let fg = if danger { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
             if r.width >= 68 {
-                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + 8, r.y + 7, 13, 13), s), icon, fg);
+                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 8, r.y + 7, 13, 13), s), icon, fg);
                 let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.0 * sf);
                 canvas.draw_text_ttf((r.x + 25) * s, ly, label, fg, FontFace::SansBold, 10.0 * sf, Some(r.width.saturating_sub(28) * s as u32));
             } else {
-                canvas.draw_bootstrap_icon(sr(Rect::new(r.x + (r.width as i32 - 13) / 2, r.y + 7, 13, 13), s), icon, fg);
+                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + (r.width as i32 - 13) / 2, r.y + 7, 13, 13), s), icon, fg);
             }
         }
 
@@ -1018,7 +1018,7 @@ impl WaylandApp for FilesApp {
             let badge_c = if item.is_dir { t.accent } else { ColorRgba::rgb(78, 84, 102) };
             canvas.fill_rounded_rect(sr(badge, s), 7.0 * sf, badge_c, None);
             let icon = if item.is_dir { BootstrapIcon::Folder } else { BootstrapIcon::FileText };
-            canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
+            dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
             let right_reserve = if item.is_dir { 140 } else { 170 };
             let ny = sans.centered_text_y(y * s, ROW_H * s as u32, 12.5 * sf);
             canvas.draw_text_ttf(48 * s, ny, &item.name, t.text_primary, if item.is_dir { FontFace::SansBold } else { FontFace::Sans }, 12.5 * sf, Some(w.saturating_sub(right_reserve) * s as u32));
@@ -1036,7 +1036,7 @@ impl WaylandApp for FilesApp {
                 let sel_bg = if is_selected { t.accent } else { ColorRgba::rgba(255, 255, 255, 14) };
                 canvas.fill_rounded_rect(sr(sel_box, s), 6.0 * sf, sel_bg, if is_selected { None } else { Some(t.border_subtle) });
                 if is_selected {
-                    canvas.draw_bootstrap_icon(sr(Rect::new(sel_box.x + 3, sel_box.y + 3, 14, 14), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
+                    dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(sel_box.x + 3, sel_box.y + 3, 14, 14), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
                 }
             }
             y += ROW_H as i32;

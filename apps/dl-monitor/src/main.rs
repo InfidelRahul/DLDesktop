@@ -379,7 +379,7 @@ impl WaylandApp for MonitorApp {
         canvas.clear(ColorRgba::rgb(20, 22, 30));
         canvas.fill_rect(sr(Rect::new(0, 0, w, 44), s), ColorRgba::rgb(28, 30, 40));
         canvas.fill_rect(sr(Rect::new(0, 43, w, 1), s), t.border_subtle);
-        canvas.draw_bootstrap_icon(sr(Rect::new(14, 14, 16, 16), s), BootstrapIcon::Activity, t.accent);
+        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(14, 14, 16, 16), s), BootstrapIcon::Activity, t.accent);
         let hy = bold.centered_text_y(0, 44 * s as u32, 13.5 * sf);
         canvas.draw_text_ttf(38 * s, hy, "System Monitor", t.text_primary, FontFace::SansBold, 13.5 * sf, Some(w.saturating_sub(52) * s as u32));
 
@@ -389,7 +389,7 @@ impl WaylandApp for MonitorApp {
         // CPU card
         let cpu_card = Rect::new(pad, 56, cw, 58);
         canvas.fill_rounded_rect(sr(cpu_card, s), 11.0 * sf, card_bg, card_border);
-        canvas.draw_bootstrap_icon(sr(Rect::new(pad + 12, 68, 16, 16), s), BootstrapIcon::Cpu, t.accent);
+        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(pad + 12, 68, 16, 16), s), BootstrapIcon::Cpu, t.accent);
         let cpu_label = self
             .snap
             .cpu_pct
@@ -413,7 +413,7 @@ impl WaylandApp for MonitorApp {
         // Memory card
         let mem_card = Rect::new(pad, 124, cw, 58);
         canvas.fill_rounded_rect(sr(mem_card, s), 11.0 * sf, card_bg, card_border);
-        canvas.draw_bootstrap_icon(sr(Rect::new(pad + 12, 136, 16, 16), s), BootstrapIcon::Hdd, ColorRgba::rgb(48, 209, 88));
+        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(pad + 12, 136, 16, 16), s), BootstrapIcon::Hdd, ColorRgba::rgb(48, 209, 88));
         let (mem_label, mem_frac) = match &self.snap.mem {
             Some(m) => {
                 let used = m.total_kb.saturating_sub(m.available_kb);
@@ -442,7 +442,7 @@ impl WaylandApp for MonitorApp {
         let disk_card = Rect::new(pad, 192, half_w, 54);
         let net_card = Rect::new(pad + half_w as i32 + 10, 192, cw.saturating_sub(half_w + 10), 54);
         canvas.fill_rounded_rect(sr(disk_card, s), 11.0 * sf, card_bg, card_border);
-        canvas.draw_bootstrap_icon(sr(Rect::new(disk_card.x + 10, disk_card.y + 10, 14, 14), s), BootstrapIcon::Hdd, ColorRgba::rgb(255, 159, 10));
+        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(disk_card.x + 10, disk_card.y + 10, 14, 14), s), BootstrapIcon::Hdd, ColorRgba::rgb(255, 159, 10));
         canvas.draw_text_ttf((disk_card.x + 28) * s, (disk_card.y + 9) * s, "Storage (/)", t.text_primary, FontFace::SansBold, 11.0 * sf, Some(disk_card.width.saturating_sub(36) * s as u32));
         let disk_txt = match self.snap.disk {
             Some(d) => format!(
@@ -455,7 +455,7 @@ impl WaylandApp for MonitorApp {
         canvas.draw_text_ttf((disk_card.x + 10) * s, (disk_card.y + 30) * s, &disk_txt, t.text_secondary, FontFace::Mono, 11.0 * sf, Some(disk_card.width.saturating_sub(18) * s as u32));
 
         canvas.fill_rounded_rect(sr(net_card, s), 11.0 * sf, card_bg, card_border);
-        canvas.draw_bootstrap_icon(sr(Rect::new(net_card.x + 10, net_card.y + 10, 14, 14), s), BootstrapIcon::Globe, ColorRgba::rgb(100, 210, 255));
+        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(net_card.x + 10, net_card.y + 10, 14, 14), s), BootstrapIcon::Globe, ColorRgba::rgb(100, 210, 255));
         canvas.draw_text_ttf((net_card.x + 28) * s, (net_card.y + 9) * s, "Network", t.text_primary, FontFace::SansBold, 11.0 * sf, Some(net_card.width.saturating_sub(36) * s as u32));
         let net_txt = match self.snap.net {
             Some(n) => format!("RX {} · TX {}", format_bytes_short(n.rx_bytes), format_bytes_short(n.tx_bytes)),

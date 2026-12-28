@@ -973,7 +973,7 @@ impl WaylandApp for TerminalApp {
             let close_r = if tab_count > 1 {
                 let cr = Rect::new(tr.right() - 18, 6, 16, 16);
                 let csr = Rect::new(cr.x * s, cr.y * s, cr.width * s as u32, cr.height * s as u32);
-                canvas.draw_bootstrap_icon(csr, BootstrapIcon::Close, DIM_FG);
+                dl_kit::draw_bootstrap_compat(canvas, csr, BootstrapIcon::Close, DIM_FG);
                 Some(cr)
             } else {
                 None
@@ -985,7 +985,7 @@ impl WaylandApp for TerminalApp {
         self.new_tab_rect = new_r;
         let nsr = Rect::new(new_r.x * s, new_r.y * s, new_r.width * s as u32, new_r.height * s as u32);
         canvas.fill_rounded_rect(nsr, 5.0 * sf, ColorRgba::rgba(255, 255, 255, 16), Some(HAIRLINE));
-        canvas.draw_bootstrap_icon(
+        dl_kit::draw_bootstrap_compat(canvas, 
             Rect::new((new_r.x + 5) * s, (new_r.y + 4) * s, 12 * s as u32, 12 * s as u32),
             BootstrapIcon::Plus,
             DEFAULT_FG,

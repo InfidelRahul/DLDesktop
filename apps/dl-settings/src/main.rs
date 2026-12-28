@@ -874,7 +874,7 @@ impl WaylandApp for SettingsApp {
                 let sbox = Rect::new(content_x + content_w as i32 - sw as i32, cursor_y + 2, sw, sh);
                 let sborder = if self.search_focused { Some(t.accent) } else { border };
                 canvas.fill_rounded_rect(sr(sbox, s), 13.0 * sf, pill_off, sborder);
-                canvas.draw_bootstrap_icon(
+                dl_kit::draw_bootstrap_compat(canvas, 
                     sr(Rect::new(sbox.x + 10, sbox.y + 6, 14, 14), s),
                     BootstrapIcon::Search,
                     t.text_secondary,
@@ -941,7 +941,7 @@ impl WaylandApp for SettingsApp {
                         canvas.fill_rounded_rect(sr(r, s), 15.0 * sf, if active { t.accent } else { pill_off }, border);
                         let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
                         let tx = r.x + 10;
-                        canvas.draw_bootstrap_icon(sr(Rect::new(tx, r.y + 8, 14, 14), s), icon, fg);
+                        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(tx, r.y + 8, 14, 14), s), icon, fg);
                         let ty = sans.centered_text_y(r.y * s, r.height * s as u32, 11.5 * sf);
                         canvas.draw_text_ttf(
                             (tx + 18) * s,
@@ -1103,7 +1103,7 @@ impl WaylandApp for SettingsApp {
                         if sel {
                             let chk = Rect::new(tr.right() - 22, tr.bottom() - 22, 18, 18);
                             canvas.fill_rounded_rect(sr(chk, s), 9.0 * sf, t.accent, Some(ColorRgba::rgb(255, 255, 255)));
-                            canvas.draw_bootstrap_icon(
+                            dl_kit::draw_bootstrap_compat(canvas, 
                                 sr(Rect::new(chk.x + 3, chk.y + 3, 12, 12), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
@@ -1319,7 +1319,7 @@ impl WaylandApp for SettingsApp {
                             if sel { ColorRgba::rgba(255, 255, 255, 58) } else { ColorRgba::rgb(28, 168, 224) },
                             None,
                         );
-                        canvas.draw_bootstrap_icon(
+                        dl_kit::draw_bootstrap_compat(canvas, 
                             sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s),
                             BootstrapIcon::Display,
                             ColorRgba::rgb(255, 255, 255),
@@ -1331,7 +1331,7 @@ impl WaylandApp for SettingsApp {
                         canvas.draw_text_ttf((card.x + 44) * s, (card.y + 8) * s, &title, fg, FontFace::SansBold, 12.0 * sf, Some((card.width.saturating_sub(76)) * s as u32));
                         canvas.draw_text_ttf((card.x + 44) * s, (card.y + 25) * s, sub, sc, FontFace::Sans, 10.0 * sf, Some((card.width.saturating_sub(76)) * s as u32));
                         if sel {
-                            canvas.draw_bootstrap_icon(
+                            dl_kit::draw_bootstrap_compat(canvas, 
                                 sr(Rect::new(card.right() - 26, card.y + 15, 16, 16), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
@@ -1429,7 +1429,7 @@ impl WaylandApp for SettingsApp {
                             Some(100 * s as u32),
                         );
                         if active_ov {
-                            canvas.draw_bootstrap_icon(
+                            dl_kit::draw_bootstrap_compat(canvas, 
                                 sr(Rect::new(row.right() - 24, row.y + 12, 16, 16), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
@@ -1469,9 +1469,9 @@ impl WaylandApp for SettingsApp {
                             if sel { ColorRgba::rgba(255, 255, 255, 58) } else { icon_c },
                             None,
                         );
-                        canvas.draw_bootstrap_icon(sr(Rect::new(sq.x + 6, sq.y + 6, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
+                        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(sq.x + 6, sq.y + 6, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
                         if sel {
-                            canvas.draw_bootstrap_icon(sr(Rect::new(r.right() - 26, r.y + 12, 16, 16), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
+                            dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.right() - 26, r.y + 12, 16, 16), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
                         }
                         let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
                         let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
@@ -1487,7 +1487,7 @@ impl WaylandApp for SettingsApp {
                     canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
                     let badge = Rect::new(card.x + 10, card.y + 10, 28, 28);
                     canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, ColorRgba::rgb(24, 178, 152), None);
-                    canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::Layers, ColorRgba::rgb(255, 255, 255));
+                    dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::Layers, ColorRgba::rgb(255, 255, 255));
                     let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
                     canvas.draw_text_ttf((card.x + 48) * s, ly, "Dock Auto-Hide", t.text_primary, FontFace::Sans, 12.5 * sf, Some((card.width.saturating_sub(110)) * s as u32));
                     let sw = Rect::new(card.right() - 48, card.y + 14, 34, 19);
@@ -1506,7 +1506,7 @@ impl WaylandApp for SettingsApp {
                         canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
                         let badge = Rect::new(card.x + 10, card.y + 11, 28, 28);
                         canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, bc, None);
-                        canvas.draw_bootstrap_icon(sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), ic, ColorRgba::rgb(255, 255, 255));
+                        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), ic, ColorRgba::rgb(255, 255, 255));
                         let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
                         canvas.draw_text_ttf((card.x + 48) * s, ly, label, t.text_primary, FontFace::Sans, 12.5 * sf, Some((card.width.saturating_sub(110)) * s as u32));
                         let sw = Rect::new(card.right() - 48, card.y + 15, 34, 19);
@@ -1563,7 +1563,7 @@ impl WaylandApp for SettingsApp {
         let sbox = Rect::new(10, 10, sidebar_w.saturating_sub(20), 26);
         let sborder = if self.search_focused { Some(t.accent) } else { border };
         canvas.fill_rounded_rect(sr(sbox, s), 8.0 * sf, pill_off, sborder);
-        canvas.draw_bootstrap_icon(
+        dl_kit::draw_bootstrap_compat(canvas, 
             sr(Rect::new(sbox.x + 8, sbox.y + 6, 13, 13), s),
             BootstrapIcon::Search,
             t.text_secondary,
@@ -1600,7 +1600,7 @@ impl WaylandApp for SettingsApp {
             let badge = Rect::new(row.x + 7, by, badge_d, badge_d);
             canvas.fill_rounded_rect(sr(badge, s), 6.0 * sf, p.badge_color(), None);
             let ip = ((badge_d.saturating_sub(13)) / 2) as i32;
-            canvas.draw_bootstrap_icon(
+            dl_kit::draw_bootstrap_compat(canvas, 
                 sr(Rect::new(badge.x + ip, badge.y + ip, 13, 13), s),
                 p.icon(),
                 ColorRgba::rgb(255, 255, 255),
@@ -1628,7 +1628,7 @@ impl WaylandApp for SettingsApp {
 
         let apply = Rect::new(w as i32 - btn_w as i32 - 14, btn_y, btn_w, btn_h);
         canvas.fill_rounded_rect(sr(apply, s), 14.5 * sf, t.accent, None);
-        canvas.draw_bootstrap_icon(
+        dl_kit::draw_bootstrap_compat(canvas, 
             sr(Rect::new(apply.x + 12, apply.y + 8, 13, 13), s),
             BootstrapIcon::Check,
             ColorRgba::rgb(255, 255, 255),
@@ -1648,7 +1648,7 @@ impl WaylandApp for SettingsApp {
         let st_space = (apply.x - reset.right()).max(0) as u32;
         if st_space >= 80 {
             let st_x = reset.right() + 14;
-            canvas.draw_bootstrap_icon(
+            dl_kit::draw_bootstrap_compat(canvas, 
                 sr(Rect::new(st_x, view_bot + 15, 13, 13), s),
                 BootstrapIcon::ShieldCheck,
                 t.accent,
