@@ -291,47 +291,6 @@ fn trash_move_into(src: &Path, trash_root: &Path) -> Result<PathBuf, String> {
     Ok(dst)
 }
 
-fn evdev_to_char(keycode: u32, shift: bool) -> Option<char> {
-    let ch = match keycode {
-        57 => ' ',
-        2..=11 => {
-            let u = b"1234567890";
-            let s = b"!@#$%^&*()";
-            (if shift { s[(keycode - 2) as usize] } else { u[(keycode - 2) as usize] }) as char
-        }
-        12 => if shift { '_' } else { '-' },
-        16 => if shift { 'Q' } else { 'q' },
-        17 => if shift { 'W' } else { 'w' },
-        18 => if shift { 'E' } else { 'e' },
-        19 => if shift { 'R' } else { 'r' },
-        20 => if shift { 'T' } else { 't' },
-        21 => if shift { 'Y' } else { 'y' },
-        22 => if shift { 'U' } else { 'u' },
-        23 => if shift { 'I' } else { 'i' },
-        24 => if shift { 'O' } else { 'o' },
-        25 => if shift { 'P' } else { 'p' },
-        30 => if shift { 'A' } else { 'a' },
-        31 => if shift { 'S' } else { 's' },
-        32 => if shift { 'D' } else { 'd' },
-        33 => if shift { 'F' } else { 'f' },
-        34 => if shift { 'G' } else { 'g' },
-        35 => if shift { 'H' } else { 'h' },
-        36 => if shift { 'J' } else { 'j' },
-        37 => if shift { 'K' } else { 'k' },
-        38 => if shift { 'L' } else { 'l' },
-        44 => if shift { 'Z' } else { 'z' },
-        45 => if shift { 'X' } else { 'x' },
-        46 => if shift { 'C' } else { 'c' },
-        47 => if shift { 'V' } else { 'v' },
-        48 => if shift { 'B' } else { 'b' },
-        49 => if shift { 'N' } else { 'n' },
-        50 => if shift { 'M' } else { 'm' },
-        52 => '.',
-        _ => return None,
-    };
-    Some(ch)
-}
-
 #[inline]
 fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
@@ -836,46 +795,46 @@ impl WaylandApp for FilesApp {
                 }
                 true
             }
-            AppEvent::Key { keycode: 42 | 54, pressed } => {
+            AppEvent::Key { keycode: dl_kit::runtime::event::keycode::LEFT_SHIFT | dl_kit::runtime::event::keycode::RIGHT_SHIFT, pressed } => {
                 self.shift = pressed;
                 false
             }
             AppEvent::Key { keycode, pressed: true } => match self.input_mode {
                 InputMode::Search => {
-                    if keycode == 1 {
+                    if keycode == dl_kit::runtime::event::keycode::ESC {
                         self.input_mode = InputMode::None;
                         self.search_query.clear();
                         self.apply_filter();
-                    } else if keycode == 14 {
+                    } else if keycode == dl_kit::runtime::event::keycode::BACKSPACE {
                         self.search_query.pop();
                         self.apply_filter();
-                    } else if keycode == 28 {
+                    } else if keycode == dl_kit::runtime::event::keycode::ENTER {
                         self.input_mode = InputMode::None;
-                    } else if let Some(ch) = evdev_to_char(keycode, self.shift) {
+                    } else if let Some(ch) = dl_kit::runtime::event::keycode::evdev_to_char(keycode, self.shift) {
                         self.search_query.push(ch);
                         self.apply_filter();
                     }
                     true
                 }
                 InputMode::Rename => {
-                    if keycode == 1 {
+                    if keycode == dl_kit::runtime::event::keycode::ESC {
                         self.input_mode = InputMode::None;
                         self.status = "Rename cancelled".into();
-                    } else if keycode == 14 {
+                    } else if keycode == dl_kit::runtime::event::keycode::BACKSPACE {
                         self.rename_buf.pop();
-                    } else if keycode == 28 {
+                    } else if keycode == dl_kit::runtime::event::keycode::ENTER {
                         let name = self.rename_buf.clone();
                         self.input_mode = InputMode::None;
                         if let Err(err) = self.rename_selected(&name) {
                             self.status = err;
                         }
-                    } else if let Some(ch) = evdev_to_char(keycode, self.shift) {
+                    } else if let Some(ch) = dl_kit::runtime::event::keycode::evdev_to_char(keycode, self.shift) {
                         self.rename_buf.push(ch);
                     }
                     true
                 }
                 InputMode::None => {
-                    if keycode == 14 {
+                    if keycode == dl_kit::runtime::event::keycode::BACKSPACE {
                         self.go_parent();
                         true
                     } else {

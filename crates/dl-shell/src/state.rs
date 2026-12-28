@@ -386,33 +386,44 @@ impl ShellState {
     }
 
     pub fn filtered_apps(&self) -> Vec<&AppEntry> {
-        let q = self.search_query.trim().to_ascii_lowercase();
+        let q = self.search_query.trim();
         if q.is_empty() {
             return self.apps.iter().collect();
         }
-        self.apps
+        let mut ranked: Vec<(i32, &AppEntry)> = self
+            .apps
             .iter()
-            .filter(|a| {
-                a.name.to_ascii_lowercase().contains(&q)
-                    || a.comment.to_ascii_lowercase().contains(&q)
-                    || a.categories.iter().any(|c| c.to_ascii_lowercase().contains(&q))
+            .filter_map(|a| {
+                let s_name = dl_kit::overlays::fuzzy_score(q, &a.name);
+                let s_comment = dl_kit::overlays::fuzzy_score(q, &a.comment);
+                let s_cat = a
+                    .categories
+                    .iter()
+                    .filter_map(|c| dl_kit::overlays::fuzzy_score(q, c))
+                    .max();
+                [s_name, s_comment, s_cat].into_iter().flatten().max().map(|score| (score, a))
             })
-            .collect()
+            .collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        ranked.into_iter().map(|(_, a)| a).collect()
     }
 
     pub fn filtered_windows<'a>(&self, windows: &'a [&'a WindowRecord]) -> Vec<&'a WindowRecord> {
-        let q = self.search_query.trim().to_ascii_lowercase();
+        let q = self.search_query.trim();
         if q.is_empty() {
             return windows.to_vec();
         }
-        windows
+        let mut ranked: Vec<(i32, &'a WindowRecord)> = windows
             .iter()
             .copied()
-            .filter(|w| {
-                w.title.to_ascii_lowercase().contains(&q)
-                    || w.app_id.to_ascii_lowercase().contains(&q)
+            .filter_map(|w| {
+                let st = dl_kit::overlays::fuzzy_score(q, &w.title);
+                let sa = dl_kit::overlays::fuzzy_score(q, &w.app_id);
+                st.into_iter().chain(sa).max().map(|score| (score, w))
             })
-            .collect()
+            .collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
+        ranked.into_iter().map(|(_, w)| w).collect()
     }
 
     /// Explicit command trigger only — search text is never auto-executed.

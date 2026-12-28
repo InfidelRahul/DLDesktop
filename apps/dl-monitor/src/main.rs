@@ -9,9 +9,12 @@ use std::fs;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
-use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
-use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
-use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
+use dl_core::{ColorRgba, Size};
+use dl_kit::components::*;
+use dl_kit::data::{SortOrder, TableColumn};
+use dl_kit::layout::InsetsPx;
+use dl_kit::runtime::*;
+use dl_platform_linux::services::linux_service_registry;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CpuSample {
@@ -244,11 +247,8 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
     SystemSnapshot { cpu_pct, mem, net, disk, loadavg, uptime_secs, top_procs: procs }
 }
 
-#[inline]
-fn sr(r: Rect, s: i32) -> Rect {
-    Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
-}
-
+const CMD_CYCLE_SORT: &str = "monitor.cycle_sort";
+const CMD_REFRESH: &str = "view.refresh";
 const HISTORY_LEN: usize = 40;
 
 fn push_history(buf: &mut VecDeque<u8>, pct: u8) {
@@ -258,20 +258,14 @@ fn push_history(buf: &mut VecDeque<u8>, pct: u8) {
     buf.push_back(pct.min(100));
 }
 
-fn draw_sparkline(canvas: &mut Canvas, rect: Rect, samples: &VecDeque<u8>, color: ColorRgba, s: i32) {
-    if samples.is_empty() || rect.width < 20 || rect.height < 8 {
-        return;
-    }
-    let slots = HISTORY_LEN.max(1) as f32;
-    let bw = ((rect.width as f32 / slots).floor() as u32).max(1);
-    let start_x = rect.right() - (samples.len() as u32 * bw) as i32;
-    for (i, &pct) in samples.iter().enumerate() {
-        let bh = ((rect.height as f32 * (pct as f32 / 100.0)).round() as u32).max(1);
-        let x = start_x + (i as u32 * bw) as i32;
-        let y = rect.bottom() - bh as i32;
-        let bar_w = bw.saturating_sub(1).max(1);
-        canvas.fill_rect(sr(Rect::new(x, y, bar_w, bh), s), color);
-    }
+struct MonitorNodes {
+    cpu_label: NodeId,
+    cpu_bar: NodeId,
+    mem_label: NodeId,
+    mem_bar: NodeId,
+    meta_label: NodeId,
+    sort_btn: NodeId,
+    proc_table: NodeId,
 }
 
 struct MonitorApp {
@@ -280,9 +274,9 @@ struct MonitorApp {
     cpu_history: VecDeque<u8>,
     mem_history: VecDeque<u8>,
     sort: ProcSort,
-    sort_btn_rect: Rect,
-    tokens: DesignTokens,
-    scale: i32,
+    window_id: Option<WindowId>,
+    nodes: Option<MonitorNodes>,
+    tick_accum_ms: f32,
 }
 
 impl MonitorApp {
@@ -310,208 +304,227 @@ impl MonitorApp {
             cpu_history,
             mem_history,
             sort,
-            sort_btn_rect: Rect::new(0, 0, 0, 0),
-            tokens: DesignTokens::for_mode(ThemeMode::Dark),
-            scale: 1,
-        }
-    }
-}
-
-impl WaylandApp for MonitorApp {
-    fn app_id(&self) -> &str {
-        "org.dl.monitor"
-    }
-
-    fn title(&self) -> &str {
-        "System Monitor"
-    }
-
-    fn wants_hidpi(&self) -> bool {
-        true
-    }
-
-    fn on_scale_changed(&mut self, scale: i32) {
-        self.scale = scale.clamp(1, 4);
-    }
-
-    fn on_event(&mut self, ev: AppEvent) -> bool {
-        match ev {
-            AppEvent::Tick => {
-                self.snap = sample_system(&mut self.prev_cpu);
-                sort_procs(&mut self.snap.top_procs, self.sort);
-                if let Some(c) = self.snap.cpu_pct {
-                    push_history(&mut self.cpu_history, c);
-                }
-                if let Some(m) = &self.snap.mem {
-                    if m.total_kb > 0 {
-                        let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64) * 100.0)
-                            .round()
-                            .clamp(0.0, 100.0) as u8;
-                        push_history(&mut self.mem_history, pct);
-                    }
-                }
-                true
-            }
-            AppEvent::PointerDown { x, y, .. } | AppEvent::TouchDown { x, y, .. } => {
-                if self.sort_btn_rect.contains(dl_core::Point { x, y }) {
-                    self.sort = self.sort.next();
-                    sort_procs(&mut self.snap.top_procs, self.sort);
-                    return true;
-                }
-                false
-            }
-            AppEvent::Resize { .. } => true,
-            _ => false,
+            window_id: None,
+            nodes: None,
+            tick_accum_ms: 0.0,
         }
     }
 
-    fn render(&mut self, canvas: &mut Canvas) {
-        let s = self.scale.max(1);
-        let sf = s as f32;
-        let t = self.tokens;
-        let w = (canvas.width() as i32 / s).max(1) as u32;
-        let h = (canvas.height() as i32 / s).max(1) as u32;
-        let sans = FontAtlas::for_face(FontFace::Sans);
-        let bold = FontAtlas::for_face(FontFace::SansBold);
-        let card_bg = ColorRgba::rgb(31, 34, 46);
-        let card_border = Some(t.border_subtle);
-
-        canvas.clear(ColorRgba::rgb(20, 22, 30));
-        canvas.fill_rect(sr(Rect::new(0, 0, w, 44), s), ColorRgba::rgb(28, 30, 40));
-        canvas.fill_rect(sr(Rect::new(0, 43, w, 1), s), t.border_subtle);
-        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(14, 14, 16, 16), s), BootstrapIcon::Activity, t.accent);
-        let hy = bold.centered_text_y(0, 44 * s as u32, 13.5 * sf);
-        canvas.draw_text_ttf(38 * s, hy, "System Monitor", t.text_primary, FontFace::SansBold, 13.5 * sf, Some(w.saturating_sub(52) * s as u32));
-
-        let pad = 14i32;
-        let cw = w.saturating_sub(28);
-
-        // CPU card
-        let cpu_card = Rect::new(pad, 56, cw, 58);
-        canvas.fill_rounded_rect(sr(cpu_card, s), 11.0 * sf, card_bg, card_border);
-        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(pad + 12, 68, 16, 16), s), BootstrapIcon::Cpu, t.accent);
-        let cpu_label = self
-            .snap
+    fn cpu_text(&self) -> String {
+        self.snap
             .cpu_pct
             .map(|p| format!("CPU Usage   {p}%"))
-            .unwrap_or_else(|| "CPU Usage   N/A (restricted)".into());
-        canvas.draw_text_ttf((pad + 34) * s, 68 * s, &cpu_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(148) * s as u32));
-        draw_sparkline(
-            canvas,
-            Rect::new(pad + cw as i32 - 110, 62, 98, 22),
-            &self.cpu_history,
-            ColorRgba::rgba(t.accent.r, t.accent.g, t.accent.b, 175),
-            s,
-        );
-        canvas.draw_progress_bar(
-            sr(Rect::new(pad + 12, 92, cw.saturating_sub(24), 10), s),
-            self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0,
-            ColorRgba::rgba(255, 255, 255, 24),
-            t.accent,
-        );
+            .unwrap_or_else(|| "CPU Usage   N/A (restricted)".into())
+    }
 
-        // Memory card
-        let mem_card = Rect::new(pad, 124, cw, 58);
-        canvas.fill_rounded_rect(sr(mem_card, s), 11.0 * sf, card_bg, card_border);
-        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(pad + 12, 136, 16, 16), s), BootstrapIcon::Hdd, ColorRgba::rgb(48, 209, 88));
-        let (mem_label, mem_frac) = match &self.snap.mem {
+    fn mem_text_and_frac(&self) -> (String, f32) {
+        match &self.snap.mem {
             Some(m) => {
                 let used = m.total_kb.saturating_sub(m.available_kb);
                 let frac = if m.total_kb == 0 { 0.0 } else { used as f32 / m.total_kb as f32 };
                 (format!("Memory   {} / {} MB", used / 1024, m.total_kb / 1024), frac)
             }
             None => ("Memory   N/A".into(), 0.0),
-        };
-        canvas.draw_text_ttf((pad + 34) * s, 136 * s, &mem_label, t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(148) * s as u32));
-        draw_sparkline(
-            canvas,
-            Rect::new(pad + cw as i32 - 110, 130, 98, 22),
-            &self.mem_history,
-            ColorRgba::rgba(48, 209, 88, 175),
-            s,
-        );
-        canvas.draw_progress_bar(
-            sr(Rect::new(pad + 12, 160, cw.saturating_sub(24), 10), s),
-            mem_frac,
-            ColorRgba::rgba(255, 255, 255, 24),
-            ColorRgba::rgb(48, 209, 88),
-        );
+        }
+    }
 
-        // Storage & Network compact cards
-        let half_w = (cw.saturating_sub(10)) / 2;
-        let disk_card = Rect::new(pad, 192, half_w, 54);
-        let net_card = Rect::new(pad + half_w as i32 + 10, 192, cw.saturating_sub(half_w + 10), 54);
-        canvas.fill_rounded_rect(sr(disk_card, s), 11.0 * sf, card_bg, card_border);
-        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(disk_card.x + 10, disk_card.y + 10, 14, 14), s), BootstrapIcon::Hdd, ColorRgba::rgb(255, 159, 10));
-        canvas.draw_text_ttf((disk_card.x + 28) * s, (disk_card.y + 9) * s, "Storage (/)", t.text_primary, FontFace::SansBold, 11.0 * sf, Some(disk_card.width.saturating_sub(36) * s as u32));
-        let disk_txt = match self.snap.disk {
-            Some(d) => format!(
-                "{} / {}",
-                format_bytes_short(d.total_bytes.saturating_sub(d.free_bytes)),
-                format_bytes_short(d.total_bytes)
-            ),
-            None => "N/A".into(),
+    fn meta_text(&self) -> String {
+        let disk = match self.snap.disk {
+            Some(d) => format!("Storage {} / {}", format_bytes_short(d.total_bytes.saturating_sub(d.free_bytes)), format_bytes_short(d.total_bytes)),
+            None => "Storage N/A".into(),
         };
-        canvas.draw_text_ttf((disk_card.x + 10) * s, (disk_card.y + 30) * s, &disk_txt, t.text_secondary, FontFace::Mono, 11.0 * sf, Some(disk_card.width.saturating_sub(18) * s as u32));
-
-        canvas.fill_rounded_rect(sr(net_card, s), 11.0 * sf, card_bg, card_border);
-        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(net_card.x + 10, net_card.y + 10, 14, 14), s), BootstrapIcon::Globe, ColorRgba::rgb(100, 210, 255));
-        canvas.draw_text_ttf((net_card.x + 28) * s, (net_card.y + 9) * s, "Network", t.text_primary, FontFace::SansBold, 11.0 * sf, Some(net_card.width.saturating_sub(36) * s as u32));
-        let net_txt = match self.snap.net {
-            Some(n) => format!("RX {} · TX {}", format_bytes_short(n.rx_bytes), format_bytes_short(n.tx_bytes)),
-            None => "N/A".into(),
+        let net = match self.snap.net {
+            Some(n) => format!("RX {} TX {}", format_bytes_short(n.rx_bytes), format_bytes_short(n.tx_bytes)),
+            None => "Net N/A".into(),
         };
-        canvas.draw_text_ttf((net_card.x + 10) * s, (net_card.y + 30) * s, &net_txt, t.text_secondary, FontFace::Mono, 10.5 * sf, Some(net_card.width.saturating_sub(18) * s as u32));
-
-        // Load & uptime row
         let load = self.snap.loadavg.as_deref().unwrap_or("N/A");
         let up = self.snap.uptime_secs.map(|u| format!("{u}s")).unwrap_or_else(|| "N/A".into());
-        let meta_y = 254;
-        canvas.draw_text_ttf(
-            pad * s,
-            sans.centered_text_y(meta_y * s, 20 * s as u32, 11.5 * sf),
-            &format!("Load: {load}   ·   Uptime: {up}"),
-            t.text_secondary,
-            FontFace::Sans,
-            11.5 * sf,
-            Some(cw * s as u32),
+        format!("{disk}  ·  {net}  ·  Load {load}  ·  Up {up}")
+    }
+
+    fn proc_rows(&self) -> Vec<Vec<String>> {
+        self.snap
+            .top_procs
+            .iter()
+            .map(|p| vec![p.pid.to_string(), format_bytes_short(p.rss_kb.saturating_mul(1024)), p.comm.clone()])
+            .collect()
+    }
+
+    fn refresh(&mut self) {
+        self.snap = sample_system(&mut self.prev_cpu);
+        sort_procs(&mut self.snap.top_procs, self.sort);
+        if let Some(c) = self.snap.cpu_pct {
+            push_history(&mut self.cpu_history, c);
+        }
+        if let Some(m) = &self.snap.mem {
+            if m.total_kb > 0 {
+                let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8;
+                push_history(&mut self.mem_history, pct);
+            }
+        }
+    }
+
+    fn sync_ui(&mut self, ctx: &mut AppContext) {
+        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else { return };
+        let cpu_t = self.cpu_text();
+        let cpu_f = self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0;
+        let (mem_t, mem_f) = self.mem_text_and_frac();
+        let meta_t = self.meta_text();
+        let sort_l = self.sort.label().to_owned();
+        let rows = self.proc_rows();
+        let sort_col = match self.sort {
+            ProcSort::Pid => Some((0, SortOrder::Ascending)),
+            ProcSort::Rss => Some((1, SortOrder::Descending)),
+            ProcSort::Name => Some((2, SortOrder::Ascending)),
+        };
+        if let Some(win) = ctx.window_mut(wid) {
+            win.tree.update::<LabelComponent, _>(nodes.cpu_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = cpu_t);
+            win.tree.update::<ProgressBarComponent, _>(nodes.cpu_bar, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.fraction = cpu_f);
+            win.tree.update::<LabelComponent, _>(nodes.mem_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = mem_t);
+            win.tree.update::<ProgressBarComponent, _>(nodes.mem_bar, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.fraction = mem_f);
+            win.tree.update::<LabelComponent, _>(nodes.meta_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = meta_t);
+            win.tree.update::<ButtonComponent, _>(nodes.sort_btn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.label = sort_l);
+            win.tree.update::<DataTableComponent, _>(nodes.proc_table, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |dt| {
+                dt.rows = rows;
+                dt.sort = sort_col;
+            });
+            win.mark_dirty();
+        }
+    }
+}
+
+impl Application for MonitorApp {
+    fn on_startup(&mut self, ctx: &mut AppContext) {
+        ctx.commands.register_descriptor(CommandDescriptor::new(CMD_CYCLE_SORT, "Cycle Process Sort").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new(CMD_REFRESH, "Refresh Metrics").category("View").shortcut(Shortcut::ctrl(keycode::KEY_R, "R")));
+        ctx.menu_bar = MenuBarModel::new().add_menu(
+            MenuModel::new("View")
+                .push(MenuNode::action(CMD_REFRESH))
+                .push(MenuNode::action(CMD_CYCLE_SORT)),
         );
 
-        // Processes card
-        let py_head = 280;
-        let card_h = h.saturating_sub(py_head as u32 + 12);
-        if card_h >= 48 {
-            canvas.fill_rounded_rect(sr(Rect::new(pad, py_head, cw, card_h), s), 11.0 * sf, card_bg, card_border);
-            canvas.draw_text_ttf((pad + 12) * s, (py_head + 10) * s, "Processes", t.text_primary, FontFace::SansBold, 12.0 * sf, Some(cw.saturating_sub(120) * s as u32));
-            let sort_rect = Rect::new(pad + cw as i32 - 96, py_head + 6, 86, 22);
-            self.sort_btn_rect = sort_rect;
-            canvas.fill_rounded_rect(sr(sort_rect, s), 6.0 * sf, ColorRgba::rgba(255, 255, 255, 18), Some(t.border_subtle));
-            canvas.draw_text_ttf_centered(sr(sort_rect, s), self.sort.label(), t.text_primary, FontFace::SansBold, 10.0 * sf, false);
-            canvas.fill_rect(sr(Rect::new(pad + 12, py_head + 32, cw.saturating_sub(24), 1), s), t.border_subtle);
-            let mut y = py_head + 40;
-            for proc_item in &self.snap.top_procs {
-                if y + 20 > py_head + card_h as i32 - 6 {
-                    break;
-                }
-                let rss = format_bytes_short(proc_item.rss_kb.saturating_mul(1024));
-                canvas.draw_text_ttf(
-                    (pad + 12) * s,
-                    y * s,
-                    &format!("{:>6}  {:>6}  {}", proc_item.pid, rss, proc_item.comm),
-                    t.text_secondary,
-                    FontFace::Mono,
-                    10.5 * sf,
-                    Some(cw.saturating_sub(24) * s as u32),
-                );
-                y += 20;
+        let wid = ctx.create_window(WindowOptions {
+            app_id: "org.dl.monitor".into(),
+            title: "System Monitor".into(),
+            initial_size: Size::new(620, 560),
+            min_size: Size::new(360, 320),
+            restore_key: Some("monitor-main".into()),
+            ..WindowOptions::default()
+        });
+        self.window_id = Some(wid);
+
+        let cpu_t = self.cpu_text();
+        let cpu_f = self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0;
+        let (mem_t, mem_f) = self.mem_text_and_frac();
+        let meta_t = self.meta_text();
+        let rows = self.proc_rows();
+        let sort_label = self.sort.label().to_owned();
+
+        if let Some(win) = ctx.window_mut(wid) {
+            let root = win.tree.insert(StackComponent::column(12).padding(InsetsPx::all(16)));
+            let hdr = win.tree.insert(StackComponent::row(12).align(MainAlign::SpaceBetween, CrossAlign::Center).specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug]));
+            let title = win.tree.insert(LabelComponent::heading("System Monitor", 18.0));
+            let sort_btn = win.tree.insert(ButtonComponent::new(sort_label).command(CMD_CYCLE_SORT));
+            win.tree.add_child(hdr, title);
+            win.tree.add_child(hdr, sort_btn);
+
+            let cpu_card = win.tree.insert(SurfaceComponent::card());
+            let cpu_stack = win.tree.insert(StackComponent::column(8));
+            let cpu_label = win.tree.insert(LabelComponent::new(cpu_t));
+            let cpu_bar = win.tree.insert(ProgressBarComponent::new("CPU Usage", cpu_f));
+            win.tree.add_child(cpu_stack, cpu_label);
+            win.tree.add_child(cpu_stack, cpu_bar);
+            win.tree.add_child(cpu_card, cpu_stack);
+
+            let mem_card = win.tree.insert(SurfaceComponent::card());
+            let mem_stack = win.tree.insert(StackComponent::column(8));
+            let mem_label = win.tree.insert(LabelComponent::new(mem_t));
+            let mut mem_bar_comp = ProgressBarComponent::new("Memory Usage", mem_f);
+            mem_bar_comp.color = Some(ColorRgba::rgb(48, 209, 88));
+            let mem_bar = win.tree.insert(mem_bar_comp);
+            win.tree.add_child(mem_stack, mem_label);
+            win.tree.add_child(mem_stack, mem_bar);
+            win.tree.add_child(mem_card, mem_stack);
+
+            let meta_label = win.tree.insert(LabelComponent::muted(meta_t));
+
+            let proc_card = win.tree.insert_with_style(
+                SurfaceComponent::card(),
+                LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() },
+                None,
+            );
+            let proc_table = win.tree.insert_with_style(
+                DataTableComponent {
+                    columns: vec![
+                        TableColumn { title: "PID".into(), width_px: 72 },
+                        TableColumn { title: "RAM".into(), width_px: 92 },
+                        TableColumn { title: "Process".into(), width_px: 260 },
+                    ],
+                    rows,
+                    sort: Some((1, SortOrder::Descending)),
+                    selection: Default::default(),
+                    on_sort: None,
+                },
+                LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() },
+                None,
+            );
+            win.tree.add_child(proc_card, proc_table);
+
+            win.tree.add_child(root, hdr);
+            win.tree.add_child(root, cpu_card);
+            win.tree.add_child(root, mem_card);
+            win.tree.add_child(root, meta_label);
+            win.tree.add_child(root, proc_card);
+            win.set_root(root);
+
+            self.nodes = Some(MonitorNodes { cpu_label, cpu_bar, mem_label, mem_bar, meta_label, sort_btn, proc_table });
+        }
+    }
+
+    fn on_tick(&mut self, ctx: &mut AppContext, dt_ms: f32) -> bool {
+        self.tick_accum_ms += dt_ms;
+        if self.tick_accum_ms >= 1000.0 {
+            self.tick_accum_ms = 0.0;
+            self.refresh();
+            self.sync_ui(ctx);
+            return true;
+        }
+        false
+    }
+
+    fn on_command(&mut self, ctx: &mut AppContext, _: WindowId, command: &CommandId) -> bool {
+        match command.as_str() {
+            CMD_CYCLE_SORT => {
+                self.sort = self.sort.next();
+                sort_procs(&mut self.snap.top_procs, self.sort);
+                self.sync_ui(ctx);
+                true
             }
+            CMD_REFRESH => {
+                self.refresh();
+                self.sync_ui(ctx);
+                true
+            }
+            _ => false,
         }
     }
 }
 
 fn main() {
-    let mut app = MonitorApp::new();
-    if let Err(err) = run_app(&mut app, Some(Duration::from_secs(1))) {
+    let runtime = AppRuntime::new(
+        MonitorApp::new(),
+        AppConfig {
+            app_id: "org.dl.monitor".into(),
+            name: "System Monitor".into(),
+            version: "0.2.0".into(),
+            restore_session: true,
+        },
+        Environment::default(),
+        linux_service_registry(),
+    );
+    if let Err(err) = dl_kit::run_application(runtime, Some(Duration::from_secs(1))) {
         eprintln!("dl-monitor: {err}");
         std::process::exit(1);
     }

@@ -586,19 +586,6 @@ impl SettingsApp {
     }
 }
 
-fn evdev_to_char(code: u32) -> Option<char> {
-    match code {
-        16 => Some('q'), 17 => Some('w'), 18 => Some('e'), 19 => Some('r'), 20 => Some('t'),
-        21 => Some('y'), 22 => Some('u'), 23 => Some('i'), 24 => Some('o'), 25 => Some('p'),
-        30 => Some('a'), 31 => Some('s'), 32 => Some('d'), 33 => Some('f'), 34 => Some('g'),
-        35 => Some('h'), 36 => Some('j'), 37 => Some('k'), 38 => Some('l'),
-        44 => Some('z'), 45 => Some('x'), 46 => Some('c'), 47 => Some('v'), 48 => Some('b'),
-        49 => Some('n'), 50 => Some('m'),
-        57 => Some(' '),
-        _ => None,
-    }
-}
-
 fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
 }
@@ -722,16 +709,16 @@ impl WaylandApp for SettingsApp {
                     return false;
                 }
                 match keycode {
-                    1 => {
+                    dl_kit::runtime::event::keycode::ESC => {
                         self.search_query.clear();
                         self.search_focused = false;
                         true
                     }
-                    14 => {
+                    dl_kit::runtime::event::keycode::BACKSPACE => {
                         self.search_query.pop();
                         true
                     }
-                    28 => {
+                    dl_kit::runtime::event::keycode::ENTER => {
                         if let Some(&first) = self.filtered_pages().first() {
                             self.page = first;
                             self.scroll_y = 0;
@@ -740,7 +727,7 @@ impl WaylandApp for SettingsApp {
                         true
                     }
                     code => {
-                        if let Some(ch) = evdev_to_char(code) {
+                        if let Some(ch) = dl_kit::runtime::event::keycode::evdev_to_char(code, false) {
                             if self.search_query.len() < 32 {
                                 self.search_query.push(ch);
                                 if let Some(&first) = self.filtered_pages().first() {

@@ -812,11 +812,11 @@ impl WaylandApp for TerminalApp {
 
     fn on_event(&mut self, ev: AppEvent) -> bool {
         match ev {
-            AppEvent::Key { keycode: 42 | 54, pressed } => {
+            AppEvent::Key { keycode: dl_kit::runtime::event::keycode::LEFT_SHIFT | dl_kit::runtime::event::keycode::RIGHT_SHIFT, pressed } => {
                 self.shift = pressed;
                 false
             }
-            AppEvent::Key { keycode: 29 | 97, pressed } => {
+            AppEvent::Key { keycode: dl_kit::runtime::event::keycode::LEFT_CTRL | dl_kit::runtime::event::keycode::RIGHT_CTRL, pressed } => {
                 self.ctrl = pressed;
                 false
             }
