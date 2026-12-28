@@ -24,7 +24,7 @@ pub struct HitEntry<A> {
     pub action: A,
 }
 
-fn sr(r: Rect, s: i32) -> Rect {
+pub(crate) fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
 }
 
