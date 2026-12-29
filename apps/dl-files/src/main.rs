@@ -1334,6 +1334,7 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
             ("files.new_tab", "New Tab", "File", Some(Shortcut::ctrl(20, "T"))),
             ("files.new_folder", "New Folder", "File", Some(Shortcut::ctrl(keycode::KEY_N, "N"))),
             ("files.archive", "Compress (.tar.gz)", "File", None),
+            ("files.archive_zip", "Compress (.zip)", "File", None),
             ("files.extract", "Extract Archive", "File", None),
             ("files.copy", "Copy", "Edit", None),
             ("files.cut", "Cut", "Edit", None),
@@ -1354,14 +1355,20 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         ctx.menu_bar = MenuBarModel::new()
             .add_menu(
                 MenuModel::new("File")
+                    .push(MenuNode::action("files.new_tab"))
                     .push(MenuNode::action("files.open_edit"))
-                    .push(MenuNode::action("files.new_folder")),
+                    .push(MenuNode::action("files.new_folder"))
+                    .separator()
+                    .push(MenuNode::action("files.archive"))
+                    .push(MenuNode::action("files.archive_zip"))
+                    .push(MenuNode::action("files.extract")),
             )
             .add_menu(
                 MenuModel::new("Edit")
                     .push(MenuNode::action("files.copy"))
                     .push(MenuNode::action("files.cut"))
                     .push(MenuNode::action("files.paste"))
+                    .push(MenuNode::action("files.move_other_pane"))
                     .separator()
                     .push(MenuNode::action("files.trash"))
                     .push(MenuNode::action("files.delete")),
@@ -1369,6 +1376,7 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
             .add_menu(
                 MenuModel::new("View")
                     .push(MenuNode::action("files.refresh"))
+                    .push(MenuNode::action("files.toggle_split"))
                     .push(MenuNode::action("files.toggle_hidden"))
                     .push(MenuNode::action("files.sort_size")),
             );
@@ -1396,6 +1404,8 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                 ToolbarAction { command: CommandId::new("files.paste"), label: "Paste".into(), icon: IconName::Paste },
                 ToolbarAction { command: CommandId::new("files.trash"), label: "Trash".into(), icon: IconName::Trash },
                 ToolbarAction { command: CommandId::new("files.open_edit"), label: "Edit".into(), icon: IconName::Edit },
+                ToolbarAction { command: CommandId::new("files.archive_zip"), label: "Zip".into(), icon: IconName::Folder },
+                ToolbarAction { command: CommandId::new("files.extract"), label: "Extract".into(), icon: IconName::Document },
                 ToolbarAction { command: CommandId::new("files.refresh"), label: "Reload".into(), icon: IconName::Refresh },
             ],
         };
@@ -1551,6 +1561,23 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                         Ok(_) => format!("Created {}.tar.gz", base),
                         Err(e) => e,
                     };
+                }
+                true
+            }
+            "files.archive_zip" => {
+                let sel = self.shared.borrow().selected.clone();
+                if let Some(src) = sel {
+                    let base = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
+                    let out = self.shared.borrow().current_dir.join(format!("{base}.zip"));
+                    let res = create_zip(&src, &out);
+                    let mut app = self.shared.borrow_mut();
+                    app.reload();
+                    app.status = match res {
+                        Ok(n) => format!("Created {}.zip ({n} items)", base),
+                        Err(e) => e,
+                    };
+                } else {
+                    self.shared.borrow_mut().status = "Select a file or folder to zip".into();
                 }
                 true
             }
@@ -1769,6 +1796,13 @@ mod tests {
         let extract_dir = root.join("out");
         assert_eq!(extract_tar_safely(&archive, &extract_dir).unwrap(), 1);
         assert_eq!(fs::read_to_string(extract_dir.join("hello.txt")).unwrap(), "archive payload");
+
+        // Verify .zip creation and extraction work straight through UI commands.
+        h.runtime.app.shared.borrow_mut().selected = Some(src_file.clone());
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.archive_zip")));
+        assert!(root.join("hello.txt.zip").is_file());
+        h.runtime.app.shared.borrow_mut().selected = Some(root.join("hello.txt.zip"));
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.extract")));
 
         // Pure-Rust .zip round-trip and traversal rejection.
         let zpath = root.join("hello.zip");

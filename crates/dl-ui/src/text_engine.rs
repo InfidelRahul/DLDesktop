@@ -400,5 +400,15 @@ mod tests {
         // Combining mark stays inside the same cluster/font run as its base letter.
         let comb = shaper.shape_line("cafe\u{0301} ok", 18.0, None, &[]);
         assert_eq!(comb.runs.len(), 1, "combining mark must not split cluster across fallback fonts");
+
+        // Hebrew, CJK, and emoji sequences measure and shape without panicking or losing clusters.
+        let he = shaper.shape_line("שלום עולם", 18.0, None, &[]);
+        assert_eq!(he.base_direction, ScriptDirection::Rtl);
+        assert!(he.runs.iter().any(|r| r.is_rtl));
+        let cjk = shaper.shape_line("日本語 中文 한국어", 18.0, None, &[]);
+        assert!(!cjk.runs.is_empty() && cjk.total_advance_px > 10.0);
+        let emj = shaper.shape_line("Hello 🚀👨‍👩‍👧‍👦!", 18.0, None, &[]);
+        assert!(!emj.runs.is_empty() && emj.total_advance_px > 10.0);
+        assert_eq!(grapheme_clusters("café\u{0301} 🚀").len(), 6);
     }
 }
