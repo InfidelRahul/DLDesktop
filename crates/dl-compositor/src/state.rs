@@ -345,7 +345,11 @@ impl DlCompositorState {
 
     /// Routes DLKit Shell `CommandId` emissions directly to real compositor actions.
     pub fn dispatch_shell_kit_command(&mut self, command: &dl_kit::runtime::CommandId) -> bool {
-        let actions = dl_shell::kit_view::dispatch_shell_kit_command(command, &mut self.shell);
+        let actions = dl_shell::kit_view::dispatch_shell_kit_command_in_workspaces(
+            command,
+            &mut self.shell,
+            self.wm.workspaces(),
+        );
         if actions.is_empty() {
             return false;
         }

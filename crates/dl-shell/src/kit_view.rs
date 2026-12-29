@@ -66,11 +66,13 @@ pub fn build_shell_tree(
     .key("shell-top-bar")
     .child(UiNode::new(LabelComponent::heading("DLDesktop", 13.0)).key("shell-brand"))
     .child(
-        UiNode::new(WorkspaceSelectorComponent {
-            count: workspaces.len().max(1),
-            active: active_workspace_idx.min(workspaces.len().saturating_sub(1)),
-            on_select: None,
-        })
+        UiNode::new(
+            WorkspaceSelectorComponent::new(
+                workspaces.len().max(1),
+                active_workspace_idx.min(workspaces.len().saturating_sub(1)),
+            )
+            .command_prefix("shell.workspace."),
+        )
         .key("shell-workspaces"),
     )
     .child(UiNode::new(LabelComponent::new(format!("{}  {}", shell.date_label, shell.clock_label))).key("shell-clock"));
@@ -127,13 +129,105 @@ pub fn build_shell_tree(
                 .child(
                     UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
                         .child(UiNode::new(LabelComponent::heading("Quick Settings", 15.0)))
-                        .child(UiNode::new(SwitchComponent::new("Do Not Disturb", shell.quick_settings.do_not_disturb)))
-                        .child(UiNode::new(SwitchComponent::new("Power Saver", shell.quick_settings.power_saver)))
-                        .child(UiNode::new(SliderComponent::new(
-                            "Brightness",
-                            shell.quick_settings.screen_brightness_pct as f32 / 100.0,
-                        )))
-                        .child(UiNode::new(ButtonComponent::new("Settings").icon(IconName::Settings).command("shell.launch.org.dl.settings.desktop"))),
+                        .child(UiNode::new(
+                            SwitchComponent::new("Do Not Disturb", shell.quick_settings.do_not_disturb)
+                                .command("shell.toggle_dnd"),
+                        ))
+                        .child(UiNode::new(
+                            SwitchComponent::new("Power Saver", shell.quick_settings.power_saver)
+                                .command("shell.toggle_power_saver"),
+                        ))
+                        .child(UiNode::new(
+                            SliderComponent::new(
+                                "Brightness",
+                                shell.quick_settings.screen_brightness_pct as f32 / 100.0,
+                            )
+                            .command_prefix("shell.brightness."),
+                        ))
+                        .child(UiNode::new(
+                            ButtonComponent::new("Notifications")
+                                .icon(IconName::NotificationBell)
+                                .command("shell.open_notifications"),
+                        ))
+                        .child(UiNode::new(
+                            ButtonComponent::new("Overview")
+                                .icon(IconName::Window)
+                                .command("shell.open_overview"),
+                        ))
+                        .child(UiNode::new(
+                            ButtonComponent::new("Settings")
+                                .icon(IconName::Settings)
+                                .command("shell.launch.org.dl.settings.desktop"),
+                        )),
+                ),
+        ),
+        ShellMode::Overview => {
+            let mut row = UiNode::new(StackComponent::row(12).padding(InsetsPx::all(12)))
+                .key("shell-overview-grid");
+            for (idx, ws) in workspaces.iter().enumerate() {
+                let win_count = running_windows.len();
+                row = row.child(
+                    UiNode::new(SurfaceComponent::card())
+                        .key(format!("ws-card-{}", ws.id.0))
+                        .child(
+                            UiNode::new(StackComponent::column(6).padding(InsetsPx::all(10)))
+                                .child(UiNode::new(LabelComponent::heading(ws.name.clone(), 14.0)))
+                                .child(UiNode::new(LabelComponent::muted(format!("{win_count} windows"))))
+                                .child(UiNode::new(
+                                    ButtonComponent::new(if idx == active_workspace_idx { "Active" } else { "Switch" })
+                                        .command(format!("shell.workspace.{idx}").as_str()),
+                                )),
+                        ),
+                );
+            }
+            Some(
+                UiNode::new(SurfaceComponent::panel())
+                    .key("shell-overview")
+                    .child(
+                        UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                            .child(UiNode::new(LabelComponent::heading("Workspaces Overview", 15.0)))
+                            .child(row)
+                            .child(UiNode::new(
+                                ButtonComponent::new("New Workspace")
+                                    .icon(IconName::Add)
+                                    .command("shell.add_workspace"),
+                            )),
+                    ),
+            )
+        }
+        ShellMode::Notifications => {
+            let mut col = UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
+                .child(UiNode::new(LabelComponent::heading("Notifications", 15.0)));
+            if shell.notifications().is_empty() {
+                col = col.child(UiNode::new(EmptyStateComponent {
+                    icon: IconName::NotificationBell,
+                    title: "All caught up".into(),
+                    subtitle: "No active notifications.".into(),
+                }));
+            } else {
+                for n in shell.notifications().iter().take(6) {
+                    col = col.child(UiNode::new(ListItemComponent::new(n.title.clone(), n.body.clone())));
+                }
+                col = col.child(UiNode::new(
+                    ButtonComponent::new("Dismiss All")
+                        .command("shell.dismiss_toasts"),
+                ));
+            }
+            Some(UiNode::new(SurfaceComponent::panel()).key("shell-notifications").child(col))
+        }
+        ShellMode::SystemMenu => Some(
+            UiNode::new(SurfaceComponent::panel())
+                .key("shell-system-menu")
+                .child(
+                    UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
+                        .child(UiNode::new(LabelComponent::heading("DLDesktop", 15.0)))
+                        .child(UiNode::new(ButtonComponent::new("Launcher").command("shell.open_launcher")))
+                        .child(UiNode::new(ButtonComponent::new("Quick Settings").command("shell.open_quick_settings")))
+                        .child(UiNode::new(ButtonComponent::new("Overview").command("shell.open_overview")))
+                        .child(UiNode::new(ButtonComponent::new("About").command("shell.launch.org.dl.about.desktop")))
+                        .child(UiNode::new(ButtonComponent::new("Log Out").command("shell.power.logout")))
+                        .child(UiNode::new(ButtonComponent::new("Restart").command("shell.power.reboot")))
+                        .child(UiNode::new(ButtonComponent::new("Shut Down").command("shell.power.poweroff"))),
                 ),
         ),
         _ => None,
@@ -215,6 +309,9 @@ pub fn render_shell_kit_layers(
     let overlay_key = match shell.mode {
         ShellMode::QuickSettings => Some("shell-quick-settings"),
         ShellMode::Launcher => Some("shell-launcher"),
+        ShellMode::Overview => Some("shell-overview"),
+        ShellMode::Notifications => Some("shell-notifications"),
+        ShellMode::SystemMenu => Some("shell-system-menu"),
         _ => (!shell.notifications().is_empty()).then_some("shell-toasts"),
     };
     let overlay = overlay_key.and_then(|k| render_subtree_layer(&mut tree, &theme, k));
@@ -236,10 +333,35 @@ pub fn render_shell_kit_overlay(
 /// Translates DLKit Shell component `CommandId` emissions directly into real
 /// `ShellAction`s / `ShellState` mutations so controls are never visual-only.
 pub fn dispatch_shell_kit_command(command: &CommandId, shell: &mut ShellState) -> Vec<ShellAction> {
+    dispatch_shell_kit_command_in_workspaces(command, shell, &[])
+}
+
+/// Variant resolving `shell.workspace.<index>` directly against real `WorkspaceId`s.
+pub fn dispatch_shell_kit_command_in_workspaces(
+    command: &CommandId,
+    shell: &mut ShellState,
+    workspaces: &[Workspace],
+) -> Vec<ShellAction> {
     let id = command.as_str();
     if let Some(desktop_id) = id.strip_prefix("shell.launch.") {
         shell.mode = ShellMode::Desktop;
         return vec![ShellAction::LaunchApp { desktop_id: desktop_id.to_owned() }];
+    }
+    if let Some(ws_idx_s) = id.strip_prefix("shell.workspace.") {
+        if let Ok(idx) = ws_idx_s.parse::<usize>() {
+            shell.mode = ShellMode::Desktop;
+            if let Some(ws) = workspaces.get(idx) {
+                return vec![ShellAction::SwitchWorkspace(ws.id)];
+            }
+            return vec![ShellAction::SwitchWorkspace(dl_core::WorkspaceId((idx + 1) as u32))];
+        }
+        return Vec::new();
+    }
+    if let Some(pct_s) = id.strip_prefix("shell.brightness.") {
+        if let Ok(pct) = pct_s.parse::<u8>() {
+            shell.quick_settings.screen_brightness_pct = pct.clamp(25, 100);
+        }
+        return Vec::new();
     }
     match id {
         "shell.toggle_dnd" => {
@@ -252,7 +374,12 @@ pub fn dispatch_shell_kit_command(command: &CommandId, shell: &mut ShellState) -
         }
         "shell.dismiss_toasts" => {
             shell.dismiss_all_notifications();
+            shell.mode = ShellMode::Desktop;
             Vec::new()
+        }
+        "shell.add_workspace" => {
+            let next = workspaces.len() + 1;
+            vec![ShellAction::AddWorkspace { name: format!("Workspace {next}") }]
         }
         "shell.open_overview" => {
             shell.toggle_mode(ShellMode::Overview);
@@ -261,6 +388,26 @@ pub fn dispatch_shell_kit_command(command: &CommandId, shell: &mut ShellState) -
         "shell.open_launcher" => {
             shell.toggle_mode(ShellMode::Launcher);
             Vec::new()
+        }
+        "shell.open_quick_settings" => {
+            shell.toggle_mode(ShellMode::QuickSettings);
+            Vec::new()
+        }
+        "shell.open_notifications" => {
+            shell.toggle_mode(ShellMode::Notifications);
+            Vec::new()
+        }
+        "shell.power.logout" => {
+            shell.mode = ShellMode::Desktop;
+            vec![ShellAction::RequestPower(dl_ipc::PowerAction::Logout)]
+        }
+        "shell.power.reboot" => {
+            shell.mode = ShellMode::Desktop;
+            vec![ShellAction::RequestPower(dl_ipc::PowerAction::Reboot)]
+        }
+        "shell.power.poweroff" => {
+            shell.mode = ShellMode::Desktop;
+            vec![ShellAction::RequestPower(dl_ipc::PowerAction::PowerOff)]
         }
         _ => Vec::new(),
     }
@@ -314,6 +461,22 @@ mod tests {
         let (mut ltree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
         ltree.layout(Size::new(1280, 720));
         assert!(ltree.find_by_key("shell-launcher").is_some());
+
+        // Exercise interactive callbacks directly on mounted DLKit shell components.
+        let ws_actions = dispatch_shell_kit_command_in_workspaces(&CommandId::new("shell.workspace.0"), &mut shell, wm.workspaces());
+        assert_eq!(ws_actions, vec![ShellAction::SwitchWorkspace(wm.workspaces()[0].id)]);
+        let _ = dispatch_shell_kit_command(&CommandId::new("shell.brightness.62"), &mut shell);
+        assert_eq!(shell.quick_settings.screen_brightness_pct, 62);
+        let _ = dispatch_shell_kit_command(&CommandId::new("shell.toggle_power_saver"), &mut shell);
+        assert!(shell.quick_settings.power_saver);
+        let pwr = dispatch_shell_kit_command(&CommandId::new("shell.power.logout"), &mut shell);
+        assert_eq!(pwr, vec![ShellAction::RequestPower(dl_ipc::PowerAction::Logout)]);
+
+        for mode in [ShellMode::Overview, ShellMode::Notifications, ShellMode::SystemMenu] {
+            shell.mode = mode;
+            let layers_m = render_shell_kit_layers(&shell, wm.workspaces(), &[], 0);
+            assert!(layers_m.overlay.is_some(), "mode {mode:?} must render live overlay");
+        }
 
         // `build_backdrop_and_windows` omits duplicated Top Bar / Dock / Launcher chrome.
         let full = crate::scene::SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
