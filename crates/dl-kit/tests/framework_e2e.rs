@@ -422,3 +422,59 @@ fn dirty_subtree_paint_skipping_text_cache_image_and_ime_rect() {
     assert_eq!(w1, w2);
     assert_eq!(cache.len(), 1);
 }
+
+#[test]
+fn component_tree_enforces_structural_integrity_and_atomic_updates() {
+    let mut tree = ComponentTree::new(Environment::default());
+    let a = tree.insert(StackComponent::column(4));
+    let b = tree.insert(StackComponent::column(4));
+    let c = tree.insert(StackComponent::column(4));
+    let d = tree.insert(LabelComponent::new("D"));
+    let other_parent = tree.insert(StackComponent::column(4));
+
+    assert_eq!(tree.try_set_root(a), Ok(()));
+    assert_eq!(tree.try_add_child(a, b), Ok(()));
+    assert_eq!(tree.try_add_child(b, c), Ok(()));
+
+    // Direct self-cycle rejected.
+    assert_eq!(tree.try_add_child(c, c), Err(TreeError::SelfCycle(c)));
+
+    // Indirect cycle A -> B -> C -> A rejected (both RootCannotHaveParent and CycleDetected).
+    assert_eq!(tree.try_add_child(c, a), Err(TreeError::RootCannotHaveParent(a)));
+    assert_eq!(tree.try_add_child(c, b), Err(TreeError::CycleDetected { parent: c, child: b }));
+
+    // Duplicate child rejected.
+    assert_eq!(tree.try_add_child(a, b), Err(TreeError::DuplicateChild(b)));
+
+    // Invalid root ownership (node already has a parent).
+    assert_eq!(tree.try_set_root(b), Err(TreeError::RootMustBeDetached(b)));
+
+    // Valid reparenting moves single-parent ownership cleanly (no duplicate parents).
+    assert_eq!(tree.try_add_child(other_parent, d), Ok(()));
+    assert_eq!(tree.try_add_child(c, d), Ok(()));
+    assert_eq!(tree.parent(d), Some(c));
+    assert!(tree.children(other_parent).is_empty());
+
+    // Atomic `try_set_children` leaves original children untouched on any failure.
+    let before = tree.children(a);
+    assert_eq!(tree.try_set_children(a, vec![d, d]), Err(TreeError::DuplicateChild(d)));
+    assert_eq!(tree.children(a), before);
+    assert_eq!(tree.parent(d), Some(c));
+
+    // Stale generational NodeId rejected after removal.
+    tree.remove(d);
+    assert_eq!(tree.try_add_child(c, d), Err(TreeError::NodeNotFound(d)));
+
+    // Deep valid tree (100 levels) lays out cleanly without stack overflow or cycles.
+    let mut deep = ComponentTree::new(Environment::default());
+    let root = deep.insert(StackComponent::column(0));
+    deep.try_set_root(root).unwrap();
+    let mut cur = root;
+    for _ in 0..100 {
+        let next = deep.insert(StackComponent::column(0));
+        deep.try_add_child(cur, next).unwrap();
+        cur = next;
+    }
+    deep.layout(Size::new(300, 300));
+    assert_eq!(deep.node_count(), 101);
+}

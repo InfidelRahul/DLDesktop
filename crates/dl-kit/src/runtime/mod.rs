@@ -4,6 +4,7 @@
 pub mod animation;
 pub mod app;
 pub mod command;
+pub mod compose;
 pub mod document;
 pub mod event;
 pub mod history;
@@ -11,6 +12,7 @@ pub mod layout_engine;
 pub mod menu;
 pub mod painter;
 pub mod services;
+pub mod session;
 pub mod state;
 pub mod text_input;
 pub mod tree;
@@ -22,6 +24,7 @@ pub use command::{
     std_commands, CommandArg, CommandDescriptor, CommandDispatchResult, CommandId, CommandRegistry,
     CommandScope, Shortcut,
 };
+pub use compose::{mount_node, mount_root, reconcile_children, UiNode};
 pub use document::{Document, DocumentController, DocumentId, DocumentMetadata, DocumentType};
 pub use event::{
     keycode, A11yAction, DragEvent, EventOutcome, EventPhase, GesturePayload, ImeEvent, Modifiers,
@@ -41,7 +44,8 @@ pub use services::{
     SettingsService, SystemInfoService, SystemInfoSnapshot, TextInputBridge, UnsupportedServices,
     UrlOpener,
 };
+pub use session::{default_session_path, load_session, save_session_atomic, SessionSnapshot, SESSION_SCHEMA_VERSION};
 pub use state::{batch, BatchGuard, Computed, Observable, StateScope, SubscriptionGuard, SubscriptionId, UiDispatcher};
 pub use text_input::{PreeditState, TextBuffer, TextDirection};
-pub use tree::{Component, ComponentTree, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction, NodeKey};
+pub use tree::{Component, ComponentTree, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction, NodeKey, TreeError};
 pub use window::{WindowContent, WindowId, WindowOptions, WindowPresentation, WindowRestoration};

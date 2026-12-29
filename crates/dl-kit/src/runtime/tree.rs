@@ -6,7 +6,7 @@
 //! accessibility tree generation from component semantics.
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use dl_core::{AccentColor, MaterialPolicy, PlatformCapabilities, Point, Rect, Size, ThemeMode};
 use dl_graphics::DamageTracker;
@@ -21,6 +21,34 @@ use crate::runtime::painter::Painter;
 use crate::runtime::text_input::TextDirection;
 use crate::theme::KitTheme;
 use crate::tokens::TypeScale;
+
+/// Structural integrity error returned by `ComponentTree` mutation operations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeError {
+    NodeNotFound(NodeId),
+    SelfCycle(NodeId),
+    CycleDetected { parent: NodeId, child: NodeId },
+    DuplicateChild(NodeId),
+    RootCannotHaveParent(NodeId),
+    RootMustBeDetached(NodeId),
+}
+
+impl std::fmt::Display for TreeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NodeNotFound(id) => write!(f, "node {id:?} not found or stale"),
+            Self::SelfCycle(id) => write!(f, "cannot attach node {id:?} as its own child"),
+            Self::CycleDetected { parent, child } => {
+                write!(f, "attaching {child:?} under {parent:?} would create a cycle")
+            }
+            Self::DuplicateChild(id) => write!(f, "duplicate child {id:?} rejected"),
+            Self::RootCannotHaveParent(id) => write!(f, "root node {id:?} cannot be attached as a child"),
+            Self::RootMustBeDetached(id) => write!(f, "root node {id:?} already has a parent"),
+        }
+    }
+}
+
+impl std::error::Error for TreeError {}
 
 /// Stable generational handle identifying a node inside a `ComponentTree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -394,11 +422,22 @@ impl ComponentTree {
         std::mem::take(&mut self.pending_announcements)
     }
 
-    pub fn set_root(&mut self, id: NodeId) {
+    pub fn try_set_root(&mut self, id: NodeId) -> Result<(), TreeError> {
+        if !self.is_alive(id) {
+            return Err(TreeError::NodeNotFound(id));
+        }
+        if self.parent(id).is_some() {
+            return Err(TreeError::RootMustBeDetached(id));
+        }
         self.root = Some(id);
         self.mark_dirty(id, DirtyFlags::ALL);
         self.sync_modal_stack();
         self.rebuild_focus_order();
+        Ok(())
+    }
+
+    pub fn set_root(&mut self, id: NodeId) {
+        let _ = self.try_set_root(id);
     }
 
     pub fn insert(&mut self, component: impl Component) -> NodeId {
@@ -464,10 +503,71 @@ impl ComponentTree {
             .is_some_and(|s| s.alive && s.generation == id.generation)
     }
 
-    pub fn add_child(&mut self, parent: NodeId, child: NodeId) {
-        if !self.is_alive(parent) || !self.is_alive(child) || parent == child {
-            return;
+    /// Returns `true` when `ancestor` appears on the parent chain above `node`.
+    pub fn is_ancestor(&self, ancestor: NodeId, node: NodeId) -> bool {
+        if !self.is_alive(ancestor) || !self.is_alive(node) {
+            return false;
         }
+        let mut cur = self.parent(node);
+        let mut seen = HashSet::new();
+        while let Some(id) = cur {
+            if id == ancestor {
+                return true;
+            }
+            if !seen.insert(id) {
+                break;
+            }
+            cur = self.parent(id);
+        }
+        false
+    }
+
+    pub fn key_of(&self, id: NodeId) -> Option<&str> {
+        self.slot(id).and_then(|s| s.key.as_ref()).map(|k| k.0.as_str())
+    }
+
+    pub fn set_node_enabled_visible(&mut self, id: NodeId, enabled: bool, visible: bool) {
+        self.set_enabled(id, enabled);
+        self.set_visible(id, visible);
+    }
+
+    /// Safely detaches `child` from its current parent without removing it.
+    pub fn detach(&mut self, child: NodeId) -> Result<(), TreeError> {
+        if !self.is_alive(child) {
+            return Err(TreeError::NodeNotFound(child));
+        }
+        let old_parent = self.parent(child);
+        self.detach_from_parent(child);
+        if let Some(op) = old_parent {
+            self.mark_dirty(op, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        self.sync_modal_stack();
+        self.rebuild_focus_order();
+        Ok(())
+    }
+
+    /// Atomically validates and attaches `child` under `parent`, rejecting cycles,
+    /// self-edges, duplicates, stale IDs, and attaching the root as a child.
+    pub fn try_add_child(&mut self, parent: NodeId, child: NodeId) -> Result<(), TreeError> {
+        if !self.is_alive(parent) {
+            return Err(TreeError::NodeNotFound(parent));
+        }
+        if !self.is_alive(child) {
+            return Err(TreeError::NodeNotFound(child));
+        }
+        if parent == child {
+            return Err(TreeError::SelfCycle(parent));
+        }
+        if self.root == Some(child) {
+            return Err(TreeError::RootCannotHaveParent(child));
+        }
+        if self.is_ancestor(child, parent) {
+            return Err(TreeError::CycleDetected { parent, child });
+        }
+        if self.slot(parent).is_some_and(|p| p.children.contains(&child)) {
+            return Err(TreeError::DuplicateChild(child));
+        }
+        let old_parent = self.parent(child);
         self.detach_from_parent(child);
         if let Some(s) = self.slot_mut(child) {
             s.parent = Some(parent);
@@ -475,29 +575,133 @@ impl ComponentTree {
         if let Some(p) = self.slot_mut(parent) {
             p.children.push(child);
         }
+        if let Some(op) = old_parent {
+            if op != parent {
+                self.mark_dirty(op, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+            }
+        }
         self.mark_dirty(parent, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
         self.sync_modal_stack();
         self.rebuild_focus_order();
+        Ok(())
     }
 
-    pub fn set_children(&mut self, parent: NodeId, children: Vec<NodeId>) {
+    pub fn add_child(&mut self, parent: NodeId, child: NodeId) {
+        let _ = self.try_add_child(parent, child);
+    }
+
+    /// Atomically validates the full proposed child list before mutating the tree.
+    /// Any error leaves the existing tree structure completely unchanged.
+    pub fn try_set_children(&mut self, parent: NodeId, children: Vec<NodeId>) -> Result<(), TreeError> {
         if !self.is_alive(parent) {
-            return;
+            return Err(TreeError::NodeNotFound(parent));
         }
+        let mut seen = HashSet::with_capacity(children.len());
+        for &child in &children {
+            if !self.is_alive(child) {
+                return Err(TreeError::NodeNotFound(child));
+            }
+            if child == parent {
+                return Err(TreeError::SelfCycle(parent));
+            }
+            if self.root == Some(child) {
+                return Err(TreeError::RootCannotHaveParent(child));
+            }
+            if !seen.insert(child) {
+                return Err(TreeError::DuplicateChild(child));
+            }
+            if self.is_ancestor(child, parent) {
+                return Err(TreeError::CycleDetected { parent, child });
+            }
+        }
+        // Detach previous children no longer present and detach moved children from old parents.
         let old: Vec<NodeId> = self.slot(parent).map(|s| s.children.clone()).unwrap_or_default();
+        let mut dirty_parents = Vec::new();
         for c in old {
-            if let Some(s) = self.slot_mut(c) {
-                if s.parent == Some(parent) {
-                    s.parent = None;
+            if !seen.contains(&c) {
+                if let Some(s) = self.slot_mut(c) {
+                    if s.parent == Some(parent) {
+                        s.parent = None;
+                    }
+                }
+            }
+        }
+        for &child in &children {
+            if let Some(op) = self.parent(child) {
+                if op != parent {
+                    self.detach_from_parent(child);
+                    dirty_parents.push(op);
                 }
             }
         }
         if let Some(p) = self.slot_mut(parent) {
-            p.children.clear();
+            p.children = children.clone();
         }
-        for c in children {
-            self.add_child(parent, c);
+        for child in children {
+            if let Some(s) = self.slot_mut(child) {
+                s.parent = Some(parent);
+            }
         }
+        for op in dirty_parents {
+            self.mark_dirty(op, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        self.mark_dirty(parent, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        self.sync_modal_stack();
+        self.rebuild_focus_order();
+        Ok(())
+    }
+
+    pub fn set_children(&mut self, parent: NodeId, children: Vec<NodeId>) {
+        let _ = self.try_set_children(parent, children);
+    }
+
+    /// Replaces the component implementation stored inside an existing node in place,
+    /// preserving its `NodeId`, parent/child links, and key while marking dirty.
+    pub fn replace_component_boxed(&mut self, id: NodeId, mut next: Box<dyn Component>, style: LayoutStyle, key: Option<NodeKey>) -> Result<(), TreeError> {
+        if !self.is_alive(id) {
+            return Err(TreeError::NodeNotFound(id));
+        }
+        let env = self.env;
+        next.on_mount(id, &env);
+        let is_modal = next.is_modal_scope();
+        let old_key = self.slot_mut(id).and_then(|s| s.key.take());
+        if let Some(ok) = old_key {
+            self.key_index.remove(&ok.0);
+        }
+        if let Some(slot) = self.slot_mut(id) {
+            if let Some(mut old_comp) = slot.component.take() {
+                old_comp.on_unmount(id);
+            }
+            slot.component = Some(next);
+            slot.style = style;
+            slot.is_focus_scope = is_modal;
+            slot.key = key.clone();
+        }
+        if let Some(k) = key {
+            self.key_index.insert(k.0, id);
+        }
+        self.mark_dirty(id, DirtyFlags::ALL);
+        self.sync_modal_stack();
+        self.rebuild_focus_order();
+        Ok(())
+    }
+
+    /// Applies an in-place updater closure to a retained component node's erased instance.
+    pub fn mutate_raw(&mut self, id: NodeId, flags: DirtyFlags, f: impl FnOnce(&mut dyn Component)) -> Result<(), TreeError> {
+        if !self.is_alive(id) {
+            return Err(TreeError::NodeNotFound(id));
+        }
+        let env = self.env;
+        let mut comp = self.slot_mut(id).and_then(|s| s.component.take()).ok_or(TreeError::NodeNotFound(id))?;
+        f(comp.as_mut());
+        comp.on_update(id, &env);
+        if let Some(slot) = self.slot_mut(id) {
+            slot.component = Some(comp);
+        }
+        if !flags.is_empty() {
+            self.mark_dirty(id, flags);
+        }
+        Ok(())
     }
 
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
