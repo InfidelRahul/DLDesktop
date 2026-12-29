@@ -16,7 +16,7 @@ Zero Android application code, SDK/NDK dependencies, or proprietary third-party 
 - `crates/dl-shell/` — Portable shell state machine & Horizon Glass scene builder (original rounded-square pill window controls, slim global bar, floating dock, overview, launcher, control center, notifications).
 - `crates/dl-session/` — Guest session daemon (`dbus-daemon`, `pipewire`, XDG `.desktop` scanner, tracked launcher on `$XDG_RUNTIME_DIR/dl/dl-launcher.sock`).
 - `apps/dl-files/`, `apps/dl-terminal/`, `apps/dl-settings/`, `apps/dl-monitor/`, `apps/dl-about/`, `apps/dl-edit/` — Real first-party Wayland applications.
-- `sdk/examples/` — 7 standalone examples built exclusively on `dl-kit`.
+- `sdk/examples/` — 9 standalone examples built exclusively on `dl-kit`.
 
 ## Licensing & Compliance
 
@@ -32,10 +32,12 @@ Dual-licensed under `MIT OR Apache-2.0`. See [legal/IP_POLICY.md](legal/IP_POLIC
 # Compliance & SBOM
 ./scripts/compliance-check.sh --sbom
 
-# Full Linux workspace (Debian baseline)
+# Full Linux workspace (Debian baseline — zero Android SDK/NDK required)
 cargo test --workspace
+cargo check -p dl-compositor --features native-linux
 cargo build --release --workspace
-./packaging/debian/build-deb.sh --arch arm64 --bin-dir target/release
+./packaging/debian/build-deb.sh --arch arm64 --bin-dir target/release --with-compositor
+./scripts/verify-deb-packages.sh target/deb
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the KEEP / REFACTOR / REPLACE / VERIFY inventory and honest validation status.
+See [docs/ARCHITECTURE_BOUNDARIES.md](docs/ARCHITECTURE_BOUNDARIES.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for ownership boundaries, Debian packaging, and honest validation status.
