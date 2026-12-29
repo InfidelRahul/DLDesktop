@@ -1119,6 +1119,23 @@ impl dl_kit::runtime::Component for FilesViewportComponent {
     }
 }
 
+fn is_text_editable(path: &Path) -> bool {
+    let m = mime_type_for(path);
+    m.starts_with("text/")
+        || matches!(
+            m,
+            "application/json"
+                | "application/xml"
+                | "application/toml"
+                | "application/x-yaml"
+                | "application/x-shellscript"
+        )
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "txt" | "rs" | "toml" | "json" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "log" | "xml" | "html" | "sh" | "py" | "c" | "h"))
+}
+
 struct FilesRuntimeApp {
     start_dir: PathBuf,
     viewport_node: Option<dl_kit::runtime::NodeId>,
@@ -1128,13 +1145,18 @@ struct FilesRuntimeApp {
 impl dl_kit::runtime::Application for FilesRuntimeApp {
     fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
         use dl_kit::runtime::{CommandDescriptor, MenuBarModel, MenuModel, MenuNode, Shortcut, WindowOptions, keycode};
+        ctx.commands.register_descriptor(CommandDescriptor::new("files.open_edit", "Open in DL-Edit").category("File"));
         ctx.commands.register_descriptor(CommandDescriptor::new("files.new_folder", "New Folder").category("File").shortcut(Shortcut::ctrl(keycode::KEY_N, "N")));
         ctx.commands.register_descriptor(CommandDescriptor::new("files.refresh", "Refresh").category("View").shortcut(Shortcut::ctrl(keycode::KEY_R, "R")));
         ctx.commands.register_descriptor(CommandDescriptor::new("files.toggle_hidden", "Toggle Hidden Files").category("View"));
         ctx.commands.register_descriptor(CommandDescriptor::new("files.sort_size", "Toggle Sort by Size").category("View"));
         ctx.commands.register_descriptor(CommandDescriptor::new("files.parent", "Parent Directory").category("Go"));
         ctx.menu_bar = MenuBarModel::new()
-            .add_menu(MenuModel::new("File").push(MenuNode::action("files.new_folder")))
+            .add_menu(
+                MenuModel::new("File")
+                    .push(MenuNode::action("files.open_edit"))
+                    .push(MenuNode::action("files.new_folder")),
+            )
             .add_menu(
                 MenuModel::new("View")
                     .push(MenuNode::action("files.refresh"))
@@ -1162,6 +1184,37 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
 
     fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
         let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
+        if cmd.as_str() == "files.open_edit" {
+            let selected = ctx
+                .window_mut(wid)
+                .and_then(|w| {
+                    w.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::NONE, |c| {
+                        c.inner.borrow().selected.clone()
+                    })
+                })
+                .flatten();
+            let Some(path) = selected else {
+                return false;
+            };
+            if path.is_file() && is_text_editable(&path) {
+                let res = ctx
+                    .services
+                    .app_launcher
+                    .launch_app("dl-edit", &[path.to_string_lossy().into_owned()]);
+                if let Some(win) = ctx.window_mut(wid) {
+                    let _ = win.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT, |comp| {
+                        let mut app = comp.inner.borrow_mut();
+                        app.status = match res {
+                            Ok(()) => format!("Opened {} in DL-Edit", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")),
+                            Err(e) => format!("DL-Edit unavailable: {e}"),
+                        };
+                    });
+                    win.mark_dirty();
+                }
+                return true;
+            }
+            return false;
+        }
         let Some(win) = ctx.window_mut(wid) else { return false };
         let handled = win.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS, |comp| {
             let mut app = comp.inner.borrow_mut();
@@ -1314,6 +1367,9 @@ mod tests {
         assert!(!is_safe_archive_entry("../escape.txt"));
         assert!(!is_safe_archive_entry("/etc/passwd"));
         assert!(!is_safe_archive_entry("dir/../../escape"));
+        assert!(is_text_editable(&PathBuf::from("readme.md")));
+        assert!(is_text_editable(&PathBuf::from("config.toml")));
+        assert!(!is_text_editable(&PathBuf::from("photo.png")));
 
         let _ = fs::remove_dir_all(&root);
     }
