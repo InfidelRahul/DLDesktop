@@ -61,7 +61,8 @@ pub fn build_shell_tree(
         StackComponent::row(12)
             .padding(InsetsPx::sym(14, 4))
             .align(MainAlign::SpaceBetween, CrossAlign::Center)
-            .specs(vec![LengthSpec::Hug, LengthSpec::Hug, LengthSpec::Hug]),
+            .specs(vec![LengthSpec::Hug, LengthSpec::Hug, LengthSpec::Hug])
+            .a11y(dl_kit::a11y::A11yRole::Toolbar, "Top Bar"),
     )
     .key("shell-top-bar")
     .child(UiNode::new(LabelComponent::heading("DLDesktop", 13.0)).key("shell-brand"))
@@ -81,7 +82,8 @@ pub fn build_shell_tree(
     let mut dock = UiNode::new(
         StackComponent::row(8)
             .padding(InsetsPx::sym(12, 6))
-            .align(MainAlign::Center, CrossAlign::Center),
+            .align(MainAlign::Center, CrossAlign::Center)
+            .a11y(dl_kit::a11y::A11yRole::Toolbar, "Dock"),
     )
     .key("shell-dock");
     for app_id in &shell.dock_pinned {
@@ -124,7 +126,7 @@ pub fn build_shell_tree(
             )
         }
         ShellMode::QuickSettings => Some(
-            UiNode::new(SurfaceComponent::panel())
+            UiNode::new(SurfaceComponent::panel().a11y(dl_kit::a11y::A11yRole::Popover, "Quick Settings"))
                 .key("shell-quick-settings")
                 .child(
                     UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
@@ -181,7 +183,7 @@ pub fn build_shell_tree(
                 );
             }
             Some(
-                UiNode::new(SurfaceComponent::panel())
+                UiNode::new(SurfaceComponent::panel().a11y(dl_kit::a11y::A11yRole::Dialog, "Workspaces Overview"))
                     .key("shell-overview")
                     .child(
                         UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
@@ -213,10 +215,10 @@ pub fn build_shell_tree(
                         .command("shell.dismiss_toasts"),
                 ));
             }
-            Some(UiNode::new(SurfaceComponent::panel()).key("shell-notifications").child(col))
+            Some(UiNode::new(SurfaceComponent::panel().a11y(dl_kit::a11y::A11yRole::Popover, "Notifications")).key("shell-notifications").child(col))
         }
         ShellMode::SystemMenu => Some(
-            UiNode::new(SurfaceComponent::panel())
+            UiNode::new(SurfaceComponent::panel().a11y(dl_kit::a11y::A11yRole::Menu, "System Menu"))
                 .key("shell-system-menu")
                 .child(
                     UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
@@ -260,17 +262,23 @@ pub fn build_shell_tree(
     (tree, root)
 }
 
-/// Lightweight, serializable accessibility snapshot entry for host screen
+/// Hierarchical, serializable accessibility snapshot entry for host screen
 /// readers (Android TalkBack virtual nodes, Linux AT-SPI2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellA11yNode {
     pub id: u64,
+    pub parent_id: Option<u64>,
+    pub child_ids: Vec<u64>,
     pub role: String,
     pub label: String,
+    pub description: Option<String>,
+    pub value_text: Option<String>,
     pub bounds: Rect,
     pub focused: bool,
     pub checked: Option<bool>,
     pub disabled: bool,
+    pub editable: bool,
+    pub scrollable: bool,
     pub command: Option<String>,
 }
 
@@ -327,15 +335,24 @@ pub fn build_shell_a11y_snapshot(
         .nodes
         .iter()
         .map(|n| {
-            let cmd = infer_shell_command_for_label(&n.label, shell);
+            let cmd = n
+                .action_command
+                .clone()
+                .or_else(|| infer_shell_command_for_label(&n.label, shell));
             ShellA11yNode {
                 id: n.id,
+                parent_id: n.parent_id,
+                child_ids: n.child_ids.clone(),
                 role: format!("{:?}", n.role),
                 label: n.label.clone(),
+                description: n.description.clone(),
+                value_text: n.value_text.clone(),
                 bounds: n.bounds,
                 focused: n.focused,
                 checked: n.checked,
                 disabled: n.disabled,
+                editable: n.editable,
+                scrollable: n.scrollable,
                 command: cmd,
             }
         })
@@ -615,15 +632,29 @@ mod tests {
             assert_eq!(layers_m.generation, sig);
         }
 
-        // Snapshot exposes actionable virtual accessibility nodes and real hit-testing works.
+        // Snapshot exposes hierarchical actionable virtual accessibility nodes and real hit-testing works.
         shell.mode = ShellMode::QuickSettings;
         let snap = build_shell_a11y_snapshot(&shell, wm.workspaces(), &[], 0);
         let dnd_node = snap.iter().find(|n| n.label == "Do Not Disturb").expect("DND a11y node");
         assert_eq!(dnd_node.command.as_deref(), Some("shell.toggle_dnd"));
+        assert!(dnd_node.parent_id.is_some(), "QuickSettings switch must preserve semantic parent");
+        let edit_dock = snap.iter().find(|n| n.label == "Edit").expect("Dock Edit a11y node");
+        assert_eq!(edit_dock.command.as_deref(), Some("shell.launch.org.dl.edit.desktop"));
         let cx = dnd_node.bounds.x + (dnd_node.bounds.width as i32 / 2);
         let cy = dnd_node.bounds.y + (dnd_node.bounds.height as i32 / 2);
         let hit_cmds = hit_test_shell_kit_commands(&shell, wm.workspaces(), &[], 0, dl_core::Point { x: cx, y: cy });
         assert_eq!(hit_cmds, vec![CommandId::new("shell.toggle_dnd")]);
+        // Dock hit-test launches pinned app directly from rendered kit_view geometry.
+        let dx = edit_dock.bounds.x + (edit_dock.bounds.width as i32 / 2);
+        let dy = edit_dock.bounds.y + (edit_dock.bounds.height as i32 / 2);
+        let dock_cmds = hit_test_shell_kit_commands(&shell, wm.workspaces(), &[], 0, dl_core::Point { x: dx, y: dy });
+        assert_eq!(dock_cmds, vec![CommandId::new("shell.launch.org.dl.edit.desktop")]);
+        // Rotation preserves active workspace ID and shell mode cleanly.
+        let active_ws = wm.active_workspace();
+        let rot = OutputInfo::from_logical(1, Size::new(720, 1280), 180, 120_000, Rotation::Rotate90, Insets::zero());
+        shell.on_output_changed(rot);
+        assert_eq!(shell.mode, ShellMode::QuickSettings);
+        assert_eq!(wm.active_workspace(), active_ws);
 
         // `build_backdrop_and_windows` omits duplicated Top Bar / Dock / Launcher chrome.
         let full = crate::scene::SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);

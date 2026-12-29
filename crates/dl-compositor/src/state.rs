@@ -123,6 +123,9 @@ pub struct DlCompositorState {
     cascade_index: usize,
     pointer_pos: Point<f64, Logical>,
     grabbed_touch_slot: Option<i32>,
+    mod_alt: bool,
+    mod_meta: bool,
+    meta_chord_used: bool,
     gesture_arbiter: GestureArbiter,
     last_resize_configure: HashMap<WindowId, Instant>,
     pending_resize_configures: HashMap<WindowId, Rect>,
@@ -134,7 +137,7 @@ pub struct DlCompositorState {
     pub wallpaper_dark: Option<(u32, u32, Vec<u8>)>,
     pub wallpaper_light: Option<(u32, u32, Vec<u8>)>,
     pub shared_a11y: Arc<std::sync::Mutex<Vec<dl_shell::kit_view::ShellA11yNode>>>,
-    last_a11y_gen: std::sync::atomic::AtomicU64,
+    pub shared_a11y_gen: Arc<std::sync::atomic::AtomicU64>,
     pub should_stop: bool,
     on_event: Option<EventCallback>,
 }
@@ -247,6 +250,9 @@ impl DlCompositorState {
             cascade_index: 0,
             pointer_pos: (0.0, 0.0).into(),
             grabbed_touch_slot: None,
+            mod_alt: false,
+            mod_meta: false,
+            meta_chord_used: false,
             gesture_arbiter: GestureArbiter::new(output_info.logical_size.width, output_info.logical_size.height),
             last_resize_configure: HashMap::new(),
             pending_resize_configures: HashMap::new(),
@@ -258,7 +264,7 @@ impl DlCompositorState {
             wallpaper_dark: None,
             wallpaper_light: None,
             shared_a11y: Arc::new(std::sync::Mutex::new(Vec::new())),
-            last_a11y_gen: std::sync::atomic::AtomicU64::new(0),
+            shared_a11y_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             should_stop: false,
             on_event,
         })
@@ -346,7 +352,7 @@ impl DlCompositorState {
             &running,
             active_ws_idx,
         );
-        let prev = self.last_a11y_gen.load(std::sync::atomic::Ordering::Relaxed);
+        let prev = self.shared_a11y_gen.load(std::sync::atomic::Ordering::Relaxed);
         if layers.generation != prev {
             let snap = dl_shell::kit_view::build_shell_a11y_snapshot(
                 &self.shell,
@@ -357,7 +363,7 @@ impl DlCompositorState {
             if let Ok(mut guard) = self.shared_a11y.lock() {
                 *guard = snap;
             }
-            self.last_a11y_gen.store(layers.generation, std::sync::atomic::Ordering::Relaxed);
+            self.shared_a11y_gen.store(layers.generation, std::sync::atomic::Ordering::Relaxed);
         }
         layers
     }
@@ -396,18 +402,61 @@ impl DlCompositorState {
         true
     }
 
-    /// Executes the real DLKit shell command associated with accessible `node_id`.
-    pub fn perform_shell_a11y_action(&mut self, node_id: u64) -> bool {
-        let cmd = self
+    /// Executes the real DLKit shell accessibility action associated with `node_id`.
+    /// Action codes match Android `AccessibilityNodeInfo.ACTION_*`:
+    /// `16`=CLICK, `32`=LONG_CLICK, `4096`=SCROLL_FORWARD, `8192`=SCROLL_BACKWARD, `2097152`=SET_TEXT.
+    pub fn perform_shell_a11y_action(&mut self, node_id: u64, action: i32, text: Option<String>) -> bool {
+        let node = self
             .shared_a11y
             .lock()
             .ok()
-            .and_then(|nodes| nodes.iter().find(|n| n.id == node_id).and_then(|n| n.command.clone()));
-        let Some(cmd_str) = cmd else {
+            .and_then(|nodes| nodes.iter().find(|n| n.id == node_id).cloned());
+        let Some(node) = node else {
+            self.emit(HostEvent::Error(format!("a11y action ignored: stale node_id={node_id}")));
             return false;
         };
-        let cmd_id = dl_kit::runtime::CommandId::new(cmd_str);
-        self.dispatch_shell_kit_command(&cmd_id)
+        if node.disabled {
+            return false;
+        }
+        match action {
+            2097152 => {
+                if !node.editable {
+                    return false;
+                }
+                self.shell.search_query = text.unwrap_or_default();
+                true
+            }
+            4096 | 8192 => {
+                let delta = if action == 4096 { 96.0 } else { -96.0 };
+                let all = self.wm.all_windows();
+                let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
+                let center = DlPoint {
+                    x: node.bounds.x + (node.bounds.width as i32 / 2),
+                    y: node.bounds.y + (node.bounds.height as i32 / 2),
+                };
+                let actions = self.shell.on_scroll(center, delta, &all, self.wm.active_workspace(), &top_first);
+                let _ = self.apply_shell_actions(actions);
+                true
+            }
+            32 => {
+                if let Some(cmd_str) = node.command {
+                    let cmd_id = dl_kit::runtime::CommandId::new(cmd_str);
+                    if self.dispatch_shell_kit_command(&cmd_id) {
+                        return true;
+                    }
+                }
+                self.shell.toggle_mode(dl_shell::ShellMode::QuickSettings);
+                true
+            }
+            _ => {
+                let Some(cmd_str) = node.command else {
+                    self.emit(HostEvent::Error(format!("a11y node {node_id} ({}) has no command", node.label)));
+                    return false;
+                };
+                let cmd_id = dl_kit::runtime::CommandId::new(cmd_str);
+                self.dispatch_shell_kit_command(&cmd_id)
+            }
+        }
     }
 
     /// Renders active DLKit-backed shell overlays (`QuickSettings`, `Launcher`,
@@ -1033,6 +1082,37 @@ impl DlCompositorState {
                 }
             }
             HostCommand::Key { evdev_keycode, pressed, time_ms } => {
+                match evdev_keycode {
+                    56 | 100 => self.mod_alt = pressed,
+                    125 | 126 => {
+                        if pressed {
+                            self.mod_meta = true;
+                            self.meta_chord_used = false;
+                        } else {
+                            let toggle = self.mod_meta && !self.meta_chord_used;
+                            self.mod_meta = false;
+                            self.meta_chord_used = false;
+                            if toggle {
+                                self.shell.toggle_mode(dl_shell::ShellMode::Launcher);
+                                return;
+                            }
+                        }
+                    }
+                    _ => {
+                        if pressed && self.mod_meta {
+                            self.meta_chord_used = true;
+                        }
+                    }
+                }
+                if pressed && evdev_keycode == 1 && self.shell.mode != dl_shell::ShellMode::Desktop {
+                    // Escape dismisses any active shell overlay before forwarding to clients.
+                    self.shell.mode = dl_shell::ShellMode::Desktop;
+                    return;
+                }
+                if pressed && evdev_keycode == 15 && self.mod_alt {
+                    self.shell.toggle_mode(dl_shell::ShellMode::Overview);
+                    return;
+                }
                 self.ensure_keyboard_focus();
                 if let Some(kbd) = self.seat.get_keyboard() {
                     let serial = SERIAL_COUNTER.next_serial();
@@ -1191,8 +1271,8 @@ impl DlCompositorState {
                 }
             }
             HostCommand::FocusWindow(id) => self.focus_window(id),
-            HostCommand::PerformShellA11yAction { node_id } => {
-                let _ = self.perform_shell_a11y_action(node_id);
+            HostCommand::PerformShellA11yAction { node_id, action, text } => {
+                let _ = self.perform_shell_a11y_action(node_id, action, text);
             }
             HostCommand::MoveResizeWindow { id, rect } => {
                 let work = self.layout_inputs().work_area();

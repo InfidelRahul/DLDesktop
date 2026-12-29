@@ -45,8 +45,9 @@ pub enum HostCommand {
     MaximizeWindow(WindowId),
     RestoreWindow(WindowId),
     CloseWindow(WindowId),
-    /// Triggers the live DLKit shell action matching accessible node `node_id`.
-    PerformShellA11yAction { node_id: u64 },
+    /// Triggers the live DLKit shell accessibility action matching `node_id`
+    /// (`16`=click, `32`=long-click, `64`=focus, `4096`/`8192`=scroll, `2097152`=set text).
+    PerformShellA11yAction { node_id: u64, action: i32, text: Option<String> },
     /// Signaled by host VSync (`AChoreographer` on Android, vblank on DRM).
     Vsync { timestamp_ms: u32 },
     /// Attach an opaque host native window handle (`EGLNativeWindowType`, etc.).

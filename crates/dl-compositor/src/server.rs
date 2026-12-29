@@ -182,6 +182,12 @@ impl DlCompositorServer {
         Arc::clone(&self.state.shared_a11y)
     }
 
+    /// Returns an O(1) atomic generation counter updated whenever the shell
+    /// accessibility snapshot changes.
+    pub fn shell_a11y_gen_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.state.shared_a11y_gen)
+    }
+
     pub fn handle(&self) -> CompositorHandle {
         self.handle.clone()
     }
