@@ -1,8 +1,17 @@
 [Desktop Entry]
 Type=Application
 Name=Terminal
-Comment=Real PTY Linux terminal emulator
+GenericName=Developer Terminal
+Comment=Native Rust Wayland PTY developer terminal for DLDesktop
 Icon=utilities-terminal
 Exec=dl-terminal
-Categories=System;TerminalEmulator;
+TryExec=dl-terminal
+StartupWMClass=org.dl.terminal
+Categories=System;TerminalEmulator;Development;
+Keywords=shell;zsh;terminal;console;pty;rust;
 Terminal=false
+Actions=NewTab;
+
+[Desktop Action NewTab]
+Name=New Terminal
+Exec=dl-terminal
