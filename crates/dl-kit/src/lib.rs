@@ -9,6 +9,7 @@ pub mod a11y;
 pub mod components;
 pub mod controls;
 pub mod data;
+pub mod editor;
 pub mod feedback;
 pub mod focus;
 pub mod gestures;

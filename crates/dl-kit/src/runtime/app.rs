@@ -216,6 +216,12 @@ impl<A: Application> AppRuntime<A> {
 
     pub fn startup(&mut self) {
         self.ctx.phase = AppPhase::Initializing;
+        if self.ctx.config.restore_session {
+            let path = crate::runtime::session::default_session_path(&self.ctx.config.app_id);
+            if let Some(snap) = crate::runtime::session::load_session(&path) {
+                self.ctx.restored_windows = snap.windows;
+            }
+        }
         self.app.on_startup(&mut self.ctx);
         self.ctx.phase = AppPhase::Active;
         self.app.on_activate(&mut self.ctx);
@@ -244,6 +250,16 @@ impl<A: Application> AppRuntime<A> {
         }
         self.ctx.phase = AppPhase::ShuttingDown;
         self.ctx.restored_windows = self.ctx.session_snapshot();
+        if self.ctx.config.restore_session {
+            let snap = crate::runtime::session::SessionSnapshot {
+                version: crate::runtime::session::SESSION_SCHEMA_VERSION,
+                app_id: self.ctx.config.app_id.clone(),
+                windows: self.ctx.restored_windows.clone(),
+                documents: self.ctx.documents.restore_snapshot(),
+            };
+            let path = crate::runtime::session::default_session_path(&self.ctx.config.app_id);
+            let _ = crate::runtime::session::save_session_atomic(&path, &snap);
+        }
         self.app.on_shutdown(&mut self.ctx);
         self.ctx.windows.clear();
         self.ctx.active_window = None;
