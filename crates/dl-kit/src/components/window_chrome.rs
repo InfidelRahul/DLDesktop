@@ -181,6 +181,6 @@ impl Component for DockItemComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
-        Some(A11yNode::button(id.raw(), &self.label, bounds, state.focused))
+        Some(A11yNode::button(id.raw(), &self.label, bounds, state.focused).with_command(self.command.as_str()))
     }
 }

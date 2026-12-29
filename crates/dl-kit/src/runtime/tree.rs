@@ -1176,13 +1176,14 @@ impl ComponentTree {
         let mut tree = A11yTree::default();
         let start = self.modal_stack.last().copied().or(self.root);
         if let Some(root) = start {
-            self.collect_semantics(root, &mut tree);
+            self.collect_semantics(root, None, &mut tree);
+            tree.normalize_hierarchy();
         }
         self.last_a11y_tree = tree;
         &self.last_a11y_tree
     }
 
-    fn collect_semantics(&mut self, id: NodeId, out: &mut A11yTree) {
+    fn collect_semantics(&mut self, id: NodeId, parent_a11y_id: Option<u64>, out: &mut A11yTree) {
         let Some((visible, enabled, bounds, children)) = self.slot(id).map(|s| (s.visible, s.enabled, s.bounds, s.children.clone())) else {
             return;
         };
@@ -1196,6 +1197,7 @@ impl ComponentTree {
             enabled,
             visible,
         };
+        let mut next_parent = parent_a11y_id;
         if let Some(comp) = self.slot(id).and_then(|s| s.component.as_ref()) {
             if let Some(mut node) = comp.semantics(id, bounds, interaction) {
                 if !enabled {
@@ -1204,14 +1206,17 @@ impl ComponentTree {
                 if interaction.focused {
                     node.focused = true;
                 }
+                node.parent_id = parent_a11y_id;
+                let this_id = node.id;
                 out.push(node);
+                next_parent = Some(this_id);
             }
         }
         if let Some(s) = self.slot_mut(id) {
             s.dirty.remove(DirtyFlags::SEMANTICS);
         }
         for c in children {
-            self.collect_semantics(c, out);
+            self.collect_semantics(c, next_parent, out);
         }
     }
 

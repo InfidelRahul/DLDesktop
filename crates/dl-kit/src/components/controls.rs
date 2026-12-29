@@ -172,6 +172,7 @@ impl Component for ButtonComponent {
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
         let mut n = A11yNode::button(id.raw(), if self.label.is_empty() { "Button" } else { &self.label }, bounds, state.focused);
         n.disabled = !state.enabled || self.loading;
+        n.action_command = self.command.as_ref().map(|c| c.as_str().to_owned());
         Some(n)
     }
 }
@@ -339,6 +340,7 @@ impl Component for SwitchComponent {
         let mut n = A11yNode::switch(id.raw(), &self.label, bounds, self.checked);
         n.description = self.description.clone();
         n.disabled = !state.enabled;
+        n.action_command = self.command.as_ref().map(|c| c.as_str().to_owned());
         Some(n)
     }
 }

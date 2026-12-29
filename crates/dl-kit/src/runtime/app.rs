@@ -61,6 +61,7 @@ pub struct AppContext {
     windows: BTreeMap<WindowId, WindowContent>,
     active_window: Option<WindowId>,
     quit_requested: bool,
+    pub last_a11y_error: Option<String>,
     pub restored_windows: Vec<WindowRestoration>,
 }
 
@@ -80,6 +81,7 @@ impl AppContext {
             windows: BTreeMap::new(),
             active_window: None,
             quit_requested: false,
+            last_a11y_error: None,
             restored_windows: Vec::new(),
         }
     }
@@ -269,6 +271,9 @@ impl<A: Application> AppRuntime<A> {
     pub fn dispatch_event(&mut self, window_id: WindowId, event: UiEvent) {
         if let UiEvent::WindowCloseRequested = event {
             if self.app.on_window_close_requested(&mut self.ctx, window_id) {
+                if let Err(err) = self.ctx.services.a11y.remove_window(window_id.0) {
+                    self.ctx.last_a11y_error = Some(err.to_string());
+                }
                 self.ctx.close_window(window_id);
                 if self.ctx.windows.is_empty() {
                     self.ctx.request_quit();
@@ -302,7 +307,11 @@ impl<A: Application> AppRuntime<A> {
             }
         }
         for (msg, assertive) in anns {
-            let _ = self.ctx.services.a11y.announce(&msg, assertive);
+            if let Err(err) = self.ctx.services.a11y.announce(&msg, assertive) {
+                self.ctx.last_a11y_error = Some(err.to_string());
+            } else {
+                self.ctx.last_a11y_error = None;
+            }
         }
         for cmd in emitted {
             if self.ctx.execute_command(Some(window_id), &cmd, &CommandArg::None) == CommandDispatchResult::NotFound {
@@ -321,7 +330,11 @@ impl<A: Application> AppRuntime<A> {
     pub fn render_window(&mut self, window_id: WindowId, canvas: &mut Canvas) -> Option<Vec<DamageRect>> {
         let win = self.ctx.windows.get_mut(&window_id)?;
         let dmg = win.render(canvas);
-        let _ = self.ctx.services.a11y.publish_tree(window_id.0, &win.tree.last_a11y_tree);
+        if let Err(err) = self.ctx.services.a11y.publish_tree(window_id.0, &win.tree.last_a11y_tree) {
+            self.ctx.last_a11y_error = Some(err.to_string());
+        } else {
+            self.ctx.last_a11y_error = None;
+        }
         Some(dmg)
     }
 

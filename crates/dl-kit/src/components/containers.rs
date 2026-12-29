@@ -27,6 +27,7 @@ pub struct SurfaceComponent {
     pub material: Option<MaterialClass>,
     pub elevation: ElevationToken,
     pub title: Option<String>,
+    pub a11y_label: Option<String>,
     pub role: A11yRole,
 }
 
@@ -38,6 +39,7 @@ impl SurfaceComponent {
             material: Some(MaterialClass::Elevated),
             elevation: ElevationToken::LOW,
             title: None,
+            a11y_label: None,
             role: A11yRole::Card,
         }
     }
@@ -49,6 +51,7 @@ impl SurfaceComponent {
             material: Some(MaterialClass::Floating),
             elevation: ElevationToken::MEDIUM,
             title: None,
+            a11y_label: None,
             role: A11yRole::Card,
         }
     }
@@ -60,8 +63,16 @@ impl SurfaceComponent {
             material: None,
             elevation: ElevationToken::NONE,
             title: Some(title.into()),
+            a11y_label: None,
             role: A11yRole::Card,
         }
+    }
+
+    /// Attaches a semantic accessibility role and label without adding visual header chrome.
+    pub fn a11y(mut self, role: A11yRole, label: impl Into<String>) -> Self {
+        self.role = role;
+        self.a11y_label = Some(label.into());
+        self
     }
 }
 
@@ -98,7 +109,10 @@ impl Component for SurfaceComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        self.title.as_ref().map(|t| A11yNode::new(id.raw(), self.role, t, bounds))
+        self.title
+            .as_ref()
+            .or(self.a11y_label.as_ref())
+            .map(|t| A11yNode::new(id.raw(), self.role, t, bounds))
     }
 }
 
@@ -111,15 +125,22 @@ pub struct StackComponent {
     pub cross_align: CrossAlign,
     pub child_specs: Vec<LengthSpec>,
     pub respect_safe_area: bool,
+    pub a11y: Option<(A11yRole, String)>,
 }
 
 impl StackComponent {
     pub fn row(gap: u32) -> Self {
-        Self { axis: Axis::Horizontal, gap, padding: InsetsPx::ZERO, main_align: MainAlign::Start, cross_align: CrossAlign::Center, child_specs: Vec::new(), respect_safe_area: false }
+        Self { axis: Axis::Horizontal, gap, padding: InsetsPx::ZERO, main_align: MainAlign::Start, cross_align: CrossAlign::Center, child_specs: Vec::new(), respect_safe_area: false, a11y: None }
     }
 
     pub fn column(gap: u32) -> Self {
-        Self { axis: Axis::Vertical, gap, padding: InsetsPx::ZERO, main_align: MainAlign::Start, cross_align: CrossAlign::Stretch, child_specs: Vec::new(), respect_safe_area: false }
+        Self { axis: Axis::Vertical, gap, padding: InsetsPx::ZERO, main_align: MainAlign::Start, cross_align: CrossAlign::Stretch, child_specs: Vec::new(), respect_safe_area: false, a11y: None }
+    }
+
+    /// Attaches a semantic accessibility role and label to this layout container.
+    pub fn a11y(mut self, role: A11yRole, label: impl Into<String>) -> Self {
+        self.a11y = Some((role, label.into()));
+        self
     }
 
     pub fn padding(mut self, p: InsetsPx) -> Self {
@@ -196,6 +217,10 @@ impl Component for StackComponent {
             })
             .collect();
         solve_stack(inner, self.axis, self.gap, self.main_align, self.cross_align, env.direction, &specs)
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        self.a11y.as_ref().map(|(role, label)| A11yNode::new(id.raw(), *role, label, bounds))
     }
 }
 

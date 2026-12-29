@@ -125,6 +125,9 @@ pub trait SystemInfoService {
 pub trait A11yBridge {
     fn publish_tree(&mut self, window_id: u64, tree: &A11yTree) -> ServiceResult<()>;
     fn announce(&mut self, text: &str, assertive: bool) -> ServiceResult<()>;
+    fn remove_window(&mut self, _window_id: u64) -> ServiceResult<()> {
+        Ok(())
+    }
 }
 
 pub trait TextInputBridge {
