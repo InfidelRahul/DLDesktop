@@ -376,12 +376,10 @@ impl DlCompositorState {
         layers
     }
 
-    /// Hit-tests pointer/touch taps directly against live DLKit shell overlays
-    /// (`QuickSettings`, `Launcher`, `Overview`, `Notifications`, `SystemMenu`).
+    /// Hit-tests pointer/touch taps directly against live DLKit shell chrome
+    /// (Top Bar, Dock, and overlays: `QuickSettings`, `Launcher`, `Overview`,
+    /// `Notifications`, `SystemMenu`).
     pub fn dispatch_shell_kit_tap(&mut self, pos: DlPoint) -> bool {
-        if self.shell.mode == dl_shell::ShellMode::Desktop {
-            return false;
-        }
         let running: Vec<(WindowId, String)> = self
             .wm
             .all_windows()

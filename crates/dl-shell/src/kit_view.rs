@@ -32,6 +32,8 @@ pub fn shell_app_icon(desktop_id: &str) -> AppIconId {
         AppIconId::TextEditor
     } else if id.contains("chrom") || id.contains("browser") {
         AppIconId::Browser
+    } else if id.contains("vscode") || id == "code.desktop" || id == "code" {
+        AppIconId::CodeEditor
     } else {
         AppIconId::Dldesktop
     }
@@ -58,16 +60,37 @@ pub fn build_shell_tree(
     };
     let mut tree = ComponentTree::new(env);
 
-    // Top bar: app/system label, workspace switcher, status clock.
-    let status_bar = UiNode::new(
-        StackComponent::row(12)
-            .padding(InsetsPx::sym(14, 4))
+    // Top bar: translucent bar with System Menu, Launcher, Workspaces, Overview, Notifications, Quick Settings, Clock.
+    let top_bar_content = UiNode::new(
+        StackComponent::row(8)
+            .padding(InsetsPx::sym(10, 2))
             .align(MainAlign::SpaceBetween, CrossAlign::Center)
-            .specs(vec![LengthSpec::Hug, LengthSpec::Hug, LengthSpec::Hug])
+            .specs(vec![
+                LengthSpec::Hug,
+                LengthSpec::Grow(1.0),
+                LengthSpec::Hug,
+            ])
             .a11y(dl_kit::a11y::A11yRole::Toolbar, "Top Bar"),
     )
-    .key("shell-top-bar")
-    .child(UiNode::new(LabelComponent::heading("DLDesktop", 13.0)).key("shell-brand"))
+    .child(
+        UiNode::new(StackComponent::row(6).align(MainAlign::Start, CrossAlign::Center))
+            .child(
+                UiNode::new(
+                    ButtonComponent::new("DLDesktop")
+                        .icon(IconName::Dashboard)
+                        .command("shell.open_system_menu"),
+                )
+                .key("shell-brand"),
+            )
+            .child(
+                UiNode::new(
+                    ButtonComponent::new("Apps")
+                        .icon(IconName::Search)
+                        .command("shell.open_launcher"),
+                )
+                .key("shell-top-launcher"),
+            ),
+    )
     .child(
         UiNode::new(
             WorkspaceSelectorComponent::new(
@@ -79,21 +102,73 @@ pub fn build_shell_tree(
         .key("shell-workspaces"),
     )
     .child(
-        UiNode::new(LabelComponent::new(format!(
-            "{}  {}",
-            shell.date_label, shell.clock_label
-        )))
-        .key("shell-clock"),
+        UiNode::new(StackComponent::row(6).align(MainAlign::End, CrossAlign::Center))
+            .child(
+                UiNode::new(
+                    ButtonComponent::new("Overview")
+                        .icon(IconName::Window)
+                        .command("shell.open_overview"),
+                )
+                .key("shell-top-overview"),
+            )
+            .child(
+                UiNode::new(
+                    ButtonComponent::new("Alerts")
+                        .icon(IconName::NotificationBell)
+                        .command("shell.open_notifications"),
+                )
+                .key("shell-top-notifications"),
+            )
+            .child(
+                UiNode::new(
+                    ButtonComponent::new("Controls")
+                        .icon(IconName::Settings)
+                        .command("shell.open_quick_settings"),
+                )
+                .key("shell-top-quick-settings"),
+            )
+            .child(
+                UiNode::new(LabelComponent::new(format!(
+                    "{}  {}",
+                    shell.date_label, shell.clock_label
+                )))
+                .key("shell-clock"),
+            ),
     );
+    let mut top_surface =
+        SurfaceComponent::panel().a11y(dl_kit::a11y::A11yRole::Toolbar, "Top Bar");
+    top_surface.radius = 0.0;
+    top_surface.padding = InsetsPx::sym(4, 2);
+    let status_bar = UiNode::new(top_surface)
+        .key("shell-top-bar")
+        .child(top_bar_content);
 
-    // Dock items from pinned apps + running state.
-    let mut dock = UiNode::new(
+    // Floating centered glass Dock pill with Launcher, Overview, divider, and pinned apps.
+    let mut dock_row = UiNode::new(
         StackComponent::row(8)
-            .padding(InsetsPx::sym(12, 6))
+            .padding(InsetsPx::sym(10, 4))
             .align(MainAlign::Center, CrossAlign::Center)
             .a11y(dl_kit::a11y::A11yRole::Toolbar, "Dock"),
     )
-    .key("shell-dock");
+    .child(
+        UiNode::new(DockItemComponent {
+            label: "Apps".into(),
+            icon_id: AppIconId::AppLauncher,
+            running: shell.mode == ShellMode::Launcher,
+            command: CommandId::new("shell.open_launcher"),
+        })
+        .key("dock-launcher"),
+    )
+    .child(
+        UiNode::new(DockItemComponent {
+            label: "Overview".into(),
+            icon_id: AppIconId::DisplayManager,
+            running: shell.mode == ShellMode::Overview,
+            command: CommandId::new("shell.open_overview"),
+        })
+        .key("dock-overview"),
+    )
+    .child(UiNode::new(DividerComponent::vertical()));
     for app_id in &shell.dock_pinned {
         let running = running_windows.iter().any(|(_, aid)| aid == app_id);
         let label = shell
@@ -102,7 +177,7 @@ pub fn build_shell_tree(
             .find(|a| &a.desktop_id == app_id)
             .map(|a| a.name.clone())
             .unwrap_or_else(|| app_id.clone());
-        dock = dock.child(
+        dock_row = dock_row.child(
             UiNode::new(DockItemComponent {
                 label,
                 icon_id: shell_app_icon(app_id),
@@ -112,6 +187,16 @@ pub fn build_shell_tree(
             .key(format!("dock-{app_id}")),
         );
     }
+    let mut dock_surface = SurfaceComponent::panel().a11y(dl_kit::a11y::A11yRole::Toolbar, "Dock");
+    dock_surface.radius = 18.0;
+    dock_surface.padding = InsetsPx::sym(8, 2);
+    let dock = UiNode::new(
+        StackComponent::row(0)
+            .padding(InsetsPx::sym(0, 4))
+            .align(MainAlign::Center, CrossAlign::Center),
+    )
+    .key("shell-dock")
+    .child(UiNode::new(dock_surface).child(dock_row));
 
     // Center overlay layer driven by `ShellMode`.
     let overlay = match shell.mode {
@@ -294,7 +379,18 @@ pub fn build_shell_tree(
             remaining_ms: 4000,
         })
         .collect();
-    let mut column = UiNode::new(StackComponent::column(8))
+    let top_bar_h = if shell.capabilities.input.touch {
+        40
+    } else {
+        36
+    };
+    let mut col_specs = vec![LengthSpec::Fixed(top_bar_h), LengthSpec::Grow(1.0)];
+    if !toast_items.is_empty() {
+        col_specs.push(LengthSpec::Hug);
+    }
+    col_specs.push(LengthSpec::Fixed(72));
+
+    let mut column = UiNode::new(StackComponent::column(8).specs(col_specs))
         .key("shell-column")
         .child(status_bar);
     if let Some(ov) = overlay {
@@ -362,7 +458,9 @@ pub fn shell_chrome_signature(
     shell.quick_settings.screen_brightness_pct.hash(&mut h);
     workspaces.len().hash(&mut h);
     active_workspace_idx.hash(&mut h);
+    shell.apps.len().hash(&mut h);
     shell.dock_pinned.hash(&mut h);
+    shell.wallpaper_id.hash(&mut h);
     running_windows.len().hash(&mut h);
     for (wid, aid) in running_windows {
         wid.0.hash(&mut h);
@@ -484,10 +582,11 @@ fn render_subtree_layer(
     if bounds.width == 0 || bounds.height == 0 {
         return None;
     }
+    let scale = theme.scale.max(1) as u32;
     let mut canvas = Canvas::new(
-        bounds.width as usize,
-        bounds.height as usize,
-        PixelFormat::Argb8888,
+        bounds.width.saturating_mul(scale) as usize,
+        bounds.height.saturating_mul(scale) as usize,
+        PixelFormat::RgbaPremul,
     );
     {
         let mut painter = Painter::new(&mut canvas, theme, None, None);
@@ -515,15 +614,17 @@ pub fn render_shell_kit_layers(
     tree.layout(Size::new(w, h));
     let theme = tree.environment().to_kit_theme();
     let top_bar = render_subtree_layer(&mut tree, &theme, "shell-top-bar").unwrap_or_else(|| {
+        let s = theme.scale.max(1) as u32;
         (
             Rect::new(0, 0, w, 30),
-            Canvas::new(w as usize, 30, PixelFormat::Argb8888),
+            Canvas::new((w * s) as usize, (30 * s) as usize, PixelFormat::RgbaPremul),
         )
     });
     let dock = render_subtree_layer(&mut tree, &theme, "shell-dock").unwrap_or_else(|| {
+        let s = theme.scale.max(1) as u32;
         (
             Rect::new(0, h as i32 - 64, w, 64),
-            Canvas::new(w as usize, 64, PixelFormat::Argb8888),
+            Canvas::new((w * s) as usize, (64 * s) as usize, PixelFormat::RgbaPremul),
         )
     });
     let overlay_key = match shell.mode {
@@ -613,6 +714,10 @@ pub fn dispatch_shell_kit_command_in_workspaces(
             vec![ShellAction::AddWorkspace {
                 name: format!("Workspace {next}"),
             }]
+        }
+        "shell.open_system_menu" => {
+            shell.toggle_mode(ShellMode::SystemMenu);
+            Vec::new()
         }
         "shell.open_overview" => {
             shell.toggle_mode(ShellMode::Overview);
@@ -833,5 +938,109 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn hidpi_scale_2_renders_full_unclipped_topbar_dock_and_dispatches_desktop_taps() {
+        let out = OutputInfo::from_logical(
+            1,
+            Size::new(1584, 720),
+            180, // 1.5x fractional -> env.scale = ceil(1.5) = 2
+            144_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let wm = WindowManager::new();
+        let mut shell = ShellState::new(out, PlatformCapabilities::minimal());
+        shell.mode = ShellMode::Desktop;
+        shell.set_apps(vec![
+            AppEntry {
+                desktop_id: "org.dl.files.desktop".into(),
+                name: "Files".into(),
+                comment: "Files".into(),
+                icon: "system-file-manager".into(),
+                categories: vec!["System".into()],
+                terminal: false,
+            },
+            AppEntry {
+                desktop_id: "org.dl.terminal.desktop".into(),
+                name: "Terminal".into(),
+                comment: "Terminal".into(),
+                icon: "utilities-terminal".into(),
+                categories: vec!["System".into()],
+                terminal: true,
+            },
+        ]);
+
+        let layers = render_shell_kit_layers(&shell, wm.workspaces(), &[], 0);
+        let (tb_rect, tb_canvas) = &layers.top_bar;
+        let (dk_rect, dk_canvas) = &layers.dock;
+        assert_eq!(tb_canvas.width() as u32, tb_rect.width * 2);
+        assert_eq!(tb_canvas.height() as u32, tb_rect.height * 2);
+        assert_eq!(dk_canvas.width() as u32, dk_rect.width * 2);
+        assert_eq!(dk_canvas.height() as u32, dk_rect.height * 2);
+
+        // Verify right half of top bar (Controls + clock) is NOT clipped away at scale=2.
+        let right_has_px = (tb_canvas.height() / 2..tb_canvas.height()).any(|y| {
+            let row_start = (y * tb_canvas.width() + tb_canvas.width() * 3 / 4) * 4;
+            let row_end = (y * tb_canvas.width() + tb_canvas.width()) * 4;
+            tb_canvas.as_bytes()[row_start..row_end]
+                .iter()
+                .any(|&b| b != 0)
+        });
+        assert!(
+            right_has_px,
+            "top bar right side was clipped at HiDPI scale=2"
+        );
+
+        // Verify center of dock has visible opaque/translucent pixels (glass pill + icons).
+        let dock_center_has_px = (dk_canvas.height() / 2..dk_canvas.height()).any(|y| {
+            let row_start = (y * dk_canvas.width() + dk_canvas.width() / 2 - 40) * 4;
+            let row_end = (y * dk_canvas.width() + dk_canvas.width() / 2 + 40) * 4;
+            dk_canvas.as_bytes()[row_start..row_end]
+                .iter()
+                .any(|&b| b != 0)
+        });
+        assert!(
+            dock_center_has_px,
+            "dock bottom center was clipped at HiDPI scale=2"
+        );
+
+        // Verify top-bar System Menu button dispatches cleanly even in Desktop mode.
+        let (mut tree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
+        tree.layout(Size::new(1584, 720));
+        let brand_b = tree
+            .find_by_key("shell-brand")
+            .and_then(|id| tree.bounds(id))
+            .expect("brand bounds");
+        let brand_cmds = hit_test_shell_kit_commands(
+            &shell,
+            wm.workspaces(),
+            &[],
+            0,
+            dl_core::Point {
+                x: brand_b.x + brand_b.width as i32 / 2,
+                y: brand_b.y + brand_b.height as i32 / 2,
+            },
+        );
+        assert_eq!(brand_cmds, vec![CommandId::new("shell.open_system_menu")]);
+        let _ = dispatch_shell_kit_command(&brand_cmds[0], &mut shell);
+        assert_eq!(shell.mode, ShellMode::SystemMenu);
+
+        let dock_l_b = tree
+            .find_by_key("dock-launcher")
+            .and_then(|id| tree.bounds(id))
+            .expect("dock launcher bounds");
+        let dock_l_cmds = hit_test_shell_kit_commands(
+            &shell,
+            wm.workspaces(),
+            &[],
+            0,
+            dl_core::Point {
+                x: dock_l_b.x + dock_l_b.width as i32 / 2,
+                y: dock_l_b.y + dock_l_b.height as i32 / 2,
+            },
+        );
+        assert_eq!(dock_l_cmds, vec![CommandId::new("shell.open_launcher")]);
     }
 }
