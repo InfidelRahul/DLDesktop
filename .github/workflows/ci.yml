@@ -9,12 +9,7 @@ on:
 jobs:
   compliance:
     runs-on: ubuntu-24.04
-    container: debian:trixie
     steps:
-      - name: Install minimal compliance tooling
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends git grep python3 ca-certificates
       - name: Checkout DLDesktop (SHA-256 compatible)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,8 +23,11 @@ jobs:
             git clone --depth 1 --branch "${{ github.ref_name }}" \
               "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
           fi
-      - name: Run clean-room, separation & SBOM checks
-        run: ./scripts/compliance-check.sh --sbom
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate Cargo.lock and run clean-room, separation & SBOM checks
+        run: |
+          cargo generate-lockfile
+          ./scripts/compliance-check.sh --sbom
       - uses: actions/upload-artifact@v4
         with:
           name: dldesktop-sbom
