@@ -8,6 +8,8 @@
 pub mod native;
 #[cfg(feature = "a11y-dbus")]
 pub mod a11y_dbus;
+#[cfg(feature = "a11y-dbus")]
+pub mod dbus_services;
 #[cfg(feature = "services")]
 pub mod services;
 pub use native::{

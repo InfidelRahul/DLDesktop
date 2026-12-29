@@ -249,7 +249,8 @@ pub fn query_mime_type(path: &std::path::Path) -> String {
 }
 
 /// Returns `true` when an AT-SPI2 accessibility bus socket/address is detectable.
-/// Note: DBus `org.a11y.Bus` client registration is not yet bundled in `dl-platform-linux`.
+/// Live DBus export and registry embedding are provided by `crate::a11y_dbus`
+/// when compiled with `--features a11y-dbus`.
 pub fn at_spi_bus_available() -> bool {
     if std::env::var_os("AT_SPI_BUS_ADDRESS").is_some_and(|v| !v.is_empty()) {
         return true;
@@ -617,6 +618,9 @@ pub fn linux_service_registry() -> ServiceRegistry {
     {
         reg.notifications = Box::new(crate::a11y_dbus::LinuxDbusNotificationService);
         reg.a11y = Box::new(crate::a11y_dbus::LinuxA11yBridge::new());
+        reg.network = Box::new(crate::dbus_services::LinuxDbusNetworkService);
+        reg.bluetooth = Box::new(crate::dbus_services::LinuxDbusBluetoothService);
+        reg.power = Box::new(crate::dbus_services::LinuxDbusPowerService);
     }
     reg.capabilities = probe_service_capabilities();
     reg
