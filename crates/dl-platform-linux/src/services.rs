@@ -611,6 +611,10 @@ pub fn linux_service_registry() -> ServiceRegistry {
     reg.audio = Box::new(LinuxAudioService);
     reg.autostart = Box::new(LinuxAutostartService);
     reg.recent_docs = Box::new(LinuxRecentDocsService);
+    #[cfg(feature = "a11y-dbus")]
+    {
+        reg.a11y = Box::new(crate::a11y_dbus::LinuxA11yBridge::new());
+    }
     reg.capabilities = probe_service_capabilities();
     reg
 }

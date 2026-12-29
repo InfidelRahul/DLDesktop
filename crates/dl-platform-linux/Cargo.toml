@@ -8,7 +8,9 @@ description = "Conventional Linux host capability discovery and XDG session adap
 [features]
 default = []
 services = ["dep:dl-kit"]
+a11y-dbus = ["services", "dep:zbus"]
 
 [dependencies]
 dl-core = { path = "../dl-core" }
 dl-kit = { path = "../dl-kit", optional = true }
+zbus = { version = "5", optional = true }
