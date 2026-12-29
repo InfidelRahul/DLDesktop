@@ -8,6 +8,21 @@ use dl_core::{ColorRgba, Point, Rect};
 use dl_graphics::{DamageTracker, MaterialClass, MaterialParams, RenderMetrics};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
+#[cfg(feature = "shaping")]
+fn needs_shaping(text: &str, rtl: bool) -> bool {
+    rtl || !text.is_ascii()
+}
+
+#[cfg(feature = "shaping")]
+fn with_shared_shaper<R>(f: impl FnOnce(&mut dl_ui::text_engine::TextShaper) -> R) -> R {
+    use std::cell::RefCell;
+    thread_local! {
+        static SHAPER: RefCell<dl_ui::text_engine::TextShaper> =
+            RefCell::new(dl_ui::text_engine::TextShaper::with_system_fallbacks());
+    }
+    SHAPER.with(|s| f(&mut s.borrow_mut()))
+}
+
 /// Bounded text-width memoization cache eliminating repeated glyph scans.
 #[derive(Clone, Debug, Default)]
 pub struct TextLayoutCache {
@@ -20,6 +35,19 @@ impl TextLayoutCache {
         if let Some(&w) = self.widths.get(&key) {
             return w;
         }
+        #[cfg(feature = "shaping")]
+        let w = if needs_shaping(text, false) {
+            with_shared_shaper(|sh| {
+                if sh.font_count() > 0 {
+                    sh.shape_line(text, px, None, &[]).total_advance_px
+                } else {
+                    FontAtlas::for_face(face).measure_width(text, px)
+                }
+            })
+        } else {
+            FontAtlas::for_face(face).measure_width(text, px)
+        };
+        #[cfg(not(feature = "shaping"))]
         let w = FontAtlas::for_face(face).measure_width(text, px);
         if self.widths.len() >= 1024 {
             self.widths.clear();
@@ -329,6 +357,22 @@ impl<'a> Painter<'a> {
         let sf = s as f32;
         let abs_x = (x + self.current.tx) * s;
         let abs_y = (y + self.current.ty) * s;
+        #[cfg(feature = "shaping")]
+        if needs_shaping(text, self.direction.is_rtl()) {
+            let base = self.direction.is_rtl().then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            let drawn = with_shared_shaper(|sh| {
+                if sh.font_count() == 0 {
+                    return false;
+                }
+                let line = sh.shape_line(text, px * sf, base, &[]);
+                let baseline_y = abs_y + (px * sf * 0.88).round() as i32;
+                sh.draw_shaped_line(self.canvas, abs_x, baseline_y, &line, px * sf, c);
+                true
+            });
+            if drawn {
+                return;
+            }
+        }
         let mw = max_width.map(|w| w.saturating_mul(s as u32));
         self.canvas.draw_text_ttf(abs_x, abs_y, text, c, face, px * sf, mw);
     }
@@ -346,10 +390,40 @@ impl<'a> Painter<'a> {
         }
         let c = self.apply_opacity(color);
         let abs = self.to_logical_abs(rect);
+        #[cfg(feature = "shaping")]
+        if needs_shaping(text, self.direction.is_rtl()) {
+            let phys = self.to_phys(abs);
+            let fpx = px * self.scale() as f32;
+            let base = self.direction.is_rtl().then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            let drawn = with_shared_shaper(|sh| {
+                if sh.font_count() == 0 {
+                    return false;
+                }
+                let line = sh.shape_line(text, fpx, base, &[]);
+                let tx = phys.x + ((phys.width as f32 - line.total_advance_px) * 0.5).round() as i32;
+                let baseline_y = phys.y + ((phys.height as f32 + fpx * 0.72) * 0.5).round() as i32;
+                sh.draw_shaped_line(self.canvas, tx, baseline_y, &line, fpx, c);
+                true
+            });
+            if drawn {
+                return;
+            }
+        }
         self.canvas.draw_text_ttf_centered(self.to_phys(abs), text, c, face, px * self.scale() as f32, false);
     }
 
     pub fn measure_text(&self, text: &str, face: FontFace, px: f32) -> f32 {
+        #[cfg(feature = "shaping")]
+        if needs_shaping(text, self.direction.is_rtl()) {
+            let base = self.direction.is_rtl().then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            return with_shared_shaper(|sh| {
+                if sh.font_count() > 0 {
+                    sh.shape_line(text, px, base, &[]).total_advance_px
+                } else {
+                    FontAtlas::for_face(face).measure_width(text, px)
+                }
+            });
+        }
         FontAtlas::for_face(face).measure_width(text, px)
     }
 
@@ -366,8 +440,33 @@ impl<'a> Painter<'a> {
         }
         let s = self.scale();
         let sf = s as f32;
-        let atlas = FontAtlas::for_face(face);
         let abs = self.to_logical_abs(rect);
+        #[cfg(feature = "shaping")]
+        if needs_shaping(text, self.direction.is_rtl()) {
+            let phys = self.to_phys(abs);
+            let fpx = px * sf;
+            let c = self.apply_opacity(color);
+            let rtl = self.direction.is_rtl();
+            let base = rtl.then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            let drawn = with_shared_shaper(|sh| {
+                if sh.font_count() == 0 {
+                    return false;
+                }
+                let line = sh.shape_line(text, fpx, base, &[]);
+                let tx = if rtl {
+                    (phys.right() - line.total_advance_px.ceil() as i32).max(phys.x)
+                } else {
+                    phys.x
+                };
+                let baseline_y = phys.y + ((phys.height as f32 + fpx * 0.72) * 0.5).round() as i32;
+                sh.draw_shaped_line(self.canvas, tx, baseline_y, &line, fpx, c);
+                true
+            });
+            if drawn {
+                return;
+            }
+        }
+        let atlas = FontAtlas::for_face(face);
         let ty = atlas.centered_text_y(abs.y * s, abs.height * s as u32, px * sf);
         let x = if self.direction.is_rtl() {
             let tw = atlas.measure_width(text, px * sf).ceil() as i32;
@@ -475,4 +574,38 @@ fn intersect_rect(a: Rect, b: Rect) -> Option<Rect> {
     let x1 = a.right().min(b.right());
     let y1 = a.bottom().min(b.bottom());
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
+}
+
+#[cfg(all(test, feature = "shaping"))]
+mod tests {
+    use super::*;
+    use dl_core::{AccentColor, MaterialPolicy, PlatformCapabilities, ThemeMode};
+    use dl_ui::PixelFormat;
+
+    #[test]
+    fn painter_shapes_and_measures_multilingual_text_consistently() {
+        let theme = KitTheme::new(
+            ThemeMode::Dark,
+            AccentColor::Blue,
+            MaterialPolicy::resolve(PlatformCapabilities::minimal(), false, false),
+            1,
+        );
+        let mut canvas = Canvas::new(360, 120, PixelFormat::Argb8888);
+        let mut cache = TextLayoutCache::default();
+        let mut painter = Painter::new(&mut canvas, &theme, None, None);
+
+        for sample in ["नमस्ते दुनिया", "مرحبا بالعالم", "שלום עולם", "مرحبا DLDesktop"] {
+            let w_painter = painter.measure_text(sample, FontFace::Sans, 16.0);
+            let w_cache = cache.measure_width(sample, FontFace::Sans, 16.0);
+            assert!((w_painter - w_cache).abs() < 0.01, "measure mismatch for {sample}");
+            assert!(w_painter > 0.0);
+        }
+
+        painter.draw_text(12, 16, "नमस्ते दुनिया", ColorRgba::rgb(255, 255, 255), FontFace::Sans, 16.0, Some(300));
+        painter.set_direction(TextDirection::Rtl);
+        painter.draw_text_vcentered(Rect::new(12, 48, 300, 32), "مرحبا DLDesktop", ColorRgba::rgb(255, 255, 255), FontFace::Sans, 16.0);
+        if with_shared_shaper(|s| s.font_count() > 0) {
+            assert!(canvas.as_bytes().iter().any(|&b| b != 0));
+        }
+    }
 }
