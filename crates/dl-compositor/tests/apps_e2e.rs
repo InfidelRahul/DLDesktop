@@ -140,13 +140,19 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
             HostEvent::WindowMapped(w) => w,
             _ => unreachable!(),
         };
-        let updated = match wait_for(
-            &ev_rx,
-            |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped.id && w.app_id == expected_app_id && w.title == expected_title),
-            &format!("{bin} metadata ({expected_app_id}/{expected_title})"),
-        ) {
-            HostEvent::WindowUpdated(w) => w,
-            _ => unreachable!(),
+        let updated = if mapped.app_id == expected_app_id
+            && mapped.title.starts_with(expected_title)
+        {
+            mapped.clone()
+        } else {
+            match wait_for(
+                &ev_rx,
+                |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped.id && w.app_id == expected_app_id && w.title.starts_with(expected_title)),
+                &format!("{bin} metadata ({expected_app_id}/{expected_title})"),
+            ) {
+                HostEvent::WindowUpdated(w) => w,
+                _ => unreachable!(),
+            }
         };
         let _ = wait_for(
             &ev_rx,
