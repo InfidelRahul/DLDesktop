@@ -166,6 +166,61 @@ pub fn build_shell_tree(
     (tree, root)
 }
 
+/// Tight RGBA canvases rendered by `dl_shell::kit_view` (`ComponentTree` + `Painter`)
+/// for live compositor composition over `SceneBuilder::build_backdrop_and_windows`.
+pub struct ShellKitLayers {
+    pub top_bar: (Rect, Canvas),
+    pub dock: (Rect, Canvas),
+    pub overlay: Option<(Rect, Canvas)>,
+}
+
+fn render_subtree_layer(
+    tree: &mut ComponentTree,
+    theme: &dl_kit::KitTheme,
+    node_key: &str,
+) -> Option<(Rect, Canvas)> {
+    let bounds = tree.find_by_key(node_key).and_then(|id| tree.bounds(id))?;
+    if bounds.width == 0 || bounds.height == 0 {
+        return None;
+    }
+    let mut canvas = Canvas::new(bounds.width as usize, bounds.height as usize, PixelFormat::Argb8888);
+    {
+        let mut painter = Painter::new(&mut canvas, theme, None, None);
+        painter.translate(-bounds.x, -bounds.y);
+        painter.push_clip(bounds);
+        tree.paint(&mut painter);
+        painter.restore();
+    }
+    Some((bounds, canvas))
+}
+
+/// Renders Top Bar, floating Dock, and any active overlay (`QuickSettings`,
+/// `Launcher`, `Notifications`, `SystemMenu`) as tight DLKit-backed RGBA layers.
+pub fn render_shell_kit_layers(
+    shell: &ShellState,
+    workspaces: &[Workspace],
+    running_windows: &[(WindowId, String)],
+    active_workspace_idx: usize,
+) -> ShellKitLayers {
+    let logical = shell.output.logical_size;
+    let w = logical.width.max(1);
+    let h = logical.height.max(1);
+    let (mut tree, _root) = build_shell_tree(shell, workspaces, running_windows, active_workspace_idx);
+    tree.layout(Size::new(w, h));
+    let theme = tree.environment().to_kit_theme();
+    let top_bar = render_subtree_layer(&mut tree, &theme, "shell-top-bar")
+        .unwrap_or_else(|| (Rect::new(0, 0, w, 30), Canvas::new(w as usize, 30, PixelFormat::Argb8888)));
+    let dock = render_subtree_layer(&mut tree, &theme, "shell-dock")
+        .unwrap_or_else(|| (Rect::new(0, h as i32 - 64, w, 64), Canvas::new(w as usize, 64, PixelFormat::Argb8888)));
+    let overlay_key = match shell.mode {
+        ShellMode::QuickSettings => Some("shell-quick-settings"),
+        ShellMode::Launcher => Some("shell-launcher"),
+        _ => (!shell.notifications().is_empty()).then_some("shell-toasts"),
+    };
+    let overlay = overlay_key.and_then(|k| render_subtree_layer(&mut tree, &theme, k));
+    ShellKitLayers { top_bar, dock, overlay }
+}
+
 /// Renders active DLKit-backed Shell chrome overlay (`QuickSettings`, `Launcher`,
 /// or `Notifications` toasts) directly onto a transparent RGBA `Canvas` so
 /// `dl-compositor` composites live DLKit components without occluding client windows.
@@ -175,34 +230,7 @@ pub fn render_shell_kit_overlay(
     running_windows: &[(WindowId, String)],
     active_workspace_idx: usize,
 ) -> Option<(Rect, Canvas)> {
-    let active_overlay = matches!(shell.mode, ShellMode::QuickSettings | ShellMode::Launcher)
-        || !shell.notifications().is_empty();
-    if !active_overlay {
-        return None;
-    }
-    let logical = shell.output.logical_size;
-    let w = logical.width.max(1);
-    let h = logical.height.max(1);
-    let (mut tree, _root) = build_shell_tree(shell, workspaces, running_windows, active_workspace_idx);
-    tree.layout(Size::new(w, h));
-    let theme = tree.environment().to_kit_theme();
-    let mut canvas = Canvas::new(w as usize, h as usize, PixelFormat::Argb8888);
-    let target_key = match shell.mode {
-        ShellMode::QuickSettings => Some("shell-quick-settings"),
-        ShellMode::Launcher => Some("shell-launcher"),
-        _ => (!shell.notifications().is_empty()).then_some("shell-toasts"),
-    }?;
-    let bounds = tree.find_by_key(target_key).and_then(|id| tree.bounds(id))?;
-    if bounds.width == 0 || bounds.height == 0 {
-        return None;
-    }
-    {
-        let mut painter = Painter::new(&mut canvas, &theme, None, None);
-        painter.push_clip(bounds);
-        tree.paint(&mut painter);
-        painter.restore();
-    }
-    Some((Rect::new(0, 0, w, h), canvas))
+    render_shell_kit_layers(shell, workspaces, running_windows, active_workspace_idx).overlay
 }
 
 /// Translates DLKit Shell component `CommandId` emissions directly into real
@@ -267,9 +295,12 @@ mod tests {
         assert!(tree.find_by_key("shell-quick-settings").is_some());
         assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Do Not Disturb"));
 
-        // Live overlay renders non-empty Canvas pixels for compositor handoff.
-        let (rect, canvas) = render_shell_kit_overlay(&shell, wm.workspaces(), &[], 0).unwrap();
-        assert_eq!(rect, Rect::new(0, 0, 1280, 720));
+        // Tight ShellKitLayers render non-empty top bar, dock, and overlay canvases.
+        let layers = render_shell_kit_layers(&shell, wm.workspaces(), &[], 0);
+        assert!(layers.top_bar.0.height > 0 && layers.top_bar.1.as_bytes().iter().any(|&b| b != 0));
+        assert!(layers.dock.0.height > 0 && layers.dock.1.as_bytes().iter().any(|&b| b != 0));
+        let (rect, canvas) = layers.overlay.unwrap();
+        assert!(rect.width > 0 && rect.height > 0);
         assert!(canvas.as_bytes().iter().any(|&b| b != 0));
 
         // Real command dispatch maps back to ShellAction / ShellState mutations.
@@ -283,5 +314,12 @@ mod tests {
         let (mut ltree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
         ltree.layout(Size::new(1280, 720));
         assert!(ltree.find_by_key("shell-launcher").is_some());
+
+        // `build_backdrop_and_windows` omits duplicated Top Bar / Dock / Launcher chrome.
+        let full = crate::scene::SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
+        let backdrop_only = crate::scene::SceneBuilder::build_backdrop_and_windows(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
+        assert!(backdrop_only.len() < full.len());
+        assert!(backdrop_only.iter().any(|c| matches!(c, crate::scene::SceneCommand::Wallpaper { .. })));
+        assert!(!backdrop_only.iter().any(|c| matches!(c, crate::scene::SceneCommand::GlassBackdrop { surface: crate::scene::GlassSurface::Dock | crate::scene::GlassSurface::TopBar, .. })));
     }
 }

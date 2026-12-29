@@ -131,6 +131,31 @@ impl SceneBuilder {
         active_workspace: WorkspaceId,
         z_order_bottom_first: &[WindowId],
     ) -> Vec<SceneCommand> {
+        Self::build_internal(shell, workspaces, all_windows, active_workspace, z_order_bottom_first, true)
+    }
+
+    /// Emits only wallpaper, desktop clock/mobile grid, window frames/shadows,
+    /// `GlassBackdrop` hints, and `WindowSurfaceSlot` cutouts so `dl_shell::kit_view`
+    /// owns Top Bar, Dock, Launcher, Quick Settings, Notifications, and System Menu
+    /// without duplicating any shell chrome command.
+    pub fn build_backdrop_and_windows(
+        shell: &ShellState,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+        z_order_bottom_first: &[WindowId],
+    ) -> Vec<SceneCommand> {
+        Self::build_internal(shell, workspaces, all_windows, active_workspace, z_order_bottom_first, false)
+    }
+
+    fn build_internal(
+        shell: &ShellState,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+        z_order_bottom_first: &[WindowId],
+        include_shell_chrome: bool,
+    ) -> Vec<SceneCommand> {
         let tokens = shell.tokens();
         let policy = shell.material_policy();
         let dark = shell.theme_mode == ThemeMode::Dark;
@@ -641,7 +666,12 @@ impl SceneBuilder {
                     });
                 }
             }
-            ShellMode::Launcher => {
+            _ => {}
+        }
+        if include_shell_chrome {
+            match shell.mode {
+                ShellMode::Desktop | ShellMode::Overview => {}
+                ShellMode::Launcher => {
                 if let Some(panel) = regions.overlay_panel {
                     if let Some(search_rect) = regions.launcher_search {
                         if blur {
@@ -1553,6 +1583,7 @@ impl SceneBuilder {
                     blur_hint: false,
                 });
             }
+        }
         }
 
         cmds

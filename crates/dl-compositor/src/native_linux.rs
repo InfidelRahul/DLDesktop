@@ -130,7 +130,7 @@ impl NativeLoopState {
     fn ensure_layers(&mut self) -> Vec<SceneCommand> {
         let scale = self.compositor_state.output.current_scale().fractional_scale();
         let buf_scale = if scale >= 1.75 { 2 } else { 1 };
-        let scene = self.compositor_state.build_shell_scene();
+        let scene = self.compositor_state.build_backdrop_and_windows_scene();
         if scene != self.last_scene || buf_scale != self.last_buf_scale {
             let mut layers = Vec::new();
             let mut pending: Vec<&SceneCommand> = Vec::new();
@@ -233,22 +233,30 @@ impl NativeLoopState {
                     }
                 }
             }
-            if let Some((ov_rect, ov_canvas)) = self.compositor_state.build_shell_kit_overlay() {
-                let ov_buf = smithay::backend::renderer::element::memory::MemoryRenderBuffer::from_slice(
-                    ov_canvas.as_bytes(),
+            let kit_layers = self.compositor_state.build_shell_kit_layers();
+            for (layer_rect, layer_canvas) in [
+                Some(kit_layers.top_bar),
+                Some(kit_layers.dock),
+                kit_layers.overlay,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let buf = smithay::backend::renderer::element::memory::MemoryRenderBuffer::from_slice(
+                    layer_canvas.as_bytes(),
                     smithay::backend::allocator::Fourcc::Abgr8888,
-                    (ov_canvas.width() as i32, ov_canvas.height() as i32),
+                    (layer_canvas.width() as i32, layer_canvas.height() as i32),
                     1,
                     smithay::utils::Transform::Normal,
                     None,
                 );
                 if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
                     &mut gpu.renderer,
-                    Point::<f64, Physical>::from((ov_rect.x as f64 * scale, ov_rect.y as f64 * scale)),
-                    &ov_buf,
+                    Point::<f64, Physical>::from((layer_rect.x as f64 * scale, layer_rect.y as f64 * scale)),
+                    &buf,
                     None,
                     None,
-                    Some(SmSize::from((ov_rect.width as i32, ov_rect.height as i32))),
+                    Some(SmSize::from((layer_rect.width as i32, layer_rect.height as i32))),
                     Kind::Unspecified,
                 ) {
                     elements.push(ShellRenderElement::Layer(elem));

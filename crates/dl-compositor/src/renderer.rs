@@ -570,7 +570,7 @@ impl EglPresenter {
         }
         let scale = state.output.current_scale().fractional_scale();
         let buf_scale = if scale >= 1.75 { 2 } else { 1 };
-        let scene = state.build_shell_scene();
+        let scene = state.build_backdrop_and_windows_scene();
         if scene != self.last_scene || buf_scale != self.last_buf_scale {
             self.rebuild_layers(&scene, buf_scale);
             self.last_scene = scene;
@@ -621,23 +621,31 @@ impl EglPresenter {
                 }
             }
         }
-        // Composite live DLKit-backed Shell overlay (`QuickSettings`, `Launcher`, `Toasts`).
-        if let Some((ov_rect, ov_canvas)) = state.build_shell_kit_overlay() {
-            let ov_buf = MemoryRenderBuffer::from_slice(
-                ov_canvas.as_bytes(),
+        // Composite unified DLKit-backed Shell chrome (Top Bar, Dock, active overlay).
+        let kit_layers = state.build_shell_kit_layers();
+        for (layer_rect, layer_canvas) in [
+            Some(kit_layers.top_bar),
+            Some(kit_layers.dock),
+            kit_layers.overlay,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let buf = MemoryRenderBuffer::from_slice(
+                layer_canvas.as_bytes(),
                 Fourcc::Abgr8888,
-                (ov_canvas.width() as i32, ov_canvas.height() as i32),
+                (layer_canvas.width() as i32, layer_canvas.height() as i32),
                 1,
                 Transform::Normal,
                 None,
             );
             if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
                 &mut self.renderer,
-                Point::<f64, Physical>::from((ov_rect.x as f64 * scale, ov_rect.y as f64 * scale)),
-                &ov_buf,
+                Point::<f64, Physical>::from((layer_rect.x as f64 * scale, layer_rect.y as f64 * scale)),
+                &buf,
                 None,
                 None,
-                Some(SmSize::from((ov_rect.width as i32, ov_rect.height as i32))),
+                Some(SmSize::from((layer_rect.width as i32, layer_rect.height as i32))),
                 Kind::Unspecified,
             ) {
                 back_to_front.push(ShellRenderElement::Layer(elem));

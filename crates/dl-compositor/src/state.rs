@@ -285,6 +285,41 @@ impl DlCompositorState {
         )
     }
 
+    /// Emits wallpaper, blur hints, window frames/shadows, and `WindowSurfaceSlot`
+    /// cutouts only — shell chrome (Top Bar, Dock, overlays) comes from `build_shell_kit_layers`.
+    pub fn build_backdrop_and_windows_scene(&self) -> Vec<SceneCommand> {
+        let all = self.wm.all_windows();
+        SceneBuilder::build_backdrop_and_windows(
+            &self.shell,
+            self.wm.workspaces(),
+            &all,
+            self.wm.active_workspace(),
+            self.wm.z_order(),
+        )
+    }
+
+    /// Renders Top Bar, Dock, and active overlay layers directly from `dl_shell::kit_view`.
+    pub fn build_shell_kit_layers(&self) -> dl_shell::kit_view::ShellKitLayers {
+        let running: Vec<(WindowId, String)> = self
+            .wm
+            .all_windows()
+            .into_iter()
+            .map(|w| (w.id, w.app_id.clone()))
+            .collect();
+        let active_ws_idx = self
+            .wm
+            .workspaces()
+            .iter()
+            .position(|ws| ws.id == self.wm.active_workspace())
+            .unwrap_or(0);
+        dl_shell::kit_view::render_shell_kit_layers(
+            &self.shell,
+            self.wm.workspaces(),
+            &running,
+            active_ws_idx,
+        )
+    }
+
     /// Renders active DLKit-backed shell overlays (`QuickSettings`, `Launcher`,
     /// or `Toasts`) directly from `dl_shell::kit_view` for live composition.
     pub fn build_shell_kit_overlay(&self) -> Option<(dl_core::Rect, dl_ui::Canvas)> {
