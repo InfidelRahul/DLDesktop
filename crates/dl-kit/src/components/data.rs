@@ -531,3 +531,137 @@ impl Component for ErrorStateComponent {
         Some(n)
     }
 }
+
+/// Interactive 7-column monthly calendar grid with leap-year handling, month stepping,
+/// and pointer/touch/keyboard day selection.
+pub struct CalendarGridComponent {
+    pub year: u16,
+    pub month: u8,
+    pub selected_day: u8,
+    pub on_select: Option<Box<dyn FnMut(u16, u8, u8)>>,
+}
+
+impl CalendarGridComponent {
+    pub fn new(year: u16, month: u8, selected_day: u8) -> Self {
+        let m = month.clamp(1, 12);
+        let max_d = Self::days_in_month(year, m);
+        Self { year, month: m, selected_day: selected_day.clamp(1, max_d), on_select: None }
+    }
+
+    pub fn is_leap_year(year: u16) -> bool {
+        (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+    }
+
+    pub fn days_in_month(year: u16, month: u8) -> u8 {
+        match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => if Self::is_leap_year(year) { 29 } else { 28 },
+            _ => 30,
+        }
+    }
+
+    pub fn step_month(&mut self, delta: i32) {
+        let total = self.year as i32 * 12 + (self.month as i32 - 1) + delta;
+        let next_y = (total.div_euclid(12)).clamp(1970, 9999) as u16;
+        let next_m = (total.rem_euclid(12) + 1) as u8;
+        self.year = next_y;
+        self.month = next_m;
+        self.selected_day = self.selected_day.min(Self::days_in_month(next_y, next_m));
+    }
+
+    fn first_weekday_sun0(year: u16, month: u8) -> usize {
+        // Sakamoto's algorithm (0 = Sunday .. 6 = Saturday).
+        const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let mut y = year as i32;
+        let m = month as i32;
+        if m < 3 { y -= 1; }
+        ((y + y / 4 - y / 100 + y / 400 + T[(m - 1) as usize] + 1) % 7) as usize
+    }
+}
+
+impl Component for CalendarGridComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(280).max(210), 236)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(theme.divider));
+        let hdr = format!("<   {:04}-{:02}   >", self.year, self.month);
+        painter.draw_text_centered(Rect::new(bounds.x, bounds.y + 6, bounds.width, 28), &hdr, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px);
+        let cell_w = (bounds.width.saturating_sub(16) / 7).max(24) as i32;
+        let days_hdr = ["S", "M", "T", "W", "T", "F", "S"];
+        for (i, d) in days_hdr.iter().enumerate() {
+            painter.draw_text_centered(Rect::new(bounds.x + 8 + i as i32 * cell_w, bounds.y + 36, cell_w as u32, 20), d, theme.tokens.text_tertiary, FontFace::SansBold, 11.0);
+        }
+        let start_col = Self::first_weekday_sun0(self.year, self.month);
+        let total_days = Self::days_in_month(self.year, self.month);
+        for day in 1..=total_days {
+            let slot = start_col + (day as usize - 1);
+            let col = (slot % 7) as i32;
+            let row = (slot / 7) as i32;
+            let r = Rect::new(bounds.x + 8 + col * cell_w, bounds.y + 60 + row * 28, cell_w as u32 - 2, 26);
+            if day == self.selected_day {
+                painter.fill_rounded_rect(r, 6.0, theme.tokens.accent, None);
+                painter.draw_text_centered(r, &day.to_string(), theme.tokens.accent.on_color(), FontFace::SansBold, 12.0);
+            } else {
+                painter.draw_text_centered(r, &day.to_string(), theme.tokens.text_primary, FontFace::Sans, 12.0);
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let mut changed = false;
+        match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                if pos.y <= ctx.bounds.y + 36 {
+                    if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 { self.step_month(-1); } else { self.step_month(1); }
+                    changed = true;
+                } else {
+                    let cell_w = (ctx.bounds.width.saturating_sub(16) / 7).max(24) as i32;
+                    let col = ((pos.x - ctx.bounds.x - 8).max(0) / cell_w).min(6) as usize;
+                    let row = ((pos.y - ctx.bounds.y - 60).max(0) / 28) as usize;
+                    let slot = row * 7 + col;
+                    let start_col = Self::first_weekday_sun0(self.year, self.month);
+                    let max_d = Self::days_in_month(self.year, self.month) as usize;
+                    if slot >= start_col && slot - start_col < max_d {
+                        self.selected_day = (slot - start_col + 1) as u8;
+                        changed = true;
+                    }
+                }
+            }
+            UiEvent::KeyDown { keycode, .. } => {
+                use crate::runtime::event::keycode as kc;
+                let max_d = Self::days_in_month(self.year, self.month);
+                match *keycode {
+                    kc::RIGHT => { self.selected_day = (self.selected_day + 1).min(max_d); changed = true; }
+                    kc::LEFT => { self.selected_day = self.selected_day.saturating_sub(1).max(1); changed = true; }
+                    kc::DOWN => { self.selected_day = (self.selected_day + 7).min(max_d); changed = true; }
+                    kc::UP => { self.selected_day = self.selected_day.saturating_sub(7).max(1); changed = true; }
+                    kc::PAGE_DOWN => { self.step_month(1); changed = true; }
+                    kc::PAGE_UP => { self.step_month(-1); changed = true; }
+                    _ => return EventOutcome::Ignored,
+                }
+            }
+            _ => return EventOutcome::Ignored,
+        }
+        if changed {
+            if let Some(cb) = &mut self.on_select { cb(self.year, self.month, self.selected_day); }
+            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        EventOutcome::StopPropagation
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Card, format!("Calendar {:04}-{:02}-{:02}", self.year, self.month, self.selected_day), bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{:04}-{:02}-{:02}", self.year, self.month, self.selected_day));
+        Some(n)
+    }
+}

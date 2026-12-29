@@ -1276,6 +1276,118 @@ impl Component for TimePickerComponent {
     }
 }
 
+/// Interactive media transport controls (previous, play/pause, next, seek bar, mute/volume).
+pub struct MediaControlsComponent {
+    pub title: String,
+    pub playing: bool,
+    pub muted: bool,
+    pub progress: f32,
+    pub volume: f32,
+    pub command_prev: Option<CommandId>,
+    pub command_play_pause: Option<CommandId>,
+    pub command_next: Option<CommandId>,
+}
+
+impl MediaControlsComponent {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            playing: false,
+            muted: false,
+            progress: 0.0,
+            volume: 0.8,
+            command_prev: None,
+            command_play_pause: None,
+            command_next: None,
+        }
+    }
+}
+
+impl Component for MediaControlsComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(340).max(200), env.min_hit_target().max(76))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(theme.divider));
+        painter.draw_text_vcentered(Rect::new(bounds.x + 12, bounds.y + 4, bounds.width.saturating_sub(68), 22), &self.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px - 0.5);
+        let mute_txt = if self.muted { "Muted" } else { "Vol" };
+        painter.draw_text_centered(Rect::new(bounds.right() - 56, bounds.y + 4, 48, 22), mute_txt, theme.tokens.text_secondary, FontFace::Sans, 11.0);
+        // Seek bar track
+        let track = Rect::new(bounds.x + 12, bounds.y + 30, bounds.width.saturating_sub(24), 6);
+        painter.fill_rounded_rect(track, 3.0, theme.track_off, None);
+        let fill_w = (track.width as f32 * self.progress.clamp(0.0, 1.0)) as u32;
+        if fill_w > 0 {
+            painter.fill_rounded_rect(Rect::new(track.x, track.y, fill_w, 6), 3.0, theme.tokens.accent, None);
+        }
+        // Transport buttons: Prev | Play/Pause | Next
+        let by = bounds.y + 42;
+        let bw = bounds.width.saturating_sub(32) / 3;
+        painter.fill_rounded_rect(Rect::new(bounds.x + 10, by, bw, 28), 6.0, theme.control_hover, None);
+        painter.draw_text_centered(Rect::new(bounds.x + 10, by, bw, 28), "Prev", theme.tokens.text_primary, FontFace::Sans, 11.5);
+        painter.fill_rounded_rect(Rect::new(bounds.x + 16 + bw as i32, by, bw, 28), 6.0, theme.tokens.accent, None);
+        painter.draw_text_centered(Rect::new(bounds.x + 16 + bw as i32, by, bw, 28), if self.playing { "Pause" } else { "Play" }, theme.tokens.accent.on_color(), FontFace::SansBold, 11.5);
+        painter.fill_rounded_rect(Rect::new(bounds.x + 22 + (bw * 2) as i32, by, bw, 28), 6.0, theme.control_hover, None);
+        painter.draw_text_centered(Rect::new(bounds.x + 22 + (bw * 2) as i32, by, bw, 28), "Next", theme.tokens.text_primary, FontFace::Sans, 11.5);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                if pos.y <= ctx.bounds.y + 26 && pos.x >= ctx.bounds.right() - 60 {
+                    self.muted = !self.muted;
+                } else if pos.y >= ctx.bounds.y + 26 && pos.y <= ctx.bounds.y + 40 {
+                    let frac = ((pos.x - (ctx.bounds.x + 12)) as f32 / ctx.bounds.width.saturating_sub(24).max(1) as f32).clamp(0.0, 1.0);
+                    self.progress = frac;
+                } else {
+                    let rel = (pos.x - ctx.bounds.x).max(0) as u32;
+                    let w = ctx.bounds.width.max(1);
+                    if rel < w / 3 {
+                        if let Some(ref c) = self.command_prev { ctx.emit_command(c.clone()); }
+                    } else if rel < (w * 2) / 3 {
+                        self.playing = !self.playing;
+                        if let Some(ref c) = self.command_play_pause { ctx.emit_command(c.clone()); }
+                    } else if let Some(ref c) = self.command_next {
+                        ctx.emit_command(c.clone());
+                    }
+                }
+                ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::SPACE | keycode::ENTER, .. } => {
+                self.playing = !self.playing;
+                if let Some(ref c) = self.command_play_pause { ctx.emit_command(c.clone()); }
+                ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => {
+                self.progress = (self.progress + 0.05).min(1.0);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => {
+                self.progress = (self.progress - 0.05).max(0.0);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Toolbar, format!("Media: {}", self.title), bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{} {}%", if self.playing { "playing" } else { "paused" }, (self.progress * 100.0).round() as u32));
+        Some(n)
+    }
+}
+
 /// Ensures unused imports warning doesn't trigger if Point is used in tests.
 #[allow(dead_code)]
 fn _point_check(_p: Point) {}

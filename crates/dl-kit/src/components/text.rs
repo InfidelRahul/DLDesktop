@@ -580,3 +580,216 @@ impl Component for AutocompleteComponent {
         self.field.semantics(id, bounds, state)
     }
 }
+
+/// Interactive combo-box pairing an editable text input with a toggleable dropdown list.
+pub struct ComboBoxComponent {
+    pub field: TextFieldComponent,
+    pub options: Vec<String>,
+    pub open: bool,
+    pub selected_index: Option<usize>,
+    pub on_select: Option<Box<dyn FnMut(usize, &str)>>,
+}
+
+impl ComboBoxComponent {
+    pub fn new(placeholder: impl Into<String>, options: Vec<String>) -> Self {
+        Self {
+            field: TextFieldComponent::new(placeholder),
+            options,
+            open: false,
+            selected_index: None,
+            on_select: None,
+        }
+    }
+
+    pub fn filtered_options(&self) -> Vec<(usize, String)> {
+        let q = self.field.buffer.text().to_ascii_lowercase();
+        self.options
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| q.is_empty() || o.to_ascii_lowercase().contains(&q))
+            .take(6)
+            .map(|(i, o)| (i, o.clone()))
+            .collect()
+    }
+}
+
+impl Component for ComboBoxComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let ih = env.min_hit_target().max(40);
+        let pop_h = if self.open { self.filtered_options().len() as u32 * 30 + 6 } else { 0 };
+        let sz = constraints.clamp(constraints.max_w.min(280).max(140), ih + pop_h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let ih = env.min_hit_target().max(40);
+        self.field.paint(painter, Rect::new(bounds.x, bounds.y, bounds.width.saturating_sub(30), ih), state, env);
+        let btn = Rect::new(bounds.right() - 28, bounds.y, 28, ih);
+        painter.fill_rounded_rect(btn, RadiusScale::DEFAULT.control, theme.control_bg, Some(theme.divider));
+        let ch = if self.open { IconName::ChevronUp } else { IconName::ChevronDown };
+        painter.draw_icon(Rect::new(btn.x + 7, btn.y + (ih as i32 - 14) / 2, 14, 14), ch, IconVariant::Outline, theme.tokens.text_secondary);
+        if self.open {
+            let items = self.filtered_options();
+            if !items.is_empty() && bounds.height > ih + 4 {
+                let pop = Rect::new(bounds.x, bounds.y + ih as i32 + 2, bounds.width, bounds.height.saturating_sub(ih + 2));
+                painter.fill_rounded_rect(pop, RadiusScale::DEFAULT.menu, theme.control_bg, Some(theme.divider));
+                for (row_i, (orig_i, label)) in items.iter().enumerate() {
+                    let row = Rect::new(pop.x + 2, pop.y + 2 + row_i as i32 * 30, pop.width.saturating_sub(4), 28);
+                    if self.selected_index == Some(*orig_i) {
+                        painter.fill_rounded_rect(row, 6.0, theme.tokens.accent.with_alpha(52), None);
+                    }
+                    painter.draw_text_vcentered(Rect::new(row.x + 10, row.y, row.width.saturating_sub(20), row.height), label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+                }
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        let ih = ctx.env.min_hit_target().max(40) as i32;
+        match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                ctx.request_focus = Some(ctx.node);
+                if pos.y <= ctx.bounds.y + ih && pos.x >= ctx.bounds.right() - 30 {
+                    self.open = !self.open;
+                    ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    return EventOutcome::StopPropagation;
+                }
+                if self.open && pos.y > ctx.bounds.y + ih {
+                    let row_i = ((pos.y - ctx.bounds.y - ih - 4).max(0) / 30) as usize;
+                    if let Some((orig_i, val)) = self.filtered_options().get(row_i).cloned() {
+                        self.selected_index = Some(orig_i);
+                        self.field.buffer.set_text(&val);
+                        self.open = false;
+                        if let Some(cb) = &mut self.on_select { cb(orig_i, &val); }
+                        ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                        return EventOutcome::StopPropagation;
+                    }
+                }
+            }
+            UiEvent::KeyDown { keycode: keycode::DOWN, .. } if !self.open => {
+                self.open = true;
+                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                return EventOutcome::StopPropagation;
+            }
+            UiEvent::KeyDown { keycode: keycode::ESC, .. } if self.open => {
+                self.open = false;
+                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                return EventOutcome::StopPropagation;
+            }
+            _ => {}
+        }
+        self.field.handle_event(event, ctx)
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::TextInput, &self.field.placeholder, bounds);
+        n.focused = state.focused;
+        n.value_text = Some(self.field.buffer.text().to_owned());
+        n.description = Some(if self.open { "expanded" } else { "collapsed" }.into());
+        Some(n)
+    }
+}
+
+/// Interactive font family, weight, and size selector backed by bundled open-source faces.
+pub struct FontPickerComponent {
+    pub families: Vec<String>,
+    pub selected_family: usize,
+    pub size_px: u16,
+    pub bold: bool,
+    pub on_change: Option<Box<dyn FnMut(&str, u16, bool)>>,
+}
+
+impl FontPickerComponent {
+    pub fn new(families: Vec<String>, size_px: u16, bold: bool) -> Self {
+        let fams = if families.is_empty() {
+            vec!["Inter".into(), "JetBrains Mono".into()]
+        } else {
+            families
+        };
+        Self {
+            families: fams,
+            selected_family: 0,
+            size_px: size_px.clamp(8, 72),
+            bold,
+            on_change: None,
+        }
+    }
+
+    pub fn current_family(&self) -> &str {
+        self.families.get(self.selected_family).map(String::as_str).unwrap_or("Inter")
+    }
+
+    fn notify(&mut self) {
+        let fam = self.current_family().to_owned();
+        if let Some(cb) = &mut self.on_change {
+            cb(&fam, self.size_px, self.bold);
+        }
+    }
+}
+
+impl Component for FontPickerComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(340).max(200), env.min_hit_target().max(76))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(theme.divider));
+        let face = if self.bold { FontFace::SansBold } else if self.current_family().to_ascii_lowercase().contains("mono") { FontFace::Mono } else { FontFace::Sans };
+        let summary = format!("{}  ·  {}px  ·  {}", self.current_family(), self.size_px, if self.bold { "Bold" } else { "Regular" });
+        painter.draw_text_vcentered(Rect::new(bounds.x + 12, bounds.y + 4, bounds.width.saturating_sub(24), 32), &summary, theme.tokens.text_primary, face, env.text_base_px);
+        let btn_y = bounds.y + 40;
+        let third = bounds.width.saturating_sub(28) / 3;
+        painter.fill_rounded_rect(Rect::new(bounds.x + 10, btn_y, third, 28), 6.0, theme.control_hover, Some(theme.divider));
+        painter.draw_text_centered(Rect::new(bounds.x + 10, btn_y, third, 28), "Next Family", theme.tokens.text_primary, FontFace::Sans, 11.5);
+        painter.fill_rounded_rect(Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28), 6.0, theme.control_hover, Some(theme.divider));
+        painter.draw_text_centered(Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28), "- / + Size", theme.tokens.text_primary, FontFace::Sans, 11.5);
+        let b_bg = if self.bold { theme.tokens.accent } else { theme.control_hover };
+        let b_fg = if self.bold { b_bg.on_color() } else { theme.tokens.text_primary };
+        painter.fill_rounded_rect(Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28), 6.0, b_bg, Some(theme.divider));
+        painter.draw_text_centered(Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28), "Bold", b_fg, FontFace::SansBold, 11.5);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let changed = match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                let rel = (pos.x - ctx.bounds.x).max(0) as u32;
+                let w = ctx.bounds.width.max(1);
+                if rel < w / 3 {
+                    self.selected_family = (self.selected_family + 1) % self.families.len();
+                } else if rel < (w * 2) / 3 {
+                    self.size_px = if rel < w / 2 { self.size_px.saturating_sub(1).max(8) } else { (self.size_px + 1).min(72) };
+                } else {
+                    self.bold = !self.bold;
+                }
+                true
+            }
+            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => { self.size_px = (self.size_px + 1).min(72); true }
+            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => { self.size_px = self.size_px.saturating_sub(1).max(8); true }
+            UiEvent::KeyDown { keycode: keycode::ENTER | keycode::SPACE, .. } => { self.bold = !self.bold; true }
+            _ => return EventOutcome::Ignored,
+        };
+        if changed {
+            self.notify();
+            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        EventOutcome::StopPropagation
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Button, "Font Picker", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{} {}px bold={}", self.current_family(), self.size_px, self.bold));
+        Some(n)
+    }
+}

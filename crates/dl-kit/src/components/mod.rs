@@ -17,27 +17,27 @@ pub use containers::{
 };
 pub use controls::{
     ButtonComponent, CheckboxComponent, ColorWellComponent, DatePickerComponent,
-    HoldToConfirmComponent, RadioGroupComponent, RangeSliderComponent, RatingControlComponent,
-    RepeatButtonComponent, SegmentedControlComponent, SelectComponent, SliderComponent,
-    SplitButtonComponent, StepperComponent, SwitchComponent, TimePickerComponent,
+    HoldToConfirmComponent, MediaControlsComponent, RadioGroupComponent, RangeSliderComponent,
+    RatingControlComponent, RepeatButtonComponent, SegmentedControlComponent, SelectComponent,
+    SliderComponent, SplitButtonComponent, StepperComponent, SwitchComponent, TimePickerComponent,
 };
 pub use data::{
-    DataTableComponent, EmptyStateComponent, ErrorStateComponent, ListItemComponent,
-    ListViewComponent, LoadingStateComponent, ProgressBarComponent, SkeletonComponent,
-    SpinnerComponent, TimelineComponent, TreeViewComponent,
+    CalendarGridComponent, DataTableComponent, EmptyStateComponent, ErrorStateComponent,
+    ListItemComponent, ListViewComponent, LoadingStateComponent, ProgressBarComponent,
+    SkeletonComponent, SpinnerComponent, TimelineComponent, TreeViewComponent,
 };
 pub use navigation::{
     BreadcrumbComponent, HistoryControlsComponent, NavDrawerComponent, NavEntry,
     PaginationComponent, SidebarNavComponent, TabBarComponent, ToolbarAction, ToolbarComponent,
 };
 pub use overlays::{
-    BannerComponent, CommandPaletteComponent, DialogComponent, InlineErrorComponent,
-    MenuViewComponent, PopoverComponent, SheetComponent, SheetPlacement, ToastHostComponent,
-    TooltipComponent,
+    BannerComponent, ColorPanelComponent, CommandPaletteComponent, DialogComponent,
+    InlineErrorComponent, MenuViewComponent, PopoverComponent, PrintPanelComponent, SheetComponent,
+    SheetPlacement, ToastHostComponent, TooltipComponent,
 };
 pub use text::{
-    AutocompleteComponent, LabelComponent, RichSpan, RichTextComponent, TextAreaComponent,
-    TextFieldComponent, TokenInputComponent,
+    AutocompleteComponent, ComboBoxComponent, FontPickerComponent, LabelComponent, RichSpan,
+    RichTextComponent, TextAreaComponent, TextFieldComponent, TokenInputComponent,
 };
 pub use window_chrome::{
     DockItemComponent, SnapPreviewComponent, TitleBarComponent, WorkspaceSelectorComponent,

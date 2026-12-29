@@ -508,3 +508,247 @@ impl Component for BannerComponent {
         Some(n)
     }
 }
+
+/// System print panel offering printer selection, copy count stepper, and Print/Cancel commands.
+pub struct PrintPanelComponent {
+    pub document_title: String,
+    pub printers: Vec<String>,
+    pub selected_printer: usize,
+    pub copies: u16,
+    pub print_command: Option<CommandId>,
+    pub cancel_command: Option<CommandId>,
+}
+
+impl PrintPanelComponent {
+    pub fn new(document_title: impl Into<String>, printers: Vec<String>) -> Self {
+        let list = if printers.is_empty() { vec!["Default Printer".into()] } else { printers };
+        Self {
+            document_title: document_title.into(),
+            printers: list,
+            selected_printer: 0,
+            copies: 1,
+            print_command: Some(CommandId::new("print.submit")),
+            cancel_command: Some(CommandId::new("print.cancel")),
+        }
+    }
+
+    pub fn selected_printer_name(&self) -> &str {
+        self.printers.get(self.selected_printer).map(String::as_str).unwrap_or("Default Printer")
+    }
+}
+
+impl Component for PrintPanelComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn is_modal_scope(&self) -> bool { true }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(360).max(260), 178)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.draw_material(bounds, RadiusScale::DEFAULT.panel, MaterialClass::Modal, ElevationToken::HIGH);
+        painter.draw_text(bounds.x + 16, bounds.y + 12, &format!("Print — {}", self.document_title), theme.tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0, Some(bounds.width.saturating_sub(32)));
+        painter.fill_rounded_rect(Rect::new(bounds.x + 16, bounds.y + 42, bounds.width.saturating_sub(32), 34), 8.0, theme.control_bg, Some(theme.divider));
+        painter.draw_text_vcentered(Rect::new(bounds.x + 26, bounds.y + 42, bounds.width.saturating_sub(52), 34), &format!("Printer: {}", self.selected_printer_name()), theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        painter.fill_rounded_rect(Rect::new(bounds.x + 16, bounds.y + 84, bounds.width.saturating_sub(32), 34), 8.0, theme.control_bg, Some(theme.divider));
+        painter.draw_text_vcentered(Rect::new(bounds.x + 26, bounds.y + 84, bounds.width.saturating_sub(52), 34), &format!("Copies: -   {}   +", self.copies), theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        let half = (bounds.width.saturating_sub(40)) / 2;
+        painter.fill_rounded_rect(Rect::new(bounds.x + 16, bounds.y + 130, half, 34), 8.0, theme.control_hover, None);
+        painter.draw_text_centered(Rect::new(bounds.x + 16, bounds.y + 130, half, 34), "Cancel", theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        painter.fill_rounded_rect(Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34), 8.0, theme.tokens.accent, None);
+        painter.draw_text_centered(Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34), "Print", theme.tokens.accent.on_color(), FontFace::SansBold, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                let ry = pos.y - ctx.bounds.y;
+                if (42..76).contains(&ry) {
+                    self.selected_printer = (self.selected_printer + 1) % self.printers.len();
+                } else if (84..118).contains(&ry) {
+                    if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 {
+                        self.copies = self.copies.saturating_sub(1).max(1);
+                    } else {
+                        self.copies = (self.copies + 1).min(99);
+                    }
+                } else if ry >= 126 {
+                    if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 {
+                        if let Some(ref c) = self.cancel_command { ctx.emit_command(c.clone()); }
+                    } else if let Some(ref c) = self.print_command {
+                        ctx.emit_command(c.clone());
+                    }
+                }
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: keycode::UP | keycode::RIGHT, .. } => { self.copies = (self.copies + 1).min(99); ctx.request_repaint(); EventOutcome::StopPropagation }
+            UiEvent::KeyDown { keycode: keycode::DOWN | keycode::LEFT, .. } => { self.copies = self.copies.saturating_sub(1).max(1); ctx.request_repaint(); EventOutcome::StopPropagation }
+            UiEvent::KeyDown { keycode: keycode::ESC, .. } => { if let Some(ref c) = self.cancel_command { ctx.emit_command(c.clone()); } EventOutcome::StopPropagation }
+            UiEvent::KeyDown { keycode: keycode::ENTER, .. } => { if let Some(ref c) = self.print_command { ctx.emit_command(c.clone()); } EventOutcome::StopPropagation }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Dialog, "Print Panel", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{} x{}", self.selected_printer_name(), self.copies));
+        Some(n)
+    }
+}
+
+/// Interactive color panel combining RGB channel bars, curated swatches, and hex readout.
+pub struct ColorPanelComponent {
+    pub color: ColorRgba,
+    pub swatches: Vec<ColorRgba>,
+    pub on_change: Option<Box<dyn FnMut(ColorRgba)>>,
+}
+
+impl ColorPanelComponent {
+    pub fn new(initial: ColorRgba) -> Self {
+        Self {
+            color: initial,
+            swatches: vec![
+                ColorRgba::rgb(10, 132, 255),
+                ColorRgba::rgb(175, 82, 222),
+                ColorRgba::rgb(255, 45, 146),
+                ColorRgba::rgb(255, 69, 58),
+                ColorRgba::rgb(255, 159, 10),
+                ColorRgba::rgb(48, 209, 88),
+            ],
+            on_change: None,
+        }
+    }
+
+    pub fn hex(&self) -> String {
+        format!("#{:02X}{:02X}{:02X}", self.color.r, self.color.g, self.color.b)
+    }
+}
+
+impl Component for ColorPanelComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(280).max(200), 156)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let theme = *painter.theme();
+        painter.draw_material(bounds, RadiusScale::DEFAULT.panel, MaterialClass::Floating, ElevationToken::MEDIUM);
+        painter.fill_rounded_rect(Rect::new(bounds.x + 14, bounds.y + 14, 48, 30), 8.0, self.color, Some(theme.divider));
+        painter.draw_text_vcentered(Rect::new(bounds.x + 72, bounds.y + 14, 120, 30), &self.hex(), theme.tokens.text_primary, FontFace::Mono, 13.0);
+        // R / G / B bars
+        let channels = [(self.color.r, ColorRgba::rgb(255, 69, 58)), (self.color.g, ColorRgba::rgb(48, 209, 88)), (self.color.b, ColorRgba::rgb(10, 132, 255))];
+        let bw = bounds.width.saturating_sub(28);
+        for (i, (val, tint)) in channels.iter().enumerate() {
+            let y = bounds.y + 56 + i as i32 * 22;
+            painter.fill_rounded_rect(Rect::new(bounds.x + 14, y, bw, 10), 5.0, theme.track_off, None);
+            let fw = (bw as f32 * (*val as f32 / 255.0)) as u32;
+            if fw > 0 { painter.fill_rounded_rect(Rect::new(bounds.x + 14, y, fw, 10), 5.0, *tint, None); }
+        }
+        // Swatches
+        for (i, sw) in self.swatches.iter().enumerate() {
+            let x = bounds.x + 14 + i as i32 * 32;
+            if x + 24 > bounds.right() { break; }
+            painter.fill_rounded_rect(Rect::new(x, bounds.y + 122, 24, 22), 6.0, *sw, Some(theme.divider));
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let mut changed = false;
+        match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                let ry = pos.y - ctx.bounds.y;
+                if (50..118).contains(&ry) {
+                    let frac = ((pos.x - (ctx.bounds.x + 14)) as f32 / ctx.bounds.width.saturating_sub(28).max(1) as f32).clamp(0.0, 1.0);
+                    let byte = (frac * 255.0).round() as u8;
+                    if ry < 72 { self.color.r = byte; } else if ry < 94 { self.color.g = byte; } else { self.color.b = byte; }
+                    changed = true;
+                } else if ry >= 118 {
+                    let idx = ((pos.x - (ctx.bounds.x + 14)).max(0) / 32) as usize;
+                    if let Some(&sw) = self.swatches.get(idx) {
+                        self.color = sw;
+                        changed = true;
+                    }
+                }
+            }
+            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => { self.color.b = self.color.b.saturating_add(16); changed = true; }
+            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => { self.color.b = self.color.b.saturating_sub(16); changed = true; }
+            _ => return EventOutcome::Ignored,
+        }
+        if changed {
+            if let Some(cb) = &mut self.on_change { cb(self.color); }
+            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        EventOutcome::StopPropagation
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Dialog, "Color Panel", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(self.hex());
+        Some(n)
+    }
+}
+
+#[cfg(test)]
+mod specialized_tests {
+    use super::*;
+    use crate::components::{CalendarGridComponent, ComboBoxComponent, FontPickerComponent, MediaControlsComponent};
+    use crate::runtime::{ComponentTree, Environment, Modifiers, PointerKind};
+    use dl_core::{Point, Size};
+
+    #[test]
+    fn t3_6_specialized_components_handle_input_and_emit_a11y() {
+        let mut tree = ComponentTree::new(Environment::default());
+        let root = tree.insert(crate::components::StackComponent::column(4));
+        tree.set_root(root);
+        let fp = tree.insert(FontPickerComponent::new(vec!["Inter".into(), "JetBrains Mono".into()], 14, false));
+        let cb = tree.insert(ComboBoxComponent::new("Choice", vec!["Alpha".into(), "Beta".into()]));
+        let cal = tree.insert(CalendarGridComponent::new(2024, 2, 28));
+        assert_eq!(CalendarGridComponent::days_in_month(2024, 2), 29);
+        assert_eq!(CalendarGridComponent::days_in_month(2025, 2), 28);
+        let mc = tree.insert(MediaControlsComponent::new("Track 1"));
+        let cp = tree.insert(ColorPanelComponent::new(ColorRgba::rgb(10, 20, 30)));
+        tree.set_children(root, vec![fp, cb, cal, mc, cp]);
+        assert_eq!(tree.get::<ColorPanelComponent>(cp).unwrap().hex(), "#0A141E");
+
+        // Trigger keyboard interactions directly on mounted controls.
+        tree.set_focus(cal);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::RIGHT, text: None, modifiers: Modifiers::NONE, repeat: false });
+        assert_eq!(tree.get::<CalendarGridComponent>(cal).unwrap().selected_day, 29);
+
+        tree.set_focus(mc);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::SPACE, text: None, modifiers: Modifiers::NONE, repeat: false });
+        assert!(tree.get::<MediaControlsComponent>(mc).unwrap().playing);
+
+        tree.set_focus(fp);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::ENTER, text: None, modifiers: Modifiers::NONE, repeat: false });
+        assert!(tree.get::<FontPickerComponent>(fp).unwrap().bold);
+
+        tree.set_focus(cp);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::RIGHT, text: None, modifiers: Modifiers::NONE, repeat: false });
+        assert_eq!(tree.get::<ColorPanelComponent>(cp).unwrap().color.b, 46);
+
+        tree.set_focus(cb);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::DOWN, text: None, modifiers: Modifiers::NONE, repeat: false });
+        assert!(tree.get::<ComboBoxComponent>(cb).unwrap().open);
+
+        // PrintPanel is a modal dialog; attach directly as active root to verify modal routing.
+        let pp = tree.insert(PrintPanelComponent::new("Doc", vec!["PDF".into(), "Laser".into()]));
+        tree.set_root(pp);
+        tree.set_focus(pp);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::UP, text: None, modifiers: Modifiers::NONE, repeat: false });
+        assert_eq!(tree.get::<PrintPanelComponent>(pp).unwrap().copies, 2);
+        tree.layout(Size::new(360, 200));
+        assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Print Panel"));
+        let _ = (PointerKind::Mouse, Point { x: 0, y: 0 });
+    }
+}
