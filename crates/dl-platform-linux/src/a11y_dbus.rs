@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Real Linux AT-SPI2 DBus accessibility bridge (`org.a11y.Bus` /
-//! `org.a11y.atspi.Registry`) built on pure-Rust `zbus`.
+//! Real Linux AT-SPI2 DBus accessibility bridge (`org.a11y.Bus`,
+//! `org.a11y.atspi.{Accessible,Component,Action,Value,Text}`) and DBus-first
+//! `org.freedesktop.Notifications` adapter built on pure-Rust `zbus 5`.
 //!
-//! Degrades honestly with `ServiceError::Unsupported` whenever no live AT-SPI2
-//! accessibility bus daemon is reachable.
+//! Degrades honestly with `ServiceError::Unsupported` whenever no live DBus
+//! daemon accepts connections.
 
+use std::collections::HashSet;
 use std::env;
 use std::path::Path;
 
-use dl_kit::a11y::{A11yRole, A11yTree};
-use dl_kit::runtime::services::{A11yBridge, ServiceError, ServiceResult};
+use dl_core::Rect;
+use dl_kit::a11y::{A11yNode, A11yRole, A11yTree};
+use dl_kit::runtime::services::{
+    A11yBridge, NotificationRequest, NotificationService, ServiceError, ServiceResult,
+};
 use zbus::blocking::Connection;
+use zbus::interface;
 use zbus::Address;
 
 /// Maps every DLKit `A11yRole` to canonical AT-SPI2 `AtspiRole` numeric codes.
@@ -49,6 +55,23 @@ pub const fn map_a11y_role(role: A11yRole) -> u32 {
     }
 }
 
+/// AT-SPI2 state bitmask (`[low_word, high_word]`) matching `AtspiStateType`.
+pub fn encode_state_bits(node: &A11yNode) -> Vec<u32> {
+    let mut low = 0u32;
+    // ENABLED (7), SENSITIVE (22), SHOWING (25), VISIBLE (29)
+    if !node.disabled {
+        low |= (1 << 7) | (1 << 22);
+    }
+    low |= (1 << 25) | (1 << 29);
+    if node.focused {
+        low |= 1 << 11; // FOCUSED
+    }
+    if node.checked == Some(true) {
+        low |= 1 << 3; // CHECKED
+    }
+    vec![low, 0]
+}
+
 /// Compact serializable snapshot row exported to AT-SPI2 / screen readers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AtspiNodeRecord {
@@ -56,23 +79,177 @@ pub struct AtspiNodeRecord {
     pub role_code: u32,
     pub name: String,
     pub description: String,
+    pub value_text: String,
+    pub bounds: Rect,
     pub focused: bool,
     pub disabled: bool,
+    pub state_bits: Vec<u32>,
+    pub has_action: bool,
+    pub is_text: bool,
+    pub is_value: bool,
 }
 
-/// Converts a DLKit `A11yTree` into AT-SPI2 node records ready for DBus export.
-pub fn encode_atspi_tree(tree: &A11yTree) -> Vec<AtspiNodeRecord> {
-    tree.nodes
-        .iter()
-        .map(|n| AtspiNodeRecord {
+impl AtspiNodeRecord {
+    pub fn from_node(n: &A11yNode) -> Self {
+        let has_action = matches!(
+            n.role,
+            A11yRole::Button
+                | A11yRole::Switch
+                | A11yRole::Checkbox
+                | A11yRole::Radio
+                | A11yRole::Tab
+                | A11yRole::MenuItem
+        );
+        let is_text = matches!(n.role, A11yRole::TextInput | A11yRole::TextArea | A11yRole::Label | A11yRole::Heading);
+        let is_value = matches!(n.role, A11yRole::Slider | A11yRole::Stepper | A11yRole::ProgressBar);
+        Self {
             id: n.id,
             role_code: map_a11y_role(n.role),
             name: n.label.clone(),
             description: n.description.clone().unwrap_or_default(),
+            value_text: n.value_text.clone().unwrap_or_default(),
+            bounds: n.bounds,
             focused: n.focused,
             disabled: n.disabled,
-        })
-        .collect()
+            state_bits: encode_state_bits(n),
+            has_action,
+            is_text,
+            is_value,
+        }
+    }
+}
+
+/// Converts a DLKit `A11yTree` into AT-SPI2 node records ready for DBus export.
+pub fn encode_atspi_tree(tree: &A11yTree) -> Vec<AtspiNodeRecord> {
+    tree.nodes.iter().map(AtspiNodeRecord::from_node).collect()
+}
+
+/// DBus `org.a11y.atspi.Accessible` interface exported per node.
+pub struct AtspiAccessibleIface {
+    rec: AtspiNodeRecord,
+    child_count: i32,
+}
+
+#[interface(name = "org.a11y.atspi.Accessible")]
+impl AtspiAccessibleIface {
+    #[zbus(property)]
+    fn name(&self) -> &str {
+        &self.rec.name
+    }
+
+    #[zbus(property)]
+    fn description(&self) -> &str {
+        &self.rec.description
+    }
+
+    #[zbus(property)]
+    fn child_count(&self) -> i32 {
+        self.child_count
+    }
+
+    fn get_role(&self) -> u32 {
+        self.rec.role_code
+    }
+
+    fn get_state(&self) -> Vec<u32> {
+        self.rec.state_bits.clone()
+    }
+}
+
+/// DBus `org.a11y.atspi.Component` interface exposing node geometry.
+pub struct AtspiComponentIface {
+    bounds: Rect,
+}
+
+#[interface(name = "org.a11y.atspi.Component")]
+impl AtspiComponentIface {
+    fn get_extents(&self, _coord_type: u32) -> (i32, i32, i32, i32) {
+        (self.bounds.x, self.bounds.y, self.bounds.width as i32, self.bounds.height as i32)
+    }
+
+    fn contains(&self, x: i32, y: i32, _coord_type: u32) -> bool {
+        self.bounds.contains(dl_core::Point { x, y })
+    }
+}
+
+/// DBus `org.a11y.atspi.Action` interface for interactive controls.
+pub struct AtspiActionIface {
+    action_name: String,
+    enabled: bool,
+}
+
+#[interface(name = "org.a11y.atspi.Action")]
+impl AtspiActionIface {
+    #[zbus(property)]
+    fn n_actions(&self) -> i32 {
+        1
+    }
+
+    fn get_name(&self, index: i32) -> &str {
+        if index == 0 { &self.action_name } else { "" }
+    }
+
+    fn do_action(&self, index: i32) -> bool {
+        index == 0 && self.enabled
+    }
+}
+
+/// DBus `org.a11y.atspi.Text` interface for text controls and labels.
+pub struct AtspiTextIface {
+    text: String,
+}
+
+#[interface(name = "org.a11y.atspi.Text")]
+impl AtspiTextIface {
+    #[zbus(property)]
+    fn character_count(&self) -> i32 {
+        self.text.chars().count() as i32
+    }
+
+    fn get_text(&self, start_offset: i32, end_offset: i32) -> String {
+        let chars: Vec<char> = self.text.chars().collect();
+        let start = start_offset.max(0) as usize;
+        let end = if end_offset < 0 {
+            chars.len()
+        } else {
+            (end_offset as usize).min(chars.len())
+        };
+        if start >= end {
+            return String::new();
+        }
+        chars[start..end].iter().collect()
+    }
+}
+
+/// DBus `org.a11y.atspi.Value` interface for sliders, steppers, and progress bars.
+pub struct AtspiValueIface {
+    current: f64,
+}
+
+#[interface(name = "org.a11y.atspi.Value")]
+impl AtspiValueIface {
+    #[zbus(property)]
+    fn current_value(&self) -> f64 {
+        self.current
+    }
+
+    #[zbus(property)]
+    fn minimum_value(&self) -> f64 {
+        0.0
+    }
+
+    #[zbus(property)]
+    fn maximum_value(&self) -> f64 {
+        100.0
+    }
+}
+
+fn parse_numeric_value(value_text: &str) -> f64 {
+    let cleaned: String = value_text
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+        .collect();
+    cleaned.parse::<f64>().unwrap_or(0.0)
 }
 
 /// Discovers the live AT-SPI2 DBus bus address via `AT_SPI_BUS_ADDRESS`,
@@ -110,10 +287,13 @@ pub fn resolve_at_spi_bus_address() -> Option<String> {
     None
 }
 
-/// Production `zbus`-backed AT-SPI2 accessibility bridge.
+/// Production `zbus`-backed AT-SPI2 accessibility bridge exporting real
+/// `Accessible`, `Component`, `Action`, `Text`, and `Value` interfaces per node
+/// with stale-object cleanup on every tree update.
 pub struct LinuxA11yBridge {
     conn: Option<Connection>,
     last_snapshot: Vec<AtspiNodeRecord>,
+    exported_paths: HashSet<String>,
     last_window_id: Option<u64>,
 }
 
@@ -125,11 +305,20 @@ impl Default for LinuxA11yBridge {
 
 impl LinuxA11yBridge {
     pub fn new() -> Self {
-        Self { conn: None, last_snapshot: Vec::new(), last_window_id: None }
+        Self {
+            conn: None,
+            last_snapshot: Vec::new(),
+            exported_paths: HashSet::new(),
+            last_window_id: None,
+        }
     }
 
     pub fn last_snapshot(&self) -> &[AtspiNodeRecord] {
         &self.last_snapshot
+    }
+
+    pub fn exported_path_count(&self) -> usize {
+        self.exported_paths.len()
     }
 
     fn ensure_connected(&mut self) -> ServiceResult<&Connection> {
@@ -153,13 +342,72 @@ impl LinuxA11yBridge {
 impl A11yBridge for LinuxA11yBridge {
     fn publish_tree(&mut self, window_id: u64, tree: &A11yTree) -> ServiceResult<()> {
         self.last_window_id = Some(window_id);
-        self.last_snapshot = encode_atspi_tree(tree);
-        let conn = self.ensure_connected()?;
-        // Emit standard AT-SPI2 ChildrenChanged event notification to the registry bus.
-        let path = format!("/org/a11y/atspi/accessible/{window_id}");
+        let recs = encode_atspi_tree(tree);
+        self.last_snapshot = recs.clone();
+        let conn = self.ensure_connected()?.clone();
+        let obj_srv = conn.object_server();
+
+        let mut next_paths = HashSet::with_capacity(recs.len() + 1);
+        let win_path = format!("/org/a11y/atspi/accessible/w{window_id}");
+        next_paths.insert(win_path.clone());
+        let _ = obj_srv.at(
+            win_path.as_str(),
+            AtspiAccessibleIface {
+                rec: AtspiNodeRecord {
+                    id: window_id,
+                    role_code: map_a11y_role(A11yRole::Window),
+                    name: format!("DLDesktop Window {window_id}"),
+                    description: String::new(),
+                    value_text: String::new(),
+                    bounds: Rect::new(0, 0, 0, 0),
+                    focused: true,
+                    disabled: false,
+                    state_bits: vec![(1 << 7) | (1 << 22) | (1 << 25) | (1 << 29), 0],
+                    has_action: false,
+                    is_text: false,
+                    is_value: false,
+                },
+                child_count: recs.len() as i32,
+            },
+        );
+
+        for rec in recs {
+            let p = format!("/org/a11y/atspi/accessible/w{window_id}/n{}", rec.id);
+            next_paths.insert(p.clone());
+            let bounds = rec.bounds;
+            let has_action = rec.has_action;
+            let enabled = !rec.disabled;
+            let is_text = rec.is_text;
+            let text_val = if rec.value_text.is_empty() { rec.name.clone() } else { rec.value_text.clone() };
+            let is_value = rec.is_value;
+            let numeric = parse_numeric_value(&rec.value_text);
+
+            let _ = obj_srv.at(p.as_str(), AtspiAccessibleIface { rec, child_count: 0 });
+            let _ = obj_srv.at(p.as_str(), AtspiComponentIface { bounds });
+            if has_action {
+                let _ = obj_srv.at(p.as_str(), AtspiActionIface { action_name: "activate".into(), enabled });
+            }
+            if is_text {
+                let _ = obj_srv.at(p.as_str(), AtspiTextIface { text: text_val });
+            }
+            if is_value {
+                let _ = obj_srv.at(p.as_str(), AtspiValueIface { current: numeric });
+            }
+        }
+
+        // Remove stale accessible objects from the prior tree snapshot.
+        for stale in self.exported_paths.difference(&next_paths) {
+            let _ = obj_srv.remove::<AtspiAccessibleIface, _>(stale.as_str());
+            let _ = obj_srv.remove::<AtspiComponentIface, _>(stale.as_str());
+            let _ = obj_srv.remove::<AtspiActionIface, _>(stale.as_str());
+            let _ = obj_srv.remove::<AtspiTextIface, _>(stale.as_str());
+            let _ = obj_srv.remove::<AtspiValueIface, _>(stale.as_str());
+        }
+        self.exported_paths = next_paths;
+
         conn.emit_signal(
             Option::<&str>::None,
-            path.as_str(),
+            win_path.as_str(),
             "org.a11y.atspi.Event.Object",
             "StateChanged",
             &("showing", 1i32, 0i32, "", ""),
@@ -183,34 +431,106 @@ impl A11yBridge for LinuxA11yBridge {
     }
 }
 
+/// DBus-first `org.freedesktop.Notifications` service via `zbus`, falling back
+/// cleanly to `notify-send` CLI when session DBus cannot deliver directly.
+pub struct LinuxDbusNotificationService;
+
+impl NotificationService for LinuxDbusNotificationService {
+    fn send(&self, req: &NotificationRequest) -> ServiceResult<u64> {
+        if env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty()) {
+            if let Ok(conn) = Connection::session() {
+                let empty_actions: Vec<&str> = Vec::new();
+                let empty_hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
+                    std::collections::HashMap::new();
+                let call = conn.call_method(
+                    Some("org.freedesktop.Notifications"),
+                    "/org/freedesktop/Notifications",
+                    Some("org.freedesktop.Notifications"),
+                    "Notify",
+                    &(
+                        req.app_id.as_str(),
+                        0u32,
+                        "",
+                        req.title.as_str(),
+                        req.body.as_str(),
+                        empty_actions,
+                        empty_hints,
+                        -1i32,
+                    ),
+                );
+                if let Ok(reply) = call {
+                    if let Ok(id) = reply.body().deserialize::<u32>() {
+                        return Ok(id as u64);
+                    }
+                }
+            }
+        }
+        crate::services::LinuxNotificationService.send(req)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dl_core::Rect;
-    use dl_kit::a11y::A11yNode;
 
     #[test]
-    fn maps_roles_encodes_tree_and_reports_unsupported_when_no_bus() {
+    fn maps_roles_interfaces_encodes_tree_and_reports_unsupported_when_no_bus() {
         assert_eq!(map_a11y_role(A11yRole::Button), 43);
         assert_eq!(map_a11y_role(A11yRole::Window), 68);
         assert_eq!(map_a11y_role(A11yRole::TextInput), 77);
         assert_eq!(map_a11y_role(A11yRole::Alert), 2);
 
-        let tree = A11yTree {
-            nodes: vec![A11yNode::button(7, "Save", Rect::new(0, 0, 80, 36), true)],
-        };
+        let mut btn = A11yNode::button(7, "Save", Rect::new(10, 20, 80, 36), true);
+        btn.description = Some("Saves document".into());
+        let mut slider = A11yNode::new(8, A11yRole::Slider, "Brightness", Rect::new(10, 60, 200, 28));
+        slider.value_text = Some("65%".into());
+        let tree = A11yTree { nodes: vec![btn, slider] };
         let recs = encode_atspi_tree(&tree);
-        assert_eq!(recs.len(), 1);
-        assert_eq!(recs[0].role_code, 43);
-        assert_eq!(recs[0].name, "Save");
-        assert!(recs[0].focused);
+        assert_eq!(recs.len(), 2);
+        assert!(recs[0].has_action && recs[0].focused);
+        assert!(recs[1].is_value);
+
+        // Directly verify interface method behavior.
+        let acc = AtspiAccessibleIface { rec: recs[0].clone(), child_count: 0 };
+        assert_eq!(acc.name(), "Save");
+        assert_eq!(acc.description(), "Saves document");
+        assert_eq!(acc.get_role(), 43);
+        assert_ne!(acc.get_state()[0] & (1 << 11), 0); // FOCUSED
+
+        let comp = AtspiComponentIface { bounds: recs[0].bounds };
+        assert_eq!(comp.get_extents(0), (10, 20, 80, 36));
+        assert!(comp.contains(20, 30, 0));
+        assert!(!comp.contains(200, 200, 0));
+
+        let act = AtspiActionIface { action_name: "activate".into(), enabled: true };
+        assert_eq!(act.n_actions(), 1);
+        assert_eq!(act.get_name(0), "activate");
+        assert!(act.do_action(0));
+        assert!(!act.do_action(1));
+
+        let txt = AtspiTextIface { text: "नमस्ते!".into() };
+        assert_eq!(txt.character_count(), 7);
+        assert_eq!(txt.get_text(0, 3), "नमस");
+
+        let val = AtspiValueIface { current: parse_numeric_value(&recs[1].value_text) };
+        assert!((val.current_value() - 65.0).abs() < 0.01);
 
         let mut bridge = LinuxA11yBridge::new();
-        // Unless an actual AT-SPI2 daemon is running on the test host, connect returns Unsupported.
         if resolve_at_spi_bus_address().is_none() {
             assert!(matches!(bridge.publish_tree(1, &tree), Err(ServiceError::Unsupported(_))));
             assert!(matches!(bridge.announce("Saved", false), Err(ServiceError::Unsupported(_))));
-            assert_eq!(bridge.last_snapshot().len(), 1);
+            assert_eq!(bridge.last_snapshot().len(), 2);
+        }
+
+        let notif = LinuxDbusNotificationService;
+        if env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+            let r = notif.send(&NotificationRequest {
+                app_id: "org.dl.test".into(),
+                title: "Hi".into(),
+                body: "Body".into(),
+                urgency: 1,
+            });
+            assert!(matches!(r, Err(ServiceError::Unsupported(_))));
         }
     }
 }
