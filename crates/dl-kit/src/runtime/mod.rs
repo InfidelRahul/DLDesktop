@@ -10,6 +10,7 @@ pub mod event;
 pub mod history;
 pub mod layout_engine;
 pub mod menu;
+pub mod navigation;
 pub mod painter;
 pub mod services;
 pub mod session;
@@ -21,8 +22,8 @@ pub mod window;
 pub use animation::{eval_curve, AnimationId, AnimationScheduler, SpringSpec};
 pub use app::{AppConfig, AppContext, AppPhase, AppRuntime, Application, TestHarness};
 pub use command::{
-    std_commands, CommandArg, CommandDescriptor, CommandDispatchResult, CommandId, CommandRegistry,
-    CommandScope, Shortcut,
+    std_commands, CommandArg, CommandDescriptor, CommandDispatchResult, CommandHub,
+    CommandId, CommandProvider, CommandRegistry, CommandScope, Shortcut,
 };
 pub use compose::{mount_node, mount_root, reconcile_children, UiNode};
 pub use document::{Document, DocumentController, DocumentId, DocumentMetadata, DocumentType};
@@ -36,6 +37,7 @@ pub use layout_engine::{
     LayoutStyle, LengthSpec, MainAlign, MeasureResult, StackChildSpec,
 };
 pub use menu::{MenuBarModel, MenuModel, MenuNode, ResolvedMenuEntry};
+pub use navigation::{parse_deep_link, DeepLink, NavigationStackState};
 pub use painter::{Painter, TextLayoutCache};
 pub use services::{
     A11yBridge, AppLauncher, AppearancePreference, ClipboardService, DragDropService,
@@ -45,7 +47,10 @@ pub use services::{
     UrlOpener,
 };
 pub use session::{default_session_path, load_session, save_session_atomic, SessionSnapshot, SESSION_SCHEMA_VERSION};
-pub use state::{batch, BatchGuard, Computed, Observable, StateScope, SubscriptionGuard, SubscriptionId, UiDispatcher};
+pub use state::{
+    batch, track_reads, BatchGuard, Binding, Computed, DepRegistrar, Observable, ReadOnlyState,
+    State, StateScope, SubscriptionGuard, SubscriptionId, UiDispatcher,
+};
 pub use text_input::{PreeditState, TextBuffer, TextDirection};
 pub use tree::{Component, ComponentTree, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction, NodeKey, TreeError};
 pub use window::{WindowContent, WindowId, WindowOptions, WindowPresentation, WindowRestoration};

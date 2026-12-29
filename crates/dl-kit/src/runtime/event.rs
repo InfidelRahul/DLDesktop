@@ -251,9 +251,12 @@ pub mod keycode {
     pub const DOWN: u32 = 108;
     pub const HOME: u32 = 102;
     pub const END: u32 = 107;
+    pub const PAGE_UP: u32 = 104;
+    pub const PAGE_DOWN: u32 = 109;
     pub const DELETE: u32 = 111;
     pub const KEY_A: u32 = 30;
     pub const KEY_C: u32 = 46;
+    pub const KEY_F: u32 = 33;
     pub const KEY_N: u32 = 49;
     pub const KEY_O: u32 = 24;
     pub const KEY_Q: u32 = 16;

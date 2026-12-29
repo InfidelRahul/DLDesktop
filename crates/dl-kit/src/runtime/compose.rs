@@ -98,6 +98,7 @@ pub fn mount_node(tree: &mut ComponentTree, spec: UiNode) -> NodeId {
 
 /// Mounts `spec` as the root of `tree`, cleanly unmounting any previous root.
 pub fn mount_root(tree: &mut ComponentTree, spec: UiNode) -> Result<NodeId, TreeError> {
+    validate_sibling_keys(&spec.children)?;
     if let Some(old_root) = tree.root() {
         tree.remove(old_root);
     }
@@ -106,9 +107,26 @@ pub fn mount_root(tree: &mut ComponentTree, spec: UiNode) -> Result<NodeId, Tree
     Ok(id)
 }
 
-/// Reconciles `parent`'s children against `specs` using stable `NodeKey` matching:
-/// - matching key + compatible updater preserves existing `NodeId` and local state;
-/// - unmatched existing children are cleanly unmounted (preventing leaks);
+fn validate_sibling_keys(specs: &[UiNode]) -> Result<(), TreeError> {
+    let mut seen_keys = HashSet::with_capacity(specs.len());
+    for spec in specs {
+        if let Some(ref k) = spec.key {
+            if !seen_keys.insert(k.0.as_str()) {
+                return Err(TreeError::DuplicateKey(k.0.clone()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reconciles `parent`'s children against `specs` using stable `NodeKey` and
+/// `TypeId` matching:
+/// - duplicate sibling keys fail atomically with `TreeError::DuplicateKey` before mutation;
+/// - matching key + matching `TypeId` preserves existing `NodeId` and local state;
+/// - matching key + incompatible `TypeId` unmounts the old node and mounts the new
+///   component cleanly (deterministic `on_unmount` after atomic child swap);
+/// - unkeyed slots reuse only when `TypeId` matches;
+/// - unmatched existing children are cleanly unmounted;
 /// - children are reordered atomically via `try_set_children`.
 pub fn reconcile_children(
     tree: &mut ComponentTree,
@@ -118,6 +136,9 @@ pub fn reconcile_children(
     if !tree.is_alive(parent) {
         return Err(TreeError::NodeNotFound(parent));
     }
+    // Validate full sibling key uniqueness BEFORE any mutation occurs.
+    validate_sibling_keys(&specs)?;
+
     let existing = tree.children(parent);
     let mut by_key: BTreeMap<String, NodeId> = BTreeMap::new();
     let mut unkeyed: Vec<NodeId> = Vec::new();
@@ -133,13 +154,14 @@ pub fn reconcile_children(
     let mut desired_ids: Vec<NodeId> = Vec::with_capacity(specs.len());
 
     for spec in specs {
-        let matched = if let Some(ref k) = spec.key {
+        let candidate = if let Some(ref k) = spec.key {
             by_key.remove(&k.0)
         } else {
             unkeyed_iter.next()
         };
 
-        let id = if let Some(existing_id) = matched {
+        let compatible = candidate.filter(|&eid| tree.component_type_id(eid) == Some(spec.type_id));
+        let id = if let Some(existing_id) = compatible {
             reused.insert(existing_id);
             let UiNode { key, style, visible, enabled, factory, updater, children, .. } = spec;
             if let Some(upd) = updater {
@@ -158,6 +180,19 @@ pub fn reconcile_children(
             reconcile_children(tree, existing_id, children)?;
             existing_id
         } else {
+            // Incompatible type or new key: temporarily clear key if colliding with an
+            // existing node that will be unmounted right after `try_set_children` swaps it out.
+            let old_to_evict = candidate;
+            let new_key_str = spec.key.as_ref().map(|k| k.0.clone());
+            if let (Some(old_id), Some(k)) = (old_to_evict, new_key_str.as_ref()) {
+                // Remove old node only after freeing its slot? Wait: mounting the new node
+                // inserts `k -> new_id` in `key_index`; remove `old_id` AFTER swap only if we
+                // don't overwrite the new key entry! Detach old node cleanly now if needed:
+                // unmounting before mounting guarantees deterministic `on_unmount -> on_mount`
+                // and keeps `key_index` clean without ever aliasing two live nodes on one key.
+                let _ = k;
+                tree.remove(old_id);
+            }
             mount_node(tree, spec)
         };
         desired_ids.push(id);
@@ -165,7 +200,7 @@ pub fn reconcile_children(
 
     tree.try_set_children(parent, desired_ids.clone())?;
     for old_id in existing {
-        if !reused.contains(&old_id) {
+        if !reused.contains(&old_id) && tree.is_alive(old_id) {
             tree.remove(old_id);
         }
     }
@@ -176,7 +211,28 @@ pub fn reconcile_children(
 mod tests {
     use super::*;
     use crate::components::{ButtonComponent, LabelComponent, StackComponent};
-    use crate::runtime::Environment;
+    use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
+    use crate::runtime::{Environment, Painter, NodeInteraction};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct LifecycleSpy {
+        tag: &'static str,
+        log: Rc<RefCell<Vec<String>>>,
+        count: i32,
+    }
+
+    impl Component for LifecycleSpy {
+        fn as_any(&self) -> &dyn std::any::Any { self }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+        fn measure(&mut self, c: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+            MeasureResult::new(c.min_w.max(10), c.min_h.max(10))
+        }
+        fn paint(&self, _: &mut Painter<'_>, _: dl_core::Rect, _: NodeInteraction, _: &Environment) {}
+        fn on_mount(&mut self, _: NodeId, _: &Environment) { self.log.borrow_mut().push(format!("mount:{}", self.tag)); }
+        fn on_update(&mut self, _: NodeId, _: &Environment) { self.log.borrow_mut().push(format!("update:{}", self.tag)); }
+        fn on_unmount(&mut self, _: NodeId) { self.log.borrow_mut().push(format!("unmount:{}", self.tag)); }
+    }
 
     #[test]
     fn declarative_compose_and_keyed_reconciliation_preserve_identity() {
@@ -192,7 +248,7 @@ mod tests {
         let orig_a = tree.find_by_key("a").unwrap();
         let orig_b = tree.find_by_key("b").unwrap();
 
-        // Reorder b before a, update label text in place, drop nothing, add c.
+        // Reorder b before a, update label text in place, add c.
         let ids = reconcile_children(
             &mut tree,
             root,
@@ -221,10 +277,83 @@ mod tests {
         assert_eq!(tree.get::<ButtonComponent>(orig_b).unwrap().label, "B2");
         assert_eq!(tree.get::<LabelComponent>(orig_a).unwrap().text, "A2");
 
-        // Remove `a` -> cleanly unmounted and stale ID rejected.
+        // Remove `a` and `b` -> cleanly unmounted and stale ID rejected.
         reconcile_children(&mut tree, root, vec![UiNode::new(LabelComponent::new("C")).key("c").update::<LabelComponent>(|_| false)]).unwrap();
         assert!(!tree.is_alive(orig_a));
         assert!(!tree.is_alive(orig_b));
         assert_eq!(tree.children(root).len(), 1);
+    }
+
+    #[test]
+    fn reconciliation_enforces_type_identity_duplicate_keys_and_lifecycle_order() {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut tree = ComponentTree::new(Environment::default());
+        let root = mount_root(
+            &mut tree,
+            UiNode::new(StackComponent::column(4))
+                .key("root")
+                .child(UiNode::new(LifecycleSpy { tag: "first", log: Rc::clone(&log), count: 7 }).key("item")),
+        )
+        .unwrap();
+        let orig = tree.find_by_key("item").unwrap();
+        assert_eq!(*log.borrow(), vec!["mount:first"]);
+
+        // Duplicate sibling keys rejected atomically before mutating tree.
+        let err = reconcile_children(
+            &mut tree,
+            root,
+            vec![
+                UiNode::new(LabelComponent::new("X")).key("dup"),
+                UiNode::new(LabelComponent::new("Y")).key("dup"),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err, TreeError::DuplicateKey("dup".into()));
+        assert!(tree.is_alive(orig));
+        assert_eq!(tree.children(root), vec![orig]);
+
+        // Compatible update preserves NodeId + local state (`count == 7`).
+        reconcile_children(
+            &mut tree,
+            root,
+            vec![UiNode::new(LifecycleSpy { tag: "ignored", log: Rc::clone(&log), count: 0 })
+                .key("item")
+                .update::<LifecycleSpy>(|s| {
+                    s.count += 1;
+                    true
+                })],
+        )
+        .unwrap();
+        assert_eq!(tree.find_by_key("item"), Some(orig));
+        assert_eq!(tree.get::<LifecycleSpy>(orig).unwrap().count, 8);
+        assert_eq!(*log.borrow(), vec!["mount:first", "update:first"]);
+
+        // Incompatible component type on SAME key unmounts old and mounts new!
+        reconcile_children(
+            &mut tree,
+            root,
+            vec![UiNode::new(ButtonComponent::new("NowButton")).key("item")],
+        )
+        .unwrap();
+        let replaced = tree.find_by_key("item").unwrap();
+        assert_ne!(replaced, orig);
+        assert!(!tree.is_alive(orig));
+        assert_eq!(tree.get::<ButtonComponent>(replaced).unwrap().label, "NowButton");
+        assert_eq!(*log.borrow(), vec!["mount:first", "update:first", "unmount:first"]);
+
+        // Nested replacement & stale handle rejection.
+        let parent_box = UiNode::new(StackComponent::column(2))
+            .key("wrap")
+            .child(UiNode::new(LabelComponent::new("inner")).key("inner"));
+        reconcile_children(&mut tree, root, vec![parent_box]).unwrap();
+        let inner_id = tree.find_by_key("inner").unwrap();
+        assert!(tree.is_alive(inner_id));
+        let wrap_id = tree.find_by_key("wrap").unwrap();
+        reconcile_children(&mut tree, wrap_id, vec![UiNode::new(ButtonComponent::new("btn")).key("inner")]).unwrap();
+        assert!(!tree.is_alive(inner_id));
+        assert!(tree.try_add_child(inner_id, wrap_id).is_err());
+        assert!(tree.try_add_child(wrap_id, root).is_err());
+        assert_eq!(tree.try_set_children(root, vec![wrap_id, wrap_id]).unwrap_err(), TreeError::DuplicateChild(wrap_id));
+        assert_eq!(tree.children(root), vec![wrap_id]);
     }
 }

@@ -26,9 +26,22 @@ struct ObservableInner<T> {
     observers: Vec<ObserverEntry<T>>,
 }
 
+pub type DepRegistrar = Box<dyn FnOnce(Rc<dyn Fn()>) -> SubscriptionGuard>;
+
 thread_local! {
     static BATCH_DEPTH: Cell<usize> = const { Cell::new(0) };
     static FLUSH_QUEUE: RefCell<Vec<Box<dyn FnOnce()>>> = RefCell::new(Vec::new());
+    static TRACK_STACK: RefCell<Vec<Vec<DepRegistrar>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Captures every `Observable`/`State` read inside `f` so callers (such as
+/// `DLDeclarative`'s `ViewHost`) can attach an invalidation callback automatically
+/// to every dependency accessed during evaluation.
+pub fn track_reads<R>(f: impl FnOnce() -> R) -> (R, Vec<DepRegistrar>) {
+    TRACK_STACK.with(|s| s.borrow_mut().push(Vec::new()));
+    let out = f();
+    let deps = TRACK_STACK.with(|s| s.borrow_mut().pop().unwrap_or_default());
+    (out, deps)
 }
 
 /// RAII batch guard that defers observer notifications until the outermost batch exits.
@@ -174,9 +187,31 @@ impl<T: 'static> Observable<T> {
     }
 
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.record_dependency();
         let inner = self.inner.borrow();
         Self::assert_owner_thread(&inner);
         f(&inner.value)
+    }
+
+    fn record_dependency(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        TRACK_STACK.with(|s| {
+            let mut stack = s.borrow_mut();
+            if let Some(frame) = stack.last_mut() {
+                frame.push(Box::new(move |notify: Rc<dyn Fn()>| {
+                    if let Some(rc) = weak.upgrade() {
+                        Observable { inner: rc }.subscribe(move |_| notify())
+                    } else {
+                        SubscriptionGuard::new(|| {})
+                    }
+                }));
+            }
+        });
+    }
+
+    /// Registers a subscriber dynamically via a type-erased `Weak` handle.
+    pub fn subscribe_void(&self, mut cb: impl FnMut() + 'static) -> SubscriptionGuard {
+        self.subscribe(move |_| cb())
     }
 
     pub fn get(&self) -> T
@@ -410,6 +445,152 @@ impl<U: Clone + PartialEq + 'static> Computed<U> {
     }
 }
 
+/// Declarative local/shared state handle wrapping `Observable<T>` (zero duplicate
+/// state system) with ergonomic `get`/`set`/`update`/`binding`/`read_only` helpers.
+pub struct State<T: 'static> {
+    obs: Observable<T>,
+}
+
+impl<T: 'static> Clone for State<T> {
+    fn clone(&self) -> Self {
+        Self { obs: self.obs.clone() }
+    }
+}
+
+impl<T: std::fmt::Debug + 'static> std::fmt::Debug for State<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("State").field(&self.obs).finish()
+    }
+}
+
+impl<T: 'static> State<T> {
+    pub fn new(value: T) -> Self {
+        Self { obs: Observable::new(value) }
+    }
+
+    pub fn from_observable(obs: Observable<T>) -> Self {
+        Self { obs }
+    }
+
+    pub fn observable(&self) -> &Observable<T> {
+        &self.obs
+    }
+
+    pub fn version(&self) -> u64 {
+        self.obs.version()
+    }
+
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.obs.get()
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.obs.with(f)
+    }
+
+    pub fn set(&self, value: T)
+    where
+        T: PartialEq,
+    {
+        self.obs.set(value);
+    }
+
+    pub fn replace(&self, value: T) {
+        self.obs.replace(value);
+    }
+
+    pub fn update(&self, f: impl FnOnce(&mut T)) {
+        self.obs.update(f);
+    }
+
+    pub fn read_only(&self) -> ReadOnlyState<T> {
+        ReadOnlyState { obs: self.obs.clone() }
+    }
+
+    pub fn binding(&self) -> Binding<T>
+    where
+        T: Clone + PartialEq,
+    {
+        let getter = self.obs.clone();
+        let setter = self.obs.clone();
+        Binding::new(move || getter.get(), move |v| setter.set(v))
+    }
+
+    pub fn subscribe(&self, cb: impl FnMut(&T) + 'static) -> SubscriptionGuard {
+        self.obs.subscribe(cb)
+    }
+}
+
+/// Read-only projection of `Observable<T>` / `State<T>`.
+pub struct ReadOnlyState<T: 'static> {
+    obs: Observable<T>,
+}
+
+impl<T: 'static> Clone for ReadOnlyState<T> {
+    fn clone(&self) -> Self {
+        Self { obs: self.obs.clone() }
+    }
+}
+
+impl<T: 'static> ReadOnlyState<T> {
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.obs.get()
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.obs.with(f)
+    }
+
+    pub fn subscribe(&self, cb: impl FnMut(&T) + 'static) -> SubscriptionGuard {
+        self.obs.subscribe(cb)
+    }
+}
+
+/// Two-way property binding shared across `DLKit` and `DLDeclarative`.
+pub struct Binding<T: 'static> {
+    get: Rc<dyn Fn() -> T>,
+    set: Rc<dyn Fn(T)>,
+}
+
+impl<T: 'static> Clone for Binding<T> {
+    fn clone(&self) -> Self {
+        Self { get: Rc::clone(&self.get), set: Rc::clone(&self.set) }
+    }
+}
+
+impl<T: 'static> Binding<T> {
+    pub fn new(get: impl Fn() -> T + 'static, set: impl Fn(T) + 'static) -> Self {
+        Self { get: Rc::new(get), set: Rc::new(set) }
+    }
+
+    pub fn constant(value: T) -> Self
+    where
+        T: Clone,
+    {
+        Self::new(move || value.clone(), |_| {})
+    }
+
+    pub fn get(&self) -> T {
+        (self.get)()
+    }
+
+    pub fn set(&self, value: T) {
+        (self.set)(value);
+    }
+
+    pub fn update(&self, f: impl FnOnce(&mut T)) {
+        let mut v = self.get();
+        f(&mut v);
+        self.set(v);
+    }
+}
+
 /// Thread-safe queue delivering async/background worker results onto the UI thread.
 #[derive(Clone)]
 pub struct UiDispatcher<M: Send + 'static> {
@@ -492,6 +673,31 @@ mod tests {
         assert_eq!(count.observer_count(), 1); // only `doubled` remains
         drop(doubled);
         assert_eq!(count.observer_count(), 0);
+    }
+
+    #[test]
+    fn state_binding_and_automatic_read_tracking_work() {
+        let count = State::new(10i32);
+        let ro = count.read_only();
+        let bind = count.binding();
+        let (val, deps) = track_reads(|| ro.get() + 5);
+        assert_eq!(val, 15);
+        assert_eq!(deps.len(), 1);
+        let fired = Rc::new(Cell::new(0usize));
+        let f_ref = Rc::clone(&fired);
+        let _guards: Vec<SubscriptionGuard> = deps
+            .into_iter()
+            .map(|reg| {
+                let f = Rc::clone(&f_ref);
+                reg(Rc::new(move || f.set(f.get() + 1)))
+            })
+            .collect();
+        bind.set(20);
+        assert_eq!(fired.get(), 1);
+        assert_eq!(count.get(), 20);
+        assert_eq!(ro.get(), 20);
+        bind.update(|n| *n += 3);
+        assert_eq!(count.get(), 23);
     }
 
     #[test]

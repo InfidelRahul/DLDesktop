@@ -276,6 +276,62 @@ impl CommandRegistry {
     }
 }
 
+/// Source of searchable actions in the Universal Command Palette (apps, files,
+/// settings, windows, workspace actions, or application commands).
+pub trait CommandProvider {
+    fn provider_name(&self) -> &str;
+    fn query(&self, query: &str) -> Vec<CommandDescriptor>;
+    fn invoke(&mut self, id: &CommandId, arg: &CommandArg) -> CommandDispatchResult;
+}
+
+/// Aggregates registered `CommandProvider`s and ranks matches via shared fuzzy scoring.
+#[derive(Default)]
+pub struct CommandHub {
+    providers: Vec<Box<dyn CommandProvider>>,
+}
+
+impl CommandHub {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add_provider(&mut self, provider: impl CommandProvider + 'static) {
+        self.providers.push(Box::new(provider));
+    }
+
+    pub fn search(&self, query: &str) -> Vec<(String, CommandDescriptor, i32)> {
+        let q = query.trim();
+        let mut results = Vec::new();
+        for p in &self.providers {
+            let pname = p.provider_name().to_owned();
+            for desc in p.query(q) {
+                let score = if q.is_empty() {
+                    1
+                } else {
+                    let s1 = crate::overlays::fuzzy_score(q, &desc.title).unwrap_or(0);
+                    let s2 = crate::overlays::fuzzy_score(q, &desc.category).unwrap_or(0);
+                    s1.max(s2)
+                };
+                if q.is_empty() || score > 0 {
+                    results.push((pname.clone(), desc, score));
+                }
+            }
+        }
+        results.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.title.cmp(&b.1.title)));
+        results
+    }
+
+    pub fn invoke(&mut self, id: &CommandId, arg: &CommandArg) -> CommandDispatchResult {
+        for p in &mut self.providers {
+            let res = p.invoke(id, arg);
+            if res != CommandDispatchResult::NotFound {
+                return res;
+            }
+        }
+        CommandDispatchResult::NotFound
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

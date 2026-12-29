@@ -23,12 +23,14 @@ use crate::theme::KitTheme;
 use crate::tokens::TypeScale;
 
 /// Structural integrity error returned by `ComponentTree` mutation operations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeError {
     NodeNotFound(NodeId),
     SelfCycle(NodeId),
     CycleDetected { parent: NodeId, child: NodeId },
     DuplicateChild(NodeId),
+    DuplicateKey(String),
+    IncompatibleType { node: NodeId, key: Option<String> },
     RootCannotHaveParent(NodeId),
     RootMustBeDetached(NodeId),
 }
@@ -42,6 +44,10 @@ impl std::fmt::Display for TreeError {
                 write!(f, "attaching {child:?} under {parent:?} would create a cycle")
             }
             Self::DuplicateChild(id) => write!(f, "duplicate child {id:?} rejected"),
+            Self::DuplicateKey(k) => write!(f, "duplicate sibling key {k:?} rejected"),
+            Self::IncompatibleType { node, key } => {
+                write!(f, "incompatible component type during reconciliation of {node:?} (key={key:?})")
+            }
             Self::RootCannotHaveParent(id) => write!(f, "root node {id:?} cannot be attached as a child"),
             Self::RootMustBeDetached(id) => write!(f, "root node {id:?} already has a parent"),
         }
@@ -334,6 +340,8 @@ pub struct ComponentTree {
     pub pending_announcements: Vec<(String, bool)>,
     pub last_a11y_tree: A11yTree,
     layout_passes: u64,
+    layout_cache_hits: u64,
+    layout_cache_misses: u64,
     paint_visits: u64,
     dirty_paint_skips: u64,
     clipboard_mirror: Option<String>,
@@ -363,6 +371,8 @@ impl ComponentTree {
             pending_announcements: Vec::new(),
             last_a11y_tree: A11yTree::default(),
             layout_passes: 0,
+            layout_cache_hits: 0,
+            layout_cache_misses: 0,
             paint_visits: 0,
             dirty_paint_skips: 0,
             clipboard_mirror: None,
@@ -384,6 +394,14 @@ impl ComponentTree {
 
     pub fn layout_passes(&self) -> u64 {
         self.layout_passes
+    }
+
+    pub fn layout_cache_hits(&self) -> u64 {
+        self.layout_cache_hits
+    }
+
+    pub fn layout_cache_misses(&self) -> u64 {
+        self.layout_cache_misses
     }
 
     pub fn paint_visits(&self) -> u64 {
@@ -806,6 +824,23 @@ impl ComponentTree {
         self.modal_stack.retain(|&m| m != id);
     }
 
+    /// Returns the concrete `TypeId` of the component stored at `id`.
+    pub fn component_type_id(&self, id: NodeId) -> Option<std::any::TypeId> {
+        self.slot(id)
+            .and_then(|s| s.component.as_ref())
+            .map(|c| c.as_any().type_id())
+    }
+
+    /// Returns all live accessibility nodes matching `role` from the last rebuilt tree.
+    pub fn find_all_by_role(&self, role: A11yRole) -> Vec<NodeId> {
+        self.last_a11y_tree
+            .nodes
+            .iter()
+            .filter(|n| n.role == role)
+            .map(|n| NodeId::from_raw(n.id))
+            .collect()
+    }
+
     /// Borrow a concrete component immutably by type.
     pub fn get<T: Component>(&self, id: NodeId) -> Option<&T> {
         self.slot(id)
@@ -956,8 +991,10 @@ impl ComponentTree {
         }
         let eff = style.apply_constraints(incoming);
         if !dirty_layout && cached == Some(eff) {
+            self.layout_cache_hits += 1;
             return cached_meas;
         }
+        self.layout_cache_misses += 1;
         let inner_constraints = eff.shrink(style.padding);
         let mut child_measures = Vec::with_capacity(children.len());
         for c in children {
