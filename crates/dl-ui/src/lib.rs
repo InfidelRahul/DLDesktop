@@ -9,6 +9,8 @@ pub mod font_atlas;
 pub mod icon_atlas;
 #[cfg(feature = "wayland")]
 pub mod multi_window;
+#[cfg(feature = "shaping")]
+pub mod text_engine;
 #[cfg(feature = "wayland")]
 pub mod wayland_app;
 

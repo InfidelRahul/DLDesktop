@@ -6,10 +6,15 @@ license.workspace = true
 description = "Zero-dep portable software canvas, bitmap font, rounded-rect SDF rasterizer, and optional Wayland SHM window helper for dl"
 
 [features]
-default = []
+default = ["shaping"]
+shaping = ["dep:rustybuzz", "dep:fontdue", "dep:unicode-bidi", "dep:unicode-segmentation"]
 wayland = ["dep:wayland-client", "dep:wayland-protocols"]
 
 [dependencies]
 dl-core = { path = "../dl-core" }
+rustybuzz = { version = "0.20", optional = true }
+fontdue = { version = "0.9", optional = true }
+unicode-bidi = { version = "0.3", optional = true }
+unicode-segmentation = { version = "1.12", optional = true }
 wayland-client = { version = "0.31", optional = true }
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"], optional = true }

@@ -458,64 +458,86 @@ pub fn is_strong_ltr_char(ch: char) -> bool {
         )
 }
 
-/// Implements UAX #9 P2/P3 first-strong paragraph direction detection.
+/// Implements UAX #9 P2/P3 first-strong paragraph direction detection via
+/// `dl_ui::text_engine` (`unicode-bidi`) when `shaping` is enabled.
 pub fn detect_paragraph_direction(text: &str) -> TextDirection {
-    for ch in text.chars() {
-        if is_rtl_char(ch) {
-            return TextDirection::Rtl;
-        }
-        if is_strong_ltr_char(ch) {
-            return TextDirection::Ltr;
-        }
-    }
-    TextDirection::Ltr
-}
-
-/// Pure-Rust heuristic BiDi run reordering (UAX #9 L2 subset for single-line
-/// mixed LTR/RTL display ordering when `harfbuzz`/`unicode-bidi` are absent).
-/// Segments runs by strong direction and reverses odd-level runs cleanly.
-pub fn reorder_bidi_runs(text: &str, base: TextDirection) -> String {
-    if text.is_empty() {
-        return String::new();
-    }
-    let has_rtl = text.chars().any(is_rtl_char);
-    if !has_rtl && !base.is_rtl() {
-        return text.to_owned();
-    }
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum RunDir { Ltr, Rtl }
-    let mut runs: Vec<(RunDir, String)> = Vec::new();
-    let default_dir = if base.is_rtl() { RunDir::Rtl } else { RunDir::Ltr };
-    for ch in text.chars() {
-        let dir = if is_rtl_char(ch) {
-            RunDir::Rtl
-        } else if is_strong_ltr_char(ch) {
-            RunDir::Ltr
-        } else {
-            runs.last().map(|(d, _)| *d).unwrap_or(default_dir)
+    #[cfg(feature = "shaping")]
+    {
+        return match dl_ui::text_engine::detect_paragraph_direction(text) {
+            dl_ui::text_engine::ScriptDirection::Rtl => TextDirection::Rtl,
+            dl_ui::text_engine::ScriptDirection::Ltr => TextDirection::Ltr,
         };
-        if let Some((last_d, buf)) = runs.last_mut() {
-            if *last_d == dir {
-                buf.push(ch);
-                continue;
+    }
+    #[cfg(not(feature = "shaping"))]
+    {
+        for ch in text.chars() {
+            if is_rtl_char(ch) {
+                return TextDirection::Rtl;
+            }
+            if is_strong_ltr_char(ch) {
+                return TextDirection::Ltr;
             }
         }
-        let mut s = String::new();
-        s.push(ch);
-        runs.push((dir, s));
+        TextDirection::Ltr
     }
-    if base.is_rtl() {
-        runs.reverse();
-    }
-    let mut out = String::with_capacity(text.len());
-    for (dir, seg) in runs {
-        if dir == RunDir::Rtl {
-            out.extend(seg.chars().rev());
+}
+
+/// Reorders a single paragraph into visual display order via `dl_ui::text_engine`
+/// (`unicode-bidi` UAX #9) when `shaping` is enabled.
+pub fn reorder_bidi_runs(text: &str, base: TextDirection) -> String {
+    #[cfg(feature = "shaping")]
+    {
+        let dir = if base.is_rtl() {
+            dl_ui::text_engine::ScriptDirection::Rtl
         } else {
-            out.push_str(&seg);
-        }
+            dl_ui::text_engine::ScriptDirection::Ltr
+        };
+        return dl_ui::text_engine::reorder_bidi_runs(text, dir);
     }
-    out
+    #[cfg(not(feature = "shaping"))]
+    {
+        if text.is_empty() {
+            return String::new();
+        }
+        let has_rtl = text.chars().any(is_rtl_char);
+        if !has_rtl && !base.is_rtl() {
+            return text.to_owned();
+        }
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum RunDir { Ltr, Rtl }
+        let mut runs: Vec<(RunDir, String)> = Vec::new();
+        let default_dir = if base.is_rtl() { RunDir::Rtl } else { RunDir::Ltr };
+        for ch in text.chars() {
+            let dir = if is_rtl_char(ch) {
+                RunDir::Rtl
+            } else if is_strong_ltr_char(ch) {
+                RunDir::Ltr
+            } else {
+                runs.last().map(|(d, _)| *d).unwrap_or(default_dir)
+            };
+            if let Some((last_d, buf)) = runs.last_mut() {
+                if *last_d == dir {
+                    buf.push(ch);
+                    continue;
+                }
+            }
+            let mut s = String::new();
+            s.push(ch);
+            runs.push((dir, s));
+        }
+        if base.is_rtl() {
+            runs.reverse();
+        }
+        let mut out = String::with_capacity(text.len());
+        for (dir, seg) in runs {
+            if dir == RunDir::Rtl {
+                out.extend(seg.chars().rev());
+            } else {
+                out.push_str(&seg);
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
