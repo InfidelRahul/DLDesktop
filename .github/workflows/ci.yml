@@ -17,6 +17,7 @@ jobs:
           apt-get install -y --no-install-recommends git grep python3 ca-certificates
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 1
       - name: Run clean-room, separation & SBOM checks
         run: ./scripts/compliance-check.sh --sbom
@@ -30,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 1
       - name: Install system deps
         run: |
@@ -66,6 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 1
       - name: Install system deps
         run: |
