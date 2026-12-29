@@ -44,7 +44,11 @@ pub struct NavigationStackState {
 
 impl NavigationStackState {
     pub fn new(root: impl Into<String>) -> Self {
-        Self { stack: vec![root.into()], active_sheet: None, active_tab: 0 }
+        Self {
+            stack: vec![root.into()],
+            active_sheet: None,
+            active_tab: 0,
+        }
     }
 
     pub fn current(&self) -> Option<&str> {
@@ -111,7 +115,11 @@ impl NavigationStackState {
             if let Some(v) = part.strip_prefix("tab=") {
                 st.active_tab = v.parse().ok()?;
             } else if let Some(v) = part.strip_prefix("route=") {
-                st.stack = v.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                st.stack = v
+                    .split('/')
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
             } else if let Some(v) = part.strip_prefix("sheet=") {
                 if !v.is_empty() {
                     st.active_sheet = Some(v.to_owned());

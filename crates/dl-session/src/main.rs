@@ -45,10 +45,22 @@ fn parse_args() -> Result<(PathBuf, SupervisorConfig), String> {
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--run-dir" => run_dir = PathBuf::from(args.next().ok_or("missing --run-dir value")?),
-            "--socket" => socket_path = Some(PathBuf::from(args.next().ok_or("missing --socket value")?)),
-            "--power-file" => power_file = Some(PathBuf::from(args.next().ok_or("missing --power-file value")?)),
-            "--shell-bin" => shell_bin = Some(PathBuf::from(args.next().ok_or("missing --shell-bin value")?)),
-            "--app-dir" => app_dirs.push(PathBuf::from(args.next().ok_or("missing --app-dir value")?)),
+            "--socket" => {
+                socket_path = Some(PathBuf::from(args.next().ok_or("missing --socket value")?))
+            }
+            "--power-file" => {
+                power_file = Some(PathBuf::from(
+                    args.next().ok_or("missing --power-file value")?,
+                ))
+            }
+            "--shell-bin" => {
+                shell_bin = Some(PathBuf::from(
+                    args.next().ok_or("missing --shell-bin value")?,
+                ))
+            }
+            "--app-dir" => {
+                app_dirs.push(PathBuf::from(args.next().ok_or("missing --app-dir value")?))
+            }
             "--no-daemons" => start_daemons = false,
             "--no-shell" => start_shell = false,
             "--help" | "-h" => {
@@ -90,7 +102,10 @@ fn main() -> ExitCode {
     let server = match SessionServer::bind_with_stop(socket_path.clone(), cfg, Arc::clone(&stop)) {
         Ok(s) => s,
         Err(err) => {
-            eprintln!("[session] ERROR: failed to bind {}: {err}", socket_path.display());
+            eprintln!(
+                "[session] ERROR: failed to bind {}: {err}",
+                socket_path.display()
+            );
             return ExitCode::FAILURE;
         }
     };

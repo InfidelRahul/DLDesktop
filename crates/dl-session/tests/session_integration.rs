@@ -63,7 +63,9 @@ fn serves_list_launch_terminate_and_power_over_unix_socket() {
     let handle = thread::spawn(move || server.run().unwrap());
 
     let mut client = UnixStream::connect(&sock_path).unwrap();
-    client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
 
     write_frame(&mut client, &Message::Ping).unwrap();
     assert_eq!(read_frame(&mut client).unwrap(), Message::Pong);
@@ -87,7 +89,10 @@ fn serves_list_launch_terminate_and_power_over_unix_socket() {
         },
     )
     .unwrap();
-    assert!(matches!(read_frame(&mut client).unwrap(), Message::Error { code: 400, .. }));
+    assert!(matches!(
+        read_frame(&mut client).unwrap(),
+        Message::Error { code: 400, .. }
+    ));
 
     write_frame(
         &mut client,
@@ -118,16 +123,28 @@ fn serves_list_launch_terminate_and_power_over_unix_socket() {
     assert_eq!(read_frame(&mut client).unwrap(), Message::Ok);
 
     write_frame(&mut client, &Message::ListInstances).unwrap();
-    assert_eq!(read_frame(&mut client).unwrap(), Message::InstancesList { instances: vec![] });
+    assert_eq!(
+        read_frame(&mut client).unwrap(),
+        Message::InstancesList { instances: vec![] }
+    );
 
-    write_frame(&mut client, &Message::RequestPower { action: PowerAction::Logout }).unwrap();
+    write_frame(
+        &mut client,
+        &Message::RequestPower {
+            action: PowerAction::Logout,
+        },
+    )
+    .unwrap();
     assert_eq!(read_frame(&mut client).unwrap(), Message::Ok);
     drop(client);
 
     stop.store(true, Ordering::Release);
     handle.join().unwrap();
     assert_eq!(fs::read_to_string(&power_file).unwrap(), "logout\n");
-    assert!(!sock_path.exists(), "socket must be unlinked on clean shutdown");
+    assert!(
+        !sock_path.exists(),
+        "socket must be unlinked on clean shutdown"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }

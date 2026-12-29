@@ -16,7 +16,13 @@ pub enum OsdKind {
     Brightness,
 }
 
-pub fn draw_osd_overlay(canvas: &mut Canvas, viewport: Rect, kind: OsdKind, fraction: f32, theme: &KitTheme) {
+pub fn draw_osd_overlay(
+    canvas: &mut Canvas,
+    viewport: Rect,
+    kind: OsdKind,
+    fraction: f32,
+    theme: &KitTheme,
+) {
     let w = 220u32.min(viewport.width.saturating_sub(32));
     let h = 48u32;
     let r = Rect::new(
@@ -30,7 +36,12 @@ pub fn draw_osd_overlay(canvas: &mut Canvas, viewport: Rect, kind: OsdKind, frac
         OsdKind::Volume => BootstrapIcon::VolumeUp,
         OsdKind::Brightness => BootstrapIcon::BrightnessHigh,
     };
-    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale), icon, theme.tokens.text_primary);
+    crate::icon_system::draw_bootstrap_compat(
+        canvas,
+        sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale),
+        icon,
+        theme.tokens.text_primary,
+    );
     crate::feedback::draw_progress_bar(
         canvas,
         Rect::new(r.x + 42, r.y + 20, w.saturating_sub(58), 8),
@@ -48,7 +59,10 @@ pub struct ClipboardHistory {
 
 impl ClipboardHistory {
     pub fn new(max_entries: usize) -> Self {
-        Self { entries: VecDeque::new(), max_entries: max_entries.max(1) }
+        Self {
+            entries: VecDeque::new(),
+            max_entries: max_entries.max(1),
+        }
     }
 
     pub fn push(&mut self, text: impl Into<String>) {
@@ -86,12 +100,37 @@ impl ClipboardHistory {
     }
 }
 
-pub fn draw_lock_banner(canvas: &mut Canvas, viewport: Rect, clock_text: &str, date_text: &str, theme: &KitTheme) {
+pub fn draw_lock_banner(
+    canvas: &mut Canvas,
+    viewport: Rect,
+    clock_text: &str,
+    date_text: &str,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
     let w = 260u32.min(viewport.width.saturating_sub(32));
-    let r = Rect::new(viewport.x + (viewport.width.saturating_sub(w) / 2) as i32, viewport.y + 48, w, 92);
+    let r = Rect::new(
+        viewport.x + (viewport.width.saturating_sub(w) / 2) as i32,
+        viewport.y + 48,
+        w,
+        92,
+    );
     draw_popover(canvas, r, theme);
-    canvas.draw_text_ttf_centered(sr(Rect::new(r.x, r.y + 12, w, 44), s), clock_text, theme.tokens.text_primary, FontFace::SansBold, 32.0 * sf, false);
-    canvas.draw_text_ttf_centered(sr(Rect::new(r.x, r.y + 58, w, 22), s), date_text, theme.tokens.text_secondary, FontFace::Sans, 13.0 * sf, false);
+    canvas.draw_text_ttf_centered(
+        sr(Rect::new(r.x, r.y + 12, w, 44), s),
+        clock_text,
+        theme.tokens.text_primary,
+        FontFace::SansBold,
+        32.0 * sf,
+        false,
+    );
+    canvas.draw_text_ttf_centered(
+        sr(Rect::new(r.x, r.y + 58, w, 22), s),
+        date_text,
+        theme.tokens.text_secondary,
+        FontFace::Sans,
+        13.0 * sf,
+        false,
+    );
 }

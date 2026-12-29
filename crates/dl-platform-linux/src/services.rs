@@ -11,12 +11,12 @@ use std::process::Command;
 
 use dl_core::{AccentColor, ThemeMode};
 use dl_kit::runtime::services::{
-    AppLauncher, AppearancePreference, AudioService, AudioStatus, AutostartEntry,
-    AutostartService, BluetoothService, BluetoothStatus, ClipboardService, FileDialogOptions,
-    FileDialogService, NetworkService, NetworkStatus, NotificationRequest, NotificationService,
-    PowerService, PowerStatus, PrintService, RecentDocEntry, RecentDocsService,
-    ServiceCapabilities, ServiceError, ServiceRegistry, ServiceResult, SettingsService,
-    SystemInfoService, SystemInfoSnapshot, UrlOpener,
+    AppLauncher, AppearancePreference, AudioService, AudioStatus, AutostartEntry, AutostartService,
+    BluetoothService, BluetoothStatus, ClipboardService, FileDialogOptions, FileDialogService,
+    NetworkService, NetworkStatus, NotificationRequest, NotificationService, PowerService,
+    PowerStatus, PrintService, RecentDocEntry, RecentDocsService, ServiceCapabilities,
+    ServiceError, ServiceRegistry, ServiceResult, SettingsService, SystemInfoService,
+    SystemInfoSnapshot, UrlOpener,
 };
 
 use crate::{find_in_path, xdg_config_dir};
@@ -71,10 +71,14 @@ pub struct LinuxNotificationService;
 impl NotificationService for LinuxNotificationService {
     fn send(&self, req: &NotificationRequest) -> ServiceResult<u64> {
         let Some(bin) = find_in_path("notify-send") else {
-            return Err(ServiceError::Unsupported("notify-send not installed".into()));
+            return Err(ServiceError::Unsupported(
+                "notify-send not installed".into(),
+            ));
         };
         if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
-            return Err(ServiceError::Unsupported("DBUS_SESSION_BUS_ADDRESS unset".into()));
+            return Err(ServiceError::Unsupported(
+                "DBUS_SESSION_BUS_ADDRESS unset".into(),
+            ));
         }
         let status = Command::new(bin)
             .args(["-a", &req.app_id, &req.title, &req.body])
@@ -94,7 +98,9 @@ pub struct LinuxSettingsService {
 
 impl Default for LinuxSettingsService {
     fn default() -> Self {
-        Self { path: xdg_config_dir().join("appearance.toml") }
+        Self {
+            path: xdg_config_dir().join("appearance.toml"),
+        }
     }
 }
 
@@ -103,10 +109,18 @@ impl SettingsService for LinuxSettingsService {
         let text = fs::read_to_string(&self.path).map_err(|e| ServiceError::Io(e.to_string()))?;
         let mut pref = AppearancePreference::default();
         for line in text.lines() {
-            let Some((k, v)) = line.split_once('=') else { continue };
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
             let val = v.trim().trim_matches('"');
             match k.trim() {
-                "theme" => pref.theme = if val.eq_ignore_ascii_case("light") { ThemeMode::Light } else { ThemeMode::Dark },
+                "theme" => {
+                    pref.theme = if val.eq_ignore_ascii_case("light") {
+                        ThemeMode::Light
+                    } else {
+                        ThemeMode::Dark
+                    }
+                }
                 "accent" => pref.accent = AccentColor::from_name(val),
                 "reduce_motion" => pref.reduce_motion = val == "true",
                 "high_contrast" => pref.high_contrast = val == "true",
@@ -120,7 +134,11 @@ impl SettingsService for LinuxSettingsService {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|e| ServiceError::Io(e.to_string()))?;
         }
-        let mode_s = if pref.theme == ThemeMode::Light { "light" } else { "dark" };
+        let mode_s = if pref.theme == ThemeMode::Light {
+            "light"
+        } else {
+            "dark"
+        };
         let body = format!(
             "theme = \"{mode_s}\"\naccent = \"{}\"\nreduce_motion = {}\nhigh_contrast = {}\n",
             pref.accent.as_str(),
@@ -141,12 +159,21 @@ impl AppLauncher for LinuxAppLauncher {
         if let Some(bin) = find_in_path("gtk-launch") {
             let mut cmd = Command::new(bin);
             cmd.arg(desktop_id).args(args);
-            return cmd.spawn().map(|_| ()).map_err(|e| ServiceError::Io(e.to_string()));
+            return cmd
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| ServiceError::Io(e.to_string()));
         }
         if let Some(bin) = find_in_path(desktop_id) {
-            return Command::new(bin).args(args).spawn().map(|_| ()).map_err(|e| ServiceError::Io(e.to_string()));
+            return Command::new(bin)
+                .args(args)
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| ServiceError::Io(e.to_string()));
         }
-        Err(ServiceError::Unsupported("gtk-launch not installed and target binary not on PATH".into()))
+        Err(ServiceError::Unsupported(
+            "gtk-launch not installed and target binary not on PATH".into(),
+        ))
     }
 }
 
@@ -157,34 +184,61 @@ impl FileDialogService for LinuxFileDialogService {
         if let Some(bin) = find_in_path("zenity") {
             let mut cmd = Command::new(bin);
             cmd.arg("--file-selection");
-            if !opts.title.is_empty() { cmd.args(["--title", &opts.title]); }
-            if opts.allow_multiple { cmd.args(["--multiple", "--separator=\n"]); }
-            if opts.pick_directory { cmd.arg("--directory"); }
+            if !opts.title.is_empty() {
+                cmd.args(["--title", &opts.title]);
+            }
+            if opts.allow_multiple {
+                cmd.args(["--multiple", "--separator=\n"]);
+            }
+            if opts.pick_directory {
+                cmd.arg("--directory");
+            }
             let out = cmd.output().map_err(|e| ServiceError::Io(e.to_string()))?;
             if !out.status.success() {
                 return Err(ServiceError::Cancelled);
             }
             let txt = String::from_utf8_lossy(&out.stdout);
-            return Ok(txt.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
+            return Ok(txt
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect());
         }
         if let Some(bin) = find_in_path("kdialog") {
-            let flag = if opts.pick_directory { "--getexistingdirectory" } else { "--getopenfilename" };
-            let out = Command::new(bin).arg(flag).output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            let flag = if opts.pick_directory {
+                "--getexistingdirectory"
+            } else {
+                "--getopenfilename"
+            };
+            let out = Command::new(bin)
+                .arg(flag)
+                .output()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
             if !out.status.success() {
                 return Err(ServiceError::Cancelled);
             }
             let txt = String::from_utf8_lossy(&out.stdout);
-            return Ok(txt.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
+            return Ok(txt
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect());
         }
-        Err(ServiceError::Unsupported("neither zenity nor kdialog is installed".into()))
+        Err(ServiceError::Unsupported(
+            "neither zenity nor kdialog is installed".into(),
+        ))
     }
 
     fn save(&self, opts: &FileDialogOptions) -> ServiceResult<Option<String>> {
         if let Some(bin) = find_in_path("zenity") {
             let mut cmd = Command::new(bin);
             cmd.args(["--file-selection", "--save", "--confirm-overwrite"]);
-            if !opts.title.is_empty() { cmd.args(["--title", &opts.title]); }
-            if let Some(name) = &opts.default_name { cmd.args(["--filename", name]); }
+            if !opts.title.is_empty() {
+                cmd.args(["--title", &opts.title]);
+            }
+            if let Some(name) = &opts.default_name {
+                cmd.args(["--filename", name]);
+            }
             let out = cmd.output().map_err(|e| ServiceError::Io(e.to_string()))?;
             if !out.status.success() {
                 return Err(ServiceError::Cancelled);
@@ -192,7 +246,9 @@ impl FileDialogService for LinuxFileDialogService {
             let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
             return Ok((!s.is_empty()).then_some(s));
         }
-        Err(ServiceError::Unsupported("zenity not installed for save dialog".into()))
+        Err(ServiceError::Unsupported(
+            "zenity not installed for save dialog".into(),
+        ))
     }
 }
 
@@ -211,7 +267,9 @@ impl PrintService for LinuxPrintService {
             .spawn()
             .map_err(|e| ServiceError::Io(e.to_string()))?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(text.as_bytes()).map_err(|e| ServiceError::Io(e.to_string()))?;
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
         }
         let status = child.wait().map_err(|e| ServiceError::Io(e.to_string()))?;
         if status.success() {
@@ -226,7 +284,11 @@ impl PrintService for LinuxPrintService {
 /// standard extension mapping.
 pub fn query_mime_type(path: &std::path::Path) -> String {
     if let Some(bin) = find_in_path("xdg-mime") {
-        if let Ok(out) = Command::new(bin).args(["query", "filetype"]).arg(path).output() {
+        if let Ok(out) = Command::new(bin)
+            .args(["query", "filetype"])
+            .arg(path)
+            .output()
+        {
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
                 if !s.is_empty() {
@@ -235,7 +297,12 @@ pub fn query_mime_type(path: &std::path::Path) -> String {
             }
         }
     }
-    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("md" | "markdown") => "text/markdown".into(),
         Some("txt" | "log" | "ini" | "cfg" | "conf") => "text/plain".into(),
         Some("json") => "application/json".into(),
@@ -270,7 +337,10 @@ impl ClipboardService for LinuxClipboardService {
         let Some(bin) = find_in_path("wl-paste") else {
             return Err(ServiceError::Unsupported("wl-paste not installed".into()));
         };
-        let out = Command::new(bin).arg("--no-newline").output().map_err(|e| ServiceError::Io(e.to_string()))?;
+        let out = Command::new(bin)
+            .arg("--no-newline")
+            .output()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
         if !out.status.success() {
             return Ok(None);
         }
@@ -283,12 +353,21 @@ impl ClipboardService for LinuxClipboardService {
         let Some(bin) = find_in_path("wl-copy") else {
             return Err(ServiceError::Unsupported("wl-copy not installed".into()));
         };
-        let mut child = Command::new(bin).stdin(Stdio::piped()).spawn().map_err(|e| ServiceError::Io(e.to_string()))?;
+        let mut child = Command::new(bin)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(text.as_bytes()).map_err(|e| ServiceError::Io(e.to_string()))?;
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
         }
         let status = child.wait().map_err(|e| ServiceError::Io(e.to_string()))?;
-        if status.success() { Ok(()) } else { Err(ServiceError::Io(format!("wl-copy exited {status}"))) }
+        if status.success() {
+            Ok(())
+        } else {
+            Err(ServiceError::Io(format!("wl-copy exited {status}")))
+        }
     }
 }
 
@@ -299,10 +378,18 @@ impl NetworkService for LinuxNetworkService {
         let Some(bin) = find_in_path("nmcli") else {
             return Err(ServiceError::Unsupported("nmcli not installed".into()));
         };
-        let radio = Command::new(&bin).args(["radio", "wifi"]).output().map_err(|e| ServiceError::Io(e.to_string()))?;
-        let dev = Command::new(&bin).args(["-t", "-f", "TYPE,STATE,CONNECTION", "device"]).output().map_err(|e| ServiceError::Io(e.to_string()))?;
+        let radio = Command::new(&bin)
+            .args(["radio", "wifi"])
+            .output()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
+        let dev = Command::new(&bin)
+            .args(["-t", "-f", "TYPE,STATE,CONNECTION", "device"])
+            .output()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
         if !dev.status.success() {
-            return Err(ServiceError::Io(String::from_utf8_lossy(&dev.stderr).trim().to_owned()));
+            return Err(ServiceError::Io(
+                String::from_utf8_lossy(&dev.stderr).trim().to_owned(),
+            ));
         }
         Ok(parse_nmcli_status(
             &String::from_utf8_lossy(&radio.stdout),
@@ -315,8 +402,15 @@ impl NetworkService for LinuxNetworkService {
             return Err(ServiceError::Unsupported("nmcli not installed".into()));
         };
         let arg = if enabled { "on" } else { "off" };
-        let status = Command::new(bin).args(["radio", "wifi", arg]).status().map_err(|e| ServiceError::Io(e.to_string()))?;
-        if status.success() { Ok(()) } else { Err(ServiceError::Io(format!("nmcli exited {status}"))) }
+        let status = Command::new(bin)
+            .args(["radio", "wifi", arg])
+            .status()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(ServiceError::Io(format!("nmcli exited {status}")))
+        }
     }
 }
 
@@ -335,7 +429,12 @@ pub fn parse_nmcli_status(radio_out: &str, device_out: &str) -> NetworkStatus {
             }
         }
     }
-    NetworkStatus { connected, wifi_enabled, active_connection, device_count }
+    NetworkStatus {
+        connected,
+        wifi_enabled,
+        active_connection,
+        device_count,
+    }
 }
 
 pub struct LinuxBluetoothService;
@@ -343,36 +442,70 @@ pub struct LinuxBluetoothService;
 impl BluetoothService for LinuxBluetoothService {
     fn status(&self) -> ServiceResult<BluetoothStatus> {
         let Some(bin) = find_in_path("bluetoothctl") else {
-            return Err(ServiceError::Unsupported("bluetoothctl not installed".into()));
+            return Err(ServiceError::Unsupported(
+                "bluetoothctl not installed".into(),
+            ));
         };
-        let show = Command::new(&bin).arg("show").output().map_err(|e| ServiceError::Io(e.to_string()))?;
+        let show = Command::new(&bin)
+            .arg("show")
+            .output()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
         if !show.status.success() {
-            return Err(ServiceError::Io(String::from_utf8_lossy(&show.stderr).trim().to_owned()));
+            return Err(ServiceError::Io(
+                String::from_utf8_lossy(&show.stderr).trim().to_owned(),
+            ));
         }
-        let paired = Command::new(&bin).args(["devices", "Paired"]).output().ok()
+        let paired = Command::new(&bin)
+            .args(["devices", "Paired"])
+            .output()
+            .ok()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();
-        Ok(parse_bluetoothctl_status(&String::from_utf8_lossy(&show.stdout), &paired))
+        Ok(parse_bluetoothctl_status(
+            &String::from_utf8_lossy(&show.stdout),
+            &paired,
+        ))
     }
 
     fn set_powered(&mut self, powered: bool) -> ServiceResult<()> {
         let Some(bin) = find_in_path("bluetoothctl") else {
-            return Err(ServiceError::Unsupported("bluetoothctl not installed".into()));
+            return Err(ServiceError::Unsupported(
+                "bluetoothctl not installed".into(),
+            ));
         };
         let arg = if powered { "on" } else { "off" };
-        let status = Command::new(bin).args(["power", arg]).status().map_err(|e| ServiceError::Io(e.to_string()))?;
-        if status.success() { Ok(()) } else { Err(ServiceError::Io(format!("bluetoothctl exited {status}"))) }
+        let status = Command::new(bin)
+            .args(["power", arg])
+            .status()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(ServiceError::Io(format!("bluetoothctl exited {status}")))
+        }
     }
 }
 
 pub fn parse_bluetoothctl_status(show_out: &str, paired_out: &str) -> BluetoothStatus {
-    let powered = show_out.lines().any(|l| l.trim().eq_ignore_ascii_case("Powered: yes"));
-    let discovering = show_out.lines().any(|l| l.trim().eq_ignore_ascii_case("Discovering: yes"));
+    let powered = show_out
+        .lines()
+        .any(|l| l.trim().eq_ignore_ascii_case("Powered: yes"));
+    let discovering = show_out
+        .lines()
+        .any(|l| l.trim().eq_ignore_ascii_case("Discovering: yes"));
     let paired_devices = paired_out
         .lines()
-        .filter_map(|l| l.strip_prefix("Device ").and_then(|r| r.split_once(' ')).map(|(_, name)| name.trim().to_owned()))
+        .filter_map(|l| {
+            l.strip_prefix("Device ")
+                .and_then(|r| r.split_once(' '))
+                .map(|(_, name)| name.trim().to_owned())
+        })
         .collect();
-    BluetoothStatus { powered, discovering, paired_devices }
+    BluetoothStatus {
+        powered,
+        discovering,
+        paired_devices,
+    }
 }
 
 pub struct LinuxPowerService;
@@ -385,7 +518,10 @@ impl PowerService for LinuxPowerService {
                 let p = entry.path();
                 let kind = fs::read_to_string(p.join("type")).unwrap_or_default();
                 if kind.trim().eq_ignore_ascii_case("Battery") {
-                    let cap = fs::read_to_string(p.join("capacity")).ok().and_then(|s| s.trim().parse::<u8>().ok()).map(|v| v.min(100));
+                    let cap = fs::read_to_string(p.join("capacity"))
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u8>().ok())
+                        .map(|v| v.min(100));
                     let st = fs::read_to_string(p.join("status")).unwrap_or_default();
                     let charging = st.trim().eq_ignore_ascii_case("Charging");
                     return Ok(PowerStatus {
@@ -398,9 +534,15 @@ impl PowerService for LinuxPowerService {
             }
         }
         if let Some(bin) = find_in_path("upower") {
-            let out = Command::new(bin).args(["-e"]).output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            let out = Command::new(bin)
+                .args(["-e"])
+                .output()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
             if out.status.success() {
-                if let Some(dev) = String::from_utf8_lossy(&out.stdout).lines().find(|l| l.contains("battery")) {
+                if let Some(dev) = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .find(|l| l.contains("battery"))
+                {
                     return Ok(PowerStatus {
                         on_battery: true,
                         percent: None,
@@ -410,7 +552,9 @@ impl PowerService for LinuxPowerService {
                 }
             }
         }
-        Err(ServiceError::Unsupported("no accessible battery sysfs or upower device".into()))
+        Err(ServiceError::Unsupported(
+            "no accessible battery sysfs or upower device".into(),
+        ))
     }
 }
 
@@ -419,7 +563,10 @@ pub struct LinuxAudioService;
 impl AudioService for LinuxAudioService {
     fn status(&self) -> ServiceResult<AudioStatus> {
         if let Some(bin) = find_in_path("wpctl") {
-            let out = Command::new(bin).args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            let out = Command::new(bin)
+                .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+                .output()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
             if out.status.success() {
                 if let Some(st) = parse_wpctl_volume(&String::from_utf8_lossy(&out.stdout)) {
                     return Ok(st);
@@ -427,9 +574,15 @@ impl AudioService for LinuxAudioService {
             }
         }
         if let Some(bin) = find_in_path("pactl") {
-            let vol = Command::new(&bin).args(["get-sink-volume", "@DEFAULT_SINK@"]).output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            let vol = Command::new(&bin)
+                .args(["get-sink-volume", "@DEFAULT_SINK@"])
+                .output()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
             if vol.status.success() {
-                let mute = Command::new(&bin).args(["get-sink-mute", "@DEFAULT_SINK@"]).output().ok()
+                let mute = Command::new(&bin)
+                    .args(["get-sink-mute", "@DEFAULT_SINK@"])
+                    .output()
+                    .ok()
                     .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                     .unwrap_or_default();
                 if let Some(st) = parse_pactl_volume(&String::from_utf8_lossy(&vol.stdout), &mute) {
@@ -437,35 +590,61 @@ impl AudioService for LinuxAudioService {
                 }
             }
         }
-        Err(ServiceError::Unsupported("no live PipeWire/PulseAudio sink reachable".into()))
+        Err(ServiceError::Unsupported(
+            "no live PipeWire/PulseAudio sink reachable".into(),
+        ))
     }
 
     fn set_volume_pct(&mut self, pct: u8) -> ServiceResult<()> {
         let clamped = pct.min(100);
         if let Some(bin) = find_in_path("wpctl") {
             let val = format!("{:.2}", clamped as f32 / 100.0);
-            let status = Command::new(bin).args(["set-volume", "@DEFAULT_AUDIO_SINK@", &val]).status().map_err(|e| ServiceError::Io(e.to_string()))?;
-            if status.success() { return Ok(()); }
+            let status = Command::new(bin)
+                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &val])
+                .status()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
+            if status.success() {
+                return Ok(());
+            }
         }
         if let Some(bin) = find_in_path("pactl") {
-            let status = Command::new(bin).args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{clamped}%")]).status().map_err(|e| ServiceError::Io(e.to_string()))?;
-            if status.success() { return Ok(()); }
+            let status = Command::new(bin)
+                .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{clamped}%")])
+                .status()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
+            if status.success() {
+                return Ok(());
+            }
         }
-        Err(ServiceError::Unsupported("no audio control backend available".into()))
+        Err(ServiceError::Unsupported(
+            "no audio control backend available".into(),
+        ))
     }
 
     fn set_muted(&mut self, muted: bool) -> ServiceResult<()> {
         if let Some(bin) = find_in_path("wpctl") {
             let arg = if muted { "1" } else { "0" };
-            let status = Command::new(bin).args(["set-mute", "@DEFAULT_AUDIO_SINK@", arg]).status().map_err(|e| ServiceError::Io(e.to_string()))?;
-            if status.success() { return Ok(()); }
+            let status = Command::new(bin)
+                .args(["set-mute", "@DEFAULT_AUDIO_SINK@", arg])
+                .status()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
+            if status.success() {
+                return Ok(());
+            }
         }
         if let Some(bin) = find_in_path("pactl") {
             let arg = if muted { "1" } else { "0" };
-            let status = Command::new(bin).args(["set-sink-mute", "@DEFAULT_SINK@", arg]).status().map_err(|e| ServiceError::Io(e.to_string()))?;
-            if status.success() { return Ok(()); }
+            let status = Command::new(bin)
+                .args(["set-sink-mute", "@DEFAULT_SINK@", arg])
+                .status()
+                .map_err(|e| ServiceError::Io(e.to_string()))?;
+            if status.success() {
+                return Ok(());
+            }
         }
-        Err(ServiceError::Unsupported("no audio mute backend available".into()))
+        Err(ServiceError::Unsupported(
+            "no audio mute backend available".into(),
+        ))
     }
 }
 
@@ -473,14 +652,22 @@ pub fn parse_wpctl_volume(out: &str) -> Option<AudioStatus> {
     let muted = out.contains("[MUTED]");
     let val_str = out.split_whitespace().nth(1)?;
     let val = val_str.parse::<f32>().ok()?;
-    Some(AudioStatus { volume_pct: (val * 100.0).round().clamp(0.0, 100.0) as u8, muted, default_sink: Some("@DEFAULT_AUDIO_SINK@".into()) })
+    Some(AudioStatus {
+        volume_pct: (val * 100.0).round().clamp(0.0, 100.0) as u8,
+        muted,
+        default_sink: Some("@DEFAULT_AUDIO_SINK@".into()),
+    })
 }
 
 pub fn parse_pactl_volume(vol_out: &str, mute_out: &str) -> Option<AudioStatus> {
     let pct_tok = vol_out.split_whitespace().find(|t| t.ends_with('%'))?;
     let pct = pct_tok.trim_end_matches('%').parse::<u16>().ok()?.min(100) as u8;
     let muted = mute_out.to_ascii_lowercase().contains("yes");
-    Some(AudioStatus { volume_pct: pct, muted, default_sink: Some("@DEFAULT_SINK@".into()) })
+    Some(AudioStatus {
+        volume_pct: pct,
+        muted,
+        default_sink: Some("@DEFAULT_SINK@".into()),
+    })
 }
 
 pub struct LinuxAutostartService;
@@ -518,16 +705,27 @@ pub fn parse_autostart_desktop(file: &str, content: &str) -> Option<AutostartEnt
     for line in content.lines() {
         let t = line.trim();
         if let Some(v) = t.strip_prefix("Name=") {
-            if name.is_none() { name = Some(v.to_owned()); }
+            if name.is_none() {
+                name = Some(v.to_owned());
+            }
         } else if let Some(v) = t.strip_prefix("Exec=") {
             exec = Some(v.to_owned());
         } else if let Some(v) = t.strip_prefix("Hidden=") {
-            if v.eq_ignore_ascii_case("true") { enabled = false; }
+            if v.eq_ignore_ascii_case("true") {
+                enabled = false;
+            }
         } else if let Some(v) = t.strip_prefix("X-GNOME-Autostart-enabled=") {
-            if v.eq_ignore_ascii_case("false") { enabled = false; }
+            if v.eq_ignore_ascii_case("false") {
+                enabled = false;
+            }
         }
     }
-    Some(AutostartEntry { name: name?, exec: exec?, desktop_file: file.to_owned(), enabled })
+    Some(AutostartEntry {
+        name: name?,
+        exec: exec?,
+        desktop_file: file.to_owned(),
+        enabled,
+    })
 }
 
 pub struct LinuxRecentDocsService;
@@ -551,9 +749,13 @@ pub fn parse_xbel_recent(xml: &str, limit: usize) -> Vec<RecentDocEntry> {
         if out.len() >= limit {
             break;
         }
-        let Some(href_start) = chunk.find("href=\"") else { continue };
+        let Some(href_start) = chunk.find("href=\"") else {
+            continue;
+        };
         let rest = &chunk[href_start + 6..];
-        let Some(href_end) = rest.find('"') else { continue };
+        let Some(href_end) = rest.find('"') else {
+            continue;
+        };
         let uri = rest[..href_end].to_owned();
         let mime_type = chunk.find("mime:mime-type type=\"").and_then(|pos| {
             let r = &chunk[pos + 21..];
@@ -591,7 +793,8 @@ pub fn probe_service_capabilities() -> ServiceCapabilities {
         autostart: std::env::var_os("HOME")
             .is_some_and(|h| std::path::Path::new(&h).join(".config/autostart").is_dir())
             || std::path::Path::new("/etc/xdg/autostart").is_dir(),
-        recent_docs: std::env::var_os("XDG_DATA_HOME").is_some() || std::env::var_os("HOME").is_some(),
+        recent_docs: std::env::var_os("XDG_DATA_HOME").is_some()
+            || std::env::var_os("HOME").is_some(),
         at_spi_bus: at_spi_bus_available(),
     }
 }
@@ -627,13 +830,17 @@ pub fn linux_service_registry() -> ServiceRegistry {
 }
 
 pub fn parse_os_release(text: &str) -> Option<String> {
-    text.lines()
-        .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|r| r.trim().trim_matches('"').to_owned()))
+    text.lines().find_map(|l| {
+        l.strip_prefix("PRETTY_NAME=")
+            .map(|r| r.trim().trim_matches('"').to_owned())
+    })
 }
 
 pub fn parse_cpu_model(text: &str) -> Option<String> {
     for line in text.lines() {
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let key = k.trim();
         if key == "model name" || key == "Hardware" || key == "CPU implementer" {
             let val = v.trim();
@@ -660,8 +867,14 @@ mod tests {
 
     #[test]
     fn parses_linux_system_info_and_roundtrips_settings() {
-        assert_eq!(parse_os_release("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"").as_deref(), Some("Debian GNU/Linux 13 (trixie)"));
-        assert_eq!(parse_cpu_model("model name\t: ARMv9").as_deref(), Some("ARMv9"));
+        assert_eq!(
+            parse_os_release("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"").as_deref(),
+            Some("Debian GNU/Linux 13 (trixie)")
+        );
+        assert_eq!(
+            parse_cpu_model("model name\t: ARMv9").as_deref(),
+            Some("ARMv9")
+        );
         assert_eq!(parse_mem_total_mib("MemTotal: 16384000 kB"), Some(16000));
 
         let path = std::env::temp_dir().join(format!("dl_svc_cfg_{}.toml", std::process::id()));
@@ -683,12 +896,18 @@ mod tests {
 
     #[test]
     fn parses_network_bluetooth_audio_autostart_and_xbel_fixtures() {
-        let net = parse_nmcli_status("enabled\n", "wifi:connected:HomeNet\nethernet:unavailable:--\n");
+        let net = parse_nmcli_status(
+            "enabled\n",
+            "wifi:connected:HomeNet\nethernet:unavailable:--\n",
+        );
         assert!(net.wifi_enabled && net.connected);
         assert_eq!(net.active_connection.as_deref(), Some("HomeNet"));
         assert_eq!(net.device_count, 2);
 
-        let bt = parse_bluetoothctl_status("Controller XX\n\tPowered: yes\n\tDiscovering: no\n", "Device AA:BB Keyboard\nDevice CC:DD Headset\n");
+        let bt = parse_bluetoothctl_status(
+            "Controller XX\n\tPowered: yes\n\tDiscovering: no\n",
+            "Device AA:BB Keyboard\nDevice CC:DD Headset\n",
+        );
         assert!(bt.powered && !bt.discovering);
         assert_eq!(bt.paired_devices, vec!["Keyboard", "Headset"]);
 
@@ -696,11 +915,19 @@ mod tests {
         assert_eq!(wp.volume_pct, 65);
         assert!(wp.muted);
 
-        let pa = parse_pactl_volume("Volume: front-left: 42598 /  65% / -11.20 dB\n", "Mute: no\n").unwrap();
+        let pa = parse_pactl_volume(
+            "Volume: front-left: 42598 /  65% / -11.20 dB\n",
+            "Mute: no\n",
+        )
+        .unwrap();
         assert_eq!(pa.volume_pct, 65);
         assert!(!pa.muted);
 
-        let auto = parse_autostart_desktop("/etc/xdg/autostart/foo.desktop", "[Desktop Entry]\nName=Foo\nExec=/usr/bin/foo\nHidden=false\n").unwrap();
+        let auto = parse_autostart_desktop(
+            "/etc/xdg/autostart/foo.desktop",
+            "[Desktop Entry]\nName=Foo\nExec=/usr/bin/foo\nHidden=false\n",
+        )
+        .unwrap();
         assert_eq!(auto.name, "Foo");
         assert!(auto.enabled);
 

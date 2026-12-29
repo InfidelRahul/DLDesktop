@@ -297,11 +297,19 @@ impl TextBuffer {
 
     pub fn handle_ime(&mut self, ev: ImeEvent) -> bool {
         match ev {
-            ImeEvent::Preedit { text, cursor_start, cursor_end } => {
+            ImeEvent::Preedit {
+                text,
+                cursor_start,
+                cursor_end,
+            } => {
                 if text.is_empty() {
                     self.preedit = None;
                 } else {
-                    self.preedit = Some(PreeditState { text, cursor_start, cursor_end });
+                    self.preedit = Some(PreeditState {
+                        text,
+                        cursor_start,
+                        cursor_end,
+                    });
                 }
                 true
             }
@@ -310,9 +318,15 @@ impl TextBuffer {
                 self.insert_text(&committed, None);
                 true
             }
-            ImeEvent::DeleteSurrounding { before_chars, after_chars } => {
+            ImeEvent::DeleteSurrounding {
+                before_chars,
+                after_chars,
+            } => {
                 let start = self.cursor.saturating_sub(before_chars);
-                let end = self.cursor.saturating_add(after_chars).min(self.char_count());
+                let end = self
+                    .cursor
+                    .saturating_add(after_chars)
+                    .min(self.char_count());
                 if start < end {
                     self.anchor = Some(start);
                     self.cursor = end;
@@ -421,7 +435,10 @@ impl TextBuffer {
 }
 
 fn char_to_byte(s: &str, char_idx: usize) -> usize {
-    s.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(s.len())
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(b, _)| b)
+        .unwrap_or(s.len())
 }
 
 /// Returns `true` for strong right-to-left characters (Hebrew, Arabic, Syriac,
@@ -504,9 +521,16 @@ pub fn reorder_bidi_runs(text: &str, base: TextDirection) -> String {
             return text.to_owned();
         }
         #[derive(Clone, Copy, PartialEq, Eq)]
-        enum RunDir { Ltr, Rtl }
+        enum RunDir {
+            Ltr,
+            Rtl,
+        }
         let mut runs: Vec<(RunDir, String)> = Vec::new();
-        let default_dir = if base.is_rtl() { RunDir::Rtl } else { RunDir::Ltr };
+        let default_dir = if base.is_rtl() {
+            RunDir::Rtl
+        } else {
+            RunDir::Ltr
+        };
         for ch in text.chars() {
             let dir = if is_rtl_char(ch) {
                 RunDir::Rtl
@@ -562,7 +586,11 @@ mod tests {
         assert_eq!(buf.text(), "llo\nworld");
 
         // IME preedit + Unicode commit
-        assert!(buf.handle_ime(ImeEvent::Preedit { text: "日本語".into(), cursor_start: 0, cursor_end: 3 }));
+        assert!(buf.handle_ime(ImeEvent::Preedit {
+            text: "日本語".into(),
+            cursor_start: 0,
+            cursor_end: 3
+        }));
         assert!(buf.display_with_preedit().starts_with("日本語llo"));
         assert!(buf.handle_ime(ImeEvent::Commit("é".into())));
         assert!(buf.text().starts_with("éllo"));
@@ -576,12 +604,24 @@ mod tests {
 
     #[test]
     fn bidi_detection_and_multilingual_scripts_preserve_integrity() {
-        assert_eq!(detect_paragraph_direction("Hello world"), TextDirection::Ltr);
+        assert_eq!(
+            detect_paragraph_direction("Hello world"),
+            TextDirection::Ltr
+        );
         assert_eq!(detect_paragraph_direction("नमस्ते दुनिया"), TextDirection::Ltr);
-        assert_eq!(detect_paragraph_direction("مرحبا بالعالم"), TextDirection::Rtl);
+        assert_eq!(
+            detect_paragraph_direction("مرحبا بالعالم"),
+            TextDirection::Rtl
+        );
         assert_eq!(detect_paragraph_direction("שלום עולם"), TextDirection::Rtl);
-        assert_eq!(detect_paragraph_direction("  123 مرحبا"), TextDirection::Rtl);
-        assert_eq!(detect_paragraph_direction("日本語テスト"), TextDirection::Ltr);
+        assert_eq!(
+            detect_paragraph_direction("  123 مرحبا"),
+            TextDirection::Rtl
+        );
+        assert_eq!(
+            detect_paragraph_direction("日本語テスト"),
+            TextDirection::Ltr
+        );
 
         // Mixed RTL base sentence keeps embedded LTR run intact while reversing RTL order.
         let mixed = reorder_bidi_runs("مرحبا DLDesktop", TextDirection::Rtl);

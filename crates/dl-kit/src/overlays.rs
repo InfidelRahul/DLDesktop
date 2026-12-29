@@ -32,7 +32,13 @@ pub struct MenuItem {
     pub has_submenu: bool,
 }
 
-pub fn draw_menu(canvas: &mut Canvas, origin: (i32, i32), width: u32, items: &[MenuItem], theme: &KitTheme) -> Vec<HitEntry<u32>> {
+pub fn draw_menu(
+    canvas: &mut Canvas,
+    origin: (i32, i32),
+    width: u32,
+    items: &[MenuItem],
+    theme: &KitTheme,
+) -> Vec<HitEntry<u32>> {
     let row_h = 32u32;
     let pad = 6u32;
     let height = pad * 2 + items.len() as u32 * row_h;
@@ -45,39 +51,95 @@ pub fn draw_menu(canvas: &mut Canvas, origin: (i32, i32), width: u32, items: &[M
     let mut y = origin.1 + pad as i32;
     for item in items {
         let r = Rect::new(origin.0 + 6, y, width.saturating_sub(12), row_h);
-        let fg = if item.disabled { theme.tokens.text_tertiary } else { theme.tokens.text_primary };
+        let fg = if item.disabled {
+            theme.tokens.text_tertiary
+        } else {
+            theme.tokens.text_primary
+        };
         let mut tx = r.x + 8;
         if let Some(ic) = item.icon {
-            crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(tx, r.y + 9, 14, 14), s), ic, fg);
+            crate::icon_system::draw_bootstrap_compat(
+                canvas,
+                sr(Rect::new(tx, r.y + 9, 14, 14), s),
+                ic,
+                fg,
+            );
             tx += 20;
         }
         let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 12.0 * sf);
-        canvas.draw_text_ttf(tx * s, ly, &item.label, fg, FontFace::Sans, 12.0 * sf, Some(r.width.saturating_sub(72) * s as u32));
+        canvas.draw_text_ttf(
+            tx * s,
+            ly,
+            &item.label,
+            fg,
+            FontFace::Sans,
+            12.0 * sf,
+            Some(r.width.saturating_sub(72) * s as u32),
+        );
         if let Some(sc) = &item.shortcut {
-            canvas.draw_text_ttf((r.right() - 46) * s, ly, sc, theme.tokens.text_tertiary, FontFace::Mono, 10.0 * sf, Some(40 * s as u32));
+            canvas.draw_text_ttf(
+                (r.right() - 46) * s,
+                ly,
+                sc,
+                theme.tokens.text_tertiary,
+                FontFace::Mono,
+                10.0 * sf,
+                Some(40 * s as u32),
+            );
         } else if item.has_submenu {
-            crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(r.right() - 18, r.y + 10, 12, 12), s), BootstrapIcon::ChevronRight, theme.tokens.text_secondary);
+            crate::icon_system::draw_bootstrap_compat(
+                canvas,
+                sr(Rect::new(r.right() - 18, r.y + 10, 12, 12), s),
+                BootstrapIcon::ChevronRight,
+                theme.tokens.text_secondary,
+            );
         }
         if item.separator_after {
-            canvas.fill_rect(sr(Rect::new(r.x + 4, r.bottom() - 1, r.width.saturating_sub(8), 1), s), theme.divider);
+            canvas.fill_rect(
+                sr(
+                    Rect::new(r.x + 4, r.bottom() - 1, r.width.saturating_sub(8), 1),
+                    s,
+                ),
+                theme.divider,
+            );
         }
         if !item.disabled {
-            hits.push(HitEntry { rect: r, action: item.id });
+            hits.push(HitEntry {
+                rect: r,
+                action: item.id,
+            });
         }
         y += row_h as i32;
     }
     hits
 }
 
-pub fn draw_tooltip(canvas: &mut Canvas, anchor_top_center: (i32, i32), text: &str, theme: &KitTheme) {
+pub fn draw_tooltip(
+    canvas: &mut Canvas,
+    anchor_top_center: (i32, i32),
+    text: &str,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
     let sans = FontAtlas::for_face(FontFace::SansBold);
     let tw = (sans.measure_width(text, 11.0 * sf).ceil() as i32 / s).max(24) as u32 + 16;
     let th = 24u32;
-    let r = Rect::new(anchor_top_center.0 - (tw / 2) as i32, anchor_top_center.1 - th as i32 - 6, tw, th);
+    let r = Rect::new(
+        anchor_top_center.0 - (tw / 2) as i32,
+        anchor_top_center.1 - th as i32 - 6,
+        tw,
+        th,
+    );
     draw_popover(canvas, r, theme);
-    canvas.draw_text_ttf_centered(sr(r, s), text, theme.tokens.text_primary, FontFace::SansBold, 11.0 * sf, false);
+    canvas.draw_text_ttf_centered(
+        sr(r, s),
+        text,
+        theme.tokens.text_primary,
+        FontFace::SansBold,
+        11.0 * sf,
+        false,
+    );
 }
 
 pub fn draw_typed_dialog(
@@ -90,9 +152,19 @@ pub fn draw_typed_dialog(
     primary: &str,
     theme: &KitTheme,
 ) -> (Rect, Rect, Rect) {
-    let (dlg, sec_r, pri_r) = crate::widgets::draw_dialog(canvas, viewport, title, body, secondary, primary, theme);
+    let (dlg, sec_r, pri_r) =
+        crate::widgets::draw_dialog(canvas, viewport, title, body, secondary, primary, theme);
     if kind == DialogKind::Destructive {
-        draw_button_variant(canvas, pri_r, primary, None, ButtonVariant::Destructive, false, WidgetState::default(), theme);
+        draw_button_variant(
+            canvas,
+            pri_r,
+            primary,
+            None,
+            ButtonVariant::Destructive,
+            false,
+            WidgetState::default(),
+            theme,
+        );
     }
     (dlg, sec_r, pri_r)
 }
@@ -104,7 +176,12 @@ pub fn draw_sheet(canvas: &mut Canvas, viewport: Rect, height: u32, theme: &KitT
     draw_popover(canvas, r, theme);
     // Grab handle pill at top center for touch drag dismiss.
     let handle = Rect::new(r.x + (r.width as i32 - 44) / 2, r.y + 8, 44, 4);
-    canvas.fill_rounded_rect(sr(handle, theme.scale), 2.0 * theme.scale as f32, theme.divider, None);
+    canvas.fill_rounded_rect(
+        sr(handle, theme.scale),
+        2.0 * theme.scale as f32,
+        theme.divider,
+        None,
+    );
     r
 }
 

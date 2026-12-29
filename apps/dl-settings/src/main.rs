@@ -59,8 +59,12 @@ fn parse_hardware_modes_text(text: &str) -> Vec<HardwareMode> {
     for raw in text.lines() {
         let token = raw.trim().split_whitespace().next().unwrap_or("");
         let (res_part, hz_part) = token.split_once('@').unwrap_or((token, "60"));
-        let Some((ws, hs)) = res_part.split_once('x') else { continue };
-        let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) else { continue };
+        let Some((ws, hs)) = res_part.split_once('x') else {
+            continue;
+        };
+        let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) else {
+            continue;
+        };
         if w < 320 || h < 240 {
             continue;
         }
@@ -68,7 +72,11 @@ fn parse_hardware_modes_text(text: &str) -> Vec<HardwareMode> {
         if let Some(existing) = modes.iter_mut().find(|m| m.width == w && m.height == h) {
             existing.refresh_hz = existing.refresh_hz.max(hz);
         } else {
-            modes.push(HardwareMode { width: w, height: h, refresh_hz: hz });
+            modes.push(HardwareMode {
+                width: w,
+                height: h,
+                refresh_hz: hz,
+            });
         }
     }
     modes.sort_by(|a, b| {
@@ -92,7 +100,10 @@ fn load_hardware_modes(active: HardwareMode) -> Vec<HardwareMode> {
                 core::mem::swap(&mut m.width, &mut m.height);
             }
         }
-        if let Some(existing) = modes.iter_mut().find(|m| m.width == active.width && m.height == active.height) {
+        if let Some(existing) = modes
+            .iter_mut()
+            .find(|m| m.width == active.width && m.height == active.height)
+        {
             existing.refresh_hz = existing.refresh_hz.max(active.refresh_hz);
         } else {
             modes.push(active);
@@ -338,7 +349,9 @@ pub fn parse_settings(text: &str) -> DlSettings {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let key = k.trim();
         let val = v.trim().trim_matches('"');
         match key {
@@ -465,7 +478,11 @@ impl SettingsApp {
             logical_w: 715,
             logical_h: 620,
             scale: 1,
-            active_hw_mode: HardwareMode { width: 0, height: 0, refresh_hz: 60 },
+            active_hw_mode: HardwareMode {
+                width: 0,
+                height: 0,
+                refresh_hz: 60,
+            },
             hit_targets: Vec::new(),
         }
     }
@@ -493,7 +510,9 @@ impl SettingsApp {
     }
 
     fn update_opacity_from_x(&mut self, x: i32, commit: bool) -> bool {
-        let Some(sr) = self.slider_rect else { return false };
+        let Some(sr) = self.slider_rect else {
+            return false;
+        };
         let t = ((x - sr.x) as f32 / sr.width.max(1) as f32).clamp(0.0, 1.0);
         let pct = (OPACITY_MIN as f32 + t * (OPACITY_MAX - OPACITY_MIN) as f32).round() as u8;
         let changed = pct != self.settings.glass_opacity_pct;
@@ -535,7 +554,10 @@ impl SettingsApp {
                 self.settings.scale_override = DisplayScaleOverride::Auto.id();
                 self.active_hw_mode = mode;
                 request_hardware_mode_switch(mode);
-                self.save(&format!("Hardware mode {}x{} requested", mode.width, mode.height));
+                self.save(&format!(
+                    "Hardware mode {}x{} requested",
+                    mode.width, mode.height
+                ));
             }
             HitTarget::ScaleOverride(ov) => {
                 self.settings.resolution_preset = DisplayPreset::Standard720.id();
@@ -574,7 +596,13 @@ impl SettingsApp {
 
     fn handle_tap(&mut self, x: i32, y: i32) -> bool {
         let p = Point { x, y };
-        if let Some((_, target)) = self.hit_targets.iter().rev().find(|(r, _)| r.contains(p)).cloned() {
+        if let Some((_, target)) = self
+            .hit_targets
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(p))
+            .cloned()
+        {
             self.apply_hit(target);
             return true;
         }
@@ -594,7 +622,14 @@ fn overlaps_v(r: Rect, top: i32, bottom: i32) -> bool {
     r.bottom() > top && r.y < bottom
 }
 
-fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, accent: ColorRgba, off_bg: ColorRgba, s: i32) {
+fn draw_slider(
+    canvas: &mut Canvas,
+    track_area: Rect,
+    frac: f32,
+    accent: ColorRgba,
+    off_bg: ColorRgba,
+    s: i32,
+) {
     let sf = s as f32;
     let th = 4u32;
     let ty = track_area.y + ((track_area.height.saturating_sub(th)) / 2) as i32;
@@ -602,12 +637,22 @@ fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, accent: ColorRg
     canvas.fill_rounded_rect(sr(track, s), 2.0 * sf, off_bg, None);
     let fill_w = ((track_area.width as f32) * frac.clamp(0.0, 1.0)).round() as u32;
     if fill_w > 0 {
-        canvas.fill_rounded_rect(sr(Rect::new(track.x, track.y, fill_w, th), s), 2.0 * sf, accent, None);
+        canvas.fill_rounded_rect(
+            sr(Rect::new(track.x, track.y, fill_w, th), s),
+            2.0 * sf,
+            accent,
+            None,
+        );
     }
     let knob_d = 15u32;
     let kx = track.x + fill_w as i32 - (knob_d / 2) as i32;
     let ky = track_area.y + ((track_area.height.saturating_sub(knob_d)) / 2) as i32;
-    let knob = Rect::new(kx.clamp(track.x - 2, track.right() - knob_d as i32 + 2), ky, knob_d, knob_d);
+    let knob = Rect::new(
+        kx.clamp(track.x - 2, track.right() - knob_d as i32 + 2),
+        ky,
+        knob_d,
+        knob_d,
+    );
     canvas.fill_rounded_rect_shadow(sr(knob, s), knob_d as f32 * 0.5 * sf, 4.0 * sf, s, 96);
     canvas.fill_rounded_rect_gradient(
         sr(knob, s),
@@ -638,7 +683,11 @@ impl WaylandApp for SettingsApp {
 
     fn on_output_mode(&mut self, width: u32, height: u32, refresh_hz: u32) {
         if width >= 320 && height >= 240 {
-            self.active_hw_mode = HardwareMode { width, height, refresh_hz: refresh_hz.max(30) };
+            self.active_hw_mode = HardwareMode {
+                width,
+                height,
+                refresh_hz: refresh_hz.max(30),
+            };
         }
     }
 
@@ -704,7 +753,10 @@ impl WaylandApp for SettingsApp {
                 }
                 false
             }
-            AppEvent::Key { keycode, pressed: true } => {
+            AppEvent::Key {
+                keycode,
+                pressed: true,
+            } => {
                 if !self.search_focused {
                     return false;
                 }
@@ -727,7 +779,9 @@ impl WaylandApp for SettingsApp {
                         true
                     }
                     code => {
-                        if let Some(ch) = dl_kit::runtime::event::keycode::evdev_to_char(code, false) {
+                        if let Some(ch) =
+                            dl_kit::runtime::event::keycode::evdev_to_char(code, false)
+                        {
                             if self.search_query.len() < 32 {
                                 self.search_query.push(ch);
                                 if let Some(&first) = self.filtered_pages().first() {
@@ -775,7 +829,10 @@ impl WaylandApp for SettingsApp {
         let bold = FontAtlas::for_face(FontFace::SansBold);
 
         // Horizon Glass Settings hierarchy: frosted translucent rail + clean content pane.
-        let pct = self.settings.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX) as u16;
+        let pct = self
+            .settings
+            .glass_opacity_pct
+            .clamp(OPACITY_MIN, OPACITY_MAX) as u16;
         let side_a = ((pct * 150) / 100 + 28).clamp(42, 206) as u8;
         let bg = if dark {
             ColorRgba::rgba(24, 26, 32, 240)
@@ -836,7 +893,11 @@ impl WaylandApp for SettingsApp {
         let hdr_h = if spacious { 50i32 } else { 38i32 };
         let hdr_rect = Rect::new(content_x, cursor_y, content_w, hdr_h as u32);
         if overlaps_v(hdr_rect, view_top, view_bot) {
-            let title_max_w = if spacious { content_w.saturating_sub(280) } else { content_w };
+            let title_max_w = if spacious {
+                content_w.saturating_sub(280)
+            } else {
+                content_w
+            };
             canvas.draw_text_ttf(
                 content_x * s,
                 cursor_y * s,
@@ -858,10 +919,20 @@ impl WaylandApp for SettingsApp {
             if spacious {
                 let sw = 260u32;
                 let sh = 26u32;
-                let sbox = Rect::new(content_x + content_w as i32 - sw as i32, cursor_y + 2, sw, sh);
-                let sborder = if self.search_focused { Some(t.accent) } else { border };
+                let sbox = Rect::new(
+                    content_x + content_w as i32 - sw as i32,
+                    cursor_y + 2,
+                    sw,
+                    sh,
+                );
+                let sborder = if self.search_focused {
+                    Some(t.accent)
+                } else {
+                    border
+                };
                 canvas.fill_rounded_rect(sr(sbox, s), 13.0 * sf, pill_off, sborder);
-                dl_kit::draw_bootstrap_compat(canvas, 
+                dl_kit::draw_bootstrap_compat(
+                    canvas,
                     sr(Rect::new(sbox.x + 10, sbox.y + 6, 14, 14), s),
                     BootstrapIcon::Search,
                     t.text_secondary,
@@ -876,7 +947,11 @@ impl WaylandApp for SettingsApp {
                     (sbox.x + 30) * s,
                     qty,
                     qtext,
-                    if self.search_query.is_empty() { t.text_secondary } else { t.text_primary },
+                    if self.search_query.is_empty() {
+                        t.text_secondary
+                    } else {
+                        t.text_primary
+                    },
                     FontFace::Sans,
                     11.5 * sf,
                     Some((sbox.width.saturating_sub(38)) * s as u32),
@@ -892,7 +967,11 @@ impl WaylandApp for SettingsApp {
                 let show_side_preview = spacious;
                 let prev_w = 340u32;
                 let prev_h = 220u32;
-                let left_w = if show_side_preview { content_w.saturating_sub(prev_w + 18) } else { content_w };
+                let left_w = if show_side_preview {
+                    content_w.saturating_sub(prev_w + 18)
+                } else {
+                    content_w
+                };
 
                 // Theme Mode: Light / Dark / Auto pills (100x30 on spacious).
                 let lbl = Rect::new(content_x, cursor_y, left_w, 18);
@@ -925,17 +1004,35 @@ impl WaylandApp for SettingsApp {
                     let r = Rect::new(content_x + (i as u32 * (pw + gap)) as i32, py, pw, 30);
                     let active = self.settings.theme_pref == pref;
                     if overlaps_v(r, view_top, view_bot) {
-                        canvas.fill_rounded_rect(sr(r, s), 15.0 * sf, if active { t.accent } else { pill_off }, border);
-                        let fg = if active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
+                        canvas.fill_rounded_rect(
+                            sr(r, s),
+                            15.0 * sf,
+                            if active { t.accent } else { pill_off },
+                            border,
+                        );
+                        let fg = if active {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else {
+                            t.text_primary
+                        };
                         let tx = r.x + 10;
-                        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(tx, r.y + 8, 14, 14), s), icon, fg);
+                        dl_kit::draw_bootstrap_compat(
+                            canvas,
+                            sr(Rect::new(tx, r.y + 8, 14, 14), s),
+                            icon,
+                            fg,
+                        );
                         let ty = sans.centered_text_y(r.y * s, r.height * s as u32, 11.5 * sf);
                         canvas.draw_text_ttf(
                             (tx + 18) * s,
                             ty,
                             label,
                             fg,
-                            if active { FontFace::SansBold } else { FontFace::Sans },
+                            if active {
+                                FontFace::SansBold
+                            } else {
+                                FontFace::Sans
+                            },
                             11.5 * sf,
                             Some((r.width.saturating_sub(32)) * s as u32),
                         );
@@ -949,12 +1046,17 @@ impl WaylandApp for SettingsApp {
                     let p_sr = sr(prev, s);
                     canvas.draw_wallpaper_variant(p_sr, dark, self.settings.wallpaper_id);
                     canvas.fill_rounded_rect(p_sr, 11.0 * sf, ColorRgba::rgba(0, 0, 0, 0), border);
-                    let tb_a = ((self.settings.glass_opacity_pct as u16 * 120) / 100).min(200) as u8;
+                    let tb_a =
+                        ((self.settings.glass_opacity_pct as u16 * 120) / 100).min(200) as u8;
                     let mtb_h = if prev.width >= 260 { 14 } else { 10 };
                     canvas.fill_rounded_rect(
                         sr(Rect::new(prev.x, prev.y, prev.width, mtb_h), s),
                         0.0,
-                        if dark { ColorRgba::rgba(12, 18, 42, tb_a) } else { ColorRgba::rgba(255, 255, 255, tb_a) },
+                        if dark {
+                            ColorRgba::rgba(12, 18, 42, tb_a)
+                        } else {
+                            ColorRgba::rgba(255, 255, 255, tb_a)
+                        },
                         None,
                     );
                     let mw = Rect::new(
@@ -964,11 +1066,16 @@ impl WaylandApp for SettingsApp {
                         prev.height * 52 / 100,
                     );
                     canvas.fill_rounded_rect_shadow(sr(mw, s), 7.0 * sf, 6.0 * sf, 3 * s, 82);
-                    let win_a = ((self.settings.glass_opacity_pct as u16 * 245) / 100).clamp(110, 245) as u8;
+                    let win_a = ((self.settings.glass_opacity_pct as u16 * 245) / 100)
+                        .clamp(110, 245) as u8;
                     canvas.fill_rounded_rect(
                         sr(mw, s),
                         7.0 * sf,
-                        if dark { ColorRgba::rgba(26, 30, 42, win_a) } else { ColorRgba::rgba(248, 248, 252, win_a) },
+                        if dark {
+                            ColorRgba::rgba(26, 30, 42, win_a)
+                        } else {
+                            ColorRgba::rgba(248, 248, 252, win_a)
+                        },
                         Some(t.accent),
                     );
                     let dd = if prev.width >= 260 { 6 } else { 5 };
@@ -981,7 +1088,15 @@ impl WaylandApp for SettingsApp {
                     .enumerate()
                     {
                         canvas.fill_rounded_rect(
-                            sr(Rect::new(mw.x + 8 + (di as i32) * (dd as i32 + 4), mw.y + 6, dd, dd), s),
+                            sr(
+                                Rect::new(
+                                    mw.x + 8 + (di as i32) * (dd as i32 + 4),
+                                    mw.y + 6,
+                                    dd,
+                                    dd,
+                                ),
+                                s,
+                            ),
                             dd as f32 * 0.5 * sf,
                             col,
                             None,
@@ -994,7 +1109,8 @@ impl WaylandApp for SettingsApp {
                         prev.width * 2 / 3,
                         md_h,
                     );
-                    let dk_a = ((self.settings.glass_opacity_pct as u16 * 125) / 100).clamp(24, 210) as u8;
+                    let dk_a =
+                        ((self.settings.glass_opacity_pct as u16 * 125) / 100).clamp(24, 210) as u8;
                     canvas.fill_rounded_rect(
                         sr(md, s),
                         7.0 * sf,
@@ -1006,9 +1122,16 @@ impl WaylandApp for SettingsApp {
                     let mi_step = (md.width.saturating_sub(16)) / icon_cnt;
                     for di in 0..icon_cnt {
                         canvas.fill_rounded_rect(
-                            sr(Rect::new(md.x + 9 + (di * mi_step) as i32, md.y + 4, mi_s, mi_s), s),
+                            sr(
+                                Rect::new(md.x + 9 + (di * mi_step) as i32, md.y + 4, mi_s, mi_s),
+                                s,
+                            ),
                             3.5 * sf,
-                            if di == 0 { t.accent } else { ColorRgba::rgba(255, 255, 255, 224) },
+                            if di == 0 {
+                                t.accent
+                            } else {
+                                ColorRgba::rgba(255, 255, 255, 224)
+                            },
                             None,
                         );
                     }
@@ -1042,15 +1165,36 @@ impl WaylandApp for SettingsApp {
                     ((left_w.saturating_sub(sw_d)) / 7).clamp(24, 36)
                 };
                 for (i, ac) in AccentColor::ALL.into_iter().enumerate() {
-                    let sr_rect = Rect::new(content_x + (i as u32 * sw_step) as i32, sy, sw_d, sw_d);
+                    let sr_rect =
+                        Rect::new(content_x + (i as u32 * sw_step) as i32, sy, sw_d, sw_d);
                     if overlaps_v(sr_rect, view_top, view_bot) {
                         if self.settings.accent == ac {
-                            let ring = Rect::new(sr_rect.x - 3, sr_rect.y - 3, sr_rect.width + 6, sr_rect.height + 6);
-                            canvas.fill_rounded_rect(sr(ring, s), (sw_d as f32 * 0.5 + 3.0) * sf, ColorRgba::rgba(255, 255, 255, 0), Some(ac.color(mode)));
+                            let ring = Rect::new(
+                                sr_rect.x - 3,
+                                sr_rect.y - 3,
+                                sr_rect.width + 6,
+                                sr_rect.height + 6,
+                            );
+                            canvas.fill_rounded_rect(
+                                sr(ring, s),
+                                (sw_d as f32 * 0.5 + 3.0) * sf,
+                                ColorRgba::rgba(255, 255, 255, 0),
+                                Some(ac.color(mode)),
+                            );
                         }
-                        canvas.fill_rounded_rect(sr(sr_rect, s), (sw_d as f32 * 0.5) * sf, ac.color(mode), Some(ColorRgba::rgba(255, 255, 255, 92)));
+                        canvas.fill_rounded_rect(
+                            sr(sr_rect, s),
+                            (sw_d as f32 * 0.5) * sf,
+                            ac.color(mode),
+                            Some(ColorRgba::rgba(255, 255, 255, 92)),
+                        );
                         self.hit_targets.push((
-                            Rect::new(sr_rect.x - 4, sr_rect.y - 4, sr_rect.width + 8, sr_rect.height + 8),
+                            Rect::new(
+                                sr_rect.x - 4,
+                                sr_rect.y - 4,
+                                sr_rect.width + 8,
+                                sr_rect.height + 8,
+                            ),
                             HitTarget::Accent(ac),
                         ));
                     }
@@ -1085,12 +1229,22 @@ impl WaylandApp for SettingsApp {
                             tr_sr,
                             9.0 * sf,
                             ColorRgba::rgba(0, 0, 0, 0),
-                            Some(if sel { t.accent } else { ColorRgba::rgba(255, 255, 255, 90) }),
+                            Some(if sel {
+                                t.accent
+                            } else {
+                                ColorRgba::rgba(255, 255, 255, 90)
+                            }),
                         );
                         if sel {
                             let chk = Rect::new(tr.right() - 22, tr.bottom() - 22, 18, 18);
-                            canvas.fill_rounded_rect(sr(chk, s), 9.0 * sf, t.accent, Some(ColorRgba::rgb(255, 255, 255)));
-                            dl_kit::draw_bootstrap_compat(canvas, 
+                            canvas.fill_rounded_rect(
+                                sr(chk, s),
+                                9.0 * sf,
+                                t.accent,
+                                Some(ColorRgba::rgb(255, 255, 255)),
+                            );
+                            dl_kit::draw_bootstrap_compat(
+                                canvas,
                                 sr(Rect::new(chk.x + 3, chk.y + 3, 12, 12), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
@@ -1130,38 +1284,121 @@ impl WaylandApp for SettingsApp {
                     // Card 1: Transparency & Blur (interactive opacity/blur slider + live blur toggle!)
                     let c1 = Rect::new(content_x, cursor_y, cw, ch);
                     if overlaps_v(c1, view_top, view_bot) {
-                        canvas.fill_rounded_rect_gradient(sr(c1, s), 12.0 * sf, card_top, card_bot, border, None);
-                        canvas.draw_text_ttf((c1.x + 14) * s, (c1.y + 12) * s, "Blur & Transparency", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(62)) * s as u32));
+                        canvas.fill_rounded_rect_gradient(
+                            sr(c1, s),
+                            12.0 * sf,
+                            card_top,
+                            card_bot,
+                            border,
+                            None,
+                        );
+                        canvas.draw_text_ttf(
+                            (c1.x + 14) * s,
+                            (c1.y + 12) * s,
+                            "Blur & Transparency",
+                            t.text_primary,
+                            FontFace::SansBold,
+                            12.0 * sf,
+                            Some((cw.saturating_sub(62)) * s as u32),
+                        );
                         let pct_lbl = format!("{}%", self.settings.glass_opacity_pct);
-                        canvas.draw_text_ttf((c1.right() - 46) * s, (c1.y + 12) * s, &pct_lbl, t.text_secondary, FontFace::SansBold, 11.5 * sf, Some(38 * s as u32));
+                        canvas.draw_text_ttf(
+                            (c1.right() - 46) * s,
+                            (c1.y + 12) * s,
+                            &pct_lbl,
+                            t.text_secondary,
+                            FontFace::SansBold,
+                            11.5 * sf,
+                            Some(38 * s as u32),
+                        );
                         let sl = Rect::new(c1.x + 14, c1.y + 42, cw.saturating_sub(28), 22);
-                        let frac = (self.settings.glass_opacity_pct.saturating_sub(OPACITY_MIN)) as f32 / (OPACITY_MAX - OPACITY_MIN) as f32;
+                        let frac = (self.settings.glass_opacity_pct.saturating_sub(OPACITY_MIN))
+                            as f32
+                            / (OPACITY_MAX - OPACITY_MIN) as f32;
                         draw_slider(canvas, sl, frac, t.accent, off_track, s);
                         self.slider_rect = Some(sl);
 
                         let sw_row = Rect::new(c1.x + 14, c1.y + 78, cw.saturating_sub(28), 28);
-                        canvas.draw_text_ttf(sw_row.x * s, sans.centered_text_y(sw_row.y * s, sw_row.height * s as u32, 11.5 * sf), "Enable Blur", t.text_primary, FontFace::Sans, 11.5 * sf, Some((cw.saturating_sub(78)) * s as u32));
+                        canvas.draw_text_ttf(
+                            sw_row.x * s,
+                            sans.centered_text_y(sw_row.y * s, sw_row.height * s as u32, 11.5 * sf),
+                            "Enable Blur",
+                            t.text_primary,
+                            FontFace::Sans,
+                            11.5 * sf,
+                            Some((cw.saturating_sub(78)) * s as u32),
+                        );
                         let sw = Rect::new(c1.right() - 48, sw_row.y + 4, 34, 19);
-                        canvas.draw_toggle_switch(sr(sw, s), self.settings.blur_enabled, t.accent, off_track);
+                        canvas.draw_toggle_switch(
+                            sr(sw, s),
+                            self.settings.blur_enabled,
+                            t.accent,
+                            off_track,
+                        );
                         self.hit_targets.push((sw_row, HitTarget::BlurToggle));
                     }
 
                     // Card 2: Visual Effects (3 live toggles)
                     let c2 = Rect::new(content_x + (cw + cgap) as i32, cursor_y, cw, ch);
                     if overlaps_v(c2, view_top, view_bot) {
-                        canvas.fill_rounded_rect_gradient(sr(c2, s), 12.0 * sf, card_top, card_bot, border, None);
-                        canvas.draw_text_ttf((c2.x + 14) * s, (c2.y + 12) * s, "Visual Effects", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(28)) * s as u32));
+                        canvas.fill_rounded_rect_gradient(
+                            sr(c2, s),
+                            12.0 * sf,
+                            card_top,
+                            card_bot,
+                            border,
+                            None,
+                        );
+                        canvas.draw_text_ttf(
+                            (c2.x + 14) * s,
+                            (c2.y + 12) * s,
+                            "Visual Effects",
+                            t.text_primary,
+                            FontFace::SansBold,
+                            12.0 * sf,
+                            Some((cw.saturating_sub(28)) * s as u32),
+                        );
                         for (ri, (label, on, hit)) in [
-                            ("Dock Auto-Hide", self.settings.dock_auto_hide, HitTarget::DockAutoHide),
-                            ("Reduced Motion", self.settings.reduced_motion, HitTarget::ReducedMotion),
-                            ("High Contrast", self.settings.high_contrast, HitTarget::HighContrast),
+                            (
+                                "Dock Auto-Hide",
+                                self.settings.dock_auto_hide,
+                                HitTarget::DockAutoHide,
+                            ),
+                            (
+                                "Reduced Motion",
+                                self.settings.reduced_motion,
+                                HitTarget::ReducedMotion,
+                            ),
+                            (
+                                "High Contrast",
+                                self.settings.high_contrast,
+                                HitTarget::HighContrast,
+                            ),
                         ]
                         .into_iter()
                         .enumerate()
                         {
-                            let row = Rect::new(c2.x + 12, c2.y + 36 + (ri as i32) * 25, cw.saturating_sub(24), 24);
-                            canvas.draw_text_ttf((row.x + 2) * s, sans.centered_text_y(row.y * s, row.height * s as u32, 11.0 * sf), label, t.text_primary, FontFace::Sans, 11.0 * sf, Some((cw.saturating_sub(72)) * s as u32));
-                            canvas.draw_toggle_switch(sr(Rect::new(row.right() - 36, row.y + 2, 34, 19), s), on, t.accent, off_track);
+                            let row = Rect::new(
+                                c2.x + 12,
+                                c2.y + 36 + (ri as i32) * 25,
+                                cw.saturating_sub(24),
+                                24,
+                            );
+                            canvas.draw_text_ttf(
+                                (row.x + 2) * s,
+                                sans.centered_text_y(row.y * s, row.height * s as u32, 11.0 * sf),
+                                label,
+                                t.text_primary,
+                                FontFace::Sans,
+                                11.0 * sf,
+                                Some((cw.saturating_sub(72)) * s as u32),
+                            );
+                            canvas.draw_toggle_switch(
+                                sr(Rect::new(row.right() - 36, row.y + 2, 34, 19), s),
+                                on,
+                                t.accent,
+                                off_track,
+                            );
                             self.hit_targets.push((row, hit));
                         }
                     }
@@ -1169,8 +1406,23 @@ impl WaylandApp for SettingsApp {
                     // Card 3: Font & Text (bundled Inter / JetBrains Mono / Bootstrap Icons info)
                     let c3 = Rect::new(content_x + ((cw + cgap) * 2) as i32, cursor_y, cw, ch);
                     if overlaps_v(c3, view_top, view_bot) {
-                        canvas.fill_rounded_rect_gradient(sr(c3, s), 12.0 * sf, card_top, card_bot, border, None);
-                        canvas.draw_text_ttf((c3.x + 14) * s, (c3.y + 12) * s, "Font & Text", t.text_primary, FontFace::SansBold, 12.0 * sf, Some((cw.saturating_sub(28)) * s as u32));
+                        canvas.fill_rounded_rect_gradient(
+                            sr(c3, s),
+                            12.0 * sf,
+                            card_top,
+                            card_bot,
+                            border,
+                            None,
+                        );
+                        canvas.draw_text_ttf(
+                            (c3.x + 14) * s,
+                            (c3.y + 12) * s,
+                            "Font & Text",
+                            t.text_primary,
+                            FontFace::SansBold,
+                            12.0 * sf,
+                            Some((cw.saturating_sub(28)) * s as u32),
+                        );
                         for (li, text) in [
                             "Inter 4.1 & Display",
                             "JetBrains Mono 2.304",
@@ -1183,7 +1435,11 @@ impl WaylandApp for SettingsApp {
                                 (c3.x + 14) * s,
                                 (c3.y + 40 + (li as i32) * 24) * s,
                                 text,
-                                if li == 0 { t.text_primary } else { t.text_secondary },
+                                if li == 0 {
+                                    t.text_primary
+                                } else {
+                                    t.text_secondary
+                                },
                                 FontFace::Sans,
                                 11.0 * sf,
                                 Some((cw.saturating_sub(28)) * s as u32),
@@ -1195,19 +1451,59 @@ impl WaylandApp for SettingsApp {
                     // Compact Transparency & Blur card with slider + toggle.
                     let card = Rect::new(content_x, cursor_y, content_w, 84);
                     if overlaps_v(card, view_top, view_bot) {
-                        canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
-                        canvas.draw_text_ttf((card.x + 12) * s, (card.y + 10) * s, "Glass Opacity", t.text_primary, FontFace::SansBold, 11.5 * sf, Some((content_w.saturating_sub(68)) * s as u32));
+                        canvas.fill_rounded_rect_gradient(
+                            sr(card, s),
+                            12.0 * sf,
+                            card_top,
+                            card_bot,
+                            border,
+                            None,
+                        );
+                        canvas.draw_text_ttf(
+                            (card.x + 12) * s,
+                            (card.y + 10) * s,
+                            "Glass Opacity",
+                            t.text_primary,
+                            FontFace::SansBold,
+                            11.5 * sf,
+                            Some((content_w.saturating_sub(68)) * s as u32),
+                        );
                         let pct_lbl = format!("{}%", self.settings.glass_opacity_pct);
-                        canvas.draw_text_ttf((card.right() - 46) * s, (card.y + 10) * s, &pct_lbl, t.text_secondary, FontFace::SansBold, 11.0 * sf, Some(38 * s as u32));
-                        let sl = Rect::new(card.x + 12, card.y + 28, card.width.saturating_sub(24), 20);
-                        let frac = (self.settings.glass_opacity_pct.saturating_sub(OPACITY_MIN)) as f32 / (OPACITY_MAX - OPACITY_MIN) as f32;
+                        canvas.draw_text_ttf(
+                            (card.right() - 46) * s,
+                            (card.y + 10) * s,
+                            &pct_lbl,
+                            t.text_secondary,
+                            FontFace::SansBold,
+                            11.0 * sf,
+                            Some(38 * s as u32),
+                        );
+                        let sl =
+                            Rect::new(card.x + 12, card.y + 28, card.width.saturating_sub(24), 20);
+                        let frac = (self.settings.glass_opacity_pct.saturating_sub(OPACITY_MIN))
+                            as f32
+                            / (OPACITY_MAX - OPACITY_MIN) as f32;
                         draw_slider(canvas, sl, frac, t.accent, off_track, s);
                         self.slider_rect = Some(sl);
 
-                        let sw_row = Rect::new(card.x + 12, card.y + 52, card.width.saturating_sub(24), 26);
-                        canvas.draw_text_ttf(sw_row.x * s, sans.centered_text_y(sw_row.y * s, sw_row.height * s as u32, 11.5 * sf), "Liquid Glass Blur", t.text_primary, FontFace::Sans, 11.5 * sf, Some((card.width.saturating_sub(80)) * s as u32));
+                        let sw_row =
+                            Rect::new(card.x + 12, card.y + 52, card.width.saturating_sub(24), 26);
+                        canvas.draw_text_ttf(
+                            sw_row.x * s,
+                            sans.centered_text_y(sw_row.y * s, sw_row.height * s as u32, 11.5 * sf),
+                            "Liquid Glass Blur",
+                            t.text_primary,
+                            FontFace::Sans,
+                            11.5 * sf,
+                            Some((card.width.saturating_sub(80)) * s as u32),
+                        );
                         let sw = Rect::new(card.right() - 46, sw_row.y + 3, 34, 19);
-                        canvas.draw_toggle_switch(sr(sw, s), self.settings.blur_enabled, t.accent, off_track);
+                        canvas.draw_toggle_switch(
+                            sr(sw, s),
+                            self.settings.blur_enabled,
+                            t.accent,
+                            off_track,
+                        );
                         self.hit_targets.push((sw_row, HitTarget::BlurToggle));
                     }
                     cursor_y += 94;
@@ -1215,15 +1511,16 @@ impl WaylandApp for SettingsApp {
             }
             SettingsPage::Display => {
                 let hw_modes = load_hardware_modes(self.active_hw_mode);
-                let cur_hw = if self.active_hw_mode.width >= 320 && self.active_hw_mode.height >= 240 {
-                    self.active_hw_mode
-                } else {
-                    hw_modes.first().copied().unwrap_or(HardwareMode {
-                        width: w.saturating_mul(self.scale.max(1) as u32),
-                        height: h.saturating_mul(self.scale.max(1) as u32),
-                        refresh_hz: 60,
-                    })
-                };
+                let cur_hw =
+                    if self.active_hw_mode.width >= 320 && self.active_hw_mode.height >= 240 {
+                        self.active_hw_mode
+                    } else {
+                        hw_modes.first().copied().unwrap_or(HardwareMode {
+                            width: w.saturating_mul(self.scale.max(1) as u32),
+                            height: h.saturating_mul(self.scale.max(1) as u32),
+                            refresh_hz: 60,
+                        })
+                    };
                 let cur_ov = DisplayScaleOverride::from_id(self.settings.scale_override);
                 let cur_info = DisplayPreset::Standard720.output_info(
                     1,
@@ -1240,8 +1537,18 @@ impl WaylandApp for SettingsApp {
                 // Active hardware display summary card.
                 let info = Rect::new(content_x, cursor_y, content_w, 46);
                 if overlaps_v(info, view_top, view_bot) {
-                    canvas.fill_rounded_rect_gradient(sr(info, s), 11.0 * sf, card_top, card_bot, border, None);
-                    let line1 = format!("{}×{} @ {}Hz  (Native Hardware)", cur_hw.width, cur_hw.height, cur_hw.refresh_hz);
+                    canvas.fill_rounded_rect_gradient(
+                        sr(info, s),
+                        11.0 * sf,
+                        card_top,
+                        card_bot,
+                        border,
+                        None,
+                    );
+                    let line1 = format!(
+                        "{}×{} @ {}Hz  (Native Hardware)",
+                        cur_hw.width, cur_hw.height, cur_hw.refresh_hz
+                    );
                     let line2 = format!(
                         "Retina desktop: {}×{} @ {}× ({})",
                         cur_info.logical_size.width,
@@ -1285,7 +1592,11 @@ impl WaylandApp for SettingsApp {
                 }
                 cursor_y += 22;
 
-                let list_modes = if hw_modes.is_empty() { vec![cur_hw] } else { hw_modes };
+                let list_modes = if hw_modes.is_empty() {
+                    vec![cur_hw]
+                } else {
+                    hw_modes
+                };
                 let multi_mode = list_modes.len() > 1;
                 for m in &list_modes {
                     let card = Rect::new(content_x, cursor_y, content_w, 46);
@@ -1296,29 +1607,67 @@ impl WaylandApp for SettingsApp {
                             10.0 * sf,
                             if sel { t.accent } else { card_top },
                             if sel { t.accent } else { card_bot },
-                            if sel { Some(ColorRgba::rgba(255, 255, 255, 110)) } else { border },
+                            if sel {
+                                Some(ColorRgba::rgba(255, 255, 255, 110))
+                            } else {
+                                border
+                            },
                             None,
                         );
                         let badge = Rect::new(card.x + 10, card.y + 10, 26, 26);
                         canvas.fill_rounded_rect(
                             sr(badge, s),
                             7.0 * sf,
-                            if sel { ColorRgba::rgba(255, 255, 255, 58) } else { ColorRgba::rgb(28, 168, 224) },
+                            if sel {
+                                ColorRgba::rgba(255, 255, 255, 58)
+                            } else {
+                                ColorRgba::rgb(28, 168, 224)
+                            },
                             None,
                         );
-                        dl_kit::draw_bootstrap_compat(canvas, 
+                        dl_kit::draw_bootstrap_compat(
+                            canvas,
                             sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s),
                             BootstrapIcon::Display,
                             ColorRgba::rgb(255, 255, 255),
                         );
-                        let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-                        let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
+                        let fg = if sel {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else {
+                            t.text_primary
+                        };
+                        let sc = if sel {
+                            ColorRgba::rgba(255, 255, 255, 220)
+                        } else {
+                            t.text_secondary
+                        };
                         let title = format!("{}×{} @ {}Hz", m.width, m.height, m.refresh_hz);
-                        let sub = if sel { "Active native panel mode" } else { "Switch native mode (resets scale to Auto)" };
-                        canvas.draw_text_ttf((card.x + 44) * s, (card.y + 8) * s, &title, fg, FontFace::SansBold, 12.0 * sf, Some((card.width.saturating_sub(76)) * s as u32));
-                        canvas.draw_text_ttf((card.x + 44) * s, (card.y + 25) * s, sub, sc, FontFace::Sans, 10.0 * sf, Some((card.width.saturating_sub(76)) * s as u32));
+                        let sub = if sel {
+                            "Active native panel mode"
+                        } else {
+                            "Switch native mode (resets scale to Auto)"
+                        };
+                        canvas.draw_text_ttf(
+                            (card.x + 44) * s,
+                            (card.y + 8) * s,
+                            &title,
+                            fg,
+                            FontFace::SansBold,
+                            12.0 * sf,
+                            Some((card.width.saturating_sub(76)) * s as u32),
+                        );
+                        canvas.draw_text_ttf(
+                            (card.x + 44) * s,
+                            (card.y + 25) * s,
+                            sub,
+                            sc,
+                            FontFace::Sans,
+                            10.0 * sf,
+                            Some((card.width.saturating_sub(76)) * s as u32),
+                        );
                         if sel {
-                            dl_kit::draw_bootstrap_compat(canvas, 
+                            dl_kit::draw_bootstrap_compat(
+                                canvas,
                                 sr(Rect::new(card.right() - 26, card.y + 15, 16, 16), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
@@ -1378,11 +1727,23 @@ impl WaylandApp for SettingsApp {
                             9.0 * sf,
                             if active_ov { t.accent } else { card_top },
                             if active_ov { t.accent } else { card_bot },
-                            if active_ov { Some(ColorRgba::rgba(255, 255, 255, 110)) } else { border },
+                            if active_ov {
+                                Some(ColorRgba::rgba(255, 255, 255, 110))
+                            } else {
+                                border
+                            },
                             None,
                         );
-                        let fg = if active_ov { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-                        let sc = if active_ov { ColorRgba::rgba(255, 255, 255, 224) } else { t.text_secondary };
+                        let fg = if active_ov {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else {
+                            t.text_primary
+                        };
+                        let sc = if active_ov {
+                            ColorRgba::rgba(255, 255, 255, 224)
+                        } else {
+                            t.text_secondary
+                        };
                         let label = if ov == DisplayScaleOverride::Auto {
                             "Auto (Recommended)"
                         } else if ov == DisplayScaleOverride::Scale100 {
@@ -1400,12 +1761,20 @@ impl WaylandApp for SettingsApp {
                             ly,
                             label,
                             fg,
-                            if active_ov { FontFace::SansBold } else { FontFace::Sans },
+                            if active_ov {
+                                FontFace::SansBold
+                            } else {
+                                FontFace::Sans
+                            },
                             11.5 * sf,
                             Some((row.width.saturating_sub(130)) * s as u32),
                         );
                         let rtw = sans.measure_width(&right_txt, 11.0 * sf).ceil() as i32;
-                        let right_edge = if active_ov { row.right() - 32 } else { row.right() - 14 };
+                        let right_edge = if active_ov {
+                            row.right() - 32
+                        } else {
+                            row.right() - 14
+                        };
                         canvas.draw_text_ttf(
                             right_edge * s - rtw,
                             sans.centered_text_y(row.y * s, row.height * s as u32, 11.0 * sf),
@@ -1416,13 +1785,15 @@ impl WaylandApp for SettingsApp {
                             Some(100 * s as u32),
                         );
                         if active_ov {
-                            dl_kit::draw_bootstrap_compat(canvas, 
+                            dl_kit::draw_bootstrap_compat(
+                                canvas,
                                 sr(Rect::new(row.right() - 24, row.y + 12, 16, 16), s),
                                 BootstrapIcon::Check,
                                 ColorRgba::rgb(255, 255, 255),
                             );
                         }
-                        self.hit_targets.push((row, HitTarget::ScaleOverride(ov.id())));
+                        self.hit_targets
+                            .push((row, HitTarget::ScaleOverride(ov.id())));
                     }
                     cursor_y += 45;
                 }
@@ -1431,13 +1802,30 @@ impl WaylandApp for SettingsApp {
                 let gap = 12u32;
                 let half = content_w.saturating_sub(gap) / 2;
                 for (i, (style, icon, icon_c, title, sub)) in [
-                    (UiStyle::Desktop, BootstrapIcon::Display, ColorRgba::rgb(46, 128, 248), "Desktop", "Clean wallpaper"),
-                    (UiStyle::Mobile, BootstrapIcon::Phone, ColorRgba::rgb(124, 92, 236), "Mobile", "Scrollable grid"),
+                    (
+                        UiStyle::Desktop,
+                        BootstrapIcon::Display,
+                        ColorRgba::rgb(46, 128, 248),
+                        "Desktop",
+                        "Clean wallpaper",
+                    ),
+                    (
+                        UiStyle::Mobile,
+                        BootstrapIcon::Phone,
+                        ColorRgba::rgb(124, 92, 236),
+                        "Mobile",
+                        "Scrollable grid",
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
                 {
-                    let r = Rect::new(content_x + (i as u32 * (half + gap)) as i32, cursor_y, half, 82);
+                    let r = Rect::new(
+                        content_x + (i as u32 * (half + gap)) as i32,
+                        cursor_y,
+                        half,
+                        82,
+                    );
                     let sel = self.settings.ui_style == style;
                     if overlaps_v(r, view_top, view_bot) {
                         canvas.fill_rounded_rect_shadow(sr(r, s), 13.0 * sf, 6.0 * sf, 2 * s, 72);
@@ -1446,24 +1834,66 @@ impl WaylandApp for SettingsApp {
                             13.0 * sf,
                             if sel { t.accent } else { card_top },
                             if sel { t.accent } else { card_bot },
-                            if sel { Some(ColorRgba::rgba(255, 255, 255, 130)) } else { border },
+                            if sel {
+                                Some(ColorRgba::rgba(255, 255, 255, 130))
+                            } else {
+                                border
+                            },
                             Some(ColorRgba::rgba(255, 255, 255, if sel { 90 } else { 40 })),
                         );
                         let sq = Rect::new(r.x + 12, r.y + 12, 28, 28);
                         canvas.fill_rounded_rect(
                             sr(sq, s),
                             8.0 * sf,
-                            if sel { ColorRgba::rgba(255, 255, 255, 58) } else { icon_c },
+                            if sel {
+                                ColorRgba::rgba(255, 255, 255, 58)
+                            } else {
+                                icon_c
+                            },
                             None,
                         );
-                        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(sq.x + 6, sq.y + 6, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
+                        dl_kit::draw_bootstrap_compat(
+                            canvas,
+                            sr(Rect::new(sq.x + 6, sq.y + 6, 16, 16), s),
+                            icon,
+                            ColorRgba::rgb(255, 255, 255),
+                        );
                         if sel {
-                            dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.right() - 26, r.y + 12, 16, 16), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
+                            dl_kit::draw_bootstrap_compat(
+                                canvas,
+                                sr(Rect::new(r.right() - 26, r.y + 12, 16, 16), s),
+                                BootstrapIcon::Check,
+                                ColorRgba::rgb(255, 255, 255),
+                            );
                         }
-                        let fg = if sel { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-                        let sc = if sel { ColorRgba::rgba(255, 255, 255, 220) } else { t.text_secondary };
-                        canvas.draw_text_ttf((r.x + 12) * s, (r.y + 46) * s, title, fg, FontFace::SansBold, 13.0 * sf, Some((r.width.saturating_sub(20)) * s as u32));
-                        canvas.draw_text_ttf((r.x + 12) * s, (r.y + 62) * s, sub, sc, FontFace::Sans, 10.5 * sf, Some((r.width.saturating_sub(20)) * s as u32));
+                        let fg = if sel {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else {
+                            t.text_primary
+                        };
+                        let sc = if sel {
+                            ColorRgba::rgba(255, 255, 255, 220)
+                        } else {
+                            t.text_secondary
+                        };
+                        canvas.draw_text_ttf(
+                            (r.x + 12) * s,
+                            (r.y + 46) * s,
+                            title,
+                            fg,
+                            FontFace::SansBold,
+                            13.0 * sf,
+                            Some((r.width.saturating_sub(20)) * s as u32),
+                        );
+                        canvas.draw_text_ttf(
+                            (r.x + 12) * s,
+                            (r.y + 62) * s,
+                            sub,
+                            sc,
+                            FontFace::Sans,
+                            10.5 * sf,
+                            Some((r.width.saturating_sub(20)) * s as u32),
+                        );
                         self.hit_targets.push((r, HitTarget::UiStyle(style)));
                     }
                 }
@@ -1471,31 +1901,94 @@ impl WaylandApp for SettingsApp {
 
                 let card = Rect::new(content_x, cursor_y, content_w, 48);
                 if overlaps_v(card, view_top, view_bot) {
-                    canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
+                    canvas.fill_rounded_rect_gradient(
+                        sr(card, s),
+                        12.0 * sf,
+                        card_top,
+                        card_bot,
+                        border,
+                        None,
+                    );
                     let badge = Rect::new(card.x + 10, card.y + 10, 28, 28);
-                    canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, ColorRgba::rgb(24, 178, 152), None);
-                    dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), BootstrapIcon::Layers, ColorRgba::rgb(255, 255, 255));
+                    canvas.fill_rounded_rect(
+                        sr(badge, s),
+                        8.0 * sf,
+                        ColorRgba::rgb(24, 178, 152),
+                        None,
+                    );
+                    dl_kit::draw_bootstrap_compat(
+                        canvas,
+                        sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s),
+                        BootstrapIcon::Layers,
+                        ColorRgba::rgb(255, 255, 255),
+                    );
                     let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
-                    canvas.draw_text_ttf((card.x + 48) * s, ly, "Dock Auto-Hide", t.text_primary, FontFace::Sans, 12.5 * sf, Some((card.width.saturating_sub(110)) * s as u32));
+                    canvas.draw_text_ttf(
+                        (card.x + 48) * s,
+                        ly,
+                        "Dock Auto-Hide",
+                        t.text_primary,
+                        FontFace::Sans,
+                        12.5 * sf,
+                        Some((card.width.saturating_sub(110)) * s as u32),
+                    );
                     let sw = Rect::new(card.right() - 48, card.y + 14, 34, 19);
-                    canvas.draw_toggle_switch(sr(sw, s), self.settings.dock_auto_hide, t.accent, off_track);
+                    canvas.draw_toggle_switch(
+                        sr(sw, s),
+                        self.settings.dock_auto_hide,
+                        t.accent,
+                        off_track,
+                    );
                     self.hit_targets.push((card, HitTarget::DockAutoHide));
                 }
                 cursor_y += 58;
             }
             SettingsPage::Accessibility => {
                 for (ic, bc, label, on, hit) in [
-                    (BootstrapIcon::Eye, ColorRgba::rgb(246, 152, 42), "Reduced Motion", self.settings.reduced_motion, HitTarget::ReducedMotion),
-                    (BootstrapIcon::Palette, ColorRgba::rgb(148, 92, 242), "High Contrast", self.settings.high_contrast, HitTarget::HighContrast),
+                    (
+                        BootstrapIcon::Eye,
+                        ColorRgba::rgb(246, 152, 42),
+                        "Reduced Motion",
+                        self.settings.reduced_motion,
+                        HitTarget::ReducedMotion,
+                    ),
+                    (
+                        BootstrapIcon::Palette,
+                        ColorRgba::rgb(148, 92, 242),
+                        "High Contrast",
+                        self.settings.high_contrast,
+                        HitTarget::HighContrast,
+                    ),
                 ] {
                     let card = Rect::new(content_x, cursor_y, content_w, 50);
                     if overlaps_v(card, view_top, view_bot) {
-                        canvas.fill_rounded_rect_gradient(sr(card, s), 12.0 * sf, card_top, card_bot, border, None);
+                        canvas.fill_rounded_rect_gradient(
+                            sr(card, s),
+                            12.0 * sf,
+                            card_top,
+                            card_bot,
+                            border,
+                            None,
+                        );
                         let badge = Rect::new(card.x + 10, card.y + 11, 28, 28);
                         canvas.fill_rounded_rect(sr(badge, s), 8.0 * sf, bc, None);
-                        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s), ic, ColorRgba::rgb(255, 255, 255));
-                        let ly = sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
-                        canvas.draw_text_ttf((card.x + 48) * s, ly, label, t.text_primary, FontFace::Sans, 12.5 * sf, Some((card.width.saturating_sub(110)) * s as u32));
+                        dl_kit::draw_bootstrap_compat(
+                            canvas,
+                            sr(Rect::new(badge.x + 6, badge.y + 6, 16, 16), s),
+                            ic,
+                            ColorRgba::rgb(255, 255, 255),
+                        );
+                        let ly =
+                            sans.centered_text_y(card.y * s, card.height * s as u32, 12.5 * sf);
+                        canvas.draw_text_ttf(
+                            (card.x + 48) * s,
+                            ly,
+                            label,
+                            t.text_primary,
+                            FontFace::Sans,
+                            12.5 * sf,
+                            Some((card.width.saturating_sub(110)) * s as u32),
+                        );
                         let sw = Rect::new(card.right() - 48, card.y + 15, 34, 19);
                         canvas.draw_toggle_switch(sr(sw, s), on, t.accent, off_track);
                         self.hit_targets.push((card, hit));
@@ -1533,7 +2026,10 @@ impl WaylandApp for SettingsApp {
                     ("Desktop", "DLDesktop 0.2.0 · Horizon Glass".into()),
                     ("OS", os_name),
                     ("Kernel", kernel),
-                    ("Arch / RAM", format!("{} · {}", std::env::consts::ARCH, mem_mib)),
+                    (
+                        "Arch / RAM",
+                        format!("{} · {}", std::env::consts::ARCH, mem_mib),
+                    ),
                     ("Toolkit", "DLKit v0.2 (20 modular subsystems)".into()),
                     ("Typography", "Inter 4.1 & JetBrains Mono 2.304".into()),
                     ("Icons", "Horizon Glass (532 glyphs, 40 app icons)".into()),
@@ -1544,10 +2040,34 @@ impl WaylandApp for SettingsApp {
                 for (k, v) in about_rows {
                     let card = Rect::new(content_x, cursor_y, content_w, 38);
                     if overlaps_v(card, view_top, view_bot) {
-                        canvas.fill_rounded_rect_gradient(sr(card, s), 10.0 * sf, card_top, card_bot, border, None);
-                        let ky = bold.centered_text_y(card.y * s, card.height * s as u32, 11.2 * sf);
-                        canvas.draw_text_ttf((card.x + 12) * s, ky, k, t.text_secondary, FontFace::SansBold, 11.2 * sf, Some(92 * s as u32));
-                        canvas.draw_text_ttf((card.x + 104) * s, ky, &v, t.text_primary, FontFace::Sans, 11.2 * sf, Some((card.width.saturating_sub(114)) * s as u32));
+                        canvas.fill_rounded_rect_gradient(
+                            sr(card, s),
+                            10.0 * sf,
+                            card_top,
+                            card_bot,
+                            border,
+                            None,
+                        );
+                        let ky =
+                            bold.centered_text_y(card.y * s, card.height * s as u32, 11.2 * sf);
+                        canvas.draw_text_ttf(
+                            (card.x + 12) * s,
+                            ky,
+                            k,
+                            t.text_secondary,
+                            FontFace::SansBold,
+                            11.2 * sf,
+                            Some(92 * s as u32),
+                        );
+                        canvas.draw_text_ttf(
+                            (card.x + 104) * s,
+                            ky,
+                            &v,
+                            t.text_primary,
+                            FontFace::Sans,
+                            11.2 * sf,
+                            Some((card.width.saturating_sub(114)) * s as u32),
+                        );
                     }
                     cursor_y += 44;
                 }
@@ -1575,25 +2095,47 @@ impl WaylandApp for SettingsApp {
 
         // Always-visible frosted navigation rail (200px on 760px balanced Horizon Glass panel).
         let pages = self.filtered_pages();
-        canvas.fill_rect(sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s), sidebar_bg);
-        canvas.fill_rect(sr(Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)), s), divider);
+        canvas.fill_rect(
+            sr(Rect::new(0, 0, sidebar_w, h.saturating_sub(FOOTER_H)), s),
+            sidebar_bg,
+        );
+        canvas.fill_rect(
+            sr(
+                Rect::new(sidebar_w as i32 - 1, 0, 1, h.saturating_sub(FOOTER_H)),
+                s,
+            ),
+            divider,
+        );
 
         // Search field at top of navigation rail.
         let sbox = Rect::new(10, 10, sidebar_w.saturating_sub(20), 26);
-        let sborder = if self.search_focused { Some(t.accent) } else { border };
+        let sborder = if self.search_focused {
+            Some(t.accent)
+        } else {
+            border
+        };
         canvas.fill_rounded_rect(sr(sbox, s), 8.0 * sf, pill_off, sborder);
-        dl_kit::draw_bootstrap_compat(canvas, 
+        dl_kit::draw_bootstrap_compat(
+            canvas,
             sr(Rect::new(sbox.x + 8, sbox.y + 6, 13, 13), s),
             BootstrapIcon::Search,
             t.text_secondary,
         );
-        let qtext = if self.search_query.is_empty() { "Search" } else { self.search_query.as_str() };
+        let qtext = if self.search_query.is_empty() {
+            "Search"
+        } else {
+            self.search_query.as_str()
+        };
         let qty = sans.centered_text_y(sbox.y * s, sbox.height * s as u32, 11.5 * sf);
         canvas.draw_text_ttf(
             (sbox.x + 26) * s,
             qty,
             qtext,
-            if self.search_query.is_empty() { t.text_secondary } else { t.text_primary },
+            if self.search_query.is_empty() {
+                t.text_secondary
+            } else {
+                t.text_primary
+            },
             FontFace::Sans,
             11.5 * sf,
             Some((sbox.width.saturating_sub(32)) * s as u32),
@@ -1619,17 +2161,38 @@ impl WaylandApp for SettingsApp {
             let badge = Rect::new(row.x + 7, by, badge_d, badge_d);
             canvas.fill_rounded_rect(sr(badge, s), 6.0 * sf, p.badge_color(), None);
             let ip = ((badge_d.saturating_sub(13)) / 2) as i32;
-            dl_kit::draw_bootstrap_compat(canvas, 
+            dl_kit::draw_bootstrap_compat(
+                canvas,
                 sr(Rect::new(badge.x + ip, badge.y + ip, 13, 13), s),
                 p.icon(),
                 ColorRgba::rgb(255, 255, 255),
             );
             let text_x = badge.right() + 9;
             let text_w = (row.right() - text_x - 6).max(10) as u32;
-            let face = if active { FontFace::SansBold } else { FontFace::Sans };
-            let ty = (if active { &bold } else { &sans }).centered_text_y(row.y * s, row.height * s as u32, 12.5 * sf);
-            let label = if sidebar_w >= 164 { p.label() } else { p.short_label() };
-            canvas.draw_text_ttf(text_x * s, ty, label, t.text_primary, face, 12.5 * sf, Some(text_w * s as u32));
+            let face = if active {
+                FontFace::SansBold
+            } else {
+                FontFace::Sans
+            };
+            let ty = (if active { &bold } else { &sans }).centered_text_y(
+                row.y * s,
+                row.height * s as u32,
+                12.5 * sf,
+            );
+            let label = if sidebar_w >= 164 {
+                p.label()
+            } else {
+                p.short_label()
+            };
+            canvas.draw_text_ttf(
+                text_x * s,
+                ty,
+                label,
+                t.text_primary,
+                face,
+                12.5 * sf,
+                Some(text_w * s as u32),
+            );
             self.hit_targets.push((row, HitTarget::Nav(p)));
         }
 
@@ -1642,12 +2205,20 @@ impl WaylandApp for SettingsApp {
         let btn_y = view_bot + ((FOOTER_H.saturating_sub(btn_h)) / 2) as i32;
         let reset = Rect::new(14, btn_y, btn_w, btn_h);
         canvas.fill_rounded_rect(sr(reset, s), 14.5 * sf, pill_off, border);
-        canvas.draw_text_ttf_centered(sr(reset, s), "Reset", t.text_primary, FontFace::Sans, 11.5 * sf, false);
+        canvas.draw_text_ttf_centered(
+            sr(reset, s),
+            "Reset",
+            t.text_primary,
+            FontFace::Sans,
+            11.5 * sf,
+            false,
+        );
         self.hit_targets.push((reset, HitTarget::ResetDefaults));
 
         let apply = Rect::new(w as i32 - btn_w as i32 - 14, btn_y, btn_w, btn_h);
         canvas.fill_rounded_rect(sr(apply, s), 14.5 * sf, t.accent, None);
-        dl_kit::draw_bootstrap_compat(canvas, 
+        dl_kit::draw_bootstrap_compat(
+            canvas,
             sr(Rect::new(apply.x + 12, apply.y + 8, 13, 13), s),
             BootstrapIcon::Check,
             ColorRgba::rgb(255, 255, 255),
@@ -1656,7 +2227,11 @@ impl WaylandApp for SettingsApp {
         canvas.draw_text_ttf(
             (apply.x + 28) * s,
             aty,
-            if btn_w >= 100 { "Apply Changes" } else { "Apply" },
+            if btn_w >= 100 {
+                "Apply Changes"
+            } else {
+                "Apply"
+            },
             ColorRgba::rgb(255, 255, 255),
             FontFace::SansBold,
             11.0 * sf,
@@ -1667,7 +2242,8 @@ impl WaylandApp for SettingsApp {
         let st_space = (apply.x - reset.right()).max(0) as u32;
         if st_space >= 80 {
             let st_x = reset.right() + 14;
-            dl_kit::draw_bootstrap_compat(canvas, 
+            dl_kit::draw_bootstrap_compat(
+                canvas,
                 sr(Rect::new(st_x, view_bot + 15, 13, 13), s),
                 BootstrapIcon::ShieldCheck,
                 t.accent,
@@ -1740,7 +2316,19 @@ impl SettingsRuntimeApp {
         use dl_kit::icon_system::IconName;
         use dl_kit::runtime::DirtyFlags;
         let Some(wid) = self.window_id else { return };
-        let (nav_items, active_page, heading, theme_idx, style_idx, blur, dock_hide, motion, contrast, op_frac, status) = {
+        let (
+            nav_items,
+            active_page,
+            heading,
+            theme_idx,
+            style_idx,
+            blur,
+            dock_hide,
+            motion,
+            contrast,
+            op_frac,
+            status,
+        ) = {
             let app = self.shared.borrow();
             let nav_items: Vec<NavEntry> = app
                 .filtered_pages()
@@ -1753,7 +2341,12 @@ impl SettingsRuntimeApp {
                         SettingsPage::Accessibility => IconName::SettingsSliders,
                         SettingsPage::About => IconName::Information,
                     };
-                    NavEntry { id: p as u32, label: p.label().into(), icon, badge: 0 }
+                    NavEntry {
+                        id: p as u32,
+                        label: p.label().into(),
+                        icon,
+                        badge: 0,
+                    }
                 })
                 .collect();
             let active_page = app.page as u32;
@@ -1787,40 +2380,104 @@ impl SettingsRuntimeApp {
         let summary = Self::format_capabilities_summary(&ctx.services.capabilities);
         if let Some(win) = ctx.window_mut(wid) {
             if let Some(sb) = self.sidebar_node {
-                let _ = win.tree.update::<SidebarNavComponent, _>(sb, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
-                    c.items = nav_items;
-                    c.active_id = active_page;
-                });
+                let _ = win.tree.update::<SidebarNavComponent, _>(
+                    sb,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.items = nav_items;
+                        c.active_id = active_page;
+                    },
+                );
             }
             if let Some(hd) = self.heading_node {
-                let _ = win.tree.update::<LabelComponent, _>(hd, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = heading; });
+                let _ = win.tree.update::<LabelComponent, _>(
+                    hd,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.text = heading;
+                    },
+                );
             }
             if let Some(th) = self.theme_node {
-                let _ = win.tree.update::<SegmentedControlComponent, _>(th, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.active = theme_idx; });
+                let _ = win.tree.update::<SegmentedControlComponent, _>(
+                    th,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.active = theme_idx;
+                    },
+                );
             }
             if let Some(us) = self.ui_style_node {
-                let _ = win.tree.update::<SegmentedControlComponent, _>(us, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.active = style_idx; });
+                let _ = win.tree.update::<SegmentedControlComponent, _>(
+                    us,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.active = style_idx;
+                    },
+                );
             }
             if let Some(n) = self.blur_node {
-                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = blur; });
+                let _ = win.tree.update::<SwitchComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.checked = blur;
+                    },
+                );
             }
             if let Some(n) = self.dock_hide_node {
-                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = dock_hide; });
+                let _ = win.tree.update::<SwitchComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.checked = dock_hide;
+                    },
+                );
             }
             if let Some(n) = self.motion_node {
-                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = motion; });
+                let _ = win.tree.update::<SwitchComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.checked = motion;
+                    },
+                );
             }
             if let Some(n) = self.contrast_node {
-                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = contrast; });
+                let _ = win.tree.update::<SwitchComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.checked = contrast;
+                    },
+                );
             }
             if let Some(n) = self.opacity_node {
-                let _ = win.tree.update::<SliderComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.value = op_frac; });
+                let _ = win.tree.update::<SliderComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.value = op_frac;
+                    },
+                );
             }
             if let Some(n) = self.status_node {
-                let _ = win.tree.update::<LabelComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = status; });
+                let _ = win.tree.update::<LabelComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.text = status;
+                    },
+                );
             }
             if let Some(cn) = self.caps_node {
-                let _ = win.tree.update::<LabelComponent, _>(cn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = summary; });
+                let _ = win.tree.update::<LabelComponent, _>(
+                    cn,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.text = summary;
+                    },
+                );
             }
             win.mark_dirty();
         }
@@ -1835,11 +2492,25 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
             mount_root, CommandDescriptor, LayoutStyle, LengthSpec, MenuBarModel, MenuModel,
             MenuNode, UiNode, WindowOptions,
         };
-        ctx.commands.register_descriptor(CommandDescriptor::new("settings.apply", "Apply Changes").category("Settings"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("settings.reset", "Reset Defaults").category("Settings"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("settings.toggle_blur", "Toggle Glass Blur").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("settings.refresh_capabilities", "Refresh System Capabilities").category("System"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("settings.toggle_wifi", "Toggle Wi-Fi").category("Network"));
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("settings.apply", "Apply Changes").category("Settings"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("settings.reset", "Reset Defaults").category("Settings"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("settings.toggle_blur", "Toggle Glass Blur").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new(
+                "settings.refresh_capabilities",
+                "Refresh System Capabilities",
+            )
+            .category("System"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("settings.toggle_wifi", "Toggle Wi-Fi").category("Network"),
+        );
         ctx.menu_bar = MenuBarModel::new().add_menu(
             MenuModel::new("Settings")
                 .push(MenuNode::action("settings.apply"))
@@ -1874,49 +2545,72 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
         }));
 
         let sh_theme = std::rc::Rc::clone(&self.shared);
-        let theme_seg = SegmentedControlComponent::new(vec!["Light".into(), "Dark".into(), "Auto".into()], 1)
-            .on_change(move |idx| {
-                let pref = match idx {
-                    0 => ThemePref::Light,
-                    1 => ThemePref::Dark,
-                    _ => ThemePref::Auto,
-                };
-                sh_theme.borrow_mut().apply_hit(HitTarget::Theme(pref));
-            });
+        let theme_seg =
+            SegmentedControlComponent::new(vec!["Light".into(), "Dark".into(), "Auto".into()], 1)
+                .on_change(move |idx| {
+                    let pref = match idx {
+                        0 => ThemePref::Light,
+                        1 => ThemePref::Dark,
+                        _ => ThemePref::Auto,
+                    };
+                    sh_theme.borrow_mut().apply_hit(HitTarget::Theme(pref));
+                });
 
         let sh_style = std::rc::Rc::clone(&self.shared);
         let style_seg = SegmentedControlComponent::new(vec!["Desktop".into(), "Mobile".into()], 0)
             .on_change(move |idx| {
-                let st = if idx == 0 { UiStyle::Desktop } else { UiStyle::Mobile };
+                let st = if idx == 0 {
+                    UiStyle::Desktop
+                } else {
+                    UiStyle::Mobile
+                };
                 sh_style.borrow_mut().apply_hit(HitTarget::UiStyle(st));
             });
 
         let sh_accent = std::rc::Rc::clone(&self.shared);
-        let accent_palette: Vec<ColorRgba> = AccentColor::ALL.into_iter().map(|a| a.color(ThemeMode::Dark)).collect();
+        let accent_palette: Vec<ColorRgba> = AccentColor::ALL
+            .into_iter()
+            .map(|a| a.color(ThemeMode::Dark))
+            .collect();
         let mut accent_well = ColorWellComponent::new("Accent Color", accent_palette);
         accent_well.on_change = Some(Box::new(move |col| {
-            if let Some(ac) = AccentColor::ALL.into_iter().find(|a| a.color(ThemeMode::Dark) == col) {
+            if let Some(ac) = AccentColor::ALL
+                .into_iter()
+                .find(|a| a.color(ThemeMode::Dark) == col)
+            {
                 sh_accent.borrow_mut().apply_hit(HitTarget::Accent(ac));
             }
         }));
 
         let sh_blur = std::rc::Rc::clone(&self.shared);
-        let blur_sw = SwitchComponent::new("Blur Behind Windows", self.shared.borrow().settings.blur_enabled)
-            .on_change(move |_| sh_blur.borrow_mut().apply_hit(HitTarget::BlurToggle));
+        let blur_sw = SwitchComponent::new(
+            "Blur Behind Windows",
+            self.shared.borrow().settings.blur_enabled,
+        )
+        .on_change(move |_| sh_blur.borrow_mut().apply_hit(HitTarget::BlurToggle));
         let sh_dock = std::rc::Rc::clone(&self.shared);
-        let dock_sw = SwitchComponent::new("Dock Auto-Hide", self.shared.borrow().settings.dock_auto_hide)
-            .on_change(move |_| sh_dock.borrow_mut().apply_hit(HitTarget::DockAutoHide));
+        let dock_sw = SwitchComponent::new(
+            "Dock Auto-Hide",
+            self.shared.borrow().settings.dock_auto_hide,
+        )
+        .on_change(move |_| sh_dock.borrow_mut().apply_hit(HitTarget::DockAutoHide));
         let sh_mot = std::rc::Rc::clone(&self.shared);
-        let motion_sw = SwitchComponent::new("Reduce Motion", self.shared.borrow().settings.reduced_motion)
-            .on_change(move |_| sh_mot.borrow_mut().apply_hit(HitTarget::ReducedMotion));
+        let motion_sw = SwitchComponent::new(
+            "Reduce Motion",
+            self.shared.borrow().settings.reduced_motion,
+        )
+        .on_change(move |_| sh_mot.borrow_mut().apply_hit(HitTarget::ReducedMotion));
         let sh_hc = std::rc::Rc::clone(&self.shared);
-        let hc_sw = SwitchComponent::new("High Contrast", self.shared.borrow().settings.high_contrast)
-            .on_change(move |_| sh_hc.borrow_mut().apply_hit(HitTarget::HighContrast));
+        let hc_sw =
+            SwitchComponent::new("High Contrast", self.shared.borrow().settings.high_contrast)
+                .on_change(move |_| sh_hc.borrow_mut().apply_hit(HitTarget::HighContrast));
 
         let sh_op = std::rc::Rc::clone(&self.shared);
         let mut op_slider = SliderComponent::new("Glass Opacity", 0.5);
         op_slider.on_change = Some(Box::new(move |frac| {
-            let pct = (OPACITY_MIN as f32 + frac.clamp(0.0, 1.0) * (OPACITY_MAX - OPACITY_MIN) as f32).round() as u8;
+            let pct = (OPACITY_MIN as f32
+                + frac.clamp(0.0, 1.0) * (OPACITY_MAX - OPACITY_MIN) as f32)
+                .round() as u8;
             let mut app = sh_op.borrow_mut();
             app.settings.glass_opacity_pct = pct;
             app.save("Opacity updated");
@@ -1942,16 +2636,29 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
                     .key("settings-root")
                     .child(
                         UiNode::new(StackComponent::column(8))
-                            .style(LayoutStyle { width: LengthSpec::Fixed(200), ..LayoutStyle::default() })
+                            .style(LayoutStyle {
+                                width: LengthSpec::Fixed(200),
+                                ..LayoutStyle::default()
+                            })
                             .child(UiNode::new(search).key("search"))
-                            .child(UiNode::new(sidebar).key("sidebar").style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() })),
+                            .child(UiNode::new(sidebar).key("sidebar").style(LayoutStyle {
+                                height: LengthSpec::Grow(1.0),
+                                ..LayoutStyle::default()
+                            })),
                     )
                     .child(
                         UiNode::new(SurfaceComponent::card())
-                            .style(LayoutStyle { width: LengthSpec::Grow(1.0), height: LengthSpec::Grow(1.0), ..LayoutStyle::default() })
+                            .style(LayoutStyle {
+                                width: LengthSpec::Grow(1.0),
+                                height: LengthSpec::Grow(1.0),
+                                ..LayoutStyle::default()
+                            })
                             .child(
                                 UiNode::new(StackComponent::column(10).padding(InsetsPx::all(10)))
-                                    .child(UiNode::new(LabelComponent::heading("Appearance", 16.0)).key("heading"))
+                                    .child(
+                                        UiNode::new(LabelComponent::heading("Appearance", 16.0))
+                                            .key("heading"),
+                                    )
                                     .child(UiNode::new(theme_seg).key("theme_seg"))
                                     .child(UiNode::new(style_seg).key("style_seg"))
                                     .child(UiNode::new(accent_well).key("accent_well"))
@@ -1962,14 +2669,29 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
                                     .child(UiNode::new(hc_sw).key("contrast_switch"))
                                     .child(UiNode::new(mode_sel).key("mode_select"))
                                     .child(UiNode::new(DividerComponent::horizontal()))
-                                    .child(UiNode::new(LabelComponent::muted("Probing services...")).key("caps_summary"))
+                                    .child(
+                                        UiNode::new(LabelComponent::muted("Probing services..."))
+                                            .key("caps_summary"),
+                                    )
                                     .child(
                                         UiNode::new(StackComponent::row(8))
-                                            .child(UiNode::new(ButtonComponent::new("Probe Services").command("settings.refresh_capabilities")))
-                                            .child(UiNode::new(ButtonComponent::new("Reset Defaults").command("settings.reset")))
-                                            .child(UiNode::new(ButtonComponent::primary("Apply Changes").command("settings.apply"))),
+                                            .child(UiNode::new(
+                                                ButtonComponent::new("Probe Services")
+                                                    .command("settings.refresh_capabilities"),
+                                            ))
+                                            .child(UiNode::new(
+                                                ButtonComponent::new("Reset Defaults")
+                                                    .command("settings.reset"),
+                                            ))
+                                            .child(UiNode::new(
+                                                ButtonComponent::primary("Apply Changes")
+                                                    .command("settings.apply"),
+                                            )),
                                     )
-                                    .child(UiNode::new(LabelComponent::muted("Live sync ready")).key("status")),
+                                    .child(
+                                        UiNode::new(LabelComponent::muted("Live sync ready"))
+                                            .key("status"),
+                                    ),
                             ),
                     ),
             );
@@ -1988,20 +2710,37 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
         self.sync_ui(ctx);
     }
 
-    fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
+    fn on_command(
+        &mut self,
+        ctx: &mut dl_kit::runtime::AppContext,
+        _: dl_kit::runtime::WindowId,
+        cmd: &dl_kit::runtime::CommandId,
+    ) -> bool {
         let handled = match cmd.as_str() {
-            "settings.apply" => { self.shared.borrow_mut().apply_hit(HitTarget::ApplyChanges); true }
-            "settings.reset" => { self.shared.borrow_mut().apply_hit(HitTarget::ResetDefaults); true }
-            "settings.toggle_blur" => { self.shared.borrow_mut().apply_hit(HitTarget::BlurToggle); true }
+            "settings.apply" => {
+                self.shared.borrow_mut().apply_hit(HitTarget::ApplyChanges);
+                true
+            }
+            "settings.reset" => {
+                self.shared.borrow_mut().apply_hit(HitTarget::ResetDefaults);
+                true
+            }
+            "settings.toggle_blur" => {
+                self.shared.borrow_mut().apply_hit(HitTarget::BlurToggle);
+                true
+            }
             "settings.refresh_capabilities" => {
-                ctx.services.capabilities = dl_platform_linux::services::probe_service_capabilities();
+                ctx.services.capabilities =
+                    dl_platform_linux::services::probe_service_capabilities();
                 self.shared.borrow_mut().status = "Refreshed platform capabilities".into();
                 true
             }
             "settings.toggle_wifi" => {
-                let res = ctx.services.network.status().and_then(|st| {
-                    ctx.services.network.set_wifi_enabled(!st.wifi_enabled)
-                });
+                let res = ctx
+                    .services
+                    .network
+                    .status()
+                    .and_then(|st| ctx.services.network.set_wifi_enabled(!st.wifi_enabled));
                 self.shared.borrow_mut().status = match res {
                     Ok(()) => "Wi-Fi toggled".into(),
                     Err(e) => format!("Wi-Fi unavailable: {e}"),
@@ -2075,8 +2814,14 @@ mod tests {
         app.render(&mut canvas);
         let view_bot = 260 - FOOTER_H as i32;
         for (rect, target) in &app.hit_targets {
-            if !matches!(target, HitTarget::ResetDefaults | HitTarget::ApplyChanges | HitTarget::Nav(_)) {
-                assert!(rect.y < view_bot, "hit target leaked into footer: {rect:?} {target:?}");
+            if !matches!(
+                target,
+                HitTarget::ResetDefaults | HitTarget::ApplyChanges | HitTarget::Nav(_)
+            ) {
+                assert!(
+                    rect.y < view_bot,
+                    "hit target leaked into footer: {rect:?} {target:?}"
+                );
             }
         }
         app.apply_hit(HitTarget::Nav(SettingsPage::UiStyle));
@@ -2100,7 +2845,9 @@ mod tests {
         let mut app = SettingsApp::new(dir.clone());
         let mut canvas = Canvas::new(1180, 524, dl_ui::PixelFormat::Argb8888);
         app.render(&mut canvas);
-        let sl = app.slider_rect.expect("opacity slider rendered on wide desktop");
+        let sl = app
+            .slider_rect
+            .expect("opacity slider rendered on wide desktop");
         assert!(app.update_opacity_from_x(sl.x + sl.width as i32, true));
         assert_eq!(load_settings(&dir).glass_opacity_pct, OPACITY_MAX);
         assert!(app.update_opacity_from_x(sl.x, true));
@@ -2128,9 +2875,16 @@ mod tests {
             .expect("BlurToggle hit target");
         let tx = blur_rect.x + 12;
         let ty = blur_rect.y + 10;
-        assert!(!app.on_event(AppEvent::TouchDown { slot: 0, x: tx, y: ty }));
+        assert!(!app.on_event(AppEvent::TouchDown {
+            slot: 0,
+            x: tx,
+            y: ty
+        }));
         assert!(app.on_event(AppEvent::TouchUp { slot: 0 }));
-        assert!(!load_settings(&dir).blur_enabled, "touch tap must toggle blur_enabled");
+        assert!(
+            !load_settings(&dir).blur_enabled,
+            "touch tap must toggle blur_enabled"
+        );
 
         let (wp_rect, _) = app
             .hit_targets
@@ -2138,9 +2892,17 @@ mod tests {
             .find(|(_, t)| matches!(t, HitTarget::Wallpaper(2)))
             .cloned()
             .expect("Wallpaper(2) hit target");
-        assert!(!app.on_event(AppEvent::TouchDown { slot: 0, x: wp_rect.x + 10, y: wp_rect.y + 10 }));
+        assert!(!app.on_event(AppEvent::TouchDown {
+            slot: 0,
+            x: wp_rect.x + 10,
+            y: wp_rect.y + 10
+        }));
         assert!(app.on_event(AppEvent::TouchUp { slot: 0 }));
-        assert_eq!(load_settings(&dir).wallpaper_id, 2, "touch tap must switch wallpaper");
+        assert_eq!(
+            load_settings(&dir).wallpaper_id,
+            2,
+            "touch tap must switch wallpaper"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2154,8 +2916,15 @@ mod tests {
             app.render(&mut canvas);
             let sw = sidebar_width(w as u32) as i32;
             // Sidebar Nav items are ALWAYS rendered on the left even in portrait!
-            let nav_count = app.hit_targets.iter().filter(|(r, t)| matches!(t, HitTarget::Nav(_)) && r.right() <= sw).count();
-            assert_eq!(nav_count, 5, "expected 5 vertical sidebar nav rows at {w}x{h}");
+            let nav_count = app
+                .hit_targets
+                .iter()
+                .filter(|(r, t)| matches!(t, HitTarget::Nav(_)) && r.right() <= sw)
+                .count();
+            assert_eq!(
+                nav_count, 5,
+                "expected 5 vertical sidebar nav rows at {w}x{h}"
+            );
             // All 4 wallpaper thumbnails stay strictly inside the content pane right of the sidebar.
             for wp_id in 0..4u8 {
                 let (rect, _) = app
@@ -2163,7 +2932,10 @@ mod tests {
                     .iter()
                     .find(|(_, t)| matches!(t, HitTarget::Wallpaper(id) if *id == wp_id))
                     .expect("wallpaper thumbnail hit target");
-                assert!(rect.x >= sw && rect.right() <= w as i32, "wallpaper {wp_id} out of bounds at {w}x{h}: {rect:?}");
+                assert!(
+                    rect.x >= sw && rect.right() <= w as i32,
+                    "wallpaper {wp_id} out of bounds at {w}x{h}: {rect:?}"
+                );
             }
             let _ = fs::remove_dir_all(&dir);
         }
@@ -2173,15 +2945,27 @@ mod tests {
     fn hardware_mode_resets_scale_override_and_parses_real_modes() {
         let dir = env::temp_dir().join(format!("dl_settings_hw_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let parsed = parse_hardware_modes_text("3168x1440@144 1\n2376x1080@120 2\n3168x1440@60 3\n");
+        let parsed =
+            parse_hardware_modes_text("3168x1440@144 1\n2376x1080@120 2\n3168x1440@60 3\n");
         assert_eq!(parsed.len(), 2);
-        assert_eq!((parsed[0].width, parsed[0].height, parsed[0].refresh_hz), (3168, 1440, 144));
-        assert_eq!((parsed[1].width, parsed[1].height, parsed[1].refresh_hz), (2376, 1080, 120));
+        assert_eq!(
+            (parsed[0].width, parsed[0].height, parsed[0].refresh_hz),
+            (3168, 1440, 144)
+        );
+        assert_eq!(
+            (parsed[1].width, parsed[1].height, parsed[1].refresh_hz),
+            (2376, 1080, 120)
+        );
 
         assert_eq!(sidebar_width(760), 200);
         let mut app = SettingsApp::new(dir.clone());
-        app.apply_hit(HitTarget::ScaleOverride(DisplayScaleOverride::Scale200.id()));
-        assert_eq!(load_settings(&dir).scale_override, DisplayScaleOverride::Scale200.id());
+        app.apply_hit(HitTarget::ScaleOverride(
+            DisplayScaleOverride::Scale200.id(),
+        ));
+        assert_eq!(
+            load_settings(&dir).scale_override,
+            DisplayScaleOverride::Scale200.id()
+        );
 
         // Switching hardware mode MUST reset scale_override back to Auto (0).
         app.apply_hit(HitTarget::HardwareMode(parsed[1]));
@@ -2210,7 +2994,11 @@ mod tests {
             assert!(win.tree.find_by_key("status").is_some());
         }
         let before = load_settings(&dir).blur_enabled;
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("settings.toggle_blur")));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &dl_kit::runtime::CommandId::new("settings.toggle_blur")
+        ));
         assert_ne!(load_settings(&dir).blur_enabled, before);
         assert!(!h.render().is_empty());
         let _ = fs::remove_dir_all(&dir);

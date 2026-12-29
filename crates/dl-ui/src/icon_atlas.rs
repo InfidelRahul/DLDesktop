@@ -73,9 +73,15 @@ fn validate_dlia(bytes: &[u8]) -> bool {
     if size == 0 || size > 256 || count < EXPECTED_ICON_COUNT {
         return false;
     }
-    let Some(area) = size.checked_mul(size) else { return false };
-    let Some(expected_blob) = count.checked_mul(area) else { return false };
-    let Some(expected_total) = 8usize.checked_add(expected_blob) else { return false };
+    let Some(area) = size.checked_mul(size) else {
+        return false;
+    };
+    let Some(expected_blob) = count.checked_mul(area) else {
+        return false;
+    };
+    let Some(expected_total) = 8usize.checked_add(expected_blob) else {
+        return false;
+    };
     bytes.len() == expected_total
 }
 

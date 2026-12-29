@@ -103,7 +103,11 @@ impl EditorTab {
         let mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         let language = SyntaxLanguage::from_extension(ext);
-        let title = path.file_name().and_then(|n| n.to_str()).unwrap_or("Document").to_owned();
+        let title = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Document")
+            .to_owned();
         Ok(Self {
             id,
             path: Some(path),
@@ -153,7 +157,11 @@ impl EditorTab {
 
     pub fn selection_range(&self) -> Option<(usize, usize)> {
         let a = self.anchor_byte?;
-        if a == self.cursor_byte { None } else { Some((a.min(self.cursor_byte), a.max(self.cursor_byte))) }
+        if a == self.cursor_byte {
+            None
+        } else {
+            Some((a.min(self.cursor_byte), a.max(self.cursor_byte)))
+        }
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -255,7 +263,13 @@ impl EditorTab {
         self.cursor_byte = e;
     }
 
-    pub fn point_to_byte(&mut self, pos: dl_core::Point, bounds: Rect, font_px: f32, show_line_numbers: bool) -> usize {
+    pub fn point_to_byte(
+        &mut self,
+        pos: dl_core::Point,
+        bounds: Rect,
+        font_px: f32,
+        show_line_numbers: bool,
+    ) -> usize {
         let gutter_w = if show_line_numbers { 46 } else { 0 };
         let line_h = (font_px * 1.5).round().max(18.0) as i32;
         let rel_row = ((pos.y - (bounds.y + 8)).max(0) / line_h) as usize;
@@ -267,7 +281,9 @@ impl EditorTab {
         let line_txt = self.buffer.line_text(target_ln);
         let mut byte_col = 0usize;
         for (i, ch) in line_txt.chars().enumerate() {
-            if i >= approx_col { break; }
+            if i >= approx_col {
+                break;
+            }
             byte_col += ch.len_utf8();
         }
         self.buffer.line_col_to_byte(target_ln, byte_col)
@@ -352,7 +368,8 @@ impl EditorSharedState {
                 disk_mtime: None,
                 external_conflict: false,
             };
-            if self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].buffer.is_empty() {
+            if self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].buffer.is_empty()
+            {
                 self.tabs[0] = tab;
             } else {
                 self.tabs.push(tab);
@@ -403,7 +420,11 @@ impl EditorSharedState {
         let tab = self.current_mut();
         let (line, col) = tab.buffer.byte_to_line_col(tab.cursor_byte);
         let (lines, words, chars) = tab.buffer.stats();
-        let conflict = if tab.external_conflict { " [CONFLICT]" } else { "" };
+        let conflict = if tab.external_conflict {
+            " [CONFLICT]"
+        } else {
+            ""
+        };
         format!(
             "Ln {}, Col {}  ·  {} lines  ·  {} words  ·  {} chars  ·  {}  ·  {}  ·  {}{conflict}  ·  {}",
             line + 1,
@@ -426,23 +447,46 @@ pub struct EditorViewportComponent {
 }
 
 impl Component for EditorViewportComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
-    fn clips_children(&self) -> bool { true }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+    fn clips_children(&self) -> bool {
+        true
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, constraints.max_h)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, _: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        _: &Environment,
+    ) {
         let theme = *painter.theme();
         let mut st = self.shared.borrow_mut();
         let preview_mode = st.preview_mode;
         let show_nums = st.show_line_numbers;
         let font_px = st.font_px;
         let wrap = st.word_wrap;
-        let border = if state.focused { Some(theme.tokens.accent) } else { Some(theme.divider) };
+        let border = if state.focused {
+            Some(theme.tokens.accent)
+        } else {
+            Some(theme.divider)
+        };
         painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, border);
 
         let (editor_r, preview_r) = match preview_mode {
@@ -451,8 +495,18 @@ impl Component for EditorViewportComponent {
             PreviewMode::Split => {
                 let half = bounds.width / 2;
                 (
-                    Some(Rect::new(bounds.x, bounds.y, half.saturating_sub(1), bounds.height)),
-                    Some(Rect::new(bounds.x + half as i32 + 1, bounds.y, bounds.width.saturating_sub(half + 1), bounds.height)),
+                    Some(Rect::new(
+                        bounds.x,
+                        bounds.y,
+                        half.saturating_sub(1),
+                        bounds.height,
+                    )),
+                    Some(Rect::new(
+                        bounds.x + half as i32 + 1,
+                        bounds.y,
+                        bounds.width.saturating_sub(half + 1),
+                        bounds.height,
+                    )),
                 )
             }
         };
@@ -461,26 +515,57 @@ impl Component for EditorViewportComponent {
         if let Some(er) = editor_r {
             let gutter_w = if show_nums { 46 } else { 0 };
             if show_nums {
-                painter.fill_rect(Rect::new(er.x + gutter_w, er.y + 4, 1, er.height.saturating_sub(8)), theme.divider);
+                painter.fill_rect(
+                    Rect::new(er.x + gutter_w, er.y + 4, 1, er.height.saturating_sub(8)),
+                    theme.divider,
+                );
             }
             let vis = ((er.height as i32 - 16) / line_h).max(1) as usize;
             let tab = st.current_mut();
             let lang = tab.language;
             let scroll = tab.scroll_line;
-            let max_cols = if wrap { ((er.width.saturating_sub((gutter_w + 20) as u32) as f32) / (font_px * 0.62)).floor().max(12.0) as usize } else { 0 };
+            let max_cols = if wrap {
+                ((er.width.saturating_sub((gutter_w + 20) as u32) as f32) / (font_px * 0.62))
+                    .floor()
+                    .max(12.0) as usize
+            } else {
+                0
+            };
             let lines = tab.buffer.slice_lines(scroll, scroll + vis);
             let mut y = er.y + 8;
             for (line_idx, text) in lines {
                 if show_nums {
-                    painter.draw_text(er.x + 8, y, &format!("{:>4}", line_idx + 1), theme.tokens.text_tertiary, FontFace::Mono, font_px - 1.5, Some(34));
+                    painter.draw_text(
+                        er.x + 8,
+                        y,
+                        &format!("{:>4}", line_idx + 1),
+                        theme.tokens.text_tertiary,
+                        FontFace::Mono,
+                        font_px - 1.5,
+                        Some(34),
+                    );
                 }
-                let display_lines = if wrap { wrap_line(&text, max_cols) } else { vec![text] };
+                let display_lines = if wrap {
+                    wrap_line(&text, max_cols)
+                } else {
+                    vec![text]
+                };
                 for seg in display_lines {
-                    if y + line_h > er.bottom() { break; }
+                    if y + line_h > er.bottom() {
+                        break;
+                    }
                     let spans = highlight_line(lang, &seg);
                     let primary_tok = spans.first().map(|s| s.token).unwrap_or(SyntaxToken::Plain);
                     let fg = token_color(primary_tok, &theme);
-                    painter.draw_text(er.x + gutter_w + 12, y, &seg, fg, FontFace::Mono, font_px, Some(er.width.saturating_sub((gutter_w + 20) as u32)));
+                    painter.draw_text(
+                        er.x + gutter_w + 12,
+                        y,
+                        &seg,
+                        fg,
+                        FontFace::Mono,
+                        font_px,
+                        Some(er.width.saturating_sub((gutter_w + 20) as u32)),
+                    );
                     y += line_h;
                 }
             }
@@ -494,36 +579,89 @@ impl Component for EditorViewportComponent {
             let blocks = parse_markdown(&raw);
             let mut y = pr.y + 12;
             for block in blocks {
-                if y >= pr.bottom() - 16 { break; }
+                if y >= pr.bottom() - 16 {
+                    break;
+                }
                 match block {
                     MarkdownBlock::Heading { level, text } => {
                         let px = (20.0 - level as f32 * 1.5).max(13.0);
-                        painter.draw_text(pr.x + 14, y, &text, theme.tokens.accent, FontFace::SansBold, px, Some(pr.width.saturating_sub(28)));
+                        painter.draw_text(
+                            pr.x + 14,
+                            y,
+                            &text,
+                            theme.tokens.accent,
+                            FontFace::SansBold,
+                            px,
+                            Some(pr.width.saturating_sub(28)),
+                        );
                         y += (px * 1.55) as i32;
                     }
                     MarkdownBlock::ListItem(text) => {
-                        painter.draw_text(pr.x + 22, y, &format!("• {text}"), theme.tokens.text_primary, FontFace::Sans, font_px, Some(pr.width.saturating_sub(34)));
+                        painter.draw_text(
+                            pr.x + 22,
+                            y,
+                            &format!("• {text}"),
+                            theme.tokens.text_primary,
+                            FontFace::Sans,
+                            font_px,
+                            Some(pr.width.saturating_sub(34)),
+                        );
                         y += line_h;
                     }
                     MarkdownBlock::BlockQuote(text) => {
-                        painter.fill_rect(Rect::new(pr.x + 14, y + 2, 3, (line_h - 4) as u32), theme.tokens.accent);
-                        painter.draw_text(pr.x + 24, y, &text, theme.tokens.text_secondary, FontFace::Sans, font_px, Some(pr.width.saturating_sub(36)));
+                        painter.fill_rect(
+                            Rect::new(pr.x + 14, y + 2, 3, (line_h - 4) as u32),
+                            theme.tokens.accent,
+                        );
+                        painter.draw_text(
+                            pr.x + 24,
+                            y,
+                            &text,
+                            theme.tokens.text_secondary,
+                            FontFace::Sans,
+                            font_px,
+                            Some(pr.width.saturating_sub(36)),
+                        );
                         y += line_h;
                     }
                     MarkdownBlock::CodeBlock { code, .. } => {
                         let h = ((code.lines().count().max(1) as i32) * line_h + 10) as u32;
-                        painter.fill_rounded_rect(Rect::new(pr.x + 14, y, pr.width.saturating_sub(28), h), 8.0, theme.control_hover, Some(theme.divider));
+                        painter.fill_rounded_rect(
+                            Rect::new(pr.x + 14, y, pr.width.saturating_sub(28), h),
+                            8.0,
+                            theme.control_hover,
+                            Some(theme.divider),
+                        );
                         for (i, cl) in code.lines().enumerate() {
-                            painter.draw_text(pr.x + 22, y + 5 + i as i32 * line_h, cl, theme.tokens.text_primary, FontFace::Mono, font_px - 1.0, Some(pr.width.saturating_sub(42)));
+                            painter.draw_text(
+                                pr.x + 22,
+                                y + 5 + i as i32 * line_h,
+                                cl,
+                                theme.tokens.text_primary,
+                                FontFace::Mono,
+                                font_px - 1.0,
+                                Some(pr.width.saturating_sub(42)),
+                            );
                         }
                         y += h as i32 + 8;
                     }
                     MarkdownBlock::Rule => {
-                        painter.fill_rect(Rect::new(pr.x + 14, y + 6, pr.width.saturating_sub(28), 1), theme.divider);
+                        painter.fill_rect(
+                            Rect::new(pr.x + 14, y + 6, pr.width.saturating_sub(28), 1),
+                            theme.divider,
+                        );
                         y += 14;
                     }
                     MarkdownBlock::Paragraph(text) => {
-                        painter.draw_text(pr.x + 14, y, &text, theme.tokens.text_primary, FontFace::Sans, font_px, Some(pr.width.saturating_sub(28)));
+                        painter.draw_text(
+                            pr.x + 14,
+                            y,
+                            &text,
+                            theme.tokens.text_primary,
+                            FontFace::Sans,
+                            font_px,
+                            Some(pr.width.saturating_sub(28)),
+                        );
                         y += line_h + 4;
                     }
                 }
@@ -532,20 +670,34 @@ impl Component for EditorViewportComponent {
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let mut st = self.shared.borrow_mut();
         match event {
-            UiEvent::PointerDown { pos, button: PointerButton::Secondary, .. } => {
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Secondary,
+                ..
+            } => {
                 ctx.request_focus = Some(ctx.node);
                 st.context_menu_pos = Some(*pos);
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerDown { pos, button: PointerButton::Primary, click_count, modifiers, .. } => {
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                click_count,
+                modifiers,
+                ..
+            } => {
                 ctx.request_focus = Some(ctx.node);
                 st.context_menu_pos = None;
                 let (font_px, show_nums) = (st.font_px, st.show_line_numbers);
-                let byte_pos = st.current_mut().point_to_byte(*pos, ctx.bounds, font_px, show_nums);
+                let byte_pos = st
+                    .current_mut()
+                    .point_to_byte(*pos, ctx.bounds, font_px, show_nums);
                 if *click_count >= 2 {
                     st.current_mut().select_word_at(byte_pos);
                     st.dragging_selection = false;
@@ -561,7 +713,9 @@ impl Component for EditorViewportComponent {
             }
             UiEvent::PointerMove { pos, .. } if st.dragging_selection => {
                 let (font_px, show_nums) = (st.font_px, st.show_line_numbers);
-                let byte_pos = st.current_mut().point_to_byte(*pos, ctx.bounds, font_px, show_nums);
+                let byte_pos = st
+                    .current_mut()
+                    .point_to_byte(*pos, ctx.bounds, font_px, show_nums);
                 let tab = st.current_mut();
                 if tab.anchor_byte.is_none() {
                     tab.anchor_byte = Some(tab.cursor_byte);
@@ -583,7 +737,9 @@ impl Component for EditorViewportComponent {
                 ctx.request_focus = Some(ctx.node);
                 st.context_menu_pos = None;
                 let (font_px, show_nums) = (st.font_px, st.show_line_numbers);
-                let byte_pos = st.current_mut().point_to_byte(*pos, ctx.bounds, font_px, show_nums);
+                let byte_pos = st
+                    .current_mut()
+                    .point_to_byte(*pos, ctx.bounds, font_px, show_nums);
                 let tab = st.current_mut();
                 tab.anchor_byte = None;
                 tab.cursor_byte = byte_pos;
@@ -593,7 +749,8 @@ impl Component for EditorViewportComponent {
             UiEvent::Scroll { dy, .. } => {
                 let tab = st.current_mut();
                 let max_l = tab.buffer.line_count().saturating_sub(1);
-                let next = (tab.scroll_line as isize + (*dy / 20.0).round() as isize).clamp(0, max_l as isize) as usize;
+                let next = (tab.scroll_line as isize + (*dy / 20.0).round() as isize)
+                    .clamp(0, max_l as isize) as usize;
                 tab.scroll_line = next;
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
@@ -603,10 +760,18 @@ impl Component for EditorViewportComponent {
                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
-            UiEvent::KeyDown { keycode: code, text, modifiers, .. } => {
+            UiEvent::KeyDown {
+                keycode: code,
+                text,
+                modifiers,
+                ..
+            } => {
                 if modifiers.ctrl {
                     match *code {
-                        keycode::KEY_C => { ctx.clipboard_write = st.current().selected_text(); return EventOutcome::StopPropagation; }
+                        keycode::KEY_C => {
+                            ctx.clipboard_write = st.current().selected_text();
+                            return EventOutcome::StopPropagation;
+                        }
                         keycode::KEY_X => {
                             if let Some((s, e)) = st.current().selection_range() {
                                 ctx.clipboard_write = st.current().selected_text();
@@ -664,8 +829,12 @@ impl Component for EditorViewportComponent {
                             if let Some(ch) = keycode::evdev_to_char(*code, modifiers.shift) {
                                 let mut buf = [0u8; 4];
                                 st.current_mut().insert_text(ch.encode_utf8(&mut buf));
-                            } else { return EventOutcome::Ignored; }
-                        } else { return EventOutcome::Ignored; }
+                            } else {
+                                return EventOutcome::Ignored;
+                            }
+                        } else {
+                            return EventOutcome::Ignored;
+                        }
                     }
                 }
                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
@@ -675,8 +844,18 @@ impl Component for EditorViewportComponent {
         }
     }
 
-    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<dl_kit::a11y::A11yNode> {
-        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), dl_kit::a11y::A11yRole::TextArea, &self.shared.borrow().current().title, bounds);
+    fn semantics(
+        &self,
+        id: NodeId,
+        bounds: Rect,
+        state: NodeInteraction,
+    ) -> Option<dl_kit::a11y::A11yNode> {
+        let mut n = dl_kit::a11y::A11yNode::new(
+            id.raw(),
+            dl_kit::a11y::A11yRole::TextArea,
+            &self.shared.borrow().current().title,
+            bounds,
+        );
         n.focused = state.focused;
         Some(n)
     }
@@ -726,7 +905,9 @@ impl DlEditApp {
     }
 
     fn sync_ui(&mut self, ctx: &mut AppContext) {
-        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else { return };
+        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
+            return;
+        };
         let (labels, active, show_find, confirm_open, ctx_menu_open, status_text, win_title) = {
             let mut st = self.shared.borrow_mut();
             let labels: Vec<String> = st.tabs.iter().map(EditorTab::tab_label).collect();
@@ -736,21 +917,38 @@ impl DlEditApp {
             let ctx_menu_open = st.context_menu_pos.is_some();
             let title = format!("{} — DL-Edit", st.current().tab_label());
             let status_text = st.status_line();
-            (labels, active, show_find, confirm_open, ctx_menu_open, status_text, title)
+            (
+                labels,
+                active,
+                show_find,
+                confirm_open,
+                ctx_menu_open,
+                status_text,
+                title,
+            )
         };
         if let Some(win) = ctx.window_mut(wid) {
             win.set_title(win_title);
-            let _ = win.tree.update::<TabBarComponent, _>(nodes.tabs, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |tb| {
-                tb.tabs = labels;
-                tb.active = active;
-            });
-            let _ = win.tree.update::<LabelComponent, _>(nodes.status, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| {
-                l.text = status_text;
-            });
+            let _ = win.tree.update::<TabBarComponent, _>(
+                nodes.tabs,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |tb| {
+                    tb.tabs = labels;
+                    tb.active = active;
+                },
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| {
+                    l.text = status_text;
+                },
+            );
             win.tree.set_visible(nodes.find_bar, show_find);
             win.tree.set_visible(nodes.confirm_dialog, confirm_open);
             win.tree.set_visible(nodes.context_menu, ctx_menu_open);
-            win.tree.mark_dirty(nodes.editor, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+            win.tree
+                .mark_dirty(nodes.editor, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
             win.mark_dirty();
         }
     }
@@ -764,18 +962,53 @@ impl Application for DlEditApp {
             let _ = self.shared.borrow_mut().restore_recovery_drafts();
         }
         let specs = [
-            (CMD_NEW, "New", "File", Some(Shortcut::ctrl(keycode::KEY_N, "N"))),
-            (CMD_OPEN, "Open...", "File", Some(Shortcut::ctrl(keycode::KEY_O, "O"))),
-            (CMD_SAVE, "Save", "File", Some(Shortcut::ctrl(keycode::KEY_S, "S"))),
+            (
+                CMD_NEW,
+                "New",
+                "File",
+                Some(Shortcut::ctrl(keycode::KEY_N, "N")),
+            ),
+            (
+                CMD_OPEN,
+                "Open...",
+                "File",
+                Some(Shortcut::ctrl(keycode::KEY_O, "O")),
+            ),
+            (
+                CMD_SAVE,
+                "Save",
+                "File",
+                Some(Shortcut::ctrl(keycode::KEY_S, "S")),
+            ),
             (CMD_SAVE_AS, "Save As...", "File", None),
-            (CMD_CLOSE_TAB, "Close Tab", "File", Some(Shortcut::ctrl(keycode::KEY_W, "W"))),
-            (CMD_UNDO, "Undo", "Edit", Some(Shortcut::ctrl(keycode::KEY_Z, "Z"))),
-            (CMD_REDO, "Redo", "Edit", Some(Shortcut::ctrl(keycode::KEY_Y, "Y"))),
+            (
+                CMD_CLOSE_TAB,
+                "Close Tab",
+                "File",
+                Some(Shortcut::ctrl(keycode::KEY_W, "W")),
+            ),
+            (
+                CMD_UNDO,
+                "Undo",
+                "Edit",
+                Some(Shortcut::ctrl(keycode::KEY_Z, "Z")),
+            ),
+            (
+                CMD_REDO,
+                "Redo",
+                "Edit",
+                Some(Shortcut::ctrl(keycode::KEY_Y, "Y")),
+            ),
             (CMD_CUT, "Cut", "Edit", None),
             (CMD_COPY, "Copy", "Edit", None),
             (CMD_PASTE, "Paste", "Edit", None),
             (CMD_SELECT_ALL, "Select All", "Edit", None),
-            (CMD_FIND, "Find", "Edit", Some(Shortcut::ctrl(keycode::KEY_F, "F"))),
+            (
+                CMD_FIND,
+                "Find",
+                "Edit",
+                Some(Shortcut::ctrl(keycode::KEY_F, "F")),
+            ),
             (CMD_FIND_NEXT, "Find Next", "Edit", None),
             (CMD_REPLACE_ALL, "Replace All", "Edit", None),
             (CMD_TOGGLE_WRAP, "Word Wrap", "View", None),
@@ -787,13 +1020,41 @@ impl Application for DlEditApp {
         ];
         for (id, title, cat, sc) in specs {
             let mut d = CommandDescriptor::new(id, title).category(cat);
-            if let Some(s) = sc { d = d.shortcut(s); }
+            if let Some(s) = sc {
+                d = d.shortcut(s);
+            }
             ctx.commands.register_descriptor(d);
         }
         ctx.menu_bar = MenuBarModel::new()
-            .add_menu(MenuModel::new("File").push(MenuNode::action(CMD_NEW)).push(MenuNode::action(CMD_OPEN)).push(MenuNode::action(CMD_SAVE)).push(MenuNode::action(CMD_SAVE_AS)).separator().push(MenuNode::action(CMD_CLOSE_TAB)))
-            .add_menu(MenuModel::new("Edit").push(MenuNode::action(CMD_UNDO)).push(MenuNode::action(CMD_REDO)).separator().push(MenuNode::action(CMD_CUT)).push(MenuNode::action(CMD_COPY)).push(MenuNode::action(CMD_PASTE)).separator().push(MenuNode::action(CMD_FIND)))
-            .add_menu(MenuModel::new("View").push(MenuNode::action(CMD_TOGGLE_WRAP)).push(MenuNode::action(CMD_TOGGLE_NUMBERS)).push(MenuNode::action(CMD_PREVIEW_MODE)).separator().push(MenuNode::action(CMD_ZOOM_IN)).push(MenuNode::action(CMD_ZOOM_OUT)))
+            .add_menu(
+                MenuModel::new("File")
+                    .push(MenuNode::action(CMD_NEW))
+                    .push(MenuNode::action(CMD_OPEN))
+                    .push(MenuNode::action(CMD_SAVE))
+                    .push(MenuNode::action(CMD_SAVE_AS))
+                    .separator()
+                    .push(MenuNode::action(CMD_CLOSE_TAB)),
+            )
+            .add_menu(
+                MenuModel::new("Edit")
+                    .push(MenuNode::action(CMD_UNDO))
+                    .push(MenuNode::action(CMD_REDO))
+                    .separator()
+                    .push(MenuNode::action(CMD_CUT))
+                    .push(MenuNode::action(CMD_COPY))
+                    .push(MenuNode::action(CMD_PASTE))
+                    .separator()
+                    .push(MenuNode::action(CMD_FIND)),
+            )
+            .add_menu(
+                MenuModel::new("View")
+                    .push(MenuNode::action(CMD_TOGGLE_WRAP))
+                    .push(MenuNode::action(CMD_TOGGLE_NUMBERS))
+                    .push(MenuNode::action(CMD_PREVIEW_MODE))
+                    .separator()
+                    .push(MenuNode::action(CMD_ZOOM_IN))
+                    .push(MenuNode::action(CMD_ZOOM_OUT)),
+            )
             .add_menu(MenuModel::new("Format").push(MenuNode::action(CMD_TOGGLE_LE)))
             .add_menu(MenuModel::new("Help").push(MenuNode::action(std_commands::app_about())));
 
@@ -810,24 +1071,60 @@ impl Application for DlEditApp {
         let shared_for_vp = Rc::clone(&self.shared);
         let shared_for_find = Rc::clone(&self.shared);
         let shared_for_rep = Rc::clone(&self.shared);
-        let initial_tabs: Vec<String> = self.shared.borrow().tabs.iter().map(EditorTab::tab_label).collect();
+        let initial_tabs: Vec<String> = self
+            .shared
+            .borrow()
+            .tabs
+            .iter()
+            .map(EditorTab::tab_label)
+            .collect();
         let initial_status = self.shared.borrow_mut().status_line();
 
         if let Some(win) = ctx.window_mut(wid) {
             let mut tab_bar = TabBarComponent::new(initial_tabs, 0);
             tab_bar.on_select = Some(Box::new(move |idx| {
                 let mut s = shared_for_tabs.borrow_mut();
-                if idx < s.tabs.len() { s.active = idx; }
+                if idx < s.tabs.len() {
+                    s.active = idx;
+                }
             }));
             let toolbar = ToolbarComponent {
                 actions: vec![
-                    ToolbarAction { command: CommandId::new(CMD_NEW), label: "New".into(), icon: IconName::Add },
-                    ToolbarAction { command: CommandId::new(CMD_OPEN), label: "Open".into(), icon: IconName::FolderOpen },
-                    ToolbarAction { command: CommandId::new(CMD_SAVE), label: "Save".into(), icon: IconName::Save },
-                    ToolbarAction { command: CommandId::new(CMD_UNDO), label: "Undo".into(), icon: IconName::Undo },
-                    ToolbarAction { command: CommandId::new(CMD_REDO), label: "Redo".into(), icon: IconName::Redo },
-                    ToolbarAction { command: CommandId::new(CMD_FIND), label: "Find".into(), icon: IconName::Search },
-                    ToolbarAction { command: CommandId::new(CMD_PREVIEW_MODE), label: "Preview".into(), icon: IconName::Preview },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_NEW),
+                        label: "New".into(),
+                        icon: IconName::Add,
+                    },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_OPEN),
+                        label: "Open".into(),
+                        icon: IconName::FolderOpen,
+                    },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_SAVE),
+                        label: "Save".into(),
+                        icon: IconName::Save,
+                    },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_UNDO),
+                        label: "Undo".into(),
+                        icon: IconName::Undo,
+                    },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_REDO),
+                        label: "Redo".into(),
+                        icon: IconName::Redo,
+                    },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_FIND),
+                        label: "Find".into(),
+                        icon: IconName::Search,
+                    },
+                    ToolbarAction {
+                        command: CommandId::new(CMD_PREVIEW_MODE),
+                        label: "Preview".into(),
+                        icon: IconName::Preview,
+                    },
                 ],
             };
             let mut find_input = TextFieldComponent::search("Find...");
@@ -852,16 +1149,28 @@ impl Application for DlEditApp {
                                     .visible(false)
                                     .child(UiNode::new(find_input).key("find_input"))
                                     .child(UiNode::new(rep_input).key("replace_input"))
-                                    .child(UiNode::new(ButtonComponent::new("Next").command(CMD_FIND_NEXT)))
-                                    .child(UiNode::new(ButtonComponent::new("Replace All").command(CMD_REPLACE_ALL))),
+                                    .child(UiNode::new(
+                                        ButtonComponent::new("Next").command(CMD_FIND_NEXT),
+                                    ))
+                                    .child(UiNode::new(
+                                        ButtonComponent::new("Replace All")
+                                            .command(CMD_REPLACE_ALL),
+                                    )),
                             )
                             .child(
-                                UiNode::new(EditorViewportComponent { shared: shared_for_vp })
-                                    .key("editor")
-                                    .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                                UiNode::new(EditorViewportComponent {
+                                    shared: shared_for_vp,
+                                })
+                                .key("editor")
+                                .style(LayoutStyle {
+                                    height: LengthSpec::Grow(1.0),
+                                    ..LayoutStyle::default()
+                                }),
                             )
                             .child(UiNode::new(DividerComponent::horizontal()))
-                            .child(UiNode::new(LabelComponent::muted(initial_status)).key("status")),
+                            .child(
+                                UiNode::new(LabelComponent::muted(initial_status)).key("status"),
+                            ),
                     )
                     .child(
                         UiNode::new(DialogComponent::new(
@@ -871,24 +1180,67 @@ impl Application for DlEditApp {
                         ))
                         .key("confirm_dialog")
                         .visible(false)
-                        .child(UiNode::new(ButtonComponent::new("Cancel").command(CMD_CONFIRM_CANCEL)))
-                        .child(UiNode::new(ButtonComponent::new("Discard").variant(dl_kit::controls::ButtonVariant::Destructive).command(CMD_CONFIRM_DISCARD))),
+                        .child(UiNode::new(
+                            ButtonComponent::new("Cancel").command(CMD_CONFIRM_CANCEL),
+                        ))
+                        .child(UiNode::new(
+                            ButtonComponent::new("Discard")
+                                .variant(dl_kit::controls::ButtonVariant::Destructive)
+                                .command(CMD_CONFIRM_DISCARD),
+                        )),
                     )
                     .child(
-                        UiNode::new(PopoverComponent { title: Some("Edit Actions".into()) })
-                            .key("context_menu")
-                            .visible(false)
-                            .child(UiNode::new(MenuViewComponent {
-                                entries: vec![
-                                    ResolvedMenuEntry::Action { label: "Cut".into(), shortcut: Some("Ctrl+X".into()), icon: Some(IconName::Cut), enabled: true, checked: None, command: CommandId::new(CMD_CUT) },
-                                    ResolvedMenuEntry::Action { label: "Copy".into(), shortcut: Some("Ctrl+C".into()), icon: Some(IconName::Copy), enabled: true, checked: None, command: CommandId::new(CMD_COPY) },
-                                    ResolvedMenuEntry::Action { label: "Paste".into(), shortcut: Some("Ctrl+V".into()), icon: Some(IconName::Paste), enabled: true, checked: None, command: CommandId::new(CMD_PASTE) },
-                                    ResolvedMenuEntry::Separator,
-                                    ResolvedMenuEntry::Action { label: "Select All".into(), shortcut: Some("Ctrl+A".into()), icon: None, enabled: true, checked: None, command: CommandId::new(CMD_SELECT_ALL) },
-                                    ResolvedMenuEntry::Action { label: "Find".into(), shortcut: Some("Ctrl+F".into()), icon: Some(IconName::Search), enabled: true, checked: None, command: CommandId::new(CMD_FIND) },
-                                ],
-                                hovered_index: None,
-                            })),
+                        UiNode::new(PopoverComponent {
+                            title: Some("Edit Actions".into()),
+                        })
+                        .key("context_menu")
+                        .visible(false)
+                        .child(UiNode::new(MenuViewComponent {
+                            entries: vec![
+                                ResolvedMenuEntry::Action {
+                                    label: "Cut".into(),
+                                    shortcut: Some("Ctrl+X".into()),
+                                    icon: Some(IconName::Cut),
+                                    enabled: true,
+                                    checked: None,
+                                    command: CommandId::new(CMD_CUT),
+                                },
+                                ResolvedMenuEntry::Action {
+                                    label: "Copy".into(),
+                                    shortcut: Some("Ctrl+C".into()),
+                                    icon: Some(IconName::Copy),
+                                    enabled: true,
+                                    checked: None,
+                                    command: CommandId::new(CMD_COPY),
+                                },
+                                ResolvedMenuEntry::Action {
+                                    label: "Paste".into(),
+                                    shortcut: Some("Ctrl+V".into()),
+                                    icon: Some(IconName::Paste),
+                                    enabled: true,
+                                    checked: None,
+                                    command: CommandId::new(CMD_PASTE),
+                                },
+                                ResolvedMenuEntry::Separator,
+                                ResolvedMenuEntry::Action {
+                                    label: "Select All".into(),
+                                    shortcut: Some("Ctrl+A".into()),
+                                    icon: None,
+                                    enabled: true,
+                                    checked: None,
+                                    command: CommandId::new(CMD_SELECT_ALL),
+                                },
+                                ResolvedMenuEntry::Action {
+                                    label: "Find".into(),
+                                    shortcut: Some("Ctrl+F".into()),
+                                    icon: Some(IconName::Search),
+                                    enabled: true,
+                                    checked: None,
+                                    command: CommandId::new(CMD_FIND),
+                                },
+                            ],
+                            hovered_index: None,
+                        })),
                     ),
             )
             .expect("mount dl-edit tree");
@@ -917,7 +1269,11 @@ impl Application for DlEditApp {
             let saved = st.autosave_all();
             let conflict = st.current_mut().check_external_modification();
             if saved > 0 || conflict {
-                st.status = if conflict { "File changed externally".into() } else { format!("Autosaved {saved} draft(s)") };
+                st.status = if conflict {
+                    "File changed externally".into()
+                } else {
+                    format!("Autosaved {saved} draft(s)")
+                };
                 drop(st);
                 self.sync_ui(ctx);
                 return true;
@@ -938,7 +1294,10 @@ impl Application for DlEditApp {
                 st.status = "Created new document".into();
             }
             CMD_OPEN => {
-                match ctx.services.file_dialog.open(&FileDialogOptions { title: "Open Document".into(), ..Default::default() }) {
+                match ctx.services.file_dialog.open(&FileDialogOptions {
+                    title: "Open Document".into(),
+                    ..Default::default()
+                }) {
                     Ok(paths) => {
                         let mut st = self.shared.borrow_mut();
                         for p in paths {
@@ -963,7 +1322,11 @@ impl Application for DlEditApp {
                         Err(e) => st.status = e,
                     }
                 } else {
-                    match ctx.services.file_dialog.save(&FileDialogOptions { title: "Save Document".into(), default_name: Some(self.shared.borrow().current().title.clone()), ..Default::default() }) {
+                    match ctx.services.file_dialog.save(&FileDialogOptions {
+                        title: "Save Document".into(),
+                        default_name: Some(self.shared.borrow().current().title.clone()),
+                        ..Default::default()
+                    }) {
                         Ok(Some(p)) => {
                             let mut st = self.shared.borrow_mut();
                             match st.current_mut().save_to(Path::new(&p)) {
@@ -972,12 +1335,18 @@ impl Application for DlEditApp {
                             }
                         }
                         Ok(None) | Err(ServiceError::Cancelled) => {}
-                        Err(e) => self.shared.borrow_mut().status = format!("Save unavailable: {e}"),
+                        Err(e) => {
+                            self.shared.borrow_mut().status = format!("Save unavailable: {e}")
+                        }
                     }
                 }
             }
             CMD_SAVE_AS => {
-                match ctx.services.file_dialog.save(&FileDialogOptions { title: "Save As".into(), default_name: Some(self.shared.borrow().current().title.clone()), ..Default::default() }) {
+                match ctx.services.file_dialog.save(&FileDialogOptions {
+                    title: "Save As".into(),
+                    default_name: Some(self.shared.borrow().current().title.clone()),
+                    ..Default::default()
+                }) {
                     Ok(Some(p)) => {
                         let mut st = self.shared.borrow_mut();
                         match st.current_mut().save_to(Path::new(&p)) {
@@ -1014,7 +1383,9 @@ impl Application for DlEditApp {
                     }
                 }
             }
-            CMD_CONFIRM_CANCEL => { self.shared.borrow_mut().confirm_close_idx = None; }
+            CMD_CONFIRM_CANCEL => {
+                self.shared.borrow_mut().confirm_close_idx = None;
+            }
             CMD_UNDO => {
                 let mut st = self.shared.borrow_mut();
                 let ok = st.current_mut().buffer.undo();
@@ -1096,18 +1467,34 @@ impl Application for DlEditApp {
                 let n = st.current_mut().buffer.replace_all(&q, &r, false);
                 st.status = format!("Replaced {n} match(es)");
             }
-            CMD_TOGGLE_WRAP => { let mut st = self.shared.borrow_mut(); st.word_wrap = !st.word_wrap; }
-            CMD_TOGGLE_NUMBERS => { let mut st = self.shared.borrow_mut(); st.show_line_numbers = !st.show_line_numbers; }
+            CMD_TOGGLE_WRAP => {
+                let mut st = self.shared.borrow_mut();
+                st.word_wrap = !st.word_wrap;
+            }
+            CMD_TOGGLE_NUMBERS => {
+                let mut st = self.shared.borrow_mut();
+                st.show_line_numbers = !st.show_line_numbers;
+            }
             CMD_PREVIEW_MODE => {
                 let mut st = self.shared.borrow_mut();
                 st.preview_mode = st.preview_mode.next();
                 st.status = format!("View: {}", st.preview_mode.label());
             }
-            CMD_ZOOM_IN => { let mut st = self.shared.borrow_mut(); st.font_px = (st.font_px + 1.0).min(24.0); }
-            CMD_ZOOM_OUT => { let mut st = self.shared.borrow_mut(); st.font_px = (st.font_px - 1.0).max(9.0); }
+            CMD_ZOOM_IN => {
+                let mut st = self.shared.borrow_mut();
+                st.font_px = (st.font_px + 1.0).min(24.0);
+            }
+            CMD_ZOOM_OUT => {
+                let mut st = self.shared.borrow_mut();
+                st.font_px = (st.font_px - 1.0).max(9.0);
+            }
             CMD_TOGGLE_LE => {
                 let mut st = self.shared.borrow_mut();
-                let next = if st.current().buffer.line_ending == LineEnding::Lf { LineEnding::CrLf } else { LineEnding::Lf };
+                let next = if st.current().buffer.line_ending == LineEnding::Lf {
+                    LineEnding::CrLf
+                } else {
+                    LineEnding::Lf
+                };
                 st.current_mut().buffer.line_ending = next;
                 st.status = format!("Line ending: {}", next.label());
             }
@@ -1154,40 +1541,106 @@ mod tests {
 
         let mut h = TestHarness::new(DlEditApp::new(Some(md_path.clone())), Size::new(920, 620));
         let wid = h.runtime.ctx.active_window().unwrap();
-        assert_eq!(h.runtime.app.shared.borrow().current().language, SyntaxLanguage::Markdown);
-        assert_eq!(h.runtime.app.shared.borrow().current().buffer.line_ending, LineEnding::CrLf);
+        assert_eq!(
+            h.runtime.app.shared.borrow().current().language,
+            SyntaxLanguage::Markdown
+        );
+        assert_eq!(
+            h.runtime.app.shared.borrow().current().buffer.line_ending,
+            LineEnding::CrLf
+        );
 
         // Edit + dirty check + unsaved-close confirmation modal.
         h.runtime.app.shared.borrow_mut().find_query = "old".into();
         h.runtime.app.shared.borrow_mut().replace_query = "new".into();
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_REPLACE_ALL)));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &CommandId::new(CMD_REPLACE_ALL)
+        ));
         assert!(h.runtime.app.shared.borrow().current().buffer.is_dirty());
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CLOSE_TAB)));
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CLOSE_TAB)));
         assert!(h.runtime.app.shared.borrow().confirm_close_idx.is_some());
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CONFIRM_CANCEL)));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &CommandId::new(CMD_CONFIRM_CANCEL)
+        ));
         assert!(h.runtime.app.shared.borrow().confirm_close_idx.is_none());
 
         // Autosave snapshot created on dirty buffer.
         assert_eq!(h.runtime.app.shared.borrow_mut().autosave_all(), 1);
 
         // Save atomically preserves CRLF and clears dirty flag.
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SAVE)));
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SAVE)));
         assert!(!h.runtime.app.shared.borrow().current().buffer.is_dirty());
-        assert_eq!(fs::read_to_string(&md_path).unwrap(), "# Hello\r\nnew word\r\n");
+        assert_eq!(
+            fs::read_to_string(&md_path).unwrap(),
+            "# Hello\r\nnew word\r\n"
+        );
 
         // Preview split renders cleanly without mutating source.
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_PREVIEW_MODE)));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &CommandId::new(CMD_PREVIEW_MODE)
+        ));
         assert!(!h.render().is_empty());
-        assert_eq!(h.runtime.app.shared.borrow().current().buffer.to_string_raw(), "# Hello\nnew word\n");
+        assert_eq!(
+            h.runtime
+                .app
+                .shared
+                .borrow()
+                .current()
+                .buffer
+                .to_string_raw(),
+            "# Hello\nnew word\n"
+        );
 
         // Clipboard commands (Select All -> Copy -> Cut -> Paste) round-trip via service registry.
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SELECT_ALL)));
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_COPY)));
-        assert_eq!(h.runtime.ctx.services.clipboard.read_text().unwrap().as_deref(), Some("# Hello\nnew word\n"));
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CUT)));
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SELECT_ALL)));
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_COPY)));
+        assert_eq!(
+            h.runtime
+                .ctx
+                .services
+                .clipboard
+                .read_text()
+                .unwrap()
+                .as_deref(),
+            Some("# Hello\nnew word\n")
+        );
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CUT)));
         assert_eq!(h.runtime.app.shared.borrow().current().buffer.byte_len(), 0);
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_PASTE)));
-        assert_eq!(h.runtime.app.shared.borrow().current().buffer.to_string_raw(), "# Hello\nnew word\n");
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_PASTE)));
+        assert_eq!(
+            h.runtime
+                .app
+                .shared
+                .borrow()
+                .current()
+                .buffer
+                .to_string_raw(),
+            "# Hello\nnew word\n"
+        );
 
         // Word, home/end, vertical, and shift-selection navigation.
         {
@@ -1203,7 +1656,12 @@ mod tests {
             tab.move_line_end(false);
             tab.select_word_at(9);
             assert_eq!(tab.selected_text().as_deref(), Some("new"));
-            let pt_byte = tab.point_to_byte(dl_core::Point { x: 80, y: 12 }, Rect::new(0, 0, 800, 500), 13.0, true);
+            let pt_byte = tab.point_to_byte(
+                dl_core::Point { x: 80, y: 12 },
+                Rect::new(0, 0, 800, 500),
+                13.0,
+                true,
+            );
             assert!(pt_byte <= tab.buffer.byte_len());
         }
 
@@ -1213,13 +1671,20 @@ mod tests {
         let mut fresh = EditorSharedState::default();
         fresh.recovery_dir = rec_dir;
         assert_eq!(fresh.restore_recovery_drafts(), 1);
-        assert_eq!(fresh.current().buffer.to_string_raw(), "recovered नमस्ते مرحبا 🚀");
+        assert_eq!(
+            fresh.current().buffer.to_string_raw(),
+            "recovered नमस्ते مرحبا 🚀"
+        );
 
         // Context menu popup becomes visible when requested and hides on command execution.
-        h.runtime.app.shared.borrow_mut().context_menu_pos = Some(dl_core::Point { x: 100, y: 120 });
+        h.runtime.app.shared.borrow_mut().context_menu_pos =
+            Some(dl_core::Point { x: 100, y: 120 });
         h.runtime.app.sync_ui(&mut h.runtime.ctx);
         assert!(!h.render().is_empty());
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SELECT_ALL)));
+        assert!(h
+            .runtime
+            .app
+            .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SELECT_ALL)));
         assert!(h.runtime.app.shared.borrow().context_menu_pos.is_none());
 
         let _ = fs::remove_dir_all(&dir);

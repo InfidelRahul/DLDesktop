@@ -32,7 +32,12 @@ pub struct Rect {
 
 impl Rect {
     pub const fn new(x: i32, y: i32, width: u32, height: u32) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     pub const fn right(self) -> i32 {
@@ -51,9 +56,18 @@ impl Rect {
     pub const fn inset(self, insets: Insets) -> Self {
         let x = self.x.saturating_add(insets.left as i32);
         let y = self.y.saturating_add(insets.top as i32);
-        let w = self.width.saturating_sub(insets.left.saturating_add(insets.right));
-        let h = self.height.saturating_sub(insets.top.saturating_add(insets.bottom));
-        Self { x, y, width: w, height: h }
+        let w = self
+            .width
+            .saturating_sub(insets.left.saturating_add(insets.right));
+        let h = self
+            .height
+            .saturating_sub(insets.top.saturating_add(insets.bottom));
+        Self {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
     }
 }
 
@@ -67,7 +81,12 @@ pub struct Insets {
 
 impl Insets {
     pub const fn new(top: u32, right: u32, bottom: u32, left: u32) -> Self {
-        Self { top, right, bottom, left }
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
     }
 
     pub const fn zero() -> Self {
@@ -147,7 +166,9 @@ impl OutputInfo {
         let sc = scale_120.clamp(60, 480);
         let exact_scale = sc as f64 / 120.0;
         let pw = ((logical_size.width as f64) * exact_scale).round().max(1.0) as u32;
-        let ph = ((logical_size.height as f64) * exact_scale).round().max(1.0) as u32;
+        let ph = ((logical_size.height as f64) * exact_scale)
+            .round()
+            .max(1.0) as u32;
         Self {
             id,
             physical_size: Size::new(pw, ph),

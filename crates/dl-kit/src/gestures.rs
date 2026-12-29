@@ -2,8 +2,8 @@
 //! Touch-first gesture helpers wrapping `dl_core::GestureArbiter`, touch target
 //! enforcement, drag-and-drop state, stylus pressure/hover, and haptic hooks.
 
-pub use dl_core::{GestureArbiter, GestureKind, GestureOwner, ScreenEdge};
 use dl_core::Rect;
+pub use dl_core::{GestureArbiter, GestureKind, GestureOwner, ScreenEdge};
 
 pub const MIN_TOUCH_TARGET_PX: u32 = 48;
 
@@ -72,7 +72,10 @@ impl DragDropSession {
     }
 
     pub fn accepts_mime(&self, accepted_mimes: &[&str]) -> bool {
-        !self.cancelled && accepted_mimes.iter().any(|m| *m == self.mime_type || *m == "*/*")
+        !self.cancelled
+            && accepted_mimes
+                .iter()
+                .any(|m| *m == self.mime_type || *m == "*/*")
     }
 
     pub fn offer_target(&mut self, target_id: u64, accepted_mimes: &[&str]) -> bool {
@@ -94,7 +97,8 @@ impl DragDropSession {
         if self.cancelled {
             return None;
         }
-        self.accepted_drop_zone.map(|id| (id, self.mime_type, self.payload_id))
+        self.accepted_drop_zone
+            .map(|id| (id, self.mime_type, self.payload_id))
     }
 }
 
@@ -108,7 +112,11 @@ pub struct PullToRefresh {
 
 impl PullToRefresh {
     pub const fn new(threshold_px: u32) -> Self {
-        Self { pull_px: 0, threshold_px: if threshold_px == 0 { 64 } else { threshold_px }, refreshing: false }
+        Self {
+            pull_px: 0,
+            threshold_px: if threshold_px == 0 { 64 } else { threshold_px },
+            refreshing: false,
+        }
     }
 
     pub fn update(&mut self, drag_down_px: u32) -> bool {

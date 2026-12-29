@@ -248,67 +248,119 @@ impl ClipboardService for InMemoryClipboard {
 pub struct UnsupportedServices;
 
 impl ClipboardService for UnsupportedServices {
-    fn read_text(&self) -> ServiceResult<Option<String>> { Err(ServiceError::Unsupported("clipboard".into())) }
-    fn write_text(&mut self, _: &str) -> ServiceResult<()> { Err(ServiceError::Unsupported("clipboard".into())) }
+    fn read_text(&self) -> ServiceResult<Option<String>> {
+        Err(ServiceError::Unsupported("clipboard".into()))
+    }
+    fn write_text(&mut self, _: &str) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("clipboard".into()))
+    }
 }
 impl FileDialogService for UnsupportedServices {
-    fn open(&self, _: &FileDialogOptions) -> ServiceResult<Vec<String>> { Err(ServiceError::Unsupported("file dialog".into())) }
-    fn save(&self, _: &FileDialogOptions) -> ServiceResult<Option<String>> { Err(ServiceError::Unsupported("file dialog".into())) }
+    fn open(&self, _: &FileDialogOptions) -> ServiceResult<Vec<String>> {
+        Err(ServiceError::Unsupported("file dialog".into()))
+    }
+    fn save(&self, _: &FileDialogOptions) -> ServiceResult<Option<String>> {
+        Err(ServiceError::Unsupported("file dialog".into()))
+    }
 }
 impl DragDropService for UnsupportedServices {
-    fn start_drag(&mut self, _: &str, _: &str) -> ServiceResult<()> { Err(ServiceError::Unsupported("drag-and-drop".into())) }
+    fn start_drag(&mut self, _: &str, _: &str) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("drag-and-drop".into()))
+    }
     fn cancel_drag(&mut self) {}
 }
 impl NotificationService for UnsupportedServices {
-    fn send(&self, _: &NotificationRequest) -> ServiceResult<u64> { Err(ServiceError::Unsupported("notifications".into())) }
+    fn send(&self, _: &NotificationRequest) -> ServiceResult<u64> {
+        Err(ServiceError::Unsupported("notifications".into()))
+    }
 }
 impl PrintService for UnsupportedServices {
-    fn print_text(&self, _: &str, _: &str) -> ServiceResult<()> { Err(ServiceError::Unsupported("printing".into())) }
+    fn print_text(&self, _: &str, _: &str) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("printing".into()))
+    }
 }
 impl UrlOpener for UnsupportedServices {
-    fn open_url(&self, _: &str) -> ServiceResult<()> { Err(ServiceError::Unsupported("url opener".into())) }
+    fn open_url(&self, _: &str) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("url opener".into()))
+    }
 }
 impl AppLauncher for UnsupportedServices {
-    fn launch_app(&self, _: &str, _: &[String]) -> ServiceResult<()> { Err(ServiceError::Unsupported("app launcher".into())) }
+    fn launch_app(&self, _: &str, _: &[String]) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("app launcher".into()))
+    }
 }
 impl SettingsService for UnsupportedServices {
-    fn load_appearance(&self) -> ServiceResult<AppearancePreference> { Err(ServiceError::Unsupported("settings".into())) }
-    fn save_appearance(&mut self, _: &AppearancePreference) -> ServiceResult<()> { Err(ServiceError::Unsupported("settings".into())) }
+    fn load_appearance(&self) -> ServiceResult<AppearancePreference> {
+        Err(ServiceError::Unsupported("settings".into()))
+    }
+    fn save_appearance(&mut self, _: &AppearancePreference) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("settings".into()))
+    }
 }
 impl SystemInfoService for UnsupportedServices {
-    fn snapshot(&self) -> ServiceResult<SystemInfoSnapshot> { Err(ServiceError::Unsupported("system info".into())) }
+    fn snapshot(&self) -> ServiceResult<SystemInfoSnapshot> {
+        Err(ServiceError::Unsupported("system info".into()))
+    }
 }
 impl A11yBridge for UnsupportedServices {
-    fn publish_tree(&mut self, _: u64, _: &A11yTree) -> ServiceResult<()> { Err(ServiceError::Unsupported("a11y bridge".into())) }
-    fn announce(&mut self, _: &str, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("a11y bridge".into())) }
+    fn publish_tree(&mut self, _: u64, _: &A11yTree) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("a11y bridge".into()))
+    }
+    fn announce(&mut self, _: &str, _: bool) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("a11y bridge".into()))
+    }
 }
 impl TextInputBridge for UnsupportedServices {
-    fn activate(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("text input bridge".into())) }
+    fn activate(&mut self, _: bool) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("text input bridge".into()))
+    }
     fn deactivate(&mut self) {}
     fn set_cursor_rect(&mut self, _: i32, _: i32, _: u32, _: u32) {}
-    fn poll_events(&mut self) -> Vec<ImeEvent> { Vec::new() }
+    fn poll_events(&mut self) -> Vec<ImeEvent> {
+        Vec::new()
+    }
 }
 impl NetworkService for UnsupportedServices {
-    fn status(&self) -> ServiceResult<NetworkStatus> { Err(ServiceError::Unsupported("network".into())) }
-    fn set_wifi_enabled(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("network".into())) }
+    fn status(&self) -> ServiceResult<NetworkStatus> {
+        Err(ServiceError::Unsupported("network".into()))
+    }
+    fn set_wifi_enabled(&mut self, _: bool) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("network".into()))
+    }
 }
 impl BluetoothService for UnsupportedServices {
-    fn status(&self) -> ServiceResult<BluetoothStatus> { Err(ServiceError::Unsupported("bluetooth".into())) }
-    fn set_powered(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("bluetooth".into())) }
+    fn status(&self) -> ServiceResult<BluetoothStatus> {
+        Err(ServiceError::Unsupported("bluetooth".into()))
+    }
+    fn set_powered(&mut self, _: bool) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("bluetooth".into()))
+    }
 }
 impl PowerService for UnsupportedServices {
-    fn status(&self) -> ServiceResult<PowerStatus> { Err(ServiceError::Unsupported("power".into())) }
+    fn status(&self) -> ServiceResult<PowerStatus> {
+        Err(ServiceError::Unsupported("power".into()))
+    }
 }
 impl AudioService for UnsupportedServices {
-    fn status(&self) -> ServiceResult<AudioStatus> { Err(ServiceError::Unsupported("audio".into())) }
-    fn set_volume_pct(&mut self, _: u8) -> ServiceResult<()> { Err(ServiceError::Unsupported("audio".into())) }
-    fn set_muted(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("audio".into())) }
+    fn status(&self) -> ServiceResult<AudioStatus> {
+        Err(ServiceError::Unsupported("audio".into()))
+    }
+    fn set_volume_pct(&mut self, _: u8) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("audio".into()))
+    }
+    fn set_muted(&mut self, _: bool) -> ServiceResult<()> {
+        Err(ServiceError::Unsupported("audio".into()))
+    }
 }
 impl AutostartService for UnsupportedServices {
-    fn list(&self) -> ServiceResult<Vec<AutostartEntry>> { Err(ServiceError::Unsupported("autostart".into())) }
+    fn list(&self) -> ServiceResult<Vec<AutostartEntry>> {
+        Err(ServiceError::Unsupported("autostart".into()))
+    }
 }
 impl RecentDocsService for UnsupportedServices {
-    fn list(&self, _: usize) -> ServiceResult<Vec<RecentDocEntry>> { Err(ServiceError::Unsupported("recent docs".into())) }
+    fn list(&self, _: usize) -> ServiceResult<Vec<RecentDocEntry>> {
+        Err(ServiceError::Unsupported("recent docs".into()))
+    }
 }
 
 /// Service locator owned by `AppContext`, populated by platform adapters or tests.
@@ -377,8 +429,14 @@ mod tests {
     #[test]
     fn services_report_unsupported_honestly_and_clipboard_works() {
         let mut reg = ServiceRegistry::unsupported();
-        assert!(matches!(reg.print.print_text("Doc", "hi"), Err(ServiceError::Unsupported(_))));
-        assert!(matches!(reg.clipboard.read_text(), Err(ServiceError::Unsupported(_))));
+        assert!(matches!(
+            reg.print.print_text("Doc", "hi"),
+            Err(ServiceError::Unsupported(_))
+        ));
+        assert!(matches!(
+            reg.clipboard.read_text(),
+            Err(ServiceError::Unsupported(_))
+        ));
         reg.clipboard = Box::new(InMemoryClipboard::default());
         reg.clipboard.write_text("hello").unwrap();
         assert_eq!(reg.clipboard.read_text().unwrap().as_deref(), Some("hello"));

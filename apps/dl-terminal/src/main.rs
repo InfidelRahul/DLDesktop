@@ -57,7 +57,12 @@ struct Cell {
 
 impl Cell {
     const fn blank() -> Self {
-        Self { ch: ' ', fg: DEFAULT_FG, bg: None, bold: false }
+        Self {
+            ch: ' ',
+            fg: DEFAULT_FG,
+            bg: None,
+            bold: false,
+        }
     }
 }
 
@@ -312,8 +317,16 @@ impl TermBuffer {
             },
             'H' | 'f' => {
                 let mut parts = params.split(';');
-                let row = parts.next().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1);
-                let col = parts.next().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1);
+                let row = parts
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .saturating_sub(1);
+                let col = parts
+                    .next()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .saturating_sub(1);
                 self.cy = row.min(self.rows - 1);
                 self.cx = col.min(self.cols - 1);
             }
@@ -344,7 +357,12 @@ impl TermBuffer {
             (self.cur_fg, self.cur_bg)
         };
         if let Some(cell) = self.lines.get_mut(self.cy).and_then(|r| r.get_mut(self.cx)) {
-            *cell = Cell { ch, fg, bg, bold: self.cur_bold };
+            *cell = Cell {
+                ch,
+                fg,
+                bg,
+                bold: self.cur_bold,
+            };
         }
         self.cx += 1;
     }
@@ -375,7 +393,12 @@ impl TermBuffer {
 
     /// Extracts trimmed text from a visible row (counted from bottom-most active row = 0)
     /// or a range of rows inside the combined scrollback + screen buffer.
-    pub fn extract_visible_lines(&self, scroll_offset: usize, row_start: usize, row_end: usize) -> String {
+    pub fn extract_visible_lines(
+        &self,
+        scroll_offset: usize,
+        row_start: usize,
+        row_end: usize,
+    ) -> String {
         let sb_len = self.scrollback.len();
         let off = scroll_offset.min(sb_len);
         let total = sb_len + self.rows;
@@ -449,11 +472,17 @@ impl PtyChild {
         unsafe {
             let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
             if master < 0 {
-                return Err(format!("posix_openpt failed: {}", std::io::Error::last_os_error()));
+                return Err(format!(
+                    "posix_openpt failed: {}",
+                    std::io::Error::last_os_error()
+                ));
             }
             if libc::grantpt(master) != 0 || libc::unlockpt(master) != 0 {
                 libc::close(master);
-                return Err(format!("grantpt/unlockpt failed: {}", std::io::Error::last_os_error()));
+                return Err(format!(
+                    "grantpt/unlockpt failed: {}",
+                    std::io::Error::last_os_error()
+                ));
             }
             let name_ptr = libc::ptsname(master);
             if name_ptr.is_null() {
@@ -476,7 +505,8 @@ impl PtyChild {
             for a in args {
                 argv_c.push(CString::new(*a).map_err(|_| "invalid arg")?);
             }
-            let mut argv_ptrs: Vec<*const libc::c_char> = argv_c.iter().map(|s| s.as_ptr()).collect();
+            let mut argv_ptrs: Vec<*const libc::c_char> =
+                argv_c.iter().map(|s| s.as_ptr()).collect();
             argv_ptrs.push(std::ptr::null());
 
             let pid = libc::fork();
@@ -504,7 +534,10 @@ impl PtyChild {
                 libc::execv(prog_c.as_ptr(), argv_ptrs.as_ptr());
                 libc::_exit(127);
             }
-            Ok(Self { master_fd: master, pid })
+            Ok(Self {
+                master_fd: master,
+                pid,
+            })
         }
     }
 
@@ -571,12 +604,12 @@ fn evdev_to_bytes(keycode: u32, shift: bool, ctrl: bool) -> Option<Vec<u8>> {
         14 => return Some(vec![0x7F]),
         15 => return Some(vec![b'\t']),
         28 => return Some(vec![b'\r']),
-        103 => return Some(b"\x1b[A".to_vec()), // Up
-        108 => return Some(b"\x1b[B".to_vec()), // Down
-        106 => return Some(b"\x1b[C".to_vec()), // Right
-        105 => return Some(b"\x1b[D".to_vec()), // Left
-        102 => return Some(b"\x1b[H".to_vec()), // Home
-        107 => return Some(b"\x1b[F".to_vec()), // End
+        103 => return Some(b"\x1b[A".to_vec()),  // Up
+        108 => return Some(b"\x1b[B".to_vec()),  // Down
+        106 => return Some(b"\x1b[C".to_vec()),  // Right
+        105 => return Some(b"\x1b[D".to_vec()),  // Left
+        102 => return Some(b"\x1b[H".to_vec()),  // Home
+        107 => return Some(b"\x1b[F".to_vec()),  // End
         111 => return Some(b"\x1b[3~".to_vec()), // Delete
         _ => {}
     }
@@ -588,43 +621,265 @@ fn evdev_to_bytes(keycode: u32, shift: bool, ctrl: bool) -> Option<Vec<u8>> {
             let idx = (keycode - 2) as usize;
             (if shift { shifted[idx] } else { unshift[idx] }) as char
         }
-        16 => if shift { 'Q' } else { 'q' },
-        17 => if shift { 'W' } else { 'w' },
-        18 => if shift { 'E' } else { 'e' },
-        19 => if shift { 'R' } else { 'r' },
-        20 => if shift { 'T' } else { 't' },
-        21 => if shift { 'Y' } else { 'y' },
-        22 => if shift { 'U' } else { 'u' },
-        23 => if shift { 'I' } else { 'i' },
-        24 => if shift { 'O' } else { 'o' },
-        25 => if shift { 'P' } else { 'p' },
-        26 => if shift { '{' } else { '[' },
-        27 => if shift { '}' } else { ']' },
-        30 => if shift { 'A' } else { 'a' },
-        31 => if shift { 'S' } else { 's' },
-        32 => if shift { 'D' } else { 'd' },
-        33 => if shift { 'F' } else { 'f' },
-        34 => if shift { 'G' } else { 'g' },
-        35 => if shift { 'H' } else { 'h' },
-        36 => if shift { 'J' } else { 'j' },
-        37 => if shift { 'K' } else { 'k' },
-        38 => if shift { 'L' } else { 'l' },
-        39 => if shift { ':' } else { ';' },
-        40 => if shift { '"' } else { '\'' },
-        41 => if shift { '~' } else { '`' },
-        43 => if shift { '|' } else { '\\' },
-        44 => if shift { 'Z' } else { 'z' },
-        45 => if shift { 'X' } else { 'x' },
-        46 => if shift { 'C' } else { 'c' },
-        47 => if shift { 'V' } else { 'v' },
-        48 => if shift { 'B' } else { 'b' },
-        49 => if shift { 'N' } else { 'n' },
-        50 => if shift { 'M' } else { 'm' },
-        12 => if shift { '_' } else { '-' },
-        13 => if shift { '+' } else { '=' },
-        51 => if shift { '<' } else { ',' },
-        52 => if shift { '>' } else { '.' },
-        53 => if shift { '?' } else { '/' },
+        16 => {
+            if shift {
+                'Q'
+            } else {
+                'q'
+            }
+        }
+        17 => {
+            if shift {
+                'W'
+            } else {
+                'w'
+            }
+        }
+        18 => {
+            if shift {
+                'E'
+            } else {
+                'e'
+            }
+        }
+        19 => {
+            if shift {
+                'R'
+            } else {
+                'r'
+            }
+        }
+        20 => {
+            if shift {
+                'T'
+            } else {
+                't'
+            }
+        }
+        21 => {
+            if shift {
+                'Y'
+            } else {
+                'y'
+            }
+        }
+        22 => {
+            if shift {
+                'U'
+            } else {
+                'u'
+            }
+        }
+        23 => {
+            if shift {
+                'I'
+            } else {
+                'i'
+            }
+        }
+        24 => {
+            if shift {
+                'O'
+            } else {
+                'o'
+            }
+        }
+        25 => {
+            if shift {
+                'P'
+            } else {
+                'p'
+            }
+        }
+        26 => {
+            if shift {
+                '{'
+            } else {
+                '['
+            }
+        }
+        27 => {
+            if shift {
+                '}'
+            } else {
+                ']'
+            }
+        }
+        30 => {
+            if shift {
+                'A'
+            } else {
+                'a'
+            }
+        }
+        31 => {
+            if shift {
+                'S'
+            } else {
+                's'
+            }
+        }
+        32 => {
+            if shift {
+                'D'
+            } else {
+                'd'
+            }
+        }
+        33 => {
+            if shift {
+                'F'
+            } else {
+                'f'
+            }
+        }
+        34 => {
+            if shift {
+                'G'
+            } else {
+                'g'
+            }
+        }
+        35 => {
+            if shift {
+                'H'
+            } else {
+                'h'
+            }
+        }
+        36 => {
+            if shift {
+                'J'
+            } else {
+                'j'
+            }
+        }
+        37 => {
+            if shift {
+                'K'
+            } else {
+                'k'
+            }
+        }
+        38 => {
+            if shift {
+                'L'
+            } else {
+                'l'
+            }
+        }
+        39 => {
+            if shift {
+                ':'
+            } else {
+                ';'
+            }
+        }
+        40 => {
+            if shift {
+                '"'
+            } else {
+                '\''
+            }
+        }
+        41 => {
+            if shift {
+                '~'
+            } else {
+                '`'
+            }
+        }
+        43 => {
+            if shift {
+                '|'
+            } else {
+                '\\'
+            }
+        }
+        44 => {
+            if shift {
+                'Z'
+            } else {
+                'z'
+            }
+        }
+        45 => {
+            if shift {
+                'X'
+            } else {
+                'x'
+            }
+        }
+        46 => {
+            if shift {
+                'C'
+            } else {
+                'c'
+            }
+        }
+        47 => {
+            if shift {
+                'V'
+            } else {
+                'v'
+            }
+        }
+        48 => {
+            if shift {
+                'B'
+            } else {
+                'b'
+            }
+        }
+        49 => {
+            if shift {
+                'N'
+            } else {
+                'n'
+            }
+        }
+        50 => {
+            if shift {
+                'M'
+            } else {
+                'm'
+            }
+        }
+        12 => {
+            if shift {
+                '_'
+            } else {
+                '-'
+            }
+        }
+        13 => {
+            if shift {
+                '+'
+            } else {
+                '='
+            }
+        }
+        51 => {
+            if shift {
+                '<'
+            } else {
+                ','
+            }
+        }
+        52 => {
+            if shift {
+                '>'
+            } else {
+                '.'
+            }
+        }
+        53 => {
+            if shift {
+                '?'
+            } else {
+                '/'
+            }
+        }
         _ => return None,
     };
     if ctrl {
@@ -791,7 +1046,9 @@ impl TerminalApp {
     fn copy_selected_line(&mut self) {
         let tab = self.current_mut();
         let text = tab.buf.lock().ok().and_then(|buf| {
-            let row = tab.selected_row.or_else(|| buf.last_non_empty_row(tab.scroll_offset))?;
+            let row = tab
+                .selected_row
+                .or_else(|| buf.last_non_empty_row(tab.scroll_offset))?;
             Some(buf.extract_visible_lines(tab.scroll_offset, row, row))
         });
         if let Some(t) = text {
@@ -838,15 +1095,28 @@ impl WaylandApp for TerminalApp {
 
     fn on_event(&mut self, ev: AppEvent) -> bool {
         match ev {
-            AppEvent::Key { keycode: dl_kit::runtime::event::keycode::LEFT_SHIFT | dl_kit::runtime::event::keycode::RIGHT_SHIFT, pressed } => {
+            AppEvent::Key {
+                keycode:
+                    dl_kit::runtime::event::keycode::LEFT_SHIFT
+                    | dl_kit::runtime::event::keycode::RIGHT_SHIFT,
+                pressed,
+            } => {
                 self.shift = pressed;
                 false
             }
-            AppEvent::Key { keycode: dl_kit::runtime::event::keycode::LEFT_CTRL | dl_kit::runtime::event::keycode::RIGHT_CTRL, pressed } => {
+            AppEvent::Key {
+                keycode:
+                    dl_kit::runtime::event::keycode::LEFT_CTRL
+                    | dl_kit::runtime::event::keycode::RIGHT_CTRL,
+                pressed,
+            } => {
                 self.ctrl = pressed;
                 false
             }
-            AppEvent::Key { keycode, pressed: true } => {
+            AppEvent::Key {
+                keycode,
+                pressed: true,
+            } => {
                 if let Some(bytes) = evdev_to_bytes(keycode, self.shift, self.ctrl) {
                     let tab = self.current_mut();
                     tab.scroll_offset = 0;
@@ -969,7 +1239,11 @@ impl WaylandApp for TerminalApp {
         self.sel_rect = sel_r;
 
         for (r, lbl, active) in [
-            (sel_r, "Sel", self.tabs[self.active_tab].selected_row.is_some()),
+            (
+                sel_r,
+                "Sel",
+                self.tabs[self.active_tab].selected_row.is_some(),
+            ),
             (copy_r, "Copy", false),
             (paste_r, "Paste", !self.internal_clipboard.is_empty()),
         ] {
@@ -990,7 +1264,12 @@ impl WaylandApp for TerminalApp {
         let mut tx = 6i32;
         for (idx, t) in self.tabs.iter().enumerate() {
             let tr = Rect::new(tx, 4, tab_w as u32, 20);
-            let tsr = Rect::new(tr.x * s, tr.y * s, tr.width * s as u32, tr.height * s as u32);
+            let tsr = Rect::new(
+                tr.x * s,
+                tr.y * s,
+                tr.width * s as u32,
+                tr.height * s as u32,
+            );
             let active = idx == self.active_tab;
             let bg = if active {
                 ColorRgba::rgba(255, 255, 255, 28)
@@ -1005,13 +1284,22 @@ impl WaylandApp for TerminalApp {
                 ly,
                 &label,
                 if active { DEFAULT_FG } else { DIM_FG },
-                if active { FontFace::SansBold } else { FontFace::Sans },
+                if active {
+                    FontFace::SansBold
+                } else {
+                    FontFace::Sans
+                },
                 9.5 * sf,
                 Some(tr.width.saturating_sub(if tab_count > 1 { 22 } else { 10 }) * s as u32),
             );
             let close_r = if tab_count > 1 {
                 let cr = Rect::new(tr.right() - 18, 6, 16, 16);
-                let csr = Rect::new(cr.x * s, cr.y * s, cr.width * s as u32, cr.height * s as u32);
+                let csr = Rect::new(
+                    cr.x * s,
+                    cr.y * s,
+                    cr.width * s as u32,
+                    cr.height * s as u32,
+                );
                 dl_kit::draw_bootstrap_compat(canvas, csr, BootstrapIcon::Close, DIM_FG);
                 Some(cr)
             } else {
@@ -1022,10 +1310,26 @@ impl WaylandApp for TerminalApp {
         }
         let new_r = Rect::new(tx, 4, 22, 20);
         self.new_tab_rect = new_r;
-        let nsr = Rect::new(new_r.x * s, new_r.y * s, new_r.width * s as u32, new_r.height * s as u32);
-        canvas.fill_rounded_rect(nsr, 5.0 * sf, ColorRgba::rgba(255, 255, 255, 16), Some(HAIRLINE));
-        dl_kit::draw_bootstrap_compat(canvas, 
-            Rect::new((new_r.x + 5) * s, (new_r.y + 4) * s, 12 * s as u32, 12 * s as u32),
+        let nsr = Rect::new(
+            new_r.x * s,
+            new_r.y * s,
+            new_r.width * s as u32,
+            new_r.height * s as u32,
+        );
+        canvas.fill_rounded_rect(
+            nsr,
+            5.0 * sf,
+            ColorRgba::rgba(255, 255, 255, 16),
+            Some(HAIRLINE),
+        );
+        dl_kit::draw_bootstrap_compat(
+            canvas,
+            Rect::new(
+                (new_r.x + 5) * s,
+                (new_r.y + 4) * s,
+                12 * s as u32,
+                12 * s as u32,
+            ),
             BootstrapIcon::Plus,
             DEFAULT_FG,
         );
@@ -1070,7 +1374,12 @@ impl WaylandApp for TerminalApp {
                 let is_cursor_row = off == 0 && buf.cursor_visible && global_idx == sb_len + buf.cy;
                 if active_tab.selected_row == Some(r) {
                     canvas.fill_rect(
-                        Rect::new(px0 - 2 * s, y, (cols as f32 * cell_w).ceil() as u32 + 4 * s as u32, cell_h.ceil() as u32),
+                        Rect::new(
+                            px0 - 2 * s,
+                            y,
+                            (cols as f32 * cell_w).ceil() as u32 + 4 * s as u32,
+                            cell_h.ceil() as u32,
+                        ),
                         ColorRgba::rgba(10, 132, 255, 62),
                     );
                 }
@@ -1081,7 +1390,11 @@ impl WaylandApp for TerminalApp {
                     let cell = line[c];
                     let x = px0 + (c as f32 * cell_w).round() as i32;
                     let is_cursor = is_cursor_row && c == buf.cx;
-                    if let Some(bg) = if is_cursor { Some(CURSOR_COLOR) } else { cell.bg } {
+                    if let Some(bg) = if is_cursor {
+                        Some(CURSOR_COLOR)
+                    } else {
+                        cell.bg
+                    } {
                         canvas.fill_rect(
                             Rect::new(x, y, cell_w.ceil() as u32, cell_h.ceil() as u32),
                             bg,
@@ -1138,7 +1451,12 @@ impl WaylandApp for TerminalApp {
                     let ch_under = line.get(buf.cx).map(|cl| cl.ch).unwrap_or(' ');
                     if ch_under == ' ' {
                         canvas.fill_rect(
-                            Rect::new(cx, y + s, cell_w.ceil() as u32, (cell_h - 2.0 * sf).max(4.0).ceil() as u32),
+                            Rect::new(
+                                cx,
+                                y + s,
+                                cell_w.ceil() as u32,
+                                (cell_h - 2.0 * sf).max(4.0).ceil() as u32,
+                            ),
                             CURSOR_COLOR,
                         );
                     }
@@ -1173,10 +1491,18 @@ struct TerminalGridComponent {
 }
 
 impl dl_kit::runtime::Component for TerminalGridComponent {
-    fn as_any(&self) -> &dyn std::any::Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    fn clips_children(&self) -> bool { true }
-    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn clips_children(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy {
+        dl_kit::runtime::FocusPolicy::PointerAndKeyboard
+    }
 
     fn measure(
         &mut self,
@@ -1216,7 +1542,9 @@ impl dl_kit::runtime::Component for TerminalGridComponent {
         let active_tab = inner.current_mut();
         if (cols, rows) != active_tab.last_grid {
             active_tab.last_grid = (cols, rows);
-            if let Ok(mut b) = active_tab.buf.lock() { b.resize(cols, rows); }
+            if let Ok(mut b) = active_tab.buf.lock() {
+                b.resize(cols, rows);
+            }
             active_tab.pty.set_window_size(cols as u16, rows as u16);
         }
 
@@ -1231,43 +1559,89 @@ impl dl_kit::runtime::Component for TerminalGridComponent {
                 let line = if global_idx < sb_len {
                     &buf.scrollback[global_idx]
                 } else {
-                    match buf.lines.get(global_idx - sb_len) { Some(l) => l, None => continue }
+                    match buf.lines.get(global_idx - sb_len) {
+                        Some(l) => l,
+                        None => continue,
+                    }
                 };
                 let y = py0 + (r as f32 * cell_h).round() as i32;
                 let is_cursor_row = off == 0 && buf.cursor_visible && global_idx == sb_len + buf.cy;
                 if active_tab.selected_row == Some(r) {
-                    canvas.fill_rect(Rect::new(px0 - 2 * s, y, (cols as f32 * cell_w).ceil() as u32 + 4 * s as u32, cell_h.ceil() as u32), ColorRgba::rgba(10, 132, 255, 62));
+                    canvas.fill_rect(
+                        Rect::new(
+                            px0 - 2 * s,
+                            y,
+                            (cols as f32 * cell_w).ceil() as u32 + 4 * s as u32,
+                            cell_h.ceil() as u32,
+                        ),
+                        ColorRgba::rgba(10, 132, 255, 62),
+                    );
                 }
                 for (c, cell) in line.iter().take(cols).enumerate() {
                     let x = px0 + (c as f32 * cell_w).round() as i32;
                     let is_cursor = is_cursor_row && c == buf.cx;
-                    if let Some(bg) = if is_cursor { Some(CURSOR_COLOR) } else { cell.bg } {
-                        canvas.fill_rect(Rect::new(x, y, cell_w.ceil() as u32, cell_h.ceil() as u32), bg);
+                    if let Some(bg) = if is_cursor {
+                        Some(CURSOR_COLOR)
+                    } else {
+                        cell.bg
+                    } {
+                        canvas.fill_rect(
+                            Rect::new(x, y, cell_w.ceil() as u32, cell_h.ceil() as u32),
+                            bg,
+                        );
                     }
                 }
                 let mut run_start = 0usize;
                 let max_c = line.len().min(cols);
                 while run_start < max_c {
-                    if line[run_start].ch == ' ' { run_start += 1; continue; }
+                    if line[run_start].ch == ' ' {
+                        run_start += 1;
+                        continue;
+                    }
                     let fg = line[run_start].fg;
                     let mut run_end = run_start + 1;
                     while run_end < max_c && line[run_end].fg == fg {
-                        if is_cursor_row && (run_end == buf.cx || run_start == buf.cx) { break; }
+                        if is_cursor_row && (run_end == buf.cx || run_start == buf.cx) {
+                            break;
+                        }
                         run_end += 1;
                     }
                     let text: String = line[run_start..run_end].iter().map(|cl| cl.ch).collect();
                     let trimmed = text.trim_end();
                     if !trimmed.is_empty() {
                         let rx = px0 + (run_start as f32 * cell_w).round() as i32;
-                        let draw_fg = if is_cursor_row && run_start == buf.cx { ColorRgba::rgb(255, 255, 255) } else { fg };
+                        let draw_fg = if is_cursor_row && run_start == buf.cx {
+                            ColorRgba::rgb(255, 255, 255)
+                        } else {
+                            fg
+                        };
                         let by = mono.centered_text_y(y, cell_h.round() as u32, font_px);
-                        canvas.draw_text_ttf(rx, by, trimmed, draw_fg, FontFace::Mono, font_px, None);
+                        canvas.draw_text_ttf(
+                            rx,
+                            by,
+                            trimmed,
+                            draw_fg,
+                            FontFace::Mono,
+                            font_px,
+                            None,
+                        );
                     }
                     run_start = run_end;
                 }
-                if is_cursor_row && buf.cx < cols && line.get(buf.cx).map(|cl| cl.ch).unwrap_or(' ') == ' ' {
+                if is_cursor_row
+                    && buf.cx < cols
+                    && line.get(buf.cx).map(|cl| cl.ch).unwrap_or(' ') == ' '
+                {
                     let cx = px0 + (buf.cx as f32 * cell_w).round() as i32;
-                    canvas.fill_rect(Rect::new(cx, y + s, cell_w.ceil() as u32, (cell_h - 2.0 * sf).max(4.0).ceil() as u32), CURSOR_COLOR);
+                    canvas.fill_rect(
+                        Rect::new(
+                            cx,
+                            y + s,
+                            cell_w.ceil() as u32,
+                            (cell_h - 2.0 * sf).max(4.0).ceil() as u32,
+                        ),
+                        CURSOR_COLOR,
+                    );
                 }
             }
         };
@@ -1280,23 +1654,50 @@ impl dl_kit::runtime::Component for TerminalGridComponent {
     ) -> dl_kit::runtime::EventOutcome {
         let mut inner = self.inner.borrow_mut();
         let dirty = match event {
-            dl_kit::runtime::UiEvent::PointerDown { .. } => { ctx.request_focus = Some(ctx.node); false }
+            dl_kit::runtime::UiEvent::PointerDown { .. } => {
+                ctx.request_focus = Some(ctx.node);
+                false
+            }
             dl_kit::runtime::UiEvent::TouchDown { slot, pos } => {
                 ctx.request_focus = Some(ctx.node);
-                inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y })
+                inner.on_event(AppEvent::TouchDown {
+                    slot: *slot,
+                    x: pos.x,
+                    y: pos.y,
+                })
             }
-            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
-            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
-            dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
-            dl_kit::runtime::UiEvent::KeyDown { keycode, modifiers, .. } => {
+            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => {
+                inner.on_event(AppEvent::TouchMotion {
+                    slot: *slot,
+                    x: pos.x,
+                    y: pos.y,
+                })
+            }
+            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => {
+                inner.on_event(AppEvent::TouchUp { slot: *slot })
+            }
+            dl_kit::runtime::UiEvent::Scroll { dy, .. } => {
+                inner.on_event(AppEvent::Scroll { dy: *dy as f64 })
+            }
+            dl_kit::runtime::UiEvent::KeyDown {
+                keycode, modifiers, ..
+            } => {
                 inner.ctrl = modifiers.ctrl;
                 inner.shift = modifiers.shift;
-                inner.on_event(AppEvent::Key { keycode: *keycode, pressed: true })
+                inner.on_event(AppEvent::Key {
+                    keycode: *keycode,
+                    pressed: true,
+                })
             }
-            dl_kit::runtime::UiEvent::KeyUp { keycode, modifiers, .. } => {
+            dl_kit::runtime::UiEvent::KeyUp {
+                keycode, modifiers, ..
+            } => {
                 inner.ctrl = modifiers.ctrl;
                 inner.shift = modifiers.shift;
-                inner.on_event(AppEvent::Key { keycode: *keycode, pressed: false })
+                inner.on_event(AppEvent::Key {
+                    keycode: *keycode,
+                    pressed: false,
+                })
             }
             dl_kit::runtime::UiEvent::Ime(dl_kit::runtime::ImeEvent::Commit(text)) => {
                 if !text.is_empty() {
@@ -1304,13 +1705,20 @@ impl dl_kit::runtime::Component for TerminalGridComponent {
                     tab.scroll_offset = 0;
                     tab.pty.write_bytes(text.as_bytes());
                     true
-                } else { false }
+                } else {
+                    false
+                }
             }
-            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
+            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => {
+                inner.on_scale_changed(*sc);
+                true
+            }
             _ => false,
         };
         if dirty {
-            ctx.dirty.insert(dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS);
+            ctx.dirty.insert(
+                dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS,
+            );
             dl_kit::runtime::EventOutcome::StopPropagation
         } else {
             dl_kit::runtime::EventOutcome::Ignored
@@ -1323,7 +1731,12 @@ impl dl_kit::runtime::Component for TerminalGridComponent {
         bounds: Rect,
         state: dl_kit::runtime::NodeInteraction,
     ) -> Option<dl_kit::a11y::A11yNode> {
-        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), dl_kit::a11y::A11yRole::TextArea, "Terminal Grid", bounds);
+        let mut n = dl_kit::a11y::A11yNode::new(
+            id.raw(),
+            dl_kit::a11y::A11yRole::TextArea,
+            "Terminal Grid",
+            bounds,
+        );
         n.focused = state.focused;
         Some(n)
     }
@@ -1351,17 +1764,27 @@ impl TerminalRuntimeApp {
     fn sync_tabs(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
         use dl_kit::components::TabBarComponent;
         use dl_kit::runtime::DirtyFlags;
-        let (Some(wid), Some(tn)) = (self.window_id, self.tabs_node) else { return };
+        let (Some(wid), Some(tn)) = (self.window_id, self.tabs_node) else {
+            return;
+        };
         let (labels, active) = {
             let app = self.shared.borrow();
-            let labels: Vec<String> = app.tabs.iter().map(|t| format!("{} {}", t.id, t.shell_name)).collect();
+            let labels: Vec<String> = app
+                .tabs
+                .iter()
+                .map(|t| format!("{} {}", t.id, t.shell_name))
+                .collect();
             (labels, app.active_tab.min(app.tabs.len().saturating_sub(1)))
         };
         if let Some(win) = ctx.window_mut(wid) {
-            let _ = win.tree.update::<TabBarComponent, _>(tn, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |tb| {
-                tb.tabs = labels;
-                tb.active = active;
-            });
+            let _ = win.tree.update::<TabBarComponent, _>(
+                tn,
+                DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |tb| {
+                    tb.tabs = labels;
+                    tb.active = active;
+                },
+            );
             if let Some(gn) = self.grid_node {
                 win.tree.mark_dirty(gn, DirtyFlags::PAINT);
             }
@@ -1372,22 +1795,45 @@ impl TerminalRuntimeApp {
 
 impl dl_kit::runtime::Application for TerminalRuntimeApp {
     fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::{StackComponent, TabBarComponent, ToolbarAction, ToolbarComponent};
+        use dl_kit::components::{
+            StackComponent, TabBarComponent, ToolbarAction, ToolbarComponent,
+        };
         use dl_kit::icon_system::IconName;
         use dl_kit::runtime::{
             mount_root, std_commands, CommandDescriptor, CommandId, LayoutStyle, LengthSpec,
             MenuBarModel, MenuModel, MenuNode, UiNode, WindowOptions,
         };
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.new_tab", "New Tab").category("Shell"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.close_tab", "Close Tab").category("Shell"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.toggle_split", "Toggle Split Pane").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.zoom_in", "Zoom In").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.zoom_out", "Zoom Out").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.zoom_reset", "Reset Zoom").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.find_next", "Find Next in Scrollback").category("Edit"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.select_line", "Select Active Line").category("Edit"));
-        ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_copy(), "Copy").category("Edit"));
-        ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_paste(), "Paste").category("Edit"));
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.new_tab", "New Tab").category("Shell"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.close_tab", "Close Tab").category("Shell"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.toggle_split", "Toggle Split Pane").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.zoom_in", "Zoom In").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.zoom_out", "Zoom Out").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.zoom_reset", "Reset Zoom").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.find_next", "Find Next in Scrollback")
+                .category("Edit"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new("terminal.select_line", "Select Active Line").category("Edit"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new(std_commands::edit_copy(), "Copy").category("Edit"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new(std_commands::edit_paste(), "Paste").category("Edit"),
+        );
         ctx.menu_bar = MenuBarModel::new()
             .add_menu(
                 MenuModel::new("Shell")
@@ -1421,15 +1867,37 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
         let mut tab_bar = TabBarComponent::new(Vec::new(), 0);
         tab_bar.on_select = Some(Box::new(move |idx| {
             let mut app = sh_tab.borrow_mut();
-            if idx < app.tabs.len() { app.active_tab = idx; }
+            if idx < app.tabs.len() {
+                app.active_tab = idx;
+            }
         }));
         let toolbar = ToolbarComponent {
             actions: vec![
-                ToolbarAction { command: CommandId::new("terminal.new_tab"), label: "+".into(), icon: IconName::Plus },
-                ToolbarAction { command: CommandId::new("terminal.select_line"), label: "Sel".into(), icon: IconName::Search },
-                ToolbarAction { command: std_commands::edit_copy(), label: "Copy".into(), icon: IconName::Copy },
-                ToolbarAction { command: std_commands::edit_paste(), label: "Paste".into(), icon: IconName::Paste },
-                ToolbarAction { command: CommandId::new("terminal.close_tab"), label: "Close".into(), icon: IconName::WindowClose },
+                ToolbarAction {
+                    command: CommandId::new("terminal.new_tab"),
+                    label: "+".into(),
+                    icon: IconName::Plus,
+                },
+                ToolbarAction {
+                    command: CommandId::new("terminal.select_line"),
+                    label: "Sel".into(),
+                    icon: IconName::Search,
+                },
+                ToolbarAction {
+                    command: std_commands::edit_copy(),
+                    label: "Copy".into(),
+                    icon: IconName::Copy,
+                },
+                ToolbarAction {
+                    command: std_commands::edit_paste(),
+                    label: "Paste".into(),
+                    icon: IconName::Paste,
+                },
+                ToolbarAction {
+                    command: CommandId::new("terminal.close_tab"),
+                    label: "Close".into(),
+                    icon: IconName::WindowClose,
+                },
             ],
         };
         let sh_grid = std::rc::Rc::clone(&self.shared);
@@ -1440,28 +1908,40 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
                     .key("terminal-root")
                     .child(
                         UiNode::new(StackComponent::row(6))
-                            .child(UiNode::new(tab_bar).key("tabs").style(LayoutStyle { width: LengthSpec::Grow(1.0), ..LayoutStyle::default() }))
+                            .child(UiNode::new(tab_bar).key("tabs").style(LayoutStyle {
+                                width: LengthSpec::Grow(1.0),
+                                ..LayoutStyle::default()
+                            }))
                             .child(UiNode::new(toolbar).key("toolbar")),
                     )
                     .child(
                         UiNode::new(TerminalGridComponent { inner: sh_grid })
                             .key("term_grid")
-                            .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                            .style(LayoutStyle {
+                                height: LengthSpec::Grow(1.0),
+                                ..LayoutStyle::default()
+                            }),
                     ),
             );
             self.tabs_node = win.tree.find_by_key("tabs");
             self.grid_node = win.tree.find_by_key("term_grid");
-            if let Some(gn) = self.grid_node { win.tree.set_focus(gn); }
+            if let Some(gn) = self.grid_node {
+                win.tree.set_focus(gn);
+            }
         }
         self.sync_tabs(ctx);
     }
 
     fn on_tick(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: f32) -> bool {
-        let (Some(wid), Some(gn)) = (self.window_id, self.grid_node) else { return false };
+        let (Some(wid), Some(gn)) = (self.window_id, self.grid_node) else {
+            return false;
+        };
         let (dirty, clip_opt) = {
             let mut app = self.shared.borrow_mut();
             let d = app.on_event(AppEvent::Tick);
-            let clip = if app.internal_clipboard != self.last_synced_clip && !app.internal_clipboard.is_empty() {
+            let clip = if app.internal_clipboard != self.last_synced_clip
+                && !app.internal_clipboard.is_empty()
+            {
                 self.last_synced_clip = app.internal_clipboard.clone();
                 Some(app.internal_clipboard.clone())
             } else {
@@ -1469,7 +1949,9 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
             };
             (d, clip)
         };
-        if let Some(c) = clip_opt { let _ = ctx.services.clipboard.write_text(&c); }
+        if let Some(c) = clip_opt {
+            let _ = ctx.services.clipboard.write_text(&c);
+        }
         if dirty {
             if let Some(win) = ctx.window_mut(wid) {
                 win.tree.mark_dirty(gn, dl_kit::runtime::DirtyFlags::PAINT);
@@ -1479,15 +1961,25 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
         dirty
     }
 
-    fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
+    fn on_command(
+        &mut self,
+        ctx: &mut dl_kit::runtime::AppContext,
+        _: dl_kit::runtime::WindowId,
+        cmd: &dl_kit::runtime::CommandId,
+    ) -> bool {
         let incoming = ctx.services.clipboard.read_text().ok().flatten();
         let (handled, write_clip) = {
             let mut app = self.shared.borrow_mut();
             match cmd.as_str() {
-                "terminal.new_tab" => { app.open_new_tab(); (true, None) }
+                "terminal.new_tab" => {
+                    app.open_new_tab();
+                    (true, None)
+                }
                 "terminal.close_tab" => {
                     let idx = app.active_tab;
-                    if app.tabs.len() > 1 { app.close_tab(idx); }
+                    if app.tabs.len() > 1 {
+                        app.close_tab(idx);
+                    }
                     (true, None)
                 }
                 "terminal.toggle_split" => {
@@ -1519,13 +2011,22 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
                     }
                     (true, None)
                 }
-                "terminal.select_line" => { app.select_active_line(); (true, None) }
+                "terminal.select_line" => {
+                    app.select_active_line();
+                    (true, None)
+                }
                 "edit.copy" => {
                     app.copy_selected_line();
-                    (true, (!app.internal_clipboard.is_empty()).then(|| app.internal_clipboard.clone()))
+                    (
+                        true,
+                        (!app.internal_clipboard.is_empty())
+                            .then(|| app.internal_clipboard.clone()),
+                    )
                 }
                 "edit.paste" => {
-                    if let Some(text) = incoming { app.internal_clipboard = text; }
+                    if let Some(text) = incoming {
+                        app.internal_clipboard = text;
+                    }
                     app.paste_internal();
                     (true, None)
                 }
@@ -1613,7 +2114,10 @@ mod tests {
                 break;
             }
         }
-        panic!("did not observe PTY_REAL_OK in PTY output: {:?}", buf.full_text());
+        panic!(
+            "did not observe PTY_REAL_OK in PTY output: {:?}",
+            buf.full_text()
+        );
     }
 
     #[test]

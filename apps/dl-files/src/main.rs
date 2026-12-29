@@ -79,11 +79,15 @@ pub fn read_directory_filtered(
     out.sort_by(|a, b| {
         b.is_dir.cmp(&a.is_dir).then_with(|| {
             if sort_by_size && !a.is_dir && !b.is_dir {
-                b.size_bytes
-                    .cmp(&a.size_bytes)
-                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+                b.size_bytes.cmp(&a.size_bytes).then_with(|| {
+                    a.name
+                        .to_ascii_lowercase()
+                        .cmp(&b.name.to_ascii_lowercase())
+                })
             } else {
-                a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
             }
         })
     });
@@ -124,7 +128,10 @@ pub fn mime_type_for(path: &Path) -> &'static str {
     {
         Some("tar") => "application/x-tar",
         Some("zip") => "application/zip",
-        Some("txt" | "md" | "rs" | "toml" | "json" | "yml" | "yaml" | "sh" | "c" | "h" | "py" | "log") => "text/plain",
+        Some(
+            "txt" | "md" | "rs" | "toml" | "json" | "yml" | "yaml" | "sh" | "c" | "h" | "py"
+            | "log",
+        ) => "text/plain",
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("svg") => "image/svg+xml",
@@ -141,9 +148,12 @@ pub fn is_safe_archive_entry(entry: &str) -> bool {
     if entry.is_empty() || entry.starts_with('/') || entry.contains('\0') {
         return false;
     }
-    !Path::new(entry)
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
+    !Path::new(entry).components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::RootDir
+        )
+    })
 }
 
 /// Formats POSIX permission bits (`0o755`) as `rwxr-xr-x`.
@@ -167,13 +177,19 @@ pub fn create_tar_gz(src: &Path, archive_path: &Path) -> Result<usize, String> {
     let root_name = src.file_name().ok_or("source has no filename")?;
     let mut count = 0usize;
     if src.is_dir() {
-        builder.append_dir_all(root_name, src).map_err(|e| format!("archive dir: {e}"))?;
+        builder
+            .append_dir_all(root_name, src)
+            .map_err(|e| format!("archive dir: {e}"))?;
         count += 1;
     } else {
-        builder.append_path_with_name(src, root_name).map_err(|e| format!("archive file: {e}"))?;
+        builder
+            .append_path_with_name(src, root_name)
+            .map_err(|e| format!("archive file: {e}"))?;
         count += 1;
     }
-    let enc = builder.into_inner().map_err(|e| format!("finish tar: {e}"))?;
+    let enc = builder
+        .into_inner()
+        .map_err(|e| format!("finish tar: {e}"))?;
     enc.finish().map_err(|e| format!("finish gzip: {e}"))?;
     Ok(count)
 }
@@ -192,7 +208,10 @@ pub fn extract_tar_gz_safely(archive: &Path, dest_dir: &Path) -> Result<usize, S
         if etype.is_symlink() || etype.is_hard_link() {
             return Err("refusing symlink or hardlink archive member".into());
         }
-        let rel = entry.path().map_err(|e| format!("bad entry path: {e}"))?.into_owned();
+        let rel = entry
+            .path()
+            .map_err(|e| format!("bad entry path: {e}"))?
+            .into_owned();
         let rel_str = rel.to_string_lossy();
         if !is_safe_archive_entry(&rel_str) {
             return Err(format!("refusing unsafe archive member: {rel_str}"));
@@ -201,7 +220,9 @@ pub fn extract_tar_gz_safely(archive: &Path, dest_dir: &Path) -> Result<usize, S
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("mkdir parent: {e}"))?;
         }
-        entry.unpack(&out_path).map_err(|e| format!("unpack {}: {e}", rel_str))?;
+        entry
+            .unpack(&out_path)
+            .map_err(|e| format!("unpack {}: {e}", rel_str))?;
         count += 1;
     }
     Ok(count)
@@ -226,26 +247,41 @@ pub fn create_zip(src: &Path, zip_path: &Path) -> Result<usize, String> {
         let rel_name = rel.to_string_lossy().replace('\\', "/");
         if cur.is_dir() {
             if !rel_name.is_empty() {
-                writer.add_directory(format!("{rel_name}/"), opts).map_err(|e| format!("zip dir: {e}"))?;
+                writer
+                    .add_directory(format!("{rel_name}/"), opts)
+                    .map_err(|e| format!("zip dir: {e}"))?;
                 *count += 1;
             }
-            for entry in fs::read_dir(cur).map_err(|e| format!("readdir: {e}"))?.flatten() {
+            for entry in fs::read_dir(cur)
+                .map_err(|e| format!("readdir: {e}"))?
+                .flatten()
+            {
                 add_recursive(writer, base, &entry.path(), opts, count)?;
             }
         } else if cur.is_file() {
             let name = if rel_name.is_empty() {
-                cur.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                cur.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
             } else {
                 rel_name
             };
-            writer.start_file(name, opts).map_err(|e| format!("zip start: {e}"))?;
+            writer
+                .start_file(name, opts)
+                .map_err(|e| format!("zip start: {e}"))?;
             let bytes = fs::read(cur).map_err(|e| format!("read file: {e}"))?;
-            writer.write_all(&bytes).map_err(|e| format!("zip write: {e}"))?;
+            writer
+                .write_all(&bytes)
+                .map_err(|e| format!("zip write: {e}"))?;
             *count += 1;
         }
         Ok(())
     }
-    let base = if src.is_dir() { src.parent().unwrap_or(src) } else { src };
+    let base = if src.is_dir() {
+        src.parent().unwrap_or(src)
+    } else {
+        src
+    };
     add_recursive(&mut writer, base, src, opts, &mut count)?;
     writer.finish().map_err(|e| format!("zip finish: {e}"))?;
     Ok(count)
@@ -276,7 +312,8 @@ pub fn extract_zip_safely(archive: &Path, dest_dir: &Path) -> Result<usize, Stri
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("mkdir zip parent: {e}"))?;
             }
-            let mut out = fs::File::create(&out_path).map_err(|e| format!("create zip out: {e}"))?;
+            let mut out =
+                fs::File::create(&out_path).map_err(|e| format!("create zip out: {e}"))?;
             std::io::copy(&mut entry, &mut out).map_err(|e| format!("extract zip out: {e}"))?;
         }
         count += 1;
@@ -303,7 +340,10 @@ pub fn extract_tar_safely(archive: &Path, dest_dir: &Path) -> Result<usize, Stri
         .output()
         .map_err(|e| format!("tar list failed: {e}"))?;
     if !listing.status.success() {
-        return Err(format!("invalid archive: {}", String::from_utf8_lossy(&listing.stderr).trim()));
+        return Err(format!(
+            "invalid archive: {}",
+            String::from_utf8_lossy(&listing.stderr).trim()
+        ));
     }
     let stdout = String::from_utf8_lossy(&listing.stdout);
     let mut count = 0usize;
@@ -322,7 +362,10 @@ pub fn extract_tar_safely(archive: &Path, dest_dir: &Path) -> Result<usize, Stri
         .output()
         .map_err(|e| format!("tar extract failed: {e}"))?;
     if !extract.status.success() {
-        return Err(format!("tar extract failed: {}", String::from_utf8_lossy(&extract.stderr).trim()));
+        return Err(format!(
+            "tar extract failed: {}",
+            String::from_utf8_lossy(&extract.stderr).trim()
+        ));
     }
     Ok(count)
 }
@@ -533,9 +576,16 @@ impl FilesApp {
             Ok(list) => {
                 self.all_entries = list;
                 self.apply_filter();
-                let hidden_tag = if self.show_hidden { "all" } else { "no dotfiles" };
+                let hidden_tag = if self.show_hidden {
+                    "all"
+                } else {
+                    "no dotfiles"
+                };
                 let sort_tag = if self.sort_by_size { "size" } else { "name" };
-                self.status = format!("{} items · {hidden_tag} · sort: {sort_tag}", self.entries.len());
+                self.status = format!(
+                    "{} items · {hidden_tag} · sort: {sort_tag}",
+                    self.entries.len()
+                );
             }
             Err(err) => {
                 self.status = err;
@@ -648,7 +698,10 @@ impl FilesApp {
         match op {
             ClipboardOp::Copy => {
                 copy_entry_recursive(&src, &dst)?;
-                self.status = format!("Pasted copy: {}", dst.file_name().unwrap_or_default().to_string_lossy());
+                self.status = format!(
+                    "Pasted copy: {}",
+                    dst.file_name().unwrap_or_default().to_string_lossy()
+                );
             }
             ClipboardOp::Cut => {
                 if fs::rename(&src, &dst).is_err() {
@@ -750,7 +803,11 @@ impl FilesApp {
     }
 
     fn list_bottom(&self) -> i32 {
-        let prev = if self.preview_text.is_some() { PREVIEW_H } else { 0 };
+        let prev = if self.preview_text.is_some() {
+            PREVIEW_H
+        } else {
+            0
+        };
         self.logical_h.saturating_sub(FOOTER_H + prev) as i32
     }
 
@@ -777,7 +834,8 @@ impl FilesApp {
         let p = Point { x, y };
         if y < (HEADER_H + TOOLBAR_H) as i32 {
             for idx in 0..4 {
-                if bar_btn_rect(self.logical_w, HEADER_H as i32 + 4, TOOLBAR_H - 8, idx).contains(p) {
+                if bar_btn_rect(self.logical_w, HEADER_H as i32 + 4, TOOLBAR_H - 8, idx).contains(p)
+                {
                     match idx {
                         0 => self.toggle_hidden(),
                         1 => self.toggle_sort(),
@@ -804,7 +862,14 @@ impl FilesApp {
         }
         if y < self.list_top() as i32 {
             for idx in 0..4 {
-                if bar_btn_rect(self.logical_w, (HEADER_H + TOOLBAR_H) as i32 + 3, ACTIONS_H - 6, idx).contains(p) {
+                if bar_btn_rect(
+                    self.logical_w,
+                    (HEADER_H + TOOLBAR_H) as i32 + 3,
+                    ACTIONS_H - 6,
+                    idx,
+                )
+                .contains(p)
+                {
                     match idx {
                         0 => {
                             self.set_clipboard(ClipboardOp::Copy);
@@ -825,7 +890,8 @@ impl FilesApp {
                                     .map(|s| s.to_string_lossy().into_owned())
                                     .unwrap_or_default();
                                 self.input_mode = InputMode::Rename;
-                                self.status = "Type new name and press Enter (Esc to cancel)".into();
+                                self.status =
+                                    "Type new name and press Enter (Esc to cancel)".into();
                             } else {
                                 self.status = "Select an item to rename".into();
                             }
@@ -865,7 +931,11 @@ impl FilesApp {
                     self.pending_delete = None;
                 }
                 self.selected = Some(item.path.clone());
-                self.preview_text = if item.is_dir { None } else { read_text_preview(&item.path) };
+                self.preview_text = if item.is_dir {
+                    None
+                } else {
+                    read_text_preview(&item.path)
+                };
                 self.status = if item.is_dir {
                     format!("Selected folder: {} ({:03o})", item.name, item.mode)
                 } else {
@@ -924,7 +994,8 @@ impl WaylandApp for FilesApp {
                         self.touch_moved = true;
                         let max_s = self.max_scroll();
                         self.scroll = (self.scroll as isize - steps as isize)
-                            .clamp(0, max_s as isize) as usize;
+                            .clamp(0, max_s as isize)
+                            as usize;
                         return true;
                     }
                 }
@@ -943,11 +1014,19 @@ impl WaylandApp for FilesApp {
                 }
                 true
             }
-            AppEvent::Key { keycode: dl_kit::runtime::event::keycode::LEFT_SHIFT | dl_kit::runtime::event::keycode::RIGHT_SHIFT, pressed } => {
+            AppEvent::Key {
+                keycode:
+                    dl_kit::runtime::event::keycode::LEFT_SHIFT
+                    | dl_kit::runtime::event::keycode::RIGHT_SHIFT,
+                pressed,
+            } => {
                 self.shift = pressed;
                 false
             }
-            AppEvent::Key { keycode, pressed: true } => match self.input_mode {
+            AppEvent::Key {
+                keycode,
+                pressed: true,
+            } => match self.input_mode {
                 InputMode::Search => {
                     if keycode == dl_kit::runtime::event::keycode::ESC {
                         self.input_mode = InputMode::None;
@@ -958,7 +1037,9 @@ impl WaylandApp for FilesApp {
                         self.apply_filter();
                     } else if keycode == dl_kit::runtime::event::keycode::ENTER {
                         self.input_mode = InputMode::None;
-                    } else if let Some(ch) = dl_kit::runtime::event::keycode::evdev_to_char(keycode, self.shift) {
+                    } else if let Some(ch) =
+                        dl_kit::runtime::event::keycode::evdev_to_char(keycode, self.shift)
+                    {
                         self.search_query.push(ch);
                         self.apply_filter();
                     }
@@ -976,7 +1057,9 @@ impl WaylandApp for FilesApp {
                         if let Err(err) = self.rename_selected(&name) {
                             self.status = err;
                         }
-                    } else if let Some(ch) = dl_kit::runtime::event::keycode::evdev_to_char(keycode, self.shift) {
+                    } else if let Some(ch) =
+                        dl_kit::runtime::event::keycode::evdev_to_char(keycode, self.shift)
+                    {
                         self.rename_buf.push(ch);
                     }
                     true
@@ -1008,14 +1091,24 @@ impl WaylandApp for FilesApp {
         let mono = FontAtlas::for_face(FontFace::Mono);
 
         canvas.clear(ColorRgba::rgb(22, 24, 32));
-        canvas.fill_rect(sr(Rect::new(0, 0, w, HEADER_H), s), ColorRgba::rgb(30, 32, 42));
-        canvas.fill_rect(sr(Rect::new(0, HEADER_H as i32 - 1, w, 1), s), t.border_subtle);
+        canvas.fill_rect(
+            sr(Rect::new(0, 0, w, HEADER_H), s),
+            ColorRgba::rgb(30, 32, 42),
+        );
+        canvas.fill_rect(
+            sr(Rect::new(0, HEADER_H as i32 - 1, w, 1), s),
+            t.border_subtle,
+        );
 
         let left_btn = Rect::new(10, 8, 52, 28);
         canvas.fill_rounded_rect(sr(left_btn, s), 8.0 * sf, t.accent, None);
         canvas.draw_text_ttf_centered(
             sr(left_btn, s),
-            if self.input_mode == InputMode::None { "Up" } else { "Back" },
+            if self.input_mode == InputMode::None {
+                "Up"
+            } else {
+                "Back"
+            },
             ColorRgba::rgb(255, 255, 255),
             FontFace::SansBold,
             11.5 * sf,
@@ -1023,11 +1116,25 @@ impl WaylandApp for FilesApp {
         );
 
         let (hdr_icon, hdr_text) = match self.input_mode {
-            InputMode::Search => (BootstrapIcon::Search, format!("Search: {}_", self.search_query)),
-            InputMode::Rename => (BootstrapIcon::FileText, format!("Rename: {}_", self.rename_buf)),
-            InputMode::None => (BootstrapIcon::House, self.current_dir.to_string_lossy().into_owned()),
+            InputMode::Search => (
+                BootstrapIcon::Search,
+                format!("Search: {}_", self.search_query),
+            ),
+            InputMode::Rename => (
+                BootstrapIcon::FileText,
+                format!("Rename: {}_", self.rename_buf),
+            ),
+            InputMode::None => (
+                BootstrapIcon::House,
+                self.current_dir.to_string_lossy().into_owned(),
+            ),
         };
-        dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(72, 14, 16, 16), s), hdr_icon, t.text_secondary);
+        dl_kit::draw_bootstrap_compat(
+            canvas,
+            sr(Rect::new(72, 14, 16, 16), s),
+            hdr_icon,
+            t.text_secondary,
+        );
         let py = bold.centered_text_y(0, HEADER_H * s as u32, 12.5 * sf);
         canvas.draw_text_ttf(
             94 * s,
@@ -1040,12 +1147,33 @@ impl WaylandApp for FilesApp {
         );
 
         // Row 2: view/search/create toolbar
-        canvas.fill_rect(sr(Rect::new(0, HEADER_H as i32, w, TOOLBAR_H), s), ColorRgba::rgb(26, 28, 37));
-        canvas.fill_rect(sr(Rect::new(0, (HEADER_H + TOOLBAR_H) as i32 - 1, w, 1), s), t.border_subtle);
+        canvas.fill_rect(
+            sr(Rect::new(0, HEADER_H as i32, w, TOOLBAR_H), s),
+            ColorRgba::rgb(26, 28, 37),
+        );
+        canvas.fill_rect(
+            sr(Rect::new(0, (HEADER_H + TOOLBAR_H) as i32 - 1, w, 1), s),
+            t.border_subtle,
+        );
         let top_defs = [
-            (if self.show_hidden { "All" } else { "Hidden" }, BootstrapIcon::Eye, self.show_hidden, false),
-            (if self.sort_by_size { "Size" } else { "Name" }, BootstrapIcon::Sliders, self.sort_by_size, false),
-            ("Search", BootstrapIcon::Search, self.input_mode == InputMode::Search || !self.search_query.is_empty(), false),
+            (
+                if self.show_hidden { "All" } else { "Hidden" },
+                BootstrapIcon::Eye,
+                self.show_hidden,
+                false,
+            ),
+            (
+                if self.sort_by_size { "Size" } else { "Name" },
+                BootstrapIcon::Sliders,
+                self.sort_by_size,
+                false,
+            ),
+            (
+                "Search",
+                BootstrapIcon::Search,
+                self.input_mode == InputMode::Search || !self.search_query.is_empty(),
+                false,
+            ),
             ("New", BootstrapIcon::Plus, false, false),
         ];
         for (idx, (label, icon, active, danger)) in top_defs.into_iter().enumerate() {
@@ -1057,27 +1185,88 @@ impl WaylandApp for FilesApp {
             } else {
                 ColorRgba::rgba(255, 255, 255, 16)
             };
-            canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, if danger || active { None } else { Some(t.border_subtle) });
-            let fg = if danger || active { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-            if r.width >= 68 {
-                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 8, r.y + 7, 14, 14), s), icon, fg);
-                let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.5 * sf);
-                canvas.draw_text_ttf((r.x + 26) * s, ly, label, fg, FontFace::SansBold, 10.5 * sf, Some(r.width.saturating_sub(30) * s as u32));
+            canvas.fill_rounded_rect(
+                sr(r, s),
+                7.0 * sf,
+                bg,
+                if danger || active {
+                    None
+                } else {
+                    Some(t.border_subtle)
+                },
+            );
+            let fg = if danger || active {
+                ColorRgba::rgb(255, 255, 255)
             } else {
-                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + (r.width as i32 - 14) / 2, r.y + 7, 14, 14), s), icon, fg);
+                t.text_primary
+            };
+            if r.width >= 68 {
+                dl_kit::draw_bootstrap_compat(
+                    canvas,
+                    sr(Rect::new(r.x + 8, r.y + 7, 14, 14), s),
+                    icon,
+                    fg,
+                );
+                let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.5 * sf);
+                canvas.draw_text_ttf(
+                    (r.x + 26) * s,
+                    ly,
+                    label,
+                    fg,
+                    FontFace::SansBold,
+                    10.5 * sf,
+                    Some(r.width.saturating_sub(30) * s as u32),
+                );
+            } else {
+                dl_kit::draw_bootstrap_compat(
+                    canvas,
+                    sr(
+                        Rect::new(r.x + (r.width as i32 - 14) / 2, r.y + 7, 14, 14),
+                        s,
+                    ),
+                    icon,
+                    fg,
+                );
             }
         }
 
         // Row 3: Copy / Cut-Paste / Rename / Trash actions
         let list_top = self.list_top() as i32;
-        canvas.fill_rect(sr(Rect::new(0, (HEADER_H + TOOLBAR_H) as i32, w, ACTIONS_H), s), ColorRgba::rgb(24, 26, 35));
+        canvas.fill_rect(
+            sr(Rect::new(0, (HEADER_H + TOOLBAR_H) as i32, w, ACTIONS_H), s),
+            ColorRgba::rgb(24, 26, 35),
+        );
         canvas.fill_rect(sr(Rect::new(0, list_top - 1, w, 1), s), t.border_subtle);
         let delete_armed = self.pending_delete.is_some() && self.pending_delete == self.selected;
         let act_defs = [
-            ("Copy", BootstrapIcon::Layers, matches!(self.clipboard, Some((ClipboardOp::Copy, _))), false),
-            (if self.clipboard.is_some() { "Paste" } else { "Cut" }, BootstrapIcon::ChevronRight, self.clipboard.is_some(), false),
-            ("Rename", BootstrapIcon::Sliders, self.input_mode == InputMode::Rename, false),
-            (if delete_armed { "Confirm" } else { "Trash" }, BootstrapIcon::Close, false, delete_armed),
+            (
+                "Copy",
+                BootstrapIcon::Layers,
+                matches!(self.clipboard, Some((ClipboardOp::Copy, _))),
+                false,
+            ),
+            (
+                if self.clipboard.is_some() {
+                    "Paste"
+                } else {
+                    "Cut"
+                },
+                BootstrapIcon::ChevronRight,
+                self.clipboard.is_some(),
+                false,
+            ),
+            (
+                "Rename",
+                BootstrapIcon::Sliders,
+                self.input_mode == InputMode::Rename,
+                false,
+            ),
+            (
+                if delete_armed { "Confirm" } else { "Trash" },
+                BootstrapIcon::Close,
+                false,
+                delete_armed,
+            ),
         ];
         for (idx, (label, icon, active, danger)) in act_defs.into_iter().enumerate() {
             let r = bar_btn_rect(w, (HEADER_H + TOOLBAR_H) as i32 + 3, ACTIONS_H - 6, idx);
@@ -1088,14 +1277,44 @@ impl WaylandApp for FilesApp {
             } else {
                 ColorRgba::rgba(255, 255, 255, 12)
             };
-            canvas.fill_rounded_rect(sr(r, s), 7.0 * sf, bg, if danger { None } else { Some(t.border_subtle) });
-            let fg = if danger { ColorRgba::rgb(255, 255, 255) } else { t.text_primary };
-            if r.width >= 68 {
-                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + 8, r.y + 7, 13, 13), s), icon, fg);
-                let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.0 * sf);
-                canvas.draw_text_ttf((r.x + 25) * s, ly, label, fg, FontFace::SansBold, 10.0 * sf, Some(r.width.saturating_sub(28) * s as u32));
+            canvas.fill_rounded_rect(
+                sr(r, s),
+                7.0 * sf,
+                bg,
+                if danger { None } else { Some(t.border_subtle) },
+            );
+            let fg = if danger {
+                ColorRgba::rgb(255, 255, 255)
             } else {
-                dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(r.x + (r.width as i32 - 13) / 2, r.y + 7, 13, 13), s), icon, fg);
+                t.text_primary
+            };
+            if r.width >= 68 {
+                dl_kit::draw_bootstrap_compat(
+                    canvas,
+                    sr(Rect::new(r.x + 8, r.y + 7, 13, 13), s),
+                    icon,
+                    fg,
+                );
+                let ly = sans.centered_text_y(r.y * s, r.height * s as u32, 10.0 * sf);
+                canvas.draw_text_ttf(
+                    (r.x + 25) * s,
+                    ly,
+                    label,
+                    fg,
+                    FontFace::SansBold,
+                    10.0 * sf,
+                    Some(r.width.saturating_sub(28) * s as u32),
+                );
+            } else {
+                dl_kit::draw_bootstrap_compat(
+                    canvas,
+                    sr(
+                        Rect::new(r.x + (r.width as i32 - 13) / 2, r.y + 7, 13, 13),
+                        s,
+                    ),
+                    icon,
+                    fg,
+                );
             }
         }
 
@@ -1108,27 +1327,58 @@ impl WaylandApp for FilesApp {
             let is_selected = self.selected.as_ref() == Some(&item.path);
             if is_selected {
                 canvas.fill_rounded_rect(
-                    sr(Rect::new(8, y, w.saturating_sub(16), ROW_H.saturating_sub(2)), s),
+                    sr(
+                        Rect::new(8, y, w.saturating_sub(16), ROW_H.saturating_sub(2)),
+                        s,
+                    ),
                     8.0 * sf,
                     ColorRgba::rgba(t.accent.r, t.accent.g, t.accent.b, 52),
                     Some(ColorRgba::rgba(t.accent.r, t.accent.g, t.accent.b, 140)),
                 );
             } else if idx % 2 == 1 {
                 canvas.fill_rounded_rect(
-                    sr(Rect::new(8, y, w.saturating_sub(16), ROW_H.saturating_sub(2)), s),
+                    sr(
+                        Rect::new(8, y, w.saturating_sub(16), ROW_H.saturating_sub(2)),
+                        s,
+                    ),
                     8.0 * sf,
                     ColorRgba::rgba(255, 255, 255, 8),
                     None,
                 );
             }
             let badge = Rect::new(14, y + 7, 26, 26);
-            let badge_c = if item.is_dir { t.accent } else { ColorRgba::rgb(78, 84, 102) };
+            let badge_c = if item.is_dir {
+                t.accent
+            } else {
+                ColorRgba::rgb(78, 84, 102)
+            };
             canvas.fill_rounded_rect(sr(badge, s), 7.0 * sf, badge_c, None);
-            let icon = if item.is_dir { BootstrapIcon::Folder } else { BootstrapIcon::FileText };
-            dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s), icon, ColorRgba::rgb(255, 255, 255));
+            let icon = if item.is_dir {
+                BootstrapIcon::Folder
+            } else {
+                BootstrapIcon::FileText
+            };
+            dl_kit::draw_bootstrap_compat(
+                canvas,
+                sr(Rect::new(badge.x + 5, badge.y + 5, 16, 16), s),
+                icon,
+                ColorRgba::rgb(255, 255, 255),
+            );
             let right_reserve = if item.is_dir { 140 } else { 170 };
             let ny = sans.centered_text_y(y * s, ROW_H * s as u32, 12.5 * sf);
-            canvas.draw_text_ttf(48 * s, ny, &item.name, t.text_primary, if item.is_dir { FontFace::SansBold } else { FontFace::Sans }, 12.5 * sf, Some(w.saturating_sub(right_reserve) * s as u32));
+            canvas.draw_text_ttf(
+                48 * s,
+                ny,
+                &item.name,
+                t.text_primary,
+                if item.is_dir {
+                    FontFace::SansBold
+                } else {
+                    FontFace::Sans
+                },
+                12.5 * sf,
+                Some(w.saturating_sub(right_reserve) * s as u32),
+            );
             let meta = if item.is_dir {
                 format!("{:03o}", item.mode)
             } else {
@@ -1136,14 +1386,44 @@ impl WaylandApp for FilesApp {
             };
             let my = mono.centered_text_y(y * s, ROW_H * s as u32, 10.5 * sf);
             let mw = mono.measure_width(&meta, 10.5 * sf).ceil() as i32;
-            let meta_right = if item.is_dir { w as i32 - SELECT_COL_W } else { w as i32 - 16 };
-            canvas.draw_text_ttf(meta_right * s - mw, my, &meta, t.text_secondary, FontFace::Mono, 10.5 * sf, Some(110 * s as u32));
+            let meta_right = if item.is_dir {
+                w as i32 - SELECT_COL_W
+            } else {
+                w as i32 - 16
+            };
+            canvas.draw_text_ttf(
+                meta_right * s - mw,
+                my,
+                &meta,
+                t.text_secondary,
+                FontFace::Mono,
+                10.5 * sf,
+                Some(110 * s as u32),
+            );
             if item.is_dir {
                 let sel_box = Rect::new(w as i32 - 34, y + 10, 20, 20);
-                let sel_bg = if is_selected { t.accent } else { ColorRgba::rgba(255, 255, 255, 14) };
-                canvas.fill_rounded_rect(sr(sel_box, s), 6.0 * sf, sel_bg, if is_selected { None } else { Some(t.border_subtle) });
+                let sel_bg = if is_selected {
+                    t.accent
+                } else {
+                    ColorRgba::rgba(255, 255, 255, 14)
+                };
+                canvas.fill_rounded_rect(
+                    sr(sel_box, s),
+                    6.0 * sf,
+                    sel_bg,
+                    if is_selected {
+                        None
+                    } else {
+                        Some(t.border_subtle)
+                    },
+                );
                 if is_selected {
-                    dl_kit::draw_bootstrap_compat(canvas, sr(Rect::new(sel_box.x + 3, sel_box.y + 3, 14, 14), s), BootstrapIcon::Check, ColorRgba::rgb(255, 255, 255));
+                    dl_kit::draw_bootstrap_compat(
+                        canvas,
+                        sr(Rect::new(sel_box.x + 3, sel_box.y + 3, 14, 14), s),
+                        BootstrapIcon::Check,
+                        ColorRgba::rgb(255, 255, 255),
+                    );
                 }
             }
             y += ROW_H as i32;
@@ -1152,11 +1432,20 @@ impl WaylandApp for FilesApp {
         let max_s = self.max_scroll();
         if max_s > 0 {
             let track_h = (list_bot - list_top).max(1) as f32;
-            let thumb_h = (track_h * (self.entries.len().saturating_sub(max_s) as f32 / self.entries.len().max(1) as f32)).max(24.0).min(track_h);
+            let thumb_h = (track_h
+                * (self.entries.len().saturating_sub(max_s) as f32
+                    / self.entries.len().max(1) as f32))
+                .max(24.0)
+                .min(track_h);
             let frac = self.scroll as f32 / max_s as f32;
             let ty = list_top as f32 + frac * (track_h - thumb_h);
             canvas.fill_rounded_rect(
-                Rect::new((w as i32 - 6) * s, (ty * sf).round() as i32, (3 * s) as u32, (thumb_h * sf).round() as u32),
+                Rect::new(
+                    (w as i32 - 6) * s,
+                    (ty * sf).round() as i32,
+                    (3 * s) as u32,
+                    (thumb_h * sf).round() as u32,
+                ),
                 2.0 * sf,
                 ColorRgba::rgba(255, 255, 255, 72),
                 None,
@@ -1164,17 +1453,47 @@ impl WaylandApp for FilesApp {
         }
 
         if let Some(preview) = &self.preview_text {
-            canvas.fill_rect(sr(Rect::new(0, list_bot, w, PREVIEW_H), s), ColorRgba::rgb(18, 20, 28));
+            canvas.fill_rect(
+                sr(Rect::new(0, list_bot, w, PREVIEW_H), s),
+                ColorRgba::rgb(18, 20, 28),
+            );
             canvas.fill_rect(sr(Rect::new(0, list_bot, w, 1), s), t.border_subtle);
-            canvas.draw_text_ttf(12 * s, (list_bot + 7) * s, "Preview", t.text_tertiary, FontFace::SansBold, 9.5 * sf, Some(100 * s as u32));
-            canvas.draw_text_ttf(12 * s, (list_bot + 24) * s, preview, t.text_secondary, FontFace::Mono, 10.0 * sf, Some(w.saturating_sub(24) * s as u32));
+            canvas.draw_text_ttf(
+                12 * s,
+                (list_bot + 7) * s,
+                "Preview",
+                t.text_tertiary,
+                FontFace::SansBold,
+                9.5 * sf,
+                Some(100 * s as u32),
+            );
+            canvas.draw_text_ttf(
+                12 * s,
+                (list_bot + 24) * s,
+                preview,
+                t.text_secondary,
+                FontFace::Mono,
+                10.0 * sf,
+                Some(w.saturating_sub(24) * s as u32),
+            );
         }
 
         let foot_y = h.saturating_sub(FOOTER_H) as i32;
-        canvas.fill_rect(sr(Rect::new(0, foot_y, w, FOOTER_H), s), ColorRgba::rgb(28, 30, 39));
+        canvas.fill_rect(
+            sr(Rect::new(0, foot_y, w, FOOTER_H), s),
+            ColorRgba::rgb(28, 30, 39),
+        );
         canvas.fill_rect(sr(Rect::new(0, foot_y, w, 1), s), t.border_subtle);
         let sy = sans.centered_text_y(foot_y * s, FOOTER_H * s as u32, 11.0 * sf);
-        canvas.draw_text_ttf(12 * s, sy, &self.status, t.text_secondary, FontFace::Sans, 11.0 * sf, Some(w.saturating_sub(24) * s as u32));
+        canvas.draw_text_ttf(
+            12 * s,
+            sy,
+            &self.status,
+            t.text_secondary,
+            FontFace::Sans,
+            11.0 * sf,
+            Some(w.saturating_sub(24) * s as u32),
+        );
     }
 }
 
@@ -1192,7 +1511,27 @@ fn is_text_editable(path: &Path) -> bool {
         || path
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "txt" | "rs" | "toml" | "json" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "log" | "xml" | "html" | "sh" | "py" | "c" | "h"))
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "md" | "txt"
+                        | "rs"
+                        | "toml"
+                        | "json"
+                        | "yaml"
+                        | "yml"
+                        | "ini"
+                        | "cfg"
+                        | "conf"
+                        | "log"
+                        | "xml"
+                        | "html"
+                        | "sh"
+                        | "py"
+                        | "c"
+                        | "h"
+                )
+            })
 }
 
 struct FilesRuntimeApp {
@@ -1231,7 +1570,9 @@ impl FilesRuntimeApp {
     }
 
     fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::{BreadcrumbComponent, LabelComponent, ListViewComponent, TabBarComponent};
+        use dl_kit::components::{
+            BreadcrumbComponent, LabelComponent, ListViewComponent, TabBarComponent,
+        };
         use dl_kit::runtime::DirtyFlags;
         let Some(wid) = self.window_id else { return };
         let (cur_dir, segments, rows, preview, status, title) = {
@@ -1256,9 +1597,19 @@ impl FilesRuntimeApp {
                 .collect();
             let title = format!(
                 "Files — {}",
-                app.current_dir.file_name().and_then(|n| n.to_str()).unwrap_or("/")
+                app.current_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("/")
             );
-            (app.current_dir.clone(), segments, rows, app.preview_text.clone(), app.status.clone(), title)
+            (
+                app.current_dir.clone(),
+                segments,
+                rows,
+                app.preview_text.clone(),
+                app.status.clone(),
+                title,
+            )
         };
         if let Some(slot) = self.tabs.get_mut(self.active_tab) {
             *slot = cur_dir;
@@ -1266,7 +1617,12 @@ impl FilesRuntimeApp {
         let tab_labels: Vec<String> = self
             .tabs
             .iter()
-            .map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("/").to_owned())
+            .map(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("/")
+                    .to_owned()
+            })
             .collect();
         let active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
         let sec_rows = if self.split_enabled {
@@ -1281,39 +1637,63 @@ impl FilesRuntimeApp {
         if let Some(win) = ctx.window_mut(wid) {
             win.set_title(title);
             if let Some(tn) = self.tabs_node {
-                let _ = win.tree.update::<TabBarComponent, _>(tn, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |tb| {
-                    tb.tabs = tab_labels;
-                    tb.active = active_tab;
-                });
+                let _ = win.tree.update::<TabBarComponent, _>(
+                    tn,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |tb| {
+                        tb.tabs = tab_labels;
+                        tb.active = active_tab;
+                    },
+                );
             }
             if let Some(bc) = self.breadcrumb_node {
-                let _ = win.tree.update::<BreadcrumbComponent, _>(bc, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
-                    c.segments = segments;
-                });
+                let _ = win.tree.update::<BreadcrumbComponent, _>(
+                    bc,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.segments = segments;
+                    },
+                );
             }
             if let Some(lv) = self.list_node {
-                let _ = win.tree.update::<ListViewComponent, _>(lv, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
-                    c.items = rows;
-                });
+                let _ = win.tree.update::<ListViewComponent, _>(
+                    lv,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.items = rows;
+                    },
+                );
             }
             if let Some(slv) = self.secondary_list_node {
                 win.tree.set_visible(slv, self.split_enabled);
-                let _ = win.tree.update::<ListViewComponent, _>(slv, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
-                    c.items = sec_rows;
-                });
+                let _ = win.tree.update::<ListViewComponent, _>(
+                    slv,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.items = sec_rows;
+                    },
+                );
             }
             if let Some(pc) = self.preview_card {
                 win.tree.set_visible(pc, preview.is_some());
             }
             if let Some(pl) = self.preview_label {
-                let _ = win.tree.update::<LabelComponent, _>(pl, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| {
-                    l.text = preview.unwrap_or_default();
-                });
+                let _ = win.tree.update::<LabelComponent, _>(
+                    pl,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| {
+                        l.text = preview.unwrap_or_default();
+                    },
+                );
             }
             if let Some(sn) = self.status_node {
-                let _ = win.tree.update::<LabelComponent, _>(sn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| {
-                    l.text = status;
-                });
+                let _ = win.tree.update::<LabelComponent, _>(
+                    sn,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| {
+                        l.text = status;
+                    },
+                );
             }
             win.mark_dirty();
         }
@@ -1326,13 +1706,23 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         use dl_kit::icon_system::IconName;
         use dl_kit::layout::InsetsPx;
         use dl_kit::runtime::{
-            mount_root, CommandDescriptor, CommandId, LayoutStyle, LengthSpec, MenuBarModel,
-            MenuModel, MenuNode, Shortcut, UiNode, WindowOptions, keycode,
+            keycode, mount_root, CommandDescriptor, CommandId, LayoutStyle, LengthSpec,
+            MenuBarModel, MenuModel, MenuNode, Shortcut, UiNode, WindowOptions,
         };
         for (id, title, cat, sc) in [
             ("files.open_edit", "Open in DL-Edit", "File", None),
-            ("files.new_tab", "New Tab", "File", Some(Shortcut::ctrl(20, "T"))),
-            ("files.new_folder", "New Folder", "File", Some(Shortcut::ctrl(keycode::KEY_N, "N"))),
+            (
+                "files.new_tab",
+                "New Tab",
+                "File",
+                Some(Shortcut::ctrl(20, "T")),
+            ),
+            (
+                "files.new_folder",
+                "New Folder",
+                "File",
+                Some(Shortcut::ctrl(keycode::KEY_N, "N")),
+            ),
             ("files.archive", "Compress (.tar.gz)", "File", None),
             ("files.archive_zip", "Compress (.zip)", "File", None),
             ("files.extract", "Extract Archive", "File", None),
@@ -1342,14 +1732,21 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
             ("files.move_other_pane", "Move to Other Pane", "Edit", None),
             ("files.trash", "Move to Trash", "Edit", None),
             ("files.delete", "Delete", "Edit", None),
-            ("files.refresh", "Refresh", "View", Some(Shortcut::ctrl(keycode::KEY_R, "R"))),
+            (
+                "files.refresh",
+                "Refresh",
+                "View",
+                Some(Shortcut::ctrl(keycode::KEY_R, "R")),
+            ),
             ("files.toggle_split", "Toggle Split View", "View", None),
             ("files.toggle_hidden", "Toggle Hidden Files", "View", None),
             ("files.sort_size", "Toggle Sort by Size", "View", None),
             ("files.parent", "Parent Directory", "Go", None),
         ] {
             let mut d = CommandDescriptor::new(id, title).category(cat);
-            if let Some(s) = sc { d = d.shortcut(s); }
+            if let Some(s) = sc {
+                d = d.shortcut(s);
+            }
             ctx.commands.register_descriptor(d);
         }
         ctx.menu_bar = MenuBarModel::new()
@@ -1395,24 +1792,79 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         let sh_list = std::rc::Rc::clone(&self.shared);
         let toolbar = ToolbarComponent {
             actions: vec![
-                ToolbarAction { command: CommandId::new("files.parent"), label: "Up".into(), icon: IconName::ArrowUp },
-                ToolbarAction { command: CommandId::new("files.new_folder"), label: "New".into(), icon: IconName::Plus },
-                ToolbarAction { command: CommandId::new("files.toggle_hidden"), label: "Hidden".into(), icon: IconName::Preview },
-                ToolbarAction { command: CommandId::new("files.sort_size"), label: "Sort".into(), icon: IconName::Sort },
-                ToolbarAction { command: CommandId::new("files.copy"), label: "Copy".into(), icon: IconName::Copy },
-                ToolbarAction { command: CommandId::new("files.cut"), label: "Cut".into(), icon: IconName::Cut },
-                ToolbarAction { command: CommandId::new("files.paste"), label: "Paste".into(), icon: IconName::Paste },
-                ToolbarAction { command: CommandId::new("files.trash"), label: "Trash".into(), icon: IconName::Trash },
-                ToolbarAction { command: CommandId::new("files.open_edit"), label: "Edit".into(), icon: IconName::Edit },
-                ToolbarAction { command: CommandId::new("files.archive_zip"), label: "Zip".into(), icon: IconName::Folder },
-                ToolbarAction { command: CommandId::new("files.extract"), label: "Extract".into(), icon: IconName::Document },
-                ToolbarAction { command: CommandId::new("files.refresh"), label: "Reload".into(), icon: IconName::Refresh },
+                ToolbarAction {
+                    command: CommandId::new("files.parent"),
+                    label: "Up".into(),
+                    icon: IconName::ArrowUp,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.new_folder"),
+                    label: "New".into(),
+                    icon: IconName::Plus,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.toggle_hidden"),
+                    label: "Hidden".into(),
+                    icon: IconName::Preview,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.sort_size"),
+                    label: "Sort".into(),
+                    icon: IconName::Sort,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.copy"),
+                    label: "Copy".into(),
+                    icon: IconName::Copy,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.cut"),
+                    label: "Cut".into(),
+                    icon: IconName::Cut,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.paste"),
+                    label: "Paste".into(),
+                    icon: IconName::Paste,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.trash"),
+                    label: "Trash".into(),
+                    icon: IconName::Trash,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.open_edit"),
+                    label: "Edit".into(),
+                    icon: IconName::Edit,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.archive_zip"),
+                    label: "Zip".into(),
+                    icon: IconName::Folder,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.extract"),
+                    label: "Extract".into(),
+                    icon: IconName::Document,
+                },
+                ToolbarAction {
+                    command: CommandId::new("files.refresh"),
+                    label: "Reload".into(),
+                    icon: IconName::Refresh,
+                },
             ],
         };
-        let mut breadcrumb = BreadcrumbComponent { segments: Vec::new(), on_click: None };
+        let mut breadcrumb = BreadcrumbComponent {
+            segments: Vec::new(),
+            on_click: None,
+        };
         breadcrumb.on_click = Some(Box::new(move |idx| {
             let mut app = sh_bc.borrow_mut();
-            let comps: Vec<PathBuf> = app.current_dir.components().map(|c| PathBuf::from(c.as_os_str())).collect();
+            let comps: Vec<PathBuf> = app
+                .current_dir
+                .components()
+                .map(|c| PathBuf::from(c.as_os_str()))
+                .collect();
             if idx < comps.len() {
                 let mut rebuilt = PathBuf::new();
                 for p in &comps[..=idx] {
@@ -1435,7 +1887,11 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                     app.reload();
                 } else {
                     app.selected = Some(entry.path.clone());
-                    app.preview_text = if entry.is_dir { None } else { read_text_preview(&entry.path) };
+                    app.preview_text = if entry.is_dir {
+                        None
+                    } else {
+                        read_text_preview(&entry.path)
+                    };
                     app.status = entry.name;
                 }
             }
@@ -1452,41 +1908,57 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                     app.reload();
                 }
             }));
-            let _ = mount_root(
-                &mut win.tree,
-                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
-                    .key("files-root")
-                    .child(UiNode::new(tab_bar).key("tabs"))
-                    .child(UiNode::new(toolbar).key("toolbar"))
-                    .child(
-                        UiNode::new(StackComponent::row(8))
-                            .child(UiNode::new(breadcrumb).key("breadcrumb").style(LayoutStyle { width: LengthSpec::Grow(1.0), ..LayoutStyle::default() }))
-                            .child(UiNode::new(search).key("search").style(LayoutStyle { width: LengthSpec::Fixed(200), ..LayoutStyle::default() })),
-                    )
-                    .child(
-                        UiNode::new(StackComponent::row(8))
-                            .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() })
-                            .child(
-                                UiNode::new(list)
-                                    .key("file_list")
-                                    .style(LayoutStyle { width: LengthSpec::Grow(1.0), height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
-                            )
-                            .child(
-                                UiNode::new(ListViewComponent::new(Vec::new(), 38))
-                                    .key("secondary_list")
-                                    .visible(false)
-                                    .style(LayoutStyle { width: LengthSpec::Grow(1.0), height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
-                            ),
-                    )
-                    .child(
-                        UiNode::new(SurfaceComponent::card())
-                            .key("preview_card")
-                            .visible(false)
-                            .child(UiNode::new(LabelComponent::muted("")).key("preview_label")),
-                    )
-                    .child(UiNode::new(DividerComponent::horizontal()))
-                    .child(UiNode::new(LabelComponent::muted("Ready")).key("status")),
-            );
+            let _ =
+                mount_root(
+                    &mut win.tree,
+                    UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
+                        .key("files-root")
+                        .child(UiNode::new(tab_bar).key("tabs"))
+                        .child(UiNode::new(toolbar).key("toolbar"))
+                        .child(
+                            UiNode::new(StackComponent::row(8))
+                                .child(UiNode::new(breadcrumb).key("breadcrumb").style(
+                                    LayoutStyle {
+                                        width: LengthSpec::Grow(1.0),
+                                        ..LayoutStyle::default()
+                                    },
+                                ))
+                                .child(UiNode::new(search).key("search").style(LayoutStyle {
+                                    width: LengthSpec::Fixed(200),
+                                    ..LayoutStyle::default()
+                                })),
+                        )
+                        .child(
+                            UiNode::new(StackComponent::row(8))
+                                .style(LayoutStyle {
+                                    height: LengthSpec::Grow(1.0),
+                                    ..LayoutStyle::default()
+                                })
+                                .child(UiNode::new(list).key("file_list").style(LayoutStyle {
+                                    width: LengthSpec::Grow(1.0),
+                                    height: LengthSpec::Grow(1.0),
+                                    ..LayoutStyle::default()
+                                }))
+                                .child(
+                                    UiNode::new(ListViewComponent::new(Vec::new(), 38))
+                                        .key("secondary_list")
+                                        .visible(false)
+                                        .style(LayoutStyle {
+                                            width: LengthSpec::Grow(1.0),
+                                            height: LengthSpec::Grow(1.0),
+                                            ..LayoutStyle::default()
+                                        }),
+                                ),
+                        )
+                        .child(
+                            UiNode::new(SurfaceComponent::card())
+                                .key("preview_card")
+                                .visible(false)
+                                .child(UiNode::new(LabelComponent::muted("")).key("preview_label")),
+                        )
+                        .child(UiNode::new(DividerComponent::horizontal()))
+                        .child(UiNode::new(LabelComponent::muted("Ready")).key("status")),
+                );
             self.tabs_node = win.tree.find_by_key("tabs");
             self.breadcrumb_node = win.tree.find_by_key("breadcrumb");
             self.list_node = win.tree.find_by_key("file_list");
@@ -1501,15 +1973,26 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         self.sync_ui(ctx);
     }
 
-    fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
+    fn on_command(
+        &mut self,
+        ctx: &mut dl_kit::runtime::AppContext,
+        _: dl_kit::runtime::WindowId,
+        cmd: &dl_kit::runtime::CommandId,
+    ) -> bool {
         let handled = match cmd.as_str() {
             "files.open_edit" => {
                 let selected = self.shared.borrow().selected.clone();
                 let Some(path) = selected else { return false };
                 if path.is_file() && is_text_editable(&path) {
-                    let res = ctx.services.app_launcher.launch_app("dl-edit", &[path.to_string_lossy().into_owned()]);
+                    let res = ctx
+                        .services
+                        .app_launcher
+                        .launch_app("dl-edit", &[path.to_string_lossy().into_owned()]);
                     self.shared.borrow_mut().status = match res {
-                        Ok(()) => format!("Opened {} in DL-Edit", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")),
+                        Ok(()) => format!(
+                            "Opened {} in DL-Edit",
+                            path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
+                        ),
                         Err(e) => format!("DL-Edit unavailable: {e}"),
                     };
                     true
@@ -1542,7 +2025,11 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                         let res = fs::rename(&src_p, &dst).map_err(|e| format!("move failed: {e}"));
                         let mut app = self.shared.borrow_mut();
                         app.status = match res {
-                            Ok(()) => { app.selected = None; app.reload(); format!("Moved to {}", self.secondary_dir.display()) }
+                            Ok(()) => {
+                                app.selected = None;
+                                app.reload();
+                                format!("Moved to {}", self.secondary_dir.display())
+                            }
                             Err(e) => e,
                         };
                     }
@@ -1552,8 +2039,15 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
             "files.archive" => {
                 let sel = self.shared.borrow().selected.clone();
                 if let Some(src) = sel {
-                    let base = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
-                    let out = self.shared.borrow().current_dir.join(format!("{base}.tar.gz"));
+                    let base = src
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "archive".into());
+                    let out = self
+                        .shared
+                        .borrow()
+                        .current_dir
+                        .join(format!("{base}.tar.gz"));
                     let res = create_tar_gz(&src, &out);
                     let mut app = self.shared.borrow_mut();
                     app.reload();
@@ -1567,7 +2061,10 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
             "files.archive_zip" => {
                 let sel = self.shared.borrow().selected.clone();
                 if let Some(src) = sel {
-                    let base = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
+                    let base = src
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "archive".into());
                     let out = self.shared.borrow().current_dir.join(format!("{base}.zip"));
                     let res = create_zip(&src, &out);
                     let mut app = self.shared.borrow_mut();
@@ -1595,20 +2092,44 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                 }
                 true
             }
-            "files.new_folder" => { let _ = self.shared.borrow_mut().create_new_folder(); true }
-            "files.refresh" => { self.shared.borrow_mut().reload(); true }
-            "files.toggle_hidden" => { self.shared.borrow_mut().toggle_hidden(); true }
-            "files.sort_size" => { self.shared.borrow_mut().toggle_sort(); true }
-            "files.parent" => { self.shared.borrow_mut().go_parent(); true }
-            "files.copy" => { self.shared.borrow_mut().set_clipboard(ClipboardOp::Copy) }
-            "files.cut" => { self.shared.borrow_mut().set_clipboard(ClipboardOp::Cut) }
-            "files.paste" => { let _ = self.shared.borrow_mut().paste_clipboard(); true }
+            "files.new_folder" => {
+                let _ = self.shared.borrow_mut().create_new_folder();
+                true
+            }
+            "files.refresh" => {
+                self.shared.borrow_mut().reload();
+                true
+            }
+            "files.toggle_hidden" => {
+                self.shared.borrow_mut().toggle_hidden();
+                true
+            }
+            "files.sort_size" => {
+                self.shared.borrow_mut().toggle_sort();
+                true
+            }
+            "files.parent" => {
+                self.shared.borrow_mut().go_parent();
+                true
+            }
+            "files.copy" => self.shared.borrow_mut().set_clipboard(ClipboardOp::Copy),
+            "files.cut" => self.shared.borrow_mut().set_clipboard(ClipboardOp::Cut),
+            "files.paste" => {
+                let _ = self.shared.borrow_mut().paste_clipboard();
+                true
+            }
             "files.trash" => {
-                let trash = env::var_os("HOME").map(PathBuf::from).unwrap_or_else(env::temp_dir).join(".local/share/Trash");
+                let trash = env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(env::temp_dir)
+                    .join(".local/share/Trash");
                 let _ = self.shared.borrow_mut().trash_selected_in(&trash);
                 true
             }
-            "files.delete" => { let _ = self.shared.borrow_mut().delete_selected(); true }
+            "files.delete" => {
+                let _ = self.shared.borrow_mut().delete_selected();
+                true
+            }
             _ => false,
         };
         if handled {
@@ -1727,7 +2248,10 @@ mod tests {
         assert!(app.set_clipboard(ClipboardOp::Copy));
         let pasted = app.paste_clipboard().unwrap();
         assert_eq!(pasted.file_name().unwrap(), "memo (2).txt");
-        assert_eq!(fs::read_to_string(&pasted).unwrap(), "hello preview\nline two");
+        assert_eq!(
+            fs::read_to_string(&pasted).unwrap(),
+            "hello preview\nline two"
+        );
 
         // Cut + paste moves into subdir
         app.selected = Some(pasted.clone());
@@ -1746,7 +2270,10 @@ mod tests {
         assert!(trash.join("info/memo (2).txt.trashinfo").exists());
 
         // MIME typing and safe archive path validation
-        assert_eq!(mime_type_for(&PathBuf::from("bundle.tar.gz")), "application/x-compressed-tar");
+        assert_eq!(
+            mime_type_for(&PathBuf::from("bundle.tar.gz")),
+            "application/x-compressed-tar"
+        );
         assert_eq!(mime_type_for(&PathBuf::from("readme.md")), "text/plain");
         assert_eq!(mime_type_for(&PathBuf::from("photo.png")), "image/png");
         assert!(is_safe_archive_entry("dir/file.txt"));
@@ -1779,14 +2306,26 @@ mod tests {
             assert!(win.tree.find_by_key("file_list").is_some());
             assert!(win.tree.find_by_key("status").is_some());
         }
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.new_folder")));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &dl_kit::runtime::CommandId::new("files.new_folder")
+        ));
         assert!(root.join("New Folder").is_dir());
 
         // Tabs, split view, pure-Rust .tar.gz create & safe extraction, permissions formatting.
         assert_eq!(format_permissions(0o755), "rwxr-xr-x");
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.new_tab")));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &dl_kit::runtime::CommandId::new("files.new_tab")
+        ));
         assert_eq!(h.runtime.app.tabs.len(), 2);
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.toggle_split")));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &dl_kit::runtime::CommandId::new("files.toggle_split")
+        ));
         assert!(h.runtime.app.split_enabled);
 
         let src_file = root.join("hello.txt");
@@ -1795,28 +2334,43 @@ mod tests {
         assert_eq!(create_tar_gz(&src_file, &archive).unwrap(), 1);
         let extract_dir = root.join("out");
         assert_eq!(extract_tar_safely(&archive, &extract_dir).unwrap(), 1);
-        assert_eq!(fs::read_to_string(extract_dir.join("hello.txt")).unwrap(), "archive payload");
+        assert_eq!(
+            fs::read_to_string(extract_dir.join("hello.txt")).unwrap(),
+            "archive payload"
+        );
 
         // Verify .zip creation and extraction work straight through UI commands.
         h.runtime.app.shared.borrow_mut().selected = Some(src_file.clone());
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.archive_zip")));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &dl_kit::runtime::CommandId::new("files.archive_zip")
+        ));
         assert!(root.join("hello.txt.zip").is_file());
         h.runtime.app.shared.borrow_mut().selected = Some(root.join("hello.txt.zip"));
-        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.extract")));
+        assert!(h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &dl_kit::runtime::CommandId::new("files.extract")
+        ));
 
         // Pure-Rust .zip round-trip and traversal rejection.
         let zpath = root.join("hello.zip");
         assert_eq!(create_zip(&src_file, &zpath).unwrap(), 1);
         let zout = root.join("zout");
         assert_eq!(extract_tar_safely(&zpath, &zout).unwrap(), 1);
-        assert_eq!(fs::read_to_string(zout.join("hello.txt")).unwrap(), "archive payload");
+        assert_eq!(
+            fs::read_to_string(zout.join("hello.txt")).unwrap(),
+            "archive payload"
+        );
 
         let bad_zip = root.join("bad.zip");
         {
             use std::io::Write;
             let f = fs::File::create(&bad_zip).unwrap();
             let mut zw = zip::ZipWriter::new(f);
-            zw.start_file("../escape.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            zw.start_file("../escape.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
             zw.write_all(b"evil").unwrap();
             zw.finish().unwrap();
         }

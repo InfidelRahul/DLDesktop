@@ -102,7 +102,11 @@ impl DocumentController {
         Ok(id)
     }
 
-    pub fn save_bytes(&mut self, id: DocumentId, new_uri: Option<String>) -> Result<Vec<u8>, String> {
+    pub fn save_bytes(
+        &mut self,
+        id: DocumentId,
+        new_uri: Option<String>,
+    ) -> Result<Vec<u8>, String> {
         let slot = self.slots.get_mut(&id).ok_or("document not found")?;
         let data = slot.doc.serialize()?;
         slot.doc.mark_saved();
@@ -202,11 +206,21 @@ mod tests {
     }
 
     impl Document for PlainTextDoc {
-        fn doc_type(&self) -> &str { "text/plain" }
-        fn title(&self) -> String { self.title.clone() }
-        fn is_dirty(&self) -> bool { self.dirty }
-        fn mark_saved(&mut self) { self.dirty = false; }
-        fn serialize(&self) -> Result<Vec<u8>, String> { Ok(self.body.as_bytes().to_vec()) }
+        fn doc_type(&self) -> &str {
+            "text/plain"
+        }
+        fn title(&self) -> String {
+            self.title.clone()
+        }
+        fn is_dirty(&self) -> bool {
+            self.dirty
+        }
+        fn mark_saved(&mut self) {
+            self.dirty = false;
+        }
+        fn serialize(&self) -> Result<Vec<u8>, String> {
+            Ok(self.body.as_bytes().to_vec())
+        }
         fn deserialize(&mut self, bytes: &[u8]) -> Result<(), String> {
             self.body = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
             Ok(())
@@ -222,12 +236,18 @@ mod tests {
             extensions: vec!["txt".into()],
             mime_type: "text/plain".into(),
         });
-        let doc = Box::new(PlainTextDoc { title: "Notes".into(), body: "v1".into(), dirty: true });
+        let doc = Box::new(PlainTextDoc {
+            title: "Notes".into(),
+            body: "v1".into(),
+            dirty: true,
+        });
         let id = ctrl.create(doc, Some(WindowId(1)));
         assert_eq!(ctrl.autosave_dirty().len(), 1);
         assert!(!ctrl.request_close(id, false));
         assert!(ctrl.metadata(id).unwrap().pending_close_confirm);
-        let bytes = ctrl.save_bytes(id, Some("file:///notes.txt".into())).unwrap();
+        let bytes = ctrl
+            .save_bytes(id, Some("file:///notes.txt".into()))
+            .unwrap();
         assert_eq!(bytes, b"v1");
         assert!(!ctrl.metadata(id).unwrap().dirty);
         assert!(ctrl.request_close(id, false));

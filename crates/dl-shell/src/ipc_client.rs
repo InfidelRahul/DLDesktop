@@ -67,21 +67,28 @@ impl SessionClient {
     }
 
     pub fn launch_app(&self, desktop_id: &str, args: Vec<String>) -> Result<(u64, u32), String> {
-        match self.call(&Message::LaunchApp { desktop_id: desktop_id.to_owned(), args })? {
+        match self.call(&Message::LaunchApp {
+            desktop_id: desktop_id.to_owned(),
+            args,
+        })? {
             Message::LaunchResult { instance_id, pid } => Ok((instance_id, pid)),
             other => Err(format!("unexpected launch reply: {other:?}")),
         }
     }
 
     pub fn open_path(&self, path: &str) -> Result<(), String> {
-        match self.call(&Message::OpenPath { path: path.to_owned() })? {
+        match self.call(&Message::OpenPath {
+            path: path.to_owned(),
+        })? {
             Message::Ok => Ok(()),
             other => Err(format!("unexpected open_path reply: {other:?}")),
         }
     }
 
     pub fn run_in_terminal(&self, command: &str) -> Result<(u64, u32), String> {
-        match self.call(&Message::RunInTerminal { command: command.to_owned() })? {
+        match self.call(&Message::RunInTerminal {
+            command: command.to_owned(),
+        })? {
             Message::LaunchResult { instance_id, pid } => Ok((instance_id, pid)),
             other => Err(format!("unexpected run_in_terminal reply: {other:?}")),
         }

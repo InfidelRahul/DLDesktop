@@ -17,9 +17,18 @@ pub struct SpringSpec {
 
 impl SpringSpec {
     /// Buoyant settle (~8% overshoot, settles under 250ms).
-    pub const BUOYANT: Self = Self { stiffness: 280.0, damping: 24.0 };
-    pub const SNAPPY: Self = Self { stiffness: 420.0, damping: 32.0 };
-    pub const GENTLE: Self = Self { stiffness: 180.0, damping: 22.0 };
+    pub const BUOYANT: Self = Self {
+        stiffness: 280.0,
+        damping: 24.0,
+    };
+    pub const SNAPPY: Self = Self {
+        stiffness: 420.0,
+        damping: 32.0,
+    };
+    pub const GENTLE: Self = Self {
+        stiffness: 180.0,
+        damping: 22.0,
+    };
 }
 
 #[derive(Clone, Debug)]
@@ -80,7 +89,11 @@ pub struct AnimationScheduler {
 
 impl AnimationScheduler {
     pub fn new(reduce_motion: bool) -> Self {
-        Self { next_id: 1, reduce_motion, entries: BTreeMap::new() }
+        Self {
+            next_id: 1,
+            reduce_motion,
+            entries: BTreeMap::new(),
+        }
     }
 
     pub fn set_reduce_motion(&mut self, reduce: bool) {
@@ -151,7 +164,11 @@ impl AnimationScheduler {
                     AnimationKind::Spring { velocity, .. } => velocity,
                     AnimationKind::Tween { .. } => 0.0,
                 };
-                entry.kind = AnimationKind::Spring { target, velocity: vel, spec };
+                entry.kind = AnimationKind::Spring {
+                    target,
+                    velocity: vel,
+                    spec,
+                };
                 entry.done = false;
                 return id;
             }
@@ -165,7 +182,11 @@ impl AnimationScheduler {
                 tag: tag.into(),
                 value: if done { target } else { from },
                 visible: true,
-                kind: AnimationKind::Spring { target, velocity: 0.0, spec },
+                kind: AnimationKind::Spring {
+                    target,
+                    velocity: 0.0,
+                    spec,
+                },
                 done,
             },
         );
@@ -208,7 +229,13 @@ impl AnimationScheduler {
             }
             updated += 1;
             match &mut entry.kind {
-                AnimationKind::Tween { from, to, elapsed_ms, duration_ms, curve } => {
+                AnimationKind::Tween {
+                    from,
+                    to,
+                    elapsed_ms,
+                    duration_ms,
+                    curve,
+                } => {
                     *elapsed_ms = (*elapsed_ms + dt_ms.max(0.0)).min(*duration_ms);
                     let t = *elapsed_ms / *duration_ms;
                     if t >= 1.0 {
@@ -218,7 +245,11 @@ impl AnimationScheduler {
                         entry.value = *from + (*to - *from) * eval_curve(*curve, t);
                     }
                 }
-                AnimationKind::Spring { target, velocity, spec } => {
+                AnimationKind::Spring {
+                    target,
+                    velocity,
+                    spec,
+                } => {
                     let displacement = entry.value - *target;
                     let accel = -spec.stiffness * displacement - spec.damping * *velocity;
                     *velocity += accel * dt_s;

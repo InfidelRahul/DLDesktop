@@ -163,7 +163,11 @@ fn verify_peer_same_uid(stream: &UnixStream) -> io::Result<bool> {
     Ok(cred.uid == euid || cred.uid == uid)
 }
 
-fn handle_client(mut stream: UnixStream, supervisor: &Arc<Mutex<Supervisor>>, stop: &Arc<AtomicBool>) {
+fn handle_client(
+    mut stream: UnixStream,
+    supervisor: &Arc<Mutex<Supervisor>>,
+    stop: &Arc<AtomicBool>,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
@@ -196,10 +200,10 @@ fn handle_client(mut stream: UnixStream, supervisor: &Arc<Mutex<Supervisor>>, st
             Ok(m) => m,
             Err(IpcError::Io(
                 io::ErrorKind::UnexpectedEof
-                    | io::ErrorKind::TimedOut
-                    | io::ErrorKind::WouldBlock
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::BrokenPipe,
+                | io::ErrorKind::TimedOut
+                | io::ErrorKind::WouldBlock
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::BrokenPipe,
             )) => {
                 break;
             }
@@ -356,7 +360,9 @@ fn read_appearance_config() -> Message {
                 if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
-                let Some((k, v)) = line.split_once('=') else { continue };
+                let Some((k, v)) = line.split_once('=') else {
+                    continue;
+                };
                 let key = k.trim();
                 let val = v.trim().trim_matches('"');
                 match key {

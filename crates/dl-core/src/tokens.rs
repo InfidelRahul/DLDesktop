@@ -23,7 +23,12 @@ impl ColorRgba {
     }
 
     pub const fn with_alpha(self, a: u8) -> Self {
-        Self { r: self.r, g: self.g, b: self.b, a }
+        Self {
+            r: self.r,
+            g: self.g,
+            b: self.b,
+            a,
+        }
     }
 
     /// Relative perceived luminance (0.0–1.0) using Rec. 709 coefficients.
@@ -180,7 +185,11 @@ impl MaterialPolicy {
         } else {
             MaterialQuality::TranslucentFlat
         };
-        Self { quality, reduced_motion, high_contrast }
+        Self {
+            quality,
+            reduced_motion,
+            high_contrast,
+        }
     }
 }
 

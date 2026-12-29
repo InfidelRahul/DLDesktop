@@ -26,9 +26,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
 
-use dl_core::{
-    DisplayPreset, DisplayScaleOverride, Insets, PlatformCapabilities, Rotation,
-};
+use dl_core::{DisplayPreset, DisplayScaleOverride, Insets, PlatformCapabilities, Rotation};
 use dl_platform_linux::{find_xwayland, LinuxHostProbe, RestartBackoff};
 use dl_shell::SceneCommand;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
@@ -64,16 +62,14 @@ use smithay::xwayland::{XWayland, XWaylandEvent};
 
 use crate::events::HostCommand;
 use crate::keymap::ensure_xkb_config_root;
-use crate::renderer::{rasterize_span, to_color32f, CachedLayer, HorizonBlurPipeline, ShellRenderElement};
+use crate::renderer::{
+    rasterize_span, to_color32f, CachedLayer, HorizonBlurPipeline, ShellRenderElement,
+};
 use crate::server::verify_peer_same_uid;
 use crate::state::{ClientState, DlCompositorState};
 
-type DrmComp = DrmCompositor<
-    GbmAllocator<DrmDeviceFd>,
-    GbmFramebufferExporter<DrmDeviceFd>,
-    (),
-    DrmDeviceFd,
->;
+type DrmComp =
+    DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
 
 struct OutputSurface {
     crtc: crtc::Handle,
@@ -124,11 +120,19 @@ impl NativeLoopState {
     fn refresh_output_caps(&mut self) {
         let count = self.connected_output_count();
         self.compositor_state.capabilities.display.multiple_outputs = count >= 2;
-        self.compositor_state.shell.capabilities.display.multiple_outputs = count >= 2;
+        self.compositor_state
+            .shell
+            .capabilities
+            .display
+            .multiple_outputs = count >= 2;
     }
 
     fn ensure_layers(&mut self) -> Vec<SceneCommand> {
-        let scale = self.compositor_state.output.current_scale().fractional_scale();
+        let scale = self
+            .compositor_state
+            .output
+            .current_scale()
+            .fractional_scale();
         let buf_scale = if scale >= 1.75 { 2 } else { 1 };
         let scene = self.compositor_state.build_backdrop_and_windows_scene();
         if scene != self.last_scene || buf_scale != self.last_buf_scale {
@@ -136,7 +140,12 @@ impl NativeLoopState {
             let mut pending: Vec<&SceneCommand> = Vec::new();
             for cmd in &scene {
                 match cmd {
-                    SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
+                    SceneCommand::WindowSurfaceSlot {
+                        window_id,
+                        dest,
+                        in_overview,
+                        ..
+                    } => {
                         if !pending.is_empty() {
                             if let Some(l) = rasterize_span(&pending, buf_scale) {
                                 layers.push(l);
@@ -166,7 +175,11 @@ impl NativeLoopState {
 
     fn render_gpu_outputs(&mut self, dev_id: u64) {
         let _ = self.ensure_layers();
-        let scale = self.compositor_state.output.current_scale().fractional_scale();
+        let scale = self
+            .compositor_state
+            .output
+            .current_scale()
+            .fractional_scale();
         let clear = to_color32f(self.compositor_state.shell.tokens().background);
 
         let Some(gpu) = self.gpus.get_mut(&dev_id) else {
@@ -176,10 +189,15 @@ impl NativeLoopState {
             if out_surf.pending_flip || !out_surf.needs_render {
                 continue;
             }
-            let mut elements: Vec<ShellRenderElement> = Vec::with_capacity(self.cached_layers.len());
+            let mut elements: Vec<ShellRenderElement> =
+                Vec::with_capacity(self.cached_layers.len());
             for layer in &self.cached_layers {
                 match layer {
-                    CachedLayer::Chrome { logical_pos, logical_size, buffer } => {
+                    CachedLayer::Chrome {
+                        logical_pos,
+                        logical_size,
+                        buffer,
+                    } => {
                         let loc = Point::<f64, Physical>::from((
                             logical_pos.0 as f64 * scale,
                             logical_pos.1 as f64 * scale,
@@ -196,7 +214,11 @@ impl NativeLoopState {
                             elements.push(ShellRenderElement::Layer(elem));
                         }
                     }
-                    CachedLayer::WindowSlot { window_id, dest, in_overview } => {
+                    CachedLayer::WindowSlot {
+                        window_id,
+                        dest,
+                        in_overview,
+                    } => {
                         if let Some(win) = self.compositor_state.window_element(*window_id) {
                             let win_scale = if *in_overview {
                                 let base_w = self
@@ -224,8 +246,13 @@ impl NativeLoopState {
                                 (dest.x as f64 * scale).round() as i32,
                                 (dest.y as f64 * scale).round() as i32,
                             ));
-                            let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                                win.render_elements(&mut gpu.renderer, loc, Scale::from(win_scale), 1.0);
+                            let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = win
+                                .render_elements(
+                                    &mut gpu.renderer,
+                                    loc,
+                                    Scale::from(win_scale),
+                                    1.0,
+                                );
                             for e in elems.into_iter().rev() {
                                 elements.push(ShellRenderElement::Surface(e));
                             }
@@ -242,21 +269,28 @@ impl NativeLoopState {
             .into_iter()
             .flatten()
             {
-                let buf = smithay::backend::renderer::element::memory::MemoryRenderBuffer::from_slice(
-                    layer_canvas.as_bytes(),
-                    smithay::backend::allocator::Fourcc::Abgr8888,
-                    (layer_canvas.width() as i32, layer_canvas.height() as i32),
-                    1,
-                    smithay::utils::Transform::Normal,
-                    None,
-                );
+                let buf =
+                    smithay::backend::renderer::element::memory::MemoryRenderBuffer::from_slice(
+                        layer_canvas.as_bytes(),
+                        smithay::backend::allocator::Fourcc::Abgr8888,
+                        (layer_canvas.width() as i32, layer_canvas.height() as i32),
+                        1,
+                        smithay::utils::Transform::Normal,
+                        None,
+                    );
                 if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
                     &mut gpu.renderer,
-                    Point::<f64, Physical>::from((layer_rect.x as f64 * scale, layer_rect.y as f64 * scale)),
+                    Point::<f64, Physical>::from((
+                        layer_rect.x as f64 * scale,
+                        layer_rect.y as f64 * scale,
+                    )),
                     &buf,
                     None,
                     None,
-                    Some(SmSize::from((layer_rect.width as i32, layer_rect.height as i32))),
+                    Some(SmSize::from((
+                        layer_rect.width as i32,
+                        layer_rect.height as i32,
+                    ))),
                     Kind::Unspecified,
                 ) {
                     elements.push(ShellRenderElement::Layer(elem));
@@ -264,10 +298,12 @@ impl NativeLoopState {
             }
             elements.reverse();
 
-            match out_surf
-                .compositor
-                .render_frame(&mut gpu.renderer, &elements, clear, FrameFlags::DEFAULT)
-            {
+            match out_surf.compositor.render_frame(
+                &mut gpu.renderer,
+                &elements,
+                clear,
+                FrameFlags::DEFAULT,
+            ) {
                 Ok(res) => {
                     if !res.is_empty {
                         if let Err(err) = out_surf.compositor.queue_frame(()) {
@@ -306,7 +342,10 @@ impl NativeLoopState {
         ) {
             Ok(fd) => fd,
             Err(err) => {
-                eprintln!("dl-compositor(native): failed to open {}: {err}", path.display());
+                eprintln!(
+                    "dl-compositor(native): failed to open {}: {err}",
+                    path.display()
+                );
                 return;
             }
         };
@@ -314,35 +353,50 @@ impl NativeLoopState {
         let (drm, notifier) = match DrmDevice::new(drm_fd.clone(), true) {
             Ok(pair) => pair,
             Err(err) => {
-                eprintln!("dl-compositor(native): DrmDevice init failed on {}: {err}", path.display());
+                eprintln!(
+                    "dl-compositor(native): DrmDevice init failed on {}: {err}",
+                    path.display()
+                );
                 return;
             }
         };
         let gbm = match GbmDevice::new(drm_fd.clone()) {
             Ok(g) => g,
             Err(err) => {
-                eprintln!("dl-compositor(native): GbmDevice init failed on {}: {err}", path.display());
+                eprintln!(
+                    "dl-compositor(native): GbmDevice init failed on {}: {err}",
+                    path.display()
+                );
                 return;
             }
         };
         let egl_display = match unsafe { EGLDisplay::new(gbm.clone()) } {
             Ok(d) => d,
             Err(err) => {
-                eprintln!("dl-compositor(native): EGLDisplay init failed on {}: {err}", path.display());
+                eprintln!(
+                    "dl-compositor(native): EGLDisplay init failed on {}: {err}",
+                    path.display()
+                );
                 return;
             }
         };
         let egl_ctx = match EGLContext::new(&egl_display) {
             Ok(c) => c,
             Err(err) => {
-                eprintln!("dl-compositor(native): EGLContext init failed on {}: {err}", path.display());
+                eprintln!(
+                    "dl-compositor(native): EGLContext init failed on {}: {err}",
+                    path.display()
+                );
                 return;
             }
         };
         let mut renderer = match unsafe { GlesRenderer::new(egl_ctx) } {
             Ok(r) => r,
             Err(err) => {
-                eprintln!("dl-compositor(native): GlesRenderer init failed on {}: {err}", path.display());
+                eprintln!(
+                    "dl-compositor(native): GlesRenderer init failed on {}: {err}",
+                    path.display()
+                );
                 return;
             }
         };
@@ -354,7 +408,11 @@ impl NativeLoopState {
         let exts = egl_display.extensions();
         let dmabuf_import = exts.iter().any(|e| e == "EGL_EXT_image_dma_buf_import");
         let explicit_sync = exts.iter().any(|e| e == "EGL_KHR_fence_sync");
-        let formats: Vec<_> = egl_display.dmabuf_texture_formats().iter().copied().collect();
+        let formats: Vec<_> = egl_display
+            .dmabuf_texture_formats()
+            .iter()
+            .copied()
+            .collect();
         let blur_ok = blur_pipeline.is_some();
         eprintln!(
             "dl-compositor(native): opened {} atomic={} dmabuf_import={} explicit_sync={} blur={} formats={}",
@@ -373,22 +431,24 @@ impl NativeLoopState {
             formats,
         );
 
-        let drm_token = match self.loop_handle.insert_source(notifier, move |ev, _, st| match ev {
-            DrmEvent::VBlank(crtc_h) => {
-                if let Some(gpu) = st.gpus.get_mut(&dev_id) {
-                    for out in gpu.outputs.values_mut() {
-                        if out.crtc == crtc_h {
-                            let _ = out.compositor.frame_submitted();
-                            out.pending_flip = false;
+        let drm_token = match self
+            .loop_handle
+            .insert_source(notifier, move |ev, _, st| match ev {
+                DrmEvent::VBlank(crtc_h) => {
+                    if let Some(gpu) = st.gpus.get_mut(&dev_id) {
+                        for out in gpu.outputs.values_mut() {
+                            if out.crtc == crtc_h {
+                                let _ = out.compositor.frame_submitted();
+                                out.pending_flip = false;
+                            }
                         }
                     }
+                    st.render_gpu_outputs(dev_id);
                 }
-                st.render_gpu_outputs(dev_id);
-            }
-            DrmEvent::Error(err) => {
-                eprintln!("dl-compositor(native): DRM error on dev {dev_id}: {err}");
-            }
-        }) {
+                DrmEvent::Error(err) => {
+                    eprintln!("dl-compositor(native): DRM error on dev {dev_id}: {err}");
+                }
+            }) {
             Ok(tok) => tok,
             Err(err) => {
                 eprintln!("dl-compositor(native): failed to insert DRM notifier: {err}");
@@ -489,14 +549,15 @@ impl NativeLoopState {
                 Rotation::Normal,
                 Insets::zero(),
             );
-            self.compositor_state.handle_command(HostCommand::UpdateOutput {
-                physical_size: next_out.physical_size,
-                size: next_out.logical_size,
-                scale_120: next_out.scale_120,
-                refresh_mhz: next_out.refresh_mhz,
-                rotation: next_out.rotation,
-                safe_area: next_out.safe_area,
-            });
+            self.compositor_state
+                .handle_command(HostCommand::UpdateOutput {
+                    physical_size: next_out.physical_size,
+                    size: next_out.logical_size,
+                    scale_120: next_out.scale_120,
+                    refresh_mhz: next_out.refresh_mhz,
+                    rotation: next_out.rotation,
+                    safe_area: next_out.safe_area,
+                });
             self.compositor_state
                 .output
                 .change_current_state(Some(out_mode), None, None, None);
@@ -541,7 +602,8 @@ impl NativeLoopState {
 
         // Remove disconnected connectors cleanly on hotplug.
         let before = gpu.outputs.len();
-        gpu.outputs.retain(|conn_h, _| live_connected.contains(conn_h));
+        gpu.outputs
+            .retain(|conn_h, _| live_connected.contains(conn_h));
         if gpu.outputs.len() < before {
             eprintln!(
                 "dl-compositor(native): removed {} disconnected connector(s) on {}",
@@ -565,7 +627,9 @@ impl NativeLoopState {
 
     fn spawn_xwayland_if_available(&mut self) {
         if find_xwayland(env::var_os("PATH").as_deref()).is_none() {
-            eprintln!("dl-compositor(native): Xwayland binary not installed; skipping X11 compatibility");
+            eprintln!(
+                "dl-compositor(native): Xwayland binary not installed; skipping X11 compatibility"
+            );
             return;
         }
         match XWayland::spawn(
@@ -579,11 +643,16 @@ impl NativeLoopState {
         ) {
             Ok((xw, _client)) => {
                 let _ = self.loop_handle.insert_source(xw, |ev, _, st| match ev {
-                    XWaylandEvent::Ready { display_number, x11_socket: _ } => {
+                    XWaylandEvent::Ready {
+                        display_number,
+                        x11_socket: _,
+                    } => {
                         st.xwayland_display = Some(display_number);
                         st.xwayland_backoff.record_success();
                         env::set_var("DISPLAY", format!(":{display_number}"));
-                        eprintln!("dl-compositor(native): Xwayland ready on DISPLAY=:{display_number}");
+                        eprintln!(
+                            "dl-compositor(native): Xwayland ready on DISPLAY=:{display_number}"
+                        );
                     }
                     XWaylandEvent::Error => {
                         st.xwayland_display = None;
@@ -593,10 +662,13 @@ impl NativeLoopState {
                                 "dl-compositor(native): Xwayland exited; retrying in {:?}",
                                 delay
                             );
-                            let _ = st.loop_handle.insert_source(Timer::from_duration(delay), |_, _, s| {
-                                s.spawn_xwayland_if_available();
-                                TimeoutAction::Drop
-                            });
+                            let _ = st.loop_handle.insert_source(
+                                Timer::from_duration(delay),
+                                |_, _, s| {
+                                    s.spawn_xwayland_if_available();
+                                    TimeoutAction::Drop
+                                },
+                            );
                         } else {
                             eprintln!("dl-compositor(native): Xwayland exceeded restart budget");
                         }
@@ -627,7 +699,8 @@ impl NativeLoopState {
                 if device.has_capability(DeviceCapability::TabletTool.into()) {
                     self.compositor_state.capabilities.input.stylus = true;
                 }
-                self.compositor_state.shell.capabilities.input = self.compositor_state.capabilities.input;
+                self.compositor_state.shell.capabilities.input =
+                    self.compositor_state.capabilities.input;
             }
             InputEvent::Keyboard { event } => {
                 let evdev_code = event.key_code().raw().saturating_sub(8);
@@ -642,32 +715,39 @@ impl NativeLoopState {
                 let d = event.delta();
                 self.pointer_pos.0 = (self.pointer_pos.0 + d.x).clamp(0.0, lw);
                 self.pointer_pos.1 = (self.pointer_pos.1 + d.y).clamp(0.0, lh);
-                self.compositor_state.handle_command(HostCommand::PointerMotion {
-                    x: self.pointer_pos.0,
-                    y: self.pointer_pos.1,
-                    time_ms: t,
-                });
+                self.compositor_state
+                    .handle_command(HostCommand::PointerMotion {
+                        x: self.pointer_pos.0,
+                        y: self.pointer_pos.1,
+                        time_ms: t,
+                    });
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let p = event.position_transformed(SmSize::from((lw as i32, lh as i32)));
                 self.pointer_pos = (p.x, p.y);
-                self.compositor_state.handle_command(HostCommand::PointerMotion {
-                    x: p.x,
-                    y: p.y,
-                    time_ms: t,
-                });
+                self.compositor_state
+                    .handle_command(HostCommand::PointerMotion {
+                        x: p.x,
+                        y: p.y,
+                        time_ms: t,
+                    });
             }
             InputEvent::PointerButton { event } => {
-                self.compositor_state.handle_command(HostCommand::PointerButton {
-                    button: event.button_code(),
-                    pressed: event.state() == ButtonState::Pressed,
-                    time_ms: t,
-                });
+                self.compositor_state
+                    .handle_command(HostCommand::PointerButton {
+                        button: event.button_code(),
+                        pressed: event.state() == ButtonState::Pressed,
+                        time_ms: t,
+                    });
             }
             InputEvent::PointerAxis { event } => {
                 let h = event
                     .amount(Axis::Horizontal)
-                    .or_else(|| event.amount_v120(Axis::Horizontal).map(|v| v / 120.0 * 15.0))
+                    .or_else(|| {
+                        event
+                            .amount_v120(Axis::Horizontal)
+                            .map(|v| v / 120.0 * 15.0)
+                    })
                     .unwrap_or(0.0);
                 let v = event
                     .amount(Axis::Vertical)
@@ -683,31 +763,34 @@ impl NativeLoopState {
                 } else {
                     0
                 };
-                self.compositor_state.handle_command(HostCommand::PointerAxis {
-                    horizontal: h,
-                    vertical: v,
-                    discrete_h: dh,
-                    discrete_v: dv,
-                    time_ms: t,
-                });
+                self.compositor_state
+                    .handle_command(HostCommand::PointerAxis {
+                        horizontal: h,
+                        vertical: v,
+                        discrete_h: dh,
+                        discrete_v: dv,
+                        time_ms: t,
+                    });
             }
             InputEvent::TouchDown { event } => {
                 let p = event.position_transformed(SmSize::from((lw as i32, lh as i32)));
-                self.compositor_state.handle_command(HostCommand::TouchDown {
-                    slot: i32::from(event.slot()),
-                    x: p.x,
-                    y: p.y,
-                    time_ms: t,
-                });
+                self.compositor_state
+                    .handle_command(HostCommand::TouchDown {
+                        slot: i32::from(event.slot()),
+                        x: p.x,
+                        y: p.y,
+                        time_ms: t,
+                    });
             }
             InputEvent::TouchMotion { event } => {
                 let p = event.position_transformed(SmSize::from((lw as i32, lh as i32)));
-                self.compositor_state.handle_command(HostCommand::TouchMotion {
-                    slot: i32::from(event.slot()),
-                    x: p.x,
-                    y: p.y,
-                    time_ms: t,
-                });
+                self.compositor_state
+                    .handle_command(HostCommand::TouchMotion {
+                        slot: i32::from(event.slot()),
+                        x: p.x,
+                        y: p.y,
+                        time_ms: t,
+                    });
             }
             InputEvent::TouchUp { event } => {
                 self.compositor_state.handle_command(HostCommand::TouchUp {
@@ -716,7 +799,8 @@ impl NativeLoopState {
                 });
             }
             InputEvent::TouchCancel { .. } => {
-                self.compositor_state.handle_command(HostCommand::TouchCancel);
+                self.compositor_state
+                    .handle_command(HostCommand::TouchCancel);
             }
             _ => {}
         }
@@ -774,8 +858,8 @@ pub fn run_native_tty(run_dir: &Path, socket_name: &str) -> io::Result<()> {
         Rotation::Normal,
         Insets::zero(),
     );
-    let comp_state = DlCompositorState::new(&dh, initial_output, caps, None)
-        .map_err(io::Error::other)?;
+    let comp_state =
+        DlCompositorState::new(&dh, initial_output, caps, None).map_err(io::Error::other)?;
 
     let mut event_loop: EventLoop<'static, NativeLoopState> =
         EventLoop::try_new().map_err(|e| io::Error::other(format!("calloop init: {e}")))?;
@@ -809,28 +893,31 @@ pub fn run_native_tty(run_dir: &Path, socket_name: &str) -> io::Result<()> {
     // Wayland socket listener with SO_PEERCRED same-UID guard.
     let mut dh_accept = dh.clone();
     loop_handle
-        .insert_source(Generic::new(listener, Interest::READ, Mode::Level), move |_, sock, st| {
-            loop {
-                match sock.accept() {
-                    Ok((stream, _)) => {
-                        if !verify_peer_same_uid(&stream) {
-                            continue;
+        .insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            move |_, sock, st| {
+                loop {
+                    match sock.accept() {
+                        Ok((stream, _)) => {
+                            if !verify_peer_same_uid(&stream) {
+                                continue;
+                            }
+                            let _ = stream.set_nonblocking(true);
+                            if dh_accept
+                                .insert_client(stream, Arc::new(ClientState::default()))
+                                .is_ok()
+                            {
+                                st.compositor_state.clients_connected += 1;
+                                st.mark_all_dirty();
+                            }
                         }
-                        let _ = stream.set_nonblocking(true);
-                        if dh_accept
-                            .insert_client(stream, Arc::new(ClientState::default()))
-                            .is_ok()
-                        {
-                            st.compositor_state.clients_connected += 1;
-                            st.mark_all_dirty();
-                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(_) => break,
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(_) => break,
                 }
-            }
-            Ok(PostAction::Continue)
-        })
+                Ok(PostAction::Continue)
+            },
+        )
         .map_err(|e| io::Error::other(format!("insert listener: {e}")))?;
 
     // Wayland client request dispatch.

@@ -66,17 +66,38 @@ pub enum Message {
     Ping,
     Pong,
     Ok,
-    Error { code: u16, message: String },
+    Error {
+        code: u16,
+        message: String,
+    },
     ListApps,
-    AppsList { apps: Vec<AppEntry> },
-    LaunchApp { desktop_id: String, args: Vec<String> },
-    LaunchResult { instance_id: u64, pid: u32 },
-    OpenPath { path: String },
-    RunInTerminal { command: String },
+    AppsList {
+        apps: Vec<AppEntry>,
+    },
+    LaunchApp {
+        desktop_id: String,
+        args: Vec<String>,
+    },
+    LaunchResult {
+        instance_id: u64,
+        pid: u32,
+    },
+    OpenPath {
+        path: String,
+    },
+    RunInTerminal {
+        command: String,
+    },
     ListInstances,
-    InstancesList { instances: Vec<AppInstance> },
-    TerminateInstance { instance_id: u64 },
-    RequestPower { action: PowerAction },
+    InstancesList {
+        instances: Vec<AppInstance>,
+    },
+    TerminateInstance {
+        instance_id: u64,
+    },
+    RequestPower {
+        action: PowerAction,
+    },
     GetAppearance,
     AppearanceState {
         theme_dark: bool,
@@ -92,7 +113,10 @@ pub enum Message {
         scale_override: u8,
     },
     EventInstanceStarted(AppInstance),
-    EventInstanceExited { instance_id: u64, exit_code: i32 },
+    EventInstanceExited {
+        instance_id: u64,
+        exit_code: i32,
+    },
     EventAppsChanged,
 }
 
@@ -229,7 +253,9 @@ impl<'a> Decoder<'a> {
             return Err(IpcError::PayloadTooLarge(len));
         }
         let raw = self.take(len)?;
-        std::str::from_utf8(raw).map(str::to_owned).map_err(|_| IpcError::InvalidUtf8)
+        std::str::from_utf8(raw)
+            .map(str::to_owned)
+            .map_err(|_| IpcError::InvalidUtf8)
     }
 
     fn string_list(&mut self) -> Result<Vec<String>, IpcError> {
@@ -341,7 +367,10 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             enc.u32(inst.pid);
             enc.string(&inst.desktop_id)?;
         }
-        Message::EventInstanceExited { instance_id, exit_code } => {
+        Message::EventInstanceExited {
+            instance_id,
+            exit_code,
+        } => {
             enc.u64(*instance_id);
             enc.i32(*exit_code);
         }
@@ -361,7 +390,10 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
         1 => Message::Ping,
         2 => Message::Pong,
         3 => Message::Ok,
-        4 => Message::Error { code: dec.u16()?, message: dec.string()? },
+        4 => Message::Error {
+            code: dec.u16()?,
+            message: dec.string()?,
+        },
         10 => Message::ListApps,
         11 => {
             let count = dec.u32()? as usize;
@@ -381,10 +413,20 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             }
             Message::AppsList { apps }
         }
-        12 => Message::LaunchApp { desktop_id: dec.string()?, args: dec.string_list()? },
-        13 => Message::LaunchResult { instance_id: dec.u64()?, pid: dec.u32()? },
-        14 => Message::OpenPath { path: dec.string()? },
-        15 => Message::RunInTerminal { command: dec.string()? },
+        12 => Message::LaunchApp {
+            desktop_id: dec.string()?,
+            args: dec.string_list()?,
+        },
+        13 => Message::LaunchResult {
+            instance_id: dec.u64()?,
+            pid: dec.u32()?,
+        },
+        14 => Message::OpenPath {
+            path: dec.string()?,
+        },
+        15 => Message::RunInTerminal {
+            command: dec.string()?,
+        },
         16 => Message::ListInstances,
         17 => {
             let count = dec.u32()? as usize;
@@ -401,7 +443,9 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             }
             Message::InstancesList { instances }
         }
-        18 => Message::TerminateInstance { instance_id: dec.u64()? },
+        18 => Message::TerminateInstance {
+            instance_id: dec.u64()?,
+        },
         20 => {
             let action = match dec.u8()? {
                 1 => PowerAction::PowerOff,
@@ -430,7 +474,10 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             pid: dec.u32()?,
             desktop_id: dec.string()?,
         }),
-        101 => Message::EventInstanceExited { instance_id: dec.u64()?, exit_code: dec.i32()? },
+        101 => Message::EventInstanceExited {
+            instance_id: dec.u64()?,
+            exit_code: dec.i32()?,
+        },
         102 => Message::EventAppsChanged,
         other => return Err(IpcError::UnknownKind(other)),
     };
@@ -482,7 +529,10 @@ mod tests {
             Message::Ping,
             Message::Pong,
             Message::Ok,
-            Message::Error { code: 403, message: "denied".into() },
+            Message::Error {
+                code: 403,
+                message: "denied".into(),
+            },
             Message::ListApps,
             Message::AppsList {
                 apps: vec![AppEntry {
@@ -494,16 +544,32 @@ mod tests {
                     terminal: false,
                 }],
             },
-            Message::LaunchApp { desktop_id: "org.dl.files.desktop".into(), args: vec!["/home".into()] },
-            Message::LaunchResult { instance_id: 7, pid: 1234 },
-            Message::OpenPath { path: "/home/user/notes.txt".into() },
-            Message::RunInTerminal { command: "ls -la".into() },
+            Message::LaunchApp {
+                desktop_id: "org.dl.files.desktop".into(),
+                args: vec!["/home".into()],
+            },
+            Message::LaunchResult {
+                instance_id: 7,
+                pid: 1234,
+            },
+            Message::OpenPath {
+                path: "/home/user/notes.txt".into(),
+            },
+            Message::RunInTerminal {
+                command: "ls -la".into(),
+            },
             Message::ListInstances,
             Message::InstancesList {
-                instances: vec![AppInstance { instance_id: 7, pid: 1234, desktop_id: "org.dl.files.desktop".into() }],
+                instances: vec![AppInstance {
+                    instance_id: 7,
+                    pid: 1234,
+                    desktop_id: "org.dl.files.desktop".into(),
+                }],
             },
             Message::TerminateInstance { instance_id: 7 },
-            Message::RequestPower { action: PowerAction::Reboot },
+            Message::RequestPower {
+                action: PowerAction::Reboot,
+            },
             Message::GetAppearance,
             Message::AppearanceState {
                 theme_dark: false,
@@ -518,8 +584,15 @@ mod tests {
                 resolution_preset: 3,
                 scale_override: 5,
             },
-            Message::EventInstanceStarted(AppInstance { instance_id: 9, pid: 5678, desktop_id: "a.desktop".into() }),
-            Message::EventInstanceExited { instance_id: 9, exit_code: 0 },
+            Message::EventInstanceStarted(AppInstance {
+                instance_id: 9,
+                pid: 5678,
+                desktop_id: "a.desktop".into(),
+            }),
+            Message::EventInstanceExited {
+                instance_id: 9,
+                exit_code: 0,
+            },
             Message::EventAppsChanged,
         ];
         for msg in samples {
@@ -534,26 +607,41 @@ mod tests {
     fn rejects_bad_magic_version_and_oversized_payload() {
         let mut bad_magic = [0u8; HEADER_BYTES];
         bad_magic[0..4].copy_from_slice(b"NOPE");
-        assert!(matches!(read_frame(&mut Cursor::new(bad_magic)), Err(IpcError::BadMagic(_))));
+        assert!(matches!(
+            read_frame(&mut Cursor::new(bad_magic)),
+            Err(IpcError::BadMagic(_))
+        ));
 
         let mut bad_ver = [0u8; HEADER_BYTES];
         bad_ver[0..4].copy_from_slice(&MAGIC);
         bad_ver[4..6].copy_from_slice(&99u16.to_le_bytes());
-        assert_eq!(read_frame(&mut Cursor::new(bad_ver)), Err(IpcError::UnsupportedVersion(99)));
+        assert_eq!(
+            read_frame(&mut Cursor::new(bad_ver)),
+            Err(IpcError::UnsupportedVersion(99))
+        );
 
         let mut too_big = [0u8; HEADER_BYTES];
         too_big[0..4].copy_from_slice(&MAGIC);
         too_big[4..6].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
         too_big[6..8].copy_from_slice(&1u16.to_le_bytes());
         too_big[8..12].copy_from_slice(&((MAX_PAYLOAD_BYTES as u32) + 1).to_le_bytes());
-        assert!(matches!(read_frame(&mut Cursor::new(too_big)), Err(IpcError::PayloadTooLarge(_))));
+        assert!(matches!(
+            read_frame(&mut Cursor::new(too_big)),
+            Err(IpcError::PayloadTooLarge(_))
+        ));
     }
 
     #[test]
     fn rejects_truncated_trailing_and_invalid_utf8() {
         assert_eq!(decode_payload(1, &[0u8]), Err(IpcError::TrailingBytes(1)));
-        assert_eq!(decode_payload(14, &[5, 0, 0, 0, b'a']), Err(IpcError::Truncated));
-        assert_eq!(decode_payload(14, &[2, 0, 0, 0, 0xFF, 0xFE]), Err(IpcError::InvalidUtf8));
+        assert_eq!(
+            decode_payload(14, &[5, 0, 0, 0, b'a']),
+            Err(IpcError::Truncated)
+        );
+        assert_eq!(
+            decode_payload(14, &[2, 0, 0, 0, 0xFF, 0xFE]),
+            Err(IpcError::InvalidUtf8)
+        );
         assert_eq!(decode_payload(20, &[9]), Err(IpcError::InvalidValue));
         assert_eq!(decode_payload(999, &[]), Err(IpcError::UnknownKind(999)));
     }

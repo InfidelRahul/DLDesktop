@@ -52,7 +52,12 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientData {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global { name, interface, version } = event {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
             state.globals.insert(interface.clone());
             match interface.as_str() {
                 "wl_compositor" => {
@@ -77,32 +82,94 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ClientData {
 }
 
 impl Dispatch<wl_compositor::WlCompositor, ()> for ClientData {
-    fn event(_: &mut Self, _: &wl_compositor::WlCompositor, _: wl_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_surface::WlSurface, ()> for ClientData {
-    fn event(_: &mut Self, _: &wl_surface::WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_shm::WlShm, ()> for ClientData {
-    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_shm::WlShm,
+        _: wl_shm::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_shm_pool::WlShmPool, ()> for ClientData {
-    fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_buffer::WlBuffer, ()> for ClientData {
-    fn event(_: &mut Self, _: &wl_buffer::WlBuffer, _: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_output::WlOutput, ()> for ClientData {
-    fn event(_: &mut Self, _: &wl_output::WlOutput, _: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        _: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for ClientData {
-    fn event(_: &mut Self, wm: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let xdg_wm_base::Event::Ping { serial } = event {
             wm.pong(serial);
         }
     }
 }
 impl Dispatch<xdg_surface::XdgSurface, ()> for ClientData {
-    fn event(state: &mut Self, xs: &xdg_surface::XdgSurface, event: xdg_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        xs: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let xdg_surface::Event::Configure { serial } = event {
             if let Some(last) = state.configures.last_mut() {
                 last.2 = serial;
@@ -112,7 +179,14 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for ClientData {
     }
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ClientData {
-    fn event(state: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match event {
             xdg_toplevel::Event::Configure { width, height, .. } => {
                 state.configures.push((width, height, 0));
@@ -125,8 +199,18 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ClientData {
     }
 }
 impl Dispatch<wl_seat::WlSeat, ()> for ClientData {
-    fn event(state: &mut Self, seat: &wl_seat::WlSeat, event: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(caps),
+        } = event
+        {
             state.seat_caps = caps.bits();
             if caps.contains(wl_seat::Capability::Touch) && state.touch.is_none() {
                 state.touch = Some(seat.get_touch(qh, ()));
@@ -135,7 +219,14 @@ impl Dispatch<wl_seat::WlSeat, ()> for ClientData {
     }
 }
 impl Dispatch<wl_touch::WlTouch, ()> for ClientData {
-    fn event(state: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match event {
             wl_touch::Event::Down { .. } => state.touch_events.push("down"),
             wl_touch::Event::Motion { .. } => state.touch_events.push("motion"),
@@ -152,7 +243,12 @@ fn temp_shm_file(bytes: usize) -> File {
         std::process::id(),
         Instant::now().elapsed().as_nanos()
     ));
-    let f = OpenOptions::new().read(true).write(true).create_new(true).open(&path).unwrap();
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
     let _ = std::fs::remove_file(&path);
     f.set_len(bytes as u64).unwrap();
     f
@@ -191,7 +287,11 @@ impl TestClient {
         surface.commit();
         queue.roundtrip(&mut data).unwrap();
 
-        let (w, h) = data.configures.last().map(|&(w, h, _)| (w.max(64), h.max(64))).unwrap_or((200, 140));
+        let (w, h) = data
+            .configures
+            .last()
+            .map(|&(w, h, _)| (w.max(64), h.max(64)))
+            .unwrap_or((200, 140));
         let stride = w * 4;
         let f = temp_shm_file((stride * h) as usize);
         let pool = shm.create_pool(f.as_fd(), stride * h, &qh, ());
@@ -200,7 +300,16 @@ impl TestClient {
         surface.commit();
         queue.roundtrip(&mut data).unwrap();
 
-        Self { _conn: conn, queue, data, _surface: surface, _xdg_surface: xdg_surface, toplevel, _shm_pool: pool, _buffer: buf }
+        Self {
+            _conn: conn,
+            queue,
+            data,
+            _surface: surface,
+            _xdg_surface: xdg_surface,
+            toplevel,
+            _shm_pool: pool,
+            _buffer: buf,
+        }
     }
 }
 
@@ -211,7 +320,9 @@ where
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let rem = deadline.saturating_duration_since(Instant::now());
-        let ev = rx.recv_timeout(rem).expect("timed out waiting for HostEvent");
+        let ev = rx
+            .recv_timeout(rem)
+            .expect("timed out waiting for HostEvent");
         if pred(&ev) {
             return ev;
         }
@@ -239,14 +350,34 @@ fn vertical_slice_multi_client_touch_and_rotation() {
         Insets::new(42, 0, 24, 0),
     );
     let caps = PlatformCapabilities {
-        graphics: GraphicsCapabilities { hardware_acceleration: false, dmabuf_import: false, explicit_sync: false, blur_supported: false },
-        display: DisplayCapabilities { rotation: true, multiple_outputs: true, refresh_rate_control: true, safe_area_insets: true },
-        input: InputCapabilities { touch: true, pointer: true, keyboard: true, stylus: false },
+        graphics: GraphicsCapabilities {
+            hardware_acceleration: false,
+            dmabuf_import: false,
+            explicit_sync: false,
+            blur_supported: false,
+        },
+        display: DisplayCapabilities {
+            rotation: true,
+            multiple_outputs: true,
+            refresh_rate_control: true,
+            safe_area_insets: true,
+        },
+        input: InputCapabilities {
+            touch: true,
+            pointer: true,
+            keyboard: true,
+            stylus: false,
+        },
         system: SystemCapabilities::default(),
-        integration: IntegrationCapabilities { clipboard: true, ime: true, file_portal: false },
+        integration: IntegrationCapabilities {
+            clipboard: true,
+            ime: true,
+            file_portal: false,
+        },
     };
 
-    let server = DlCompositorServer::new(&run_dir, "wayland-0", portrait, caps, Some(on_event)).unwrap();
+    let server =
+        DlCompositorServer::new(&run_dir, "wayland-0", portrait, caps, Some(on_event)).unwrap();
     let handle = server.handle();
     let sock_path = handle.socket_path.clone();
     let server_thread = thread::spawn(move || server.run().unwrap());
@@ -267,27 +398,59 @@ fn vertical_slice_multi_client_touch_and_rotation() {
         "zxdg_decoration_manager_v1",
         "zwp_text_input_manager_v3",
     ] {
-        assert!(c1.data.globals.contains(required), "missing Wayland global: {required}");
+        assert!(
+            c1.data.globals.contains(required),
+            "missing Wayland global: {required}"
+        );
     }
     let mapped1 = match wait_for(&ev_rx, |e| matches!(e, HostEvent::WindowMapped(_))) {
         HostEvent::WindowMapped(w) => w,
         _ => unreachable!(),
     };
-    assert!(mapped1.geometry.width < 412, "portrait window must float, not fill width");
-    assert!(mapped1.geometry.y >= 42 + 32, "must respect safe-area top + top bar");
+    assert!(
+        mapped1.geometry.width < 412,
+        "portrait window must float, not fill width"
+    );
+    assert!(
+        mapped1.geometry.y >= 42 + 32,
+        "must respect safe-area top + top bar"
+    );
     assert!(mapped1.focused);
-    assert!(c1.data.touch.is_some(), "wl_seat must expose native wl_touch");
+    assert!(
+        c1.data.touch.is_some(),
+        "wl_seat must expose native wl_touch"
+    );
 
     // 2. Native wl_touch delivery into Client 1 content body (wait for metadata & commit first).
-    let _ = wait_for(&ev_rx, |e| {
-        matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.app_id == "org.dl.terminal" && w.title == "Terminal")
-    });
+    let _ = wait_for(
+        &ev_rx,
+        |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.app_id == "org.dl.terminal" && w.title == "Terminal"),
+    );
     let _ = wait_for(&ev_rx, |e| matches!(e, HostEvent::FrameCommitted { .. }));
     let cx = mapped1.geometry.x as f64 + mapped1.geometry.width as f64 / 2.0;
     let cy = mapped1.geometry.y as f64 + 44.0 + (mapped1.geometry.height as f64 - 44.0) / 2.0;
-    handle.send(HostCommand::TouchDown { slot: 0, x: cx, y: cy, time_ms: 10 }).unwrap();
-    handle.send(HostCommand::TouchMotion { slot: 0, x: cx + 4.0, y: cy + 4.0, time_ms: 20 }).unwrap();
-    handle.send(HostCommand::TouchUp { slot: 0, time_ms: 30 }).unwrap();
+    handle
+        .send(HostCommand::TouchDown {
+            slot: 0,
+            x: cx,
+            y: cy,
+            time_ms: 10,
+        })
+        .unwrap();
+    handle
+        .send(HostCommand::TouchMotion {
+            slot: 0,
+            x: cx + 4.0,
+            y: cy + 4.0,
+            time_ms: 20,
+        })
+        .unwrap();
+    handle
+        .send(HostCommand::TouchUp {
+            slot: 0,
+            time_ms: 30,
+        })
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while c1.data.touch_events.len() < 3 && Instant::now() < deadline {
         c1.queue.roundtrip(&mut c1.data).unwrap();
@@ -295,9 +458,21 @@ fn vertical_slice_multi_client_touch_and_rotation() {
             thread::sleep(Duration::from_millis(5));
         }
     }
-    assert!(c1.data.touch_events.contains(&"down"), "expected wl_touch.down, got {:?}", c1.data.touch_events);
-    assert!(c1.data.touch_events.contains(&"motion"), "expected wl_touch.motion, got {:?}", c1.data.touch_events);
-    assert!(c1.data.touch_events.contains(&"up"), "expected wl_touch.up, got {:?}", c1.data.touch_events);
+    assert!(
+        c1.data.touch_events.contains(&"down"),
+        "expected wl_touch.down, got {:?}",
+        c1.data.touch_events
+    );
+    assert!(
+        c1.data.touch_events.contains(&"motion"),
+        "expected wl_touch.motion, got {:?}",
+        c1.data.touch_events
+    );
+    assert!(
+        c1.data.touch_events.contains(&"up"),
+        "expected wl_touch.up, got {:?}",
+        c1.data.touch_events
+    );
 
     // 3. Rotate to landscape -> window stays mapped & clamped inside new work area.
     handle
@@ -310,9 +485,10 @@ fn vertical_slice_multi_client_touch_and_rotation() {
             safe_area: Insets::new(0, 42, 16, 42),
         })
         .unwrap();
-    let updated = match wait_for(&ev_rx, |e| {
-        matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.geometry.bottom() <= 412 - 16 - 72)
-    }) {
+    let updated = match wait_for(
+        &ev_rx,
+        |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.geometry.bottom() <= 412 - 16 - 72),
+    ) {
         HostEvent::WindowUpdated(w) => w,
         _ => unreachable!(),
     };
@@ -323,8 +499,20 @@ fn vertical_slice_multi_client_touch_and_rotation() {
     // 3b. Tap left-side shell titlebar Close traffic light on Client 1 -> client receives xdg_toplevel.close.
     let close_x = updated.geometry.x as f64 + 22.0;
     let close_y = updated.geometry.y as f64 + 20.0;
-    handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 40 }).unwrap();
-    handle.send(HostCommand::TouchUp { slot: 0, time_ms: 50 }).unwrap();
+    handle
+        .send(HostCommand::TouchDown {
+            slot: 0,
+            x: close_x,
+            y: close_y,
+            time_ms: 40,
+        })
+        .unwrap();
+    handle
+        .send(HostCommand::TouchUp {
+            slot: 0,
+            time_ms: 50,
+        })
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while !c1.data.close_requested && Instant::now() < deadline {
         c1.queue.roundtrip(&mut c1.data).unwrap();
@@ -332,23 +520,38 @@ fn vertical_slice_multi_client_touch_and_rotation() {
             thread::sleep(Duration::from_millis(5));
         }
     }
-    assert!(c1.data.close_requested, "shell close button must emit xdg_toplevel.close");
+    assert!(
+        c1.data.close_requested,
+        "shell close button must emit xdg_toplevel.close"
+    );
 
     // 4. Connect Client 2 -> close Client 2 -> focus restores to Client 1.
     let c2 = TestClient::connect_and_map(&sock_path, "org.dl.files", "Files");
-    let mapped2 = match wait_for(&ev_rx, |e| matches!(e, HostEvent::WindowMapped(w) if w.id != mapped1.id)) {
+    let mapped2 = match wait_for(
+        &ev_rx,
+        |e| matches!(e, HostEvent::WindowMapped(w) if w.id != mapped1.id),
+    ) {
         HostEvent::WindowMapped(w) => w,
         _ => unreachable!(),
     };
     assert!(mapped2.focused);
     c2.toplevel.destroy();
     drop(c2);
-    let _ = wait_for(&ev_rx, |e| matches!(e, HostEvent::WindowClosed(id) if *id == mapped2.id));
-    let _ = wait_for(&ev_rx, |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.focused));
+    let _ = wait_for(
+        &ev_rx,
+        |e| matches!(e, HostEvent::WindowClosed(id) if *id == mapped2.id),
+    );
+    let _ = wait_for(
+        &ev_rx,
+        |e| matches!(e, HostEvent::WindowUpdated(w) if w.id == mapped1.id && w.focused),
+    );
 
     // 5. Clean shutdown removes socket.
     handle.shutdown();
     server_thread.join().unwrap();
-    assert!(!sock_path.exists(), "wayland socket should be removed on shutdown");
+    assert!(
+        !sock_path.exists(),
+        "wayland socket should be removed on shutdown"
+    );
     let _ = std::fs::remove_dir_all(&run_dir);
 }

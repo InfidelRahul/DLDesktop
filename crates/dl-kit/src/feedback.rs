@@ -9,11 +9,29 @@ use crate::icons::Severity;
 use crate::theme::KitTheme;
 use crate::widgets::sr;
 
-pub fn draw_progress_bar(canvas: &mut Canvas, rect: Rect, fraction: f32, color: ColorRgba, theme: &KitTheme) {
-    canvas.draw_progress_bar(sr(rect, theme.scale), fraction.clamp(0.0, 1.0), theme.track_off, color);
+pub fn draw_progress_bar(
+    canvas: &mut Canvas,
+    rect: Rect,
+    fraction: f32,
+    color: ColorRgba,
+    theme: &KitTheme,
+) {
+    canvas.draw_progress_bar(
+        sr(rect, theme.scale),
+        fraction.clamp(0.0, 1.0),
+        theme.track_off,
+        color,
+    );
 }
 
-pub fn draw_alert_banner(canvas: &mut Canvas, rect: Rect, severity: Severity, title: &str, body: &str, theme: &KitTheme) {
+pub fn draw_alert_banner(
+    canvas: &mut Canvas,
+    rect: Rect,
+    severity: Severity,
+    title: &str,
+    body: &str,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
     let c = severity.color();
@@ -23,19 +41,62 @@ pub fn draw_alert_banner(canvas: &mut Canvas, rect: Rect, severity: Severity, ti
         ColorRgba::rgba(c.r, c.g, c.b, 38),
         Some(ColorRgba::rgba(c.r, c.g, c.b, 140)),
     );
-    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(rect.x + 12, rect.y + 12, 16, 16), s), severity.icon(), c);
-    canvas.draw_text_ttf((rect.x + 36) * s, (rect.y + 10) * s, title, theme.tokens.text_primary, FontFace::SansBold, 12.0 * sf, Some(rect.width.saturating_sub(48) * s as u32));
-    canvas.draw_text_ttf((rect.x + 36) * s, (rect.y + 28) * s, body, theme.tokens.text_secondary, FontFace::Sans, 11.0 * sf, Some(rect.width.saturating_sub(48) * s as u32));
+    crate::icon_system::draw_bootstrap_compat(
+        canvas,
+        sr(Rect::new(rect.x + 12, rect.y + 12, 16, 16), s),
+        severity.icon(),
+        c,
+    );
+    canvas.draw_text_ttf(
+        (rect.x + 36) * s,
+        (rect.y + 10) * s,
+        title,
+        theme.tokens.text_primary,
+        FontFace::SansBold,
+        12.0 * sf,
+        Some(rect.width.saturating_sub(48) * s as u32),
+    );
+    canvas.draw_text_ttf(
+        (rect.x + 36) * s,
+        (rect.y + 28) * s,
+        body,
+        theme.tokens.text_secondary,
+        FontFace::Sans,
+        11.0 * sf,
+        Some(rect.width.saturating_sub(48) * s as u32),
+    );
 }
 
-pub fn draw_inline_message(canvas: &mut Canvas, rect: Rect, severity: Severity, text: &str, theme: &KitTheme) {
+pub fn draw_inline_message(
+    canvas: &mut Canvas,
+    rect: Rect,
+    severity: Severity,
+    text: &str,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
     let c = severity.color();
-    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(rect.x, rect.y + (rect.height as i32 - 14) / 2, 14, 14), s), severity.icon(), c);
+    crate::icon_system::draw_bootstrap_compat(
+        canvas,
+        sr(
+            Rect::new(rect.x, rect.y + (rect.height as i32 - 14) / 2, 14, 14),
+            s,
+        ),
+        severity.icon(),
+        c,
+    );
     let sans = FontAtlas::for_face(FontFace::Sans);
     let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, 11.5 * sf);
-    canvas.draw_text_ttf((rect.x + 20) * s, ty, text, c, FontFace::Sans, 11.5 * sf, Some(rect.width.saturating_sub(24) * s as u32));
+    canvas.draw_text_ttf(
+        (rect.x + 20) * s,
+        ty,
+        text,
+        c,
+        FontFace::Sans,
+        11.5 * sf,
+        Some(rect.width.saturating_sub(24) * s as u32),
+    );
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

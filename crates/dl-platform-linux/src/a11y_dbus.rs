@@ -22,43 +22,44 @@ use zbus::zvariant::ObjectPath;
 use zbus::Address;
 
 fn obj_path(path: &str) -> ObjectPath<'static> {
-    ObjectPath::try_from(path.to_owned())
-        .unwrap_or_else(|_| ObjectPath::from_static_str("/org/a11y/atspi/null").expect("valid static path"))
+    ObjectPath::try_from(path.to_owned()).unwrap_or_else(|_| {
+        ObjectPath::from_static_str("/org/a11y/atspi/null").expect("valid static path")
+    })
 }
 
 /// Maps every DLKit `A11yRole` to canonical AT-SPI2 `AtspiRole` numeric codes.
 pub const fn map_a11y_role(role: A11yRole) -> u32 {
     match role {
-        A11yRole::Window => 68,       // ATSPI_ROLE_WINDOW
-        A11yRole::Button => 43,       // ATSPI_ROLE_PUSH_BUTTON
-        A11yRole::Switch => 61,       // ATSPI_ROLE_TOGGLE_BUTTON
-        A11yRole::Checkbox => 7,      // ATSPI_ROLE_CHECK_BOX
-        A11yRole::Radio => 44,        // ATSPI_ROLE_RADIO_BUTTON
-        A11yRole::Tab => 36,          // ATSPI_ROLE_PAGE_TAB
-        A11yRole::TabList => 37,      // ATSPI_ROLE_PAGE_TAB_LIST
-        A11yRole::Slider => 51,       // ATSPI_ROLE_SLIDER
-        A11yRole::Stepper => 52,      // ATSPI_ROLE_SPIN_BUTTON
-        A11yRole::Select => 11,       // ATSPI_ROLE_COMBO_BOX
-        A11yRole::List => 30,         // ATSPI_ROLE_LIST
-        A11yRole::ListItem => 31,     // ATSPI_ROLE_LIST_ITEM
-        A11yRole::Table => 55,        // ATSPI_ROLE_TABLE
-        A11yRole::Row => 89,          // ATSPI_ROLE_TABLE_ROW
-        A11yRole::Cell => 56,         // ATSPI_ROLE_TABLE_CELL
-        A11yRole::TextInput => 77,    // ATSPI_ROLE_ENTRY
-        A11yRole::TextArea => 60,     // ATSPI_ROLE_TEXT
-        A11yRole::Dialog => 16,       // ATSPI_ROLE_DIALOG
-        A11yRole::Popover => 104,     // ATSPI_ROLE_PANEL / popover
-        A11yRole::Menu => 32,         // ATSPI_ROLE_MENU
-        A11yRole::MenuItem => 33,     // ATSPI_ROLE_MENU_ITEM
-        A11yRole::Tooltip => 62,      // ATSPI_ROLE_TOOL_TIP
-        A11yRole::ProgressBar => 42,  // ATSPI_ROLE_PROGRESS_BAR
-        A11yRole::Status => 53,       // ATSPI_ROLE_STATUS_BAR
-        A11yRole::Alert => 2,         // ATSPI_ROLE_ALERT
-        A11yRole::Heading => 82,      // ATSPI_ROLE_HEADING
-        A11yRole::Label => 29,        // ATSPI_ROLE_LABEL
-        A11yRole::Card => 38,         // ATSPI_ROLE_PANEL
-        A11yRole::Navigation => 106,  // ATSPI_ROLE_LANDMARK
-        A11yRole::Toolbar => 63,      // ATSPI_ROLE_TOOL_BAR
+        A11yRole::Window => 68,      // ATSPI_ROLE_WINDOW
+        A11yRole::Button => 43,      // ATSPI_ROLE_PUSH_BUTTON
+        A11yRole::Switch => 61,      // ATSPI_ROLE_TOGGLE_BUTTON
+        A11yRole::Checkbox => 7,     // ATSPI_ROLE_CHECK_BOX
+        A11yRole::Radio => 44,       // ATSPI_ROLE_RADIO_BUTTON
+        A11yRole::Tab => 36,         // ATSPI_ROLE_PAGE_TAB
+        A11yRole::TabList => 37,     // ATSPI_ROLE_PAGE_TAB_LIST
+        A11yRole::Slider => 51,      // ATSPI_ROLE_SLIDER
+        A11yRole::Stepper => 52,     // ATSPI_ROLE_SPIN_BUTTON
+        A11yRole::Select => 11,      // ATSPI_ROLE_COMBO_BOX
+        A11yRole::List => 30,        // ATSPI_ROLE_LIST
+        A11yRole::ListItem => 31,    // ATSPI_ROLE_LIST_ITEM
+        A11yRole::Table => 55,       // ATSPI_ROLE_TABLE
+        A11yRole::Row => 89,         // ATSPI_ROLE_TABLE_ROW
+        A11yRole::Cell => 56,        // ATSPI_ROLE_TABLE_CELL
+        A11yRole::TextInput => 77,   // ATSPI_ROLE_ENTRY
+        A11yRole::TextArea => 60,    // ATSPI_ROLE_TEXT
+        A11yRole::Dialog => 16,      // ATSPI_ROLE_DIALOG
+        A11yRole::Popover => 104,    // ATSPI_ROLE_PANEL / popover
+        A11yRole::Menu => 32,        // ATSPI_ROLE_MENU
+        A11yRole::MenuItem => 33,    // ATSPI_ROLE_MENU_ITEM
+        A11yRole::Tooltip => 62,     // ATSPI_ROLE_TOOL_TIP
+        A11yRole::ProgressBar => 42, // ATSPI_ROLE_PROGRESS_BAR
+        A11yRole::Status => 53,      // ATSPI_ROLE_STATUS_BAR
+        A11yRole::Alert => 2,        // ATSPI_ROLE_ALERT
+        A11yRole::Heading => 82,     // ATSPI_ROLE_HEADING
+        A11yRole::Label => 29,       // ATSPI_ROLE_LABEL
+        A11yRole::Card => 38,        // ATSPI_ROLE_PANEL
+        A11yRole::Navigation => 106, // ATSPI_ROLE_LANDMARK
+        A11yRole::Toolbar => 63,     // ATSPI_ROLE_TOOL_BAR
     }
 }
 
@@ -119,7 +120,10 @@ impl AtspiNodeRecord {
                 n.role,
                 A11yRole::TextInput | A11yRole::TextArea | A11yRole::Label | A11yRole::Heading
             );
-        let is_value = matches!(n.role, A11yRole::Slider | A11yRole::Stepper | A11yRole::ProgressBar);
+        let is_value = matches!(
+            n.role,
+            A11yRole::Slider | A11yRole::Stepper | A11yRole::ProgressBar
+        );
         let mut state_bits = encode_state_bits(n);
         if n.editable {
             state_bits[0] |= 1 << 6; // ATSPI_STATE_EDITABLE
@@ -176,10 +180,25 @@ pub enum AtspiTextEdit {
 /// genuine AT-SPI2 `ChildrenChanged`, `StateChanged`, and `TextChanged` signals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AtspiDiffEvent {
-    ChildAdded { parent_path: String, index: i32, child_path: String },
-    ChildRemoved { parent_path: String, index: i32, child_path: String },
-    StateChanged { path: String, state: &'static str, value: i32 },
-    TextChanged { path: String, text: String },
+    ChildAdded {
+        parent_path: String,
+        index: i32,
+        child_path: String,
+    },
+    ChildRemoved {
+        parent_path: String,
+        index: i32,
+        child_path: String,
+    },
+    StateChanged {
+        path: String,
+        state: &'static str,
+        value: i32,
+    },
+    TextChanged {
+        path: String,
+        text: String,
+    },
 }
 
 /// Computes AT-SPI2 lifecycle and state deltas between `prev` and `next`.
@@ -244,7 +263,11 @@ pub fn diff_atspi_snapshots(
                     });
                 }
                 if rec.is_text && (old.value_text != rec.value_text || old.name != rec.name) {
-                    let txt = if rec.value_text.is_empty() { rec.name.clone() } else { rec.value_text.clone() };
+                    let txt = if rec.value_text.is_empty() {
+                        rec.name.clone()
+                    } else {
+                        rec.value_text.clone()
+                    };
                     events.push(AtspiDiffEvent::TextChanged { path, text: txt });
                 }
             }
@@ -257,7 +280,11 @@ pub fn diff_atspi_snapshots(
 pub fn encode_atspi_tree(tree: &A11yTree) -> Vec<AtspiNodeRecord> {
     let mut normalized = tree.clone();
     normalized.normalize_hierarchy();
-    normalized.nodes.iter().map(AtspiNodeRecord::from_node).collect()
+    normalized
+        .nodes
+        .iter()
+        .map(AtspiNodeRecord::from_node)
+        .collect()
 }
 
 /// DBus `org.a11y.atspi.Accessible` interface exported per node with real
@@ -335,7 +362,12 @@ pub struct AtspiComponentIface {
 #[interface(name = "org.a11y.atspi.Component")]
 impl AtspiComponentIface {
     fn get_extents(&self, _coord_type: u32) -> (i32, i32, i32, i32) {
-        (self.bounds.x, self.bounds.y, self.bounds.width as i32, self.bounds.height as i32)
+        (
+            self.bounds.x,
+            self.bounds.y,
+            self.bounds.width as i32,
+            self.bounds.height as i32,
+        )
     }
 
     fn contains(&self, x: i32, y: i32, _coord_type: u32) -> bool {
@@ -360,11 +392,19 @@ impl AtspiActionIface {
     }
 
     fn get_name(&self, index: i32) -> &str {
-        if index == 0 { &self.action_name } else { "" }
+        if index == 0 {
+            &self.action_name
+        } else {
+            ""
+        }
     }
 
     fn get_description(&self, index: i32) -> &str {
-        if index == 0 { "Activate control" } else { "" }
+        if index == 0 {
+            "Activate control"
+        } else {
+            ""
+        }
     }
 
     fn do_action(&self, index: i32) -> bool {
@@ -424,7 +464,10 @@ impl AtspiTextIface {
         }
         self.caret_offset = offset;
         if let Ok(mut q) = self.edits.lock() {
-            q.push(AtspiTextEdit::SetCaret { node_id: self.node_id, offset });
+            q.push(AtspiTextEdit::SetCaret {
+                node_id: self.node_id,
+                offset,
+            });
             true
         } else {
             false
@@ -678,8 +721,9 @@ impl LinuxA11yBridge {
 
     fn ensure_connected(&mut self) -> ServiceResult<Connection> {
         if self.conn.is_none() {
-            let addr_str = resolve_at_spi_bus_address()
-                .ok_or_else(|| ServiceError::Unsupported("no live AT-SPI2 bus daemon found".into()))?;
+            let addr_str = resolve_at_spi_bus_address().ok_or_else(|| {
+                ServiceError::Unsupported("no live AT-SPI2 bus daemon found".into())
+            })?;
             let addr: Address = addr_str
                 .as_str()
                 .try_into()
@@ -701,7 +745,10 @@ impl LinuxA11yBridge {
                 "/org/a11y/atspi/accessible/root",
                 Some("org.a11y.atspi.Socket"),
                 "Embed",
-                &((bus_name.as_str(), obj_path("/org/a11y/atspi/accessible/root")),),
+                &((
+                    bus_name.as_str(),
+                    obj_path("/org/a11y/atspi/accessible/root"),
+                ),),
             );
             match call {
                 Ok(_) => {
@@ -709,7 +756,8 @@ impl LinuxA11yBridge {
                     self.last_registry_error = None;
                 }
                 Err(err) => {
-                    self.last_registry_error = Some(format!("AT-SPI2 Registry Embed failed: {err}"));
+                    self.last_registry_error =
+                        Some(format!("AT-SPI2 Registry Embed failed: {err}"));
                 }
             }
         }
@@ -764,7 +812,11 @@ impl A11yBridge for LinuxA11yBridge {
         let win_rec = AtspiNodeRecord {
             id: window_id,
             parent_id: None,
-            child_ids: recs.iter().filter(|r| r.parent_id.is_none()).map(|r| r.id).collect(),
+            child_ids: recs
+                .iter()
+                .filter(|r| r.parent_id.is_none())
+                .map(|r| r.id)
+                .collect(),
             index_in_parent: 0,
             role_code: map_a11y_role(A11yRole::Window),
             name: format!("DLDesktop Window {window_id}"),
@@ -800,8 +852,11 @@ impl A11yBridge for LinuxA11yBridge {
                 .parent_id
                 .map(|pid| format!("{win_path}/n{pid}"))
                 .unwrap_or_else(|| win_path.clone());
-            let child_paths: Vec<String> =
-                rec.child_ids.iter().map(|cid| format!("{win_path}/n{cid}")).collect();
+            let child_paths: Vec<String> = rec
+                .child_ids
+                .iter()
+                .map(|cid| format!("{win_path}/n{cid}"))
+                .collect();
             let bounds = rec.bounds;
             let has_action = rec.has_action;
             let enabled = !rec.disabled;
@@ -809,7 +864,11 @@ impl A11yBridge for LinuxA11yBridge {
             let editable = rec.editable;
             let caret_offset = rec.caret_offset;
             let selection = rec.selection;
-            let text_val = if rec.value_text.is_empty() { rec.name.clone() } else { rec.value_text.clone() };
+            let text_val = if rec.value_text.is_empty() {
+                rec.name.clone()
+            } else {
+                rec.value_text.clone()
+            };
             let is_value = rec.is_value;
             let numeric = parse_numeric_value(&rec.value_text);
             let node_id = rec.id;
@@ -883,19 +942,39 @@ impl A11yBridge for LinuxA11yBridge {
 
         for ev in deltas {
             let res = match ev {
-                AtspiDiffEvent::ChildAdded { parent_path, index, child_path } => conn.emit_signal(
+                AtspiDiffEvent::ChildAdded {
+                    parent_path,
+                    index,
+                    child_path,
+                } => conn.emit_signal(
                     Option::<&str>::None,
                     parent_path.as_str(),
                     "org.a11y.atspi.Event.Object",
                     "ChildrenChanged",
-                    &("add", index, 0i32, (bus_name.as_str(), obj_path(&child_path)), ""),
+                    &(
+                        "add",
+                        index,
+                        0i32,
+                        (bus_name.as_str(), obj_path(&child_path)),
+                        "",
+                    ),
                 ),
-                AtspiDiffEvent::ChildRemoved { parent_path, index, child_path } => conn.emit_signal(
+                AtspiDiffEvent::ChildRemoved {
+                    parent_path,
+                    index,
+                    child_path,
+                } => conn.emit_signal(
                     Option::<&str>::None,
                     parent_path.as_str(),
                     "org.a11y.atspi.Event.Object",
                     "ChildrenChanged",
-                    &("remove", index, 0i32, (bus_name.as_str(), obj_path(&child_path)), ""),
+                    &(
+                        "remove",
+                        index,
+                        0i32,
+                        (bus_name.as_str(), obj_path(&child_path)),
+                        "",
+                    ),
                 ),
                 AtspiDiffEvent::StateChanged { path, state, value } => conn.emit_signal(
                     Option::<&str>::None,
@@ -909,7 +988,13 @@ impl A11yBridge for LinuxA11yBridge {
                     path.as_str(),
                     "org.a11y.atspi.Event.Object",
                     "TextChanged",
-                    &("insert", 0i32, text.chars().count() as i32, text.as_str(), ""),
+                    &(
+                        "insert",
+                        0i32,
+                        text.chars().count() as i32,
+                        text.as_str(),
+                        "",
+                    ),
                 ),
             };
             if let Err(err) = res {
@@ -951,14 +1036,23 @@ impl A11yBridge for LinuxA11yBridge {
         for p in paths {
             Self::remove_path_interfaces(&obj_srv, p.as_str(), &mut errors);
         }
-        let bus_name = conn.unique_name().map(|n| n.as_str().to_owned()).unwrap_or_default();
+        let bus_name = conn
+            .unique_name()
+            .map(|n| n.as_str().to_owned())
+            .unwrap_or_default();
         let win_path = format!("/org/a11y/atspi/accessible/w{window_id}");
         if let Err(err) = conn.emit_signal(
             Option::<&str>::None,
             "/org/a11y/atspi/accessible/root",
             "org.a11y.atspi.Event.Object",
             "ChildrenChanged",
-            &("remove", 0i32, 0i32, (bus_name.as_str(), obj_path(&win_path)), ""),
+            &(
+                "remove",
+                0i32,
+                0i32,
+                (bus_name.as_str(), obj_path(&win_path)),
+                "",
+            ),
         ) {
             errors.push(format!("remove_window signal: {err}"));
         }
@@ -1022,14 +1116,21 @@ mod tests {
         let mut btn = A11yNode::button(7, "Save", Rect::new(10, 20, 80, 36), true);
         btn.parent_id = Some(6);
         btn.description = Some("Saves document".into());
-        let mut slider = A11yNode::new(8, A11yRole::Slider, "Brightness", Rect::new(10, 60, 200, 28));
+        let mut slider = A11yNode::new(
+            8,
+            A11yRole::Slider,
+            "Brightness",
+            Rect::new(10, 60, 200, 28),
+        );
         slider.parent_id = Some(6);
         slider.value_text = Some("65%".into());
         let mut input = A11yNode::text_input(9, "Search", Rect::new(10, 92, 200, 24), false);
         input.parent_id = Some(6);
         input.value_text = Some("hello".into());
         card.id = 6;
-        let tree = A11yTree { nodes: vec![card, btn, slider, input] };
+        let tree = A11yTree {
+            nodes: vec![card, btn, slider, input],
+        };
         let recs = encode_atspi_tree(&tree);
         assert_eq!(recs.len(), 4);
         assert_eq!(recs[0].child_ids, vec![7, 8, 9]);
@@ -1048,8 +1149,14 @@ mod tests {
             rec: recs[0].clone(),
         };
         assert_eq!(win_acc.child_count(), 1);
-        assert_eq!(win_acc.parent().1.as_str(), "/org/a11y/atspi/accessible/root");
-        assert_eq!(win_acc.get_child_at_index(0).1.as_str(), "/org/a11y/atspi/accessible/w1/n6");
+        assert_eq!(
+            win_acc.parent().1.as_str(),
+            "/org/a11y/atspi/accessible/root"
+        );
+        assert_eq!(
+            win_acc.get_child_at_index(0).1.as_str(),
+            "/org/a11y/atspi/accessible/w1/n6"
+        );
         assert_eq!(win_acc.get_children().len(), 1);
 
         let acc = AtspiAccessibleIface {
@@ -1063,27 +1170,45 @@ mod tests {
         assert_eq!(acc.get_role(), 43);
         assert_eq!(acc.get_index_in_parent(), 0);
         assert_ne!(acc.get_state()[0] & (1 << 11), 0); // FOCUSED
-        assert!(recs[1].interfaces().contains(&"org.a11y.atspi.Action".to_owned()));
+        assert!(recs[1]
+            .interfaces()
+            .contains(&"org.a11y.atspi.Action".to_owned()));
 
-        let comp = AtspiComponentIface { bounds: recs[1].bounds };
+        let comp = AtspiComponentIface {
+            bounds: recs[1].bounds,
+        };
         assert_eq!(comp.get_extents(0), (10, 20, 80, 36));
         assert!(comp.contains(20, 30, 0));
         assert!(!comp.contains(200, 200, 0));
 
         // Dynamic diff emits ChildrenChanged / StateChanged / TextChanged accurately.
-        let prev_map: HashMap<u64, AtspiNodeRecord> = recs.iter().map(|r| (r.id, r.clone())).collect();
+        let prev_map: HashMap<u64, AtspiNodeRecord> =
+            recs.iter().map(|r| (r.id, r.clone())).collect();
         let mut updated = recs.clone();
         updated[1].focused = false;
         updated[3].value_text = "world".into();
         updated.remove(2);
         let deltas = diff_atspi_snapshots(1, &prev_map, &updated);
-        assert!(deltas.iter().any(|d| matches!(d, AtspiDiffEvent::ChildRemoved { .. })));
-        assert!(deltas.iter().any(|d| matches!(d, AtspiDiffEvent::StateChanged { state: "focused", value: 0, .. })));
-        assert!(deltas.iter().any(|d| matches!(d, AtspiDiffEvent::TextChanged { text, .. } if text == "world")));
+        assert!(deltas
+            .iter()
+            .any(|d| matches!(d, AtspiDiffEvent::ChildRemoved { .. })));
+        assert!(deltas.iter().any(|d| matches!(
+            d,
+            AtspiDiffEvent::StateChanged {
+                state: "focused",
+                value: 0,
+                ..
+            }
+        )));
+        assert!(deltas
+            .iter()
+            .any(|d| matches!(d, AtspiDiffEvent::TextChanged { text, .. } if text == "world")));
 
         // Action, Text, and Value interfaces queue real operations into DLKit.
-        let mut tree_rt = dl_kit::runtime::ComponentTree::new(dl_kit::runtime::Environment::default());
-        let btn_id = tree_rt.insert(dl_kit::components::ButtonComponent::new("Save").command("doc.save"));
+        let mut tree_rt =
+            dl_kit::runtime::ComponentTree::new(dl_kit::runtime::Environment::default());
+        let btn_id =
+            tree_rt.insert(dl_kit::components::ButtonComponent::new("Save").command("doc.save"));
         tree_rt.set_root(btn_id);
         tree_rt.layout(dl_core::Size::new(200, 80));
 
@@ -1100,7 +1225,10 @@ mod tests {
         assert!(act.do_action(0));
         assert!(!act.do_action(1));
         assert_eq!(bridge.dispatch_pending_actions(&mut tree_rt), 1);
-        assert_eq!(tree_rt.take_commands(), vec![dl_kit::runtime::CommandId::new("doc.save")]);
+        assert_eq!(
+            tree_rt.take_commands(),
+            vec![dl_kit::runtime::CommandId::new("doc.save")]
+        );
 
         let mut txt = AtspiTextIface {
             node_id: 9,
@@ -1129,8 +1257,14 @@ mod tests {
 
         let mut bridge = bridge;
         if resolve_at_spi_bus_address().is_none() {
-            assert!(matches!(bridge.publish_tree(1, &tree), Err(ServiceError::Unsupported(_))));
-            assert!(matches!(bridge.announce("Saved", false), Err(ServiceError::Unsupported(_))));
+            assert!(matches!(
+                bridge.publish_tree(1, &tree),
+                Err(ServiceError::Unsupported(_))
+            ));
+            assert!(matches!(
+                bridge.announce("Saved", false),
+                Err(ServiceError::Unsupported(_))
+            ));
             assert_eq!(bridge.last_snapshot().len(), 4);
         }
 

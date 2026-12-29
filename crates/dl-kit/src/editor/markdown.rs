@@ -50,7 +50,10 @@ pub fn parse_markdown(source: &str) -> Vec<MarkdownBlock> {
             blocks.push(MarkdownBlock::Heading { level, text });
             continue;
         }
-        if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+        if let Some(item) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
             blocks.push(MarkdownBlock::ListItem(item.to_owned()));
             continue;
         }
@@ -61,7 +64,10 @@ pub fn parse_markdown(source: &str) -> Vec<MarkdownBlock> {
         blocks.push(MarkdownBlock::Paragraph(trimmed.to_owned()));
     }
     if in_code && !code_lines.is_empty() {
-        blocks.push(MarkdownBlock::CodeBlock { lang: code_lang, code: code_lines.join("\n") });
+        blocks.push(MarkdownBlock::CodeBlock {
+            lang: code_lang,
+            code: code_lines.join("\n"),
+        });
     }
     blocks
 }
@@ -78,7 +84,9 @@ mod tests {
         assert!(matches!(&blocks[1], MarkdownBlock::ListItem(t) if t == "item"));
         assert!(matches!(&blocks[2], MarkdownBlock::BlockQuote(t) if t == "quote"));
         assert!(matches!(blocks[3], MarkdownBlock::Rule));
-        assert!(matches!(&blocks[4], MarkdownBlock::CodeBlock { lang, code } if lang == "rust" && code.contains("fn main")));
+        assert!(
+            matches!(&blocks[4], MarkdownBlock::CodeBlock { lang, code } if lang == "rust" && code.contains("fn main"))
+        );
         assert!(matches!(&blocks[5], MarkdownBlock::Paragraph(t) if t == "Hello"));
     }
 }

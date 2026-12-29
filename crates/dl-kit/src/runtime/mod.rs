@@ -22,8 +22,8 @@ pub mod window;
 pub use animation::{eval_curve, AnimationId, AnimationScheduler, SpringSpec};
 pub use app::{AppConfig, AppContext, AppPhase, AppRuntime, Application, TestHarness};
 pub use command::{
-    std_commands, CommandArg, CommandDescriptor, CommandDispatchResult, CommandHub,
-    CommandId, CommandProvider, CommandRegistry, CommandScope, Shortcut,
+    std_commands, CommandArg, CommandDescriptor, CommandDispatchResult, CommandHub, CommandId,
+    CommandProvider, CommandRegistry, CommandScope, Shortcut,
 };
 pub use compose::{mount_node, mount_root, reconcile_children, UiNode};
 pub use document::{Document, DocumentController, DocumentId, DocumentMetadata, DocumentType};
@@ -33,9 +33,9 @@ pub use event::{
 };
 pub use history::{EditOperation, HistoryStack, TextReplaceOp};
 pub use layout_engine::{
-    diagnose_style, responsive_columns, solve_grid, solve_stack, solve_stack_diagnosed,
-    CrossAlign, LayoutConstraints, LayoutDiagnostic, LayoutDiagnosticKind, LayoutPriority,
-    LayoutStyle, LengthSpec, MainAlign, MeasureResult, StackChildSpec,
+    diagnose_style, responsive_columns, solve_grid, solve_stack, solve_stack_diagnosed, CrossAlign,
+    LayoutConstraints, LayoutDiagnostic, LayoutDiagnosticKind, LayoutPriority, LayoutStyle,
+    LengthSpec, MainAlign, MeasureResult, StackChildSpec,
 };
 pub use menu::{MenuBarModel, MenuModel, MenuNode, ResolvedMenuEntry};
 pub use navigation::{parse_deep_link, DeepLink, NavigationStackState};
@@ -49,7 +49,10 @@ pub use services::{
     ServiceResult, SettingsService, SystemInfoService, SystemInfoSnapshot, TextInputBridge,
     UnsupportedServices, UrlOpener,
 };
-pub use session::{default_session_path, load_session, save_session_atomic, SessionSnapshot, SESSION_SCHEMA_VERSION};
+pub use session::{
+    default_session_path, load_session, save_session_atomic, SessionSnapshot,
+    SESSION_SCHEMA_VERSION,
+};
 pub use state::{
     batch, track_reads, BatchGuard, Binding, Computed, DepRegistrar, Observable, ReadOnlyState,
     State, StateScope, SubscriptionGuard, SubscriptionId, UiDispatcher,
@@ -58,5 +61,8 @@ pub use text_input::{
     detect_paragraph_direction, is_rtl_char, is_strong_ltr_char, reorder_bidi_runs, PreeditState,
     TextBuffer, TextDirection,
 };
-pub use tree::{Component, ComponentTree, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction, NodeKey, TreeError};
+pub use tree::{
+    Component, ComponentTree, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId,
+    NodeInteraction, NodeKey, TreeError,
+};
 pub use window::{WindowContent, WindowId, WindowOptions, WindowPresentation, WindowRestoration};

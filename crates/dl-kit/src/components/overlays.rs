@@ -10,14 +10,16 @@ use dl_ui::FontFace;
 
 use crate::a11y::{A11yNode, A11yRole, LiveRegion};
 use crate::icon_system::{IconName, IconVariant};
-use crate::runtime::command::CommandId;
 use crate::overlays::{fuzzy_score, DialogKind, ToastItem};
 use crate::runtime::command::CommandDescriptor;
+use crate::runtime::command::CommandId;
 use crate::runtime::event::{keycode, EventOutcome, EventPhase, PointerButton, UiEvent};
 use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
 use crate::runtime::menu::ResolvedMenuEntry;
 use crate::runtime::painter::Painter;
-use crate::runtime::tree::{Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction};
+use crate::runtime::tree::{
+    Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
+};
 use crate::tokens::{ElevationToken, RadiusScale};
 
 /// Command-backed menu popup supporting separators, disabled rows, checkmarks,
@@ -28,42 +30,119 @@ pub struct MenuViewComponent {
 }
 
 impl Component for MenuViewComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
-        let h: u32 = self.entries.iter().map(|e| if matches!(e, ResolvedMenuEntry::Separator) { 9 } else { 34 }).sum::<u32>() + 12;
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let h: u32 = self
+            .entries
+            .iter()
+            .map(|e| {
+                if matches!(e, ResolvedMenuEntry::Separator) {
+                    9
+                } else {
+                    34
+                }
+            })
+            .sum::<u32>()
+            + 12;
         MeasureResult::new(240u32.min(constraints.max_w), h.min(constraints.max_h))
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.draw_material(bounds, RadiusScale::DEFAULT.menu, MaterialClass::Floating, ElevationToken::HIGH);
+        painter.draw_material(
+            bounds,
+            RadiusScale::DEFAULT.menu,
+            MaterialClass::Floating,
+            ElevationToken::HIGH,
+        );
         let mut y = bounds.y + 6;
         for (idx, entry) in self.entries.iter().enumerate() {
             match entry {
                 ResolvedMenuEntry::Separator => {
-                    painter.fill_rect(Rect::new(bounds.x + 10, y + 4, bounds.width.saturating_sub(20), 1), theme.divider);
+                    painter.fill_rect(
+                        Rect::new(bounds.x + 10, y + 4, bounds.width.saturating_sub(20), 1),
+                        theme.divider,
+                    );
                     y += 9;
                 }
-                ResolvedMenuEntry::Action { label, shortcut, icon, enabled, checked, .. } => {
+                ResolvedMenuEntry::Action {
+                    label,
+                    shortcut,
+                    icon,
+                    enabled,
+                    checked,
+                    ..
+                } => {
                     let row = Rect::new(bounds.x + 6, y, bounds.width.saturating_sub(12), 32);
                     if self.hovered_index == Some(idx) && *enabled {
                         painter.fill_rounded_rect(row, 7.0, theme.tokens.accent, None);
                     }
-                    let fg = if !enabled { theme.tokens.text_tertiary } else if self.hovered_index == Some(idx) { theme.tokens.accent.on_color() } else { theme.tokens.text_primary };
+                    let fg = if !enabled {
+                        theme.tokens.text_tertiary
+                    } else if self.hovered_index == Some(idx) {
+                        theme.tokens.accent.on_color()
+                    } else {
+                        theme.tokens.text_primary
+                    };
                     let mut x = row.x + 10;
                     if let Some(ch) = checked {
-                        if *ch { painter.draw_icon(Rect::new(x, row.y + 9, 14, 14), IconName::Check, IconVariant::Outline, fg); }
+                        if *ch {
+                            painter.draw_icon(
+                                Rect::new(x, row.y + 9, 14, 14),
+                                IconName::Check,
+                                IconVariant::Outline,
+                                fg,
+                            );
+                        }
                         x += 20;
                     } else if let Some(ic) = icon {
-                        painter.draw_icon(Rect::new(x, row.y + 9, 14, 14), *ic, IconVariant::Outline, fg);
+                        painter.draw_icon(
+                            Rect::new(x, row.y + 9, 14, 14),
+                            *ic,
+                            IconVariant::Outline,
+                            fg,
+                        );
                         x += 20;
                     }
-                    painter.draw_text_vcentered(Rect::new(x, row.y, row.width.saturating_sub(92), row.height), label, fg, FontFace::Sans, env.text_base_px);
+                    painter.draw_text_vcentered(
+                        Rect::new(x, row.y, row.width.saturating_sub(92), row.height),
+                        label,
+                        fg,
+                        FontFace::Sans,
+                        env.text_base_px,
+                    );
                     if let Some(sc) = shortcut {
-                        painter.draw_text_vcentered(Rect::new(row.right() - 78, row.y, 70, row.height), sc, if self.hovered_index == Some(idx) { fg } else { theme.tokens.text_tertiary }, FontFace::Mono, 10.5);
+                        painter.draw_text_vcentered(
+                            Rect::new(row.right() - 78, row.y, 70, row.height),
+                            sc,
+                            if self.hovered_index == Some(idx) {
+                                fg
+                            } else {
+                                theme.tokens.text_tertiary
+                            },
+                            FontFace::Mono,
+                            10.5,
+                        );
                     }
                     y += 34;
                 }
@@ -71,11 +150,27 @@ impl Component for MenuViewComponent {
                     let row = Rect::new(bounds.x + 6, y, bounds.width.saturating_sub(12), 32);
                     let mut x = row.x + 10;
                     if let Some(ic) = icon {
-                        painter.draw_icon(Rect::new(x, row.y + 9, 14, 14), *ic, IconVariant::Outline, theme.tokens.text_primary);
+                        painter.draw_icon(
+                            Rect::new(x, row.y + 9, 14, 14),
+                            *ic,
+                            IconVariant::Outline,
+                            theme.tokens.text_primary,
+                        );
                         x += 20;
                     }
-                    painter.draw_text_vcentered(Rect::new(x, row.y, row.width.saturating_sub(48), row.height), title, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
-                    painter.draw_icon(Rect::new(row.right() - 20, row.y + 10, 12, 12), IconName::ChevronRight, IconVariant::Outline, theme.tokens.text_secondary);
+                    painter.draw_text_vcentered(
+                        Rect::new(x, row.y, row.width.saturating_sub(48), row.height),
+                        title,
+                        theme.tokens.text_primary,
+                        FontFace::Sans,
+                        env.text_base_px,
+                    );
+                    painter.draw_icon(
+                        Rect::new(row.right() - 20, row.y + 10, 12, 12),
+                        IconName::ChevronRight,
+                        IconVariant::Outline,
+                        theme.tokens.text_secondary,
+                    );
                     y += 34;
                 }
             }
@@ -83,12 +178,20 @@ impl Component for MenuViewComponent {
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let row_at = |entries: &[ResolvedMenuEntry], base_y: i32, py: i32| -> Option<usize> {
             let mut y = base_y + 6;
             for (i, e) in entries.iter().enumerate() {
-                let h = if matches!(e, ResolvedMenuEntry::Separator) { 9 } else { 34 };
-                if py >= y && py < y + h { return Some(i); }
+                let h = if matches!(e, ResolvedMenuEntry::Separator) {
+                    9
+                } else {
+                    34
+                };
+                if py >= y && py < y + h {
+                    return Some(i);
+                }
                 y += h;
             }
             None
@@ -102,9 +205,19 @@ impl Component for MenuViewComponent {
                 }
                 EventOutcome::Handled
             }
-            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
+            UiEvent::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchUp { pos, .. } => {
                 if let Some(idx) = row_at(&self.entries, ctx.bounds.y, pos.y) {
-                    if let Some(ResolvedMenuEntry::Action { command, enabled: true, .. }) = self.entries.get(idx) {
+                    if let Some(ResolvedMenuEntry::Action {
+                        command,
+                        enabled: true,
+                        ..
+                    }) = self.entries.get(idx)
+                    {
                         ctx.emit_command(command.clone());
                         return EventOutcome::StopPropagation;
                     }
@@ -130,40 +243,112 @@ pub struct DialogComponent {
 
 impl DialogComponent {
     pub fn new(kind: DialogKind, title: impl Into<String>, body: impl Into<String>) -> Self {
-        Self { kind, title: title.into(), body: body.into(), dialog_size: (400, 200) }
+        Self {
+            kind,
+            title: title.into(),
+            body: body.into(),
+            dialog_size: (400, 200),
+        }
     }
 }
 
 impl Component for DialogComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn is_modal_scope(&self) -> bool { true }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::None }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn is_modal_scope(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::None
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, constraints.max_h)
     }
 
     fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
         let w = self.dialog_size.0.min(bounds.width.saturating_sub(32));
         let h = self.dialog_size.1.min(bounds.height.saturating_sub(32));
-        let card = Rect::new(bounds.x + (bounds.width as i32 - w as i32) / 2, bounds.y + (bounds.height as i32 - h as i32) / 2, w, h);
-        let footer = Rect::new(card.x + 18, card.bottom() - 56, card.width.saturating_sub(36), 40);
-        if children.is_empty() { return Vec::new(); }
-        let cw = footer.width.saturating_sub((children.len().saturating_sub(1) as u32) * 10) / children.len() as u32;
+        let card = Rect::new(
+            bounds.x + (bounds.width as i32 - w as i32) / 2,
+            bounds.y + (bounds.height as i32 - h as i32) / 2,
+            w,
+            h,
+        );
+        let footer = Rect::new(
+            card.x + 18,
+            card.bottom() - 56,
+            card.width.saturating_sub(36),
+            40,
+        );
+        if children.is_empty() {
+            return Vec::new();
+        }
+        let cw = footer
+            .width
+            .saturating_sub((children.len().saturating_sub(1) as u32) * 10)
+            / children.len() as u32;
         (0..children.len())
-            .map(|i| Rect::new(footer.x + (i as u32 * (cw + 10)) as i32, footer.y, cw, footer.height))
+            .map(|i| {
+                Rect::new(
+                    footer.x + (i as u32 * (cw + 10)) as i32,
+                    footer.y,
+                    cw,
+                    footer.height,
+                )
+            })
             .collect()
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         painter.fill_rect(bounds, ColorRgba::rgba(6, 8, 16, 130));
         let w = self.dialog_size.0.min(bounds.width.saturating_sub(32));
         let h = self.dialog_size.1.min(bounds.height.saturating_sub(32));
-        let card = Rect::new(bounds.x + (bounds.width as i32 - w as i32) / 2, bounds.y + (bounds.height as i32 - h as i32) / 2, w, h);
-        painter.draw_material(card, RadiusScale::DEFAULT.panel, MaterialClass::Modal, ElevationToken::MODAL);
-        painter.draw_text(card.x + 20, card.y + 20, &self.title, painter.theme().tokens.text_primary, FontFace::SansBold, env.text_base_px + 3.0, Some(card.width.saturating_sub(40)));
-        painter.draw_text(card.x + 20, card.y + 52, &self.body, painter.theme().tokens.text_secondary, FontFace::Sans, env.text_base_px, Some(card.width.saturating_sub(40)));
+        let card = Rect::new(
+            bounds.x + (bounds.width as i32 - w as i32) / 2,
+            bounds.y + (bounds.height as i32 - h as i32) / 2,
+            w,
+            h,
+        );
+        painter.draw_material(
+            card,
+            RadiusScale::DEFAULT.panel,
+            MaterialClass::Modal,
+            ElevationToken::MODAL,
+        );
+        painter.draw_text(
+            card.x + 20,
+            card.y + 20,
+            &self.title,
+            painter.theme().tokens.text_primary,
+            FontFace::SansBold,
+            env.text_base_px + 3.0,
+            Some(card.width.saturating_sub(40)),
+        );
+        painter.draw_text(
+            card.x + 20,
+            card.y + 52,
+            &self.body,
+            painter.theme().tokens.text_secondary,
+            FontFace::Sans,
+            env.text_base_px,
+            Some(card.width.saturating_sub(40)),
+        );
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
@@ -179,10 +364,19 @@ pub struct PopoverComponent {
 }
 
 impl Component for PopoverComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, children: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        children: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         let cw = children.iter().map(|c| c.size.width).max().unwrap_or(180);
         let ch: u32 = children.iter().map(|c| c.size.height).sum();
         let sz = constraints.clamp(cw + 20, ch + 20);
@@ -190,15 +384,33 @@ impl Component for PopoverComponent {
     }
 
     fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
-        vec![Rect::new(bounds.x + 10, bounds.y + 10, bounds.width.saturating_sub(20), bounds.height.saturating_sub(20)); children.len()]
+        vec![
+            Rect::new(
+                bounds.x + 10,
+                bounds.y + 10,
+                bounds.width.saturating_sub(20),
+                bounds.height.saturating_sub(20)
+            );
+            children.len()
+        ]
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
-        painter.draw_material(bounds, RadiusScale::DEFAULT.menu, MaterialClass::Floating, ElevationToken::HIGH);
+        painter.draw_material(
+            bounds,
+            RadiusScale::DEFAULT.menu,
+            MaterialClass::Floating,
+            ElevationToken::HIGH,
+        );
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        Some(A11yNode::new(id.raw(), A11yRole::Popover, self.title.as_deref().unwrap_or("Popover"), bounds))
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Popover,
+            self.title.as_deref().unwrap_or("Popover"),
+            bounds,
+        ))
     }
 }
 
@@ -208,21 +420,44 @@ pub struct TooltipComponent {
 }
 
 impl Component for TooltipComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
-        let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold).measure_width(&self.text, 11.5).ceil() as u32 + 18;
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold)
+            .measure_width(&self.text, 11.5)
+            .ceil() as u32
+            + 18;
         MeasureResult::new(tw.min(constraints.max_w), 28)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         painter.draw_material(bounds, 8.0, MaterialClass::Floating, ElevationToken::MEDIUM);
-        painter.draw_text_centered(bounds, &self.text, painter.theme().tokens.text_primary, FontFace::SansBold, 11.5);
+        painter.draw_text_centered(
+            bounds,
+            &self.text,
+            painter.theme().tokens.text_primary,
+            FontFace::SansBold,
+            11.5,
+        );
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        Some(A11yNode::new(id.raw(), A11yRole::Tooltip, &self.text, bounds))
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Tooltip,
+            &self.text,
+            bounds,
+        ))
     }
 }
 
@@ -239,11 +474,22 @@ pub struct SheetComponent {
 }
 
 impl Component for SheetComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn is_modal_scope(&self) -> bool { true }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn is_modal_scope(&self) -> bool {
+        true
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, constraints.max_h)
     }
 
@@ -251,11 +497,21 @@ impl Component for SheetComponent {
         let inner = match self.placement {
             SheetPlacement::Bottom => {
                 let h = self.extent_px.min(bounds.height.saturating_sub(24));
-                Rect::new(bounds.x + 16, bounds.bottom() - h as i32 + 24, bounds.width.saturating_sub(32), h.saturating_sub(32))
+                Rect::new(
+                    bounds.x + 16,
+                    bounds.bottom() - h as i32 + 24,
+                    bounds.width.saturating_sub(32),
+                    h.saturating_sub(32),
+                )
             }
             SheetPlacement::SideRight => {
                 let w = self.extent_px.min(bounds.width.saturating_sub(24));
-                Rect::new(bounds.right() - w as i32 + 16, bounds.y + 16, w.saturating_sub(32), bounds.height.saturating_sub(32))
+                Rect::new(
+                    bounds.right() - w as i32 + 16,
+                    bounds.y + 16,
+                    w.saturating_sub(32),
+                    bounds.height.saturating_sub(32),
+                )
             }
         };
         vec![inner; children.len()]
@@ -273,9 +529,19 @@ impl Component for SheetComponent {
                 Rect::new(bounds.right() - w as i32, bounds.y, w, bounds.height)
             }
         };
-        painter.draw_material(panel, RadiusScale::DEFAULT.panel, MaterialClass::Modal, ElevationToken::HIGH);
+        painter.draw_material(
+            panel,
+            RadiusScale::DEFAULT.panel,
+            MaterialClass::Modal,
+            ElevationToken::HIGH,
+        );
         if self.placement == SheetPlacement::Bottom {
-            painter.fill_rounded_rect(Rect::new(panel.x + (panel.width as i32 - 44) / 2, panel.y + 8, 44, 4), 2.0, painter.theme().divider, None);
+            painter.fill_rounded_rect(
+                Rect::new(panel.x + (panel.width as i32 - 44) / 2, panel.y + 8, 44, 4),
+                2.0,
+                painter.theme().divider,
+                None,
+            );
         }
     }
 
@@ -290,19 +556,55 @@ pub struct ToastHostComponent {
 }
 
 impl Component for ToastHostComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(320u32.min(constraints.max_w), self.items.len() as u32 * 64)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         for (i, item) in self.items.iter().enumerate() {
             let r = Rect::new(bounds.x, bounds.y + i as i32 * 64, bounds.width, 56);
-            painter.draw_material(r, RadiusScale::DEFAULT.card, MaterialClass::Floating, ElevationToken::HIGH);
-            painter.draw_text(r.x + 14, r.y + 9, &item.title, painter.theme().tokens.text_primary, FontFace::SansBold, env.text_base_px, Some(r.width.saturating_sub(28)));
-            painter.draw_text(r.x + 14, r.y + 29, &item.body, painter.theme().tokens.text_secondary, FontFace::Sans, 11.5, Some(r.width.saturating_sub(28)));
+            painter.draw_material(
+                r,
+                RadiusScale::DEFAULT.card,
+                MaterialClass::Floating,
+                ElevationToken::HIGH,
+            );
+            painter.draw_text(
+                r.x + 14,
+                r.y + 9,
+                &item.title,
+                painter.theme().tokens.text_primary,
+                FontFace::SansBold,
+                env.text_base_px,
+                Some(r.width.saturating_sub(28)),
+            );
+            painter.draw_text(
+                r.x + 14,
+                r.y + 29,
+                &item.body,
+                painter.theme().tokens.text_secondary,
+                FontFace::Sans,
+                11.5,
+                Some(r.width.saturating_sub(28)),
+            );
         }
     }
 
@@ -334,41 +636,131 @@ impl CommandPaletteComponent {
 }
 
 impl Component for CommandPaletteComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn is_modal_scope(&self) -> bool { true }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::Keyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn is_modal_scope(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::Keyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(480u32.min(constraints.max_w), 320u32.min(constraints.max_h))
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.draw_material(bounds, RadiusScale::DEFAULT.panel, MaterialClass::Modal, ElevationToken::MODAL);
-        let search_r = Rect::new(bounds.x + 12, bounds.y + 12, bounds.width.saturating_sub(24), 40);
-        painter.fill_rounded_rect(search_r, RadiusScale::DEFAULT.control, theme.control_bg, Some(theme.tokens.accent));
-        let shown = if self.query.is_empty() { "Type a command..." } else { &self.query };
-        painter.draw_text_vcentered(Rect::new(search_r.x + 12, search_r.y, search_r.width.saturating_sub(24), search_r.height), shown, if self.query.is_empty() { theme.tokens.text_tertiary } else { theme.tokens.text_primary }, FontFace::Sans, env.text_base_px);
+        painter.draw_material(
+            bounds,
+            RadiusScale::DEFAULT.panel,
+            MaterialClass::Modal,
+            ElevationToken::MODAL,
+        );
+        let search_r = Rect::new(
+            bounds.x + 12,
+            bounds.y + 12,
+            bounds.width.saturating_sub(24),
+            40,
+        );
+        painter.fill_rounded_rect(
+            search_r,
+            RadiusScale::DEFAULT.control,
+            theme.control_bg,
+            Some(theme.tokens.accent),
+        );
+        let shown = if self.query.is_empty() {
+            "Type a command..."
+        } else {
+            &self.query
+        };
+        painter.draw_text_vcentered(
+            Rect::new(
+                search_r.x + 12,
+                search_r.y,
+                search_r.width.saturating_sub(24),
+                search_r.height,
+            ),
+            shown,
+            if self.query.is_empty() {
+                theme.tokens.text_tertiary
+            } else {
+                theme.tokens.text_primary
+            },
+            FontFace::Sans,
+            env.text_base_px,
+        );
         for (i, cmd) in self.matches().into_iter().enumerate() {
-            let row = Rect::new(bounds.x + 12, search_r.bottom() + 8 + i as i32 * 34, bounds.width.saturating_sub(24), 32);
+            let row = Rect::new(
+                bounds.x + 12,
+                search_r.bottom() + 8 + i as i32 * 34,
+                bounds.width.saturating_sub(24),
+                32,
+            );
             if i == self.selected {
                 painter.fill_rounded_rect(row, 7.0, theme.tokens.accent, None);
             }
-            let fg = if i == self.selected { theme.tokens.accent.on_color() } else if !cmd.enabled { theme.tokens.text_tertiary } else { theme.tokens.text_primary };
-            painter.draw_text_vcentered(Rect::new(row.x + 10, row.y, row.width.saturating_sub(96), row.height), &cmd.title, fg, FontFace::Sans, env.text_base_px);
+            let fg = if i == self.selected {
+                theme.tokens.accent.on_color()
+            } else if !cmd.enabled {
+                theme.tokens.text_tertiary
+            } else {
+                theme.tokens.text_primary
+            };
+            painter.draw_text_vcentered(
+                Rect::new(row.x + 10, row.y, row.width.saturating_sub(96), row.height),
+                &cmd.title,
+                fg,
+                FontFace::Sans,
+                env.text_base_px,
+            );
             if let Some(sc) = &cmd.shortcut {
-                painter.draw_text_vcentered(Rect::new(row.right() - 80, row.y, 72, row.height), &sc.display, fg, FontFace::Mono, 10.5);
+                painter.draw_text_vcentered(
+                    Rect::new(row.right() - 80, row.y, 72, row.height),
+                    &sc.display,
+                    fg,
+                    FontFace::Mono,
+                    10.5,
+                );
             }
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if let UiEvent::KeyDown { keycode: code, modifiers, text, .. } = event {
+        if let UiEvent::KeyDown {
+            keycode: code,
+            modifiers,
+            text,
+            ..
+        } = event
+        {
             let len = self.matches().len();
             match *code {
-                keycode::DOWN if len > 0 => { self.selected = (self.selected + 1) % len; ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                keycode::UP if len > 0 => { self.selected = (self.selected + len - 1) % len; ctx.request_repaint(); return EventOutcome::StopPropagation; }
+                keycode::DOWN if len > 0 => {
+                    self.selected = (self.selected + 1) % len;
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
+                keycode::UP if len > 0 => {
+                    self.selected = (self.selected + len - 1) % len;
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
                 keycode::ENTER => {
                     if let Some(cmd) = self.matches().get(self.selected) {
                         if cmd.enabled {
@@ -377,7 +769,12 @@ impl Component for CommandPaletteComponent {
                         }
                     }
                 }
-                keycode::BACKSPACE => { self.query.pop(); self.selected = 0; ctx.dirty.insert(DirtyFlags::PAINT); return EventOutcome::StopPropagation; }
+                keycode::BACKSPACE => {
+                    self.query.pop();
+                    self.selected = 0;
+                    ctx.dirty.insert(DirtyFlags::PAINT);
+                    return EventOutcome::StopPropagation;
+                }
                 _ => {
                     if let Some(t) = text {
                         self.query.push_str(t);
@@ -397,7 +794,12 @@ impl Component for CommandPaletteComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        Some(A11yNode::new(id.raw(), A11yRole::Dialog, "Command Palette", bounds))
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Dialog,
+            "Command Palette",
+            bounds,
+        ))
     }
 }
 
@@ -408,28 +810,65 @@ pub struct InlineErrorComponent {
 
 impl InlineErrorComponent {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into() }
+        Self {
+            message: message.into(),
+        }
     }
 }
 
 impl Component for InlineErrorComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         let h = if self.message.is_empty() { 0 } else { 22 };
         MeasureResult::new(constraints.max_w, h)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
-        if self.message.is_empty() { return; }
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
+        if self.message.is_empty() {
+            return;
+        }
         let err = ColorRgba::rgb(235, 87, 87);
-        painter.draw_icon(Rect::new(bounds.x, bounds.y + 3, 14, 14), IconName::Warning, IconVariant::Outline, err);
-        painter.draw_text_vcentered(Rect::new(bounds.x + 20, bounds.y, bounds.width.saturating_sub(20), bounds.height), &self.message, err, FontFace::Sans, env.text_base_px - 1.5);
+        painter.draw_icon(
+            Rect::new(bounds.x, bounds.y + 3, 14, 14),
+            IconName::Warning,
+            IconVariant::Outline,
+            err,
+        );
+        painter.draw_text_vcentered(
+            Rect::new(
+                bounds.x + 20,
+                bounds.y,
+                bounds.width.saturating_sub(20),
+                bounds.height,
+            ),
+            &self.message,
+            err,
+            FontFace::Sans,
+            env.text_base_px - 1.5,
+        );
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        if self.message.is_empty() { return None; }
+        if self.message.is_empty() {
+            return None;
+        }
         let mut n = A11yNode::new(id.raw(), A11yRole::Alert, &self.message, bounds);
         n.live = LiveRegion::Assertive;
         Some(n)
@@ -448,7 +887,14 @@ pub struct BannerComponent {
 
 impl BannerComponent {
     pub fn new(kind: DialogKind, title: impl Into<String>, body: impl Into<String>) -> Self {
-        Self { title: title.into(), body: body.into(), kind, dismissed: false, action_label: None, action_command: None }
+        Self {
+            title: title.into(),
+            body: body.into(),
+            kind,
+            dismissed: false,
+            action_label: None,
+            action_command: None,
+        }
     }
 
     pub fn action(mut self, label: impl Into<String>, cmd: impl Into<CommandId>) -> Self {
@@ -459,38 +905,98 @@ impl BannerComponent {
 }
 
 impl Component for BannerComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
-        if self.dismissed { return MeasureResult::new(constraints.max_w, 0); }
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
+        if self.dismissed {
+            return MeasureResult::new(constraints.max_w, 0);
+        }
         MeasureResult::new(constraints.max_w, env.min_hit_target().max(48))
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
-        if self.dismissed { return; }
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
+        if self.dismissed {
+            return;
+        }
         let theme = *painter.theme();
         let tint = match self.kind {
             DialogKind::Error => ColorRgba::rgb(235, 87, 87),
             DialogKind::Warning => ColorRgba::rgb(255, 195, 45),
             _ => theme.tokens.accent,
         };
-        painter.fill_rounded_rect(bounds, 10.0, tint.with_alpha(38), Some(tint.with_alpha(120)));
-        let text = if self.body.is_empty() { self.title.clone() } else { format!("{} — {}", self.title, self.body) };
-        painter.draw_text_vcentered(Rect::new(bounds.x + 14, bounds.y, bounds.width.saturating_sub(110), bounds.height), &text, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        painter.fill_rounded_rect(
+            bounds,
+            10.0,
+            tint.with_alpha(38),
+            Some(tint.with_alpha(120)),
+        );
+        let text = if self.body.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} — {}", self.title, self.body)
+        };
+        painter.draw_text_vcentered(
+            Rect::new(
+                bounds.x + 14,
+                bounds.y,
+                bounds.width.saturating_sub(110),
+                bounds.height,
+            ),
+            &text,
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            env.text_base_px,
+        );
         if let Some(ref lbl) = self.action_label {
-            painter.draw_text_vcentered(Rect::new(bounds.right() - 96, bounds.y, 64, bounds.height), lbl, tint, FontFace::SansBold, env.text_base_px - 1.0);
+            painter.draw_text_vcentered(
+                Rect::new(bounds.right() - 96, bounds.y, 64, bounds.height),
+                lbl,
+                tint,
+                FontFace::SansBold,
+                env.text_base_px - 1.0,
+            );
         }
-        painter.draw_icon(Rect::new(bounds.right() - 26, bounds.y + (bounds.height as i32 - 14) / 2, 14, 14), IconName::WindowClose, IconVariant::Outline, theme.tokens.text_secondary);
+        painter.draw_icon(
+            Rect::new(
+                bounds.right() - 26,
+                bounds.y + (bounds.height as i32 - 14) / 2,
+                14,
+                14,
+            ),
+            IconName::WindowClose,
+            IconVariant::Outline,
+            theme.tokens.text_secondary,
+        );
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if self.dismissed || ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if self.dismissed || ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         if let UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } = event {
             if pos.x >= ctx.bounds.right() - 32 {
                 self.dismissed = true;
-                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.dirty
+                    .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 return EventOutcome::StopPropagation;
             }
             if let Some(ref cmd) = self.action_command {
@@ -502,7 +1008,9 @@ impl Component for BannerComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        if self.dismissed { return None; }
+        if self.dismissed {
+            return None;
+        }
         let mut n = A11yNode::new(id.raw(), A11yRole::Alert, &self.title, bounds);
         n.live = LiveRegion::Polite;
         Some(n)
@@ -521,7 +1029,11 @@ pub struct PrintPanelComponent {
 
 impl PrintPanelComponent {
     pub fn new(document_title: impl Into<String>, printers: Vec<String>) -> Self {
-        let list = if printers.is_empty() { vec!["Default Printer".into()] } else { printers };
+        let list = if printers.is_empty() {
+            vec!["Default Printer".into()]
+        } else {
+            printers
+        };
         Self {
             document_title: document_title.into(),
             printers: list,
@@ -533,37 +1045,138 @@ impl PrintPanelComponent {
     }
 
     pub fn selected_printer_name(&self) -> &str {
-        self.printers.get(self.selected_printer).map(String::as_str).unwrap_or("Default Printer")
+        self.printers
+            .get(self.selected_printer)
+            .map(String::as_str)
+            .unwrap_or("Default Printer")
     }
 }
 
 impl Component for PrintPanelComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn is_modal_scope(&self) -> bool { true }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn is_modal_scope(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w.min(360).max(260), 178)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.draw_material(bounds, RadiusScale::DEFAULT.panel, MaterialClass::Modal, ElevationToken::HIGH);
-        painter.draw_text(bounds.x + 16, bounds.y + 12, &format!("Print — {}", self.document_title), theme.tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0, Some(bounds.width.saturating_sub(32)));
-        painter.fill_rounded_rect(Rect::new(bounds.x + 16, bounds.y + 42, bounds.width.saturating_sub(32), 34), 8.0, theme.control_bg, Some(theme.divider));
-        painter.draw_text_vcentered(Rect::new(bounds.x + 26, bounds.y + 42, bounds.width.saturating_sub(52), 34), &format!("Printer: {}", self.selected_printer_name()), theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
-        painter.fill_rounded_rect(Rect::new(bounds.x + 16, bounds.y + 84, bounds.width.saturating_sub(32), 34), 8.0, theme.control_bg, Some(theme.divider));
-        painter.draw_text_vcentered(Rect::new(bounds.x + 26, bounds.y + 84, bounds.width.saturating_sub(52), 34), &format!("Copies: -   {}   +", self.copies), theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        painter.draw_material(
+            bounds,
+            RadiusScale::DEFAULT.panel,
+            MaterialClass::Modal,
+            ElevationToken::HIGH,
+        );
+        painter.draw_text(
+            bounds.x + 16,
+            bounds.y + 12,
+            &format!("Print — {}", self.document_title),
+            theme.tokens.text_primary,
+            FontFace::SansBold,
+            env.text_base_px + 1.0,
+            Some(bounds.width.saturating_sub(32)),
+        );
+        painter.fill_rounded_rect(
+            Rect::new(
+                bounds.x + 16,
+                bounds.y + 42,
+                bounds.width.saturating_sub(32),
+                34,
+            ),
+            8.0,
+            theme.control_bg,
+            Some(theme.divider),
+        );
+        painter.draw_text_vcentered(
+            Rect::new(
+                bounds.x + 26,
+                bounds.y + 42,
+                bounds.width.saturating_sub(52),
+                34,
+            ),
+            &format!("Printer: {}", self.selected_printer_name()),
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            env.text_base_px,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(
+                bounds.x + 16,
+                bounds.y + 84,
+                bounds.width.saturating_sub(32),
+                34,
+            ),
+            8.0,
+            theme.control_bg,
+            Some(theme.divider),
+        );
+        painter.draw_text_vcentered(
+            Rect::new(
+                bounds.x + 26,
+                bounds.y + 84,
+                bounds.width.saturating_sub(52),
+                34,
+            ),
+            &format!("Copies: -   {}   +", self.copies),
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            env.text_base_px,
+        );
         let half = (bounds.width.saturating_sub(40)) / 2;
-        painter.fill_rounded_rect(Rect::new(bounds.x + 16, bounds.y + 130, half, 34), 8.0, theme.control_hover, None);
-        painter.draw_text_centered(Rect::new(bounds.x + 16, bounds.y + 130, half, 34), "Cancel", theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
-        painter.fill_rounded_rect(Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34), 8.0, theme.tokens.accent, None);
-        painter.draw_text_centered(Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34), "Print", theme.tokens.accent.on_color(), FontFace::SansBold, env.text_base_px);
+        painter.fill_rounded_rect(
+            Rect::new(bounds.x + 16, bounds.y + 130, half, 34),
+            8.0,
+            theme.control_hover,
+            None,
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x + 16, bounds.y + 130, half, 34),
+            "Cancel",
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            env.text_base_px,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34),
+            8.0,
+            theme.tokens.accent,
+            None,
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34),
+            "Print",
+            theme.tokens.accent.on_color(),
+            FontFace::SansBold,
+            env.text_base_px,
+        );
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         match event {
             UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
                 let ry = pos.y - ctx.bounds.y;
@@ -577,7 +1190,9 @@ impl Component for PrintPanelComponent {
                     }
                 } else if ry >= 126 {
                     if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 {
-                        if let Some(ref c) = self.cancel_command { ctx.emit_command(c.clone()); }
+                        if let Some(ref c) = self.cancel_command {
+                            ctx.emit_command(c.clone());
+                        }
                     } else if let Some(ref c) = self.print_command {
                         ctx.emit_command(c.clone());
                     }
@@ -585,10 +1200,40 @@ impl Component for PrintPanelComponent {
                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
-            UiEvent::KeyDown { keycode: keycode::UP | keycode::RIGHT, .. } => { self.copies = (self.copies + 1).min(99); ctx.request_repaint(); EventOutcome::StopPropagation }
-            UiEvent::KeyDown { keycode: keycode::DOWN | keycode::LEFT, .. } => { self.copies = self.copies.saturating_sub(1).max(1); ctx.request_repaint(); EventOutcome::StopPropagation }
-            UiEvent::KeyDown { keycode: keycode::ESC, .. } => { if let Some(ref c) = self.cancel_command { ctx.emit_command(c.clone()); } EventOutcome::StopPropagation }
-            UiEvent::KeyDown { keycode: keycode::ENTER, .. } => { if let Some(ref c) = self.print_command { ctx.emit_command(c.clone()); } EventOutcome::StopPropagation }
+            UiEvent::KeyDown {
+                keycode: keycode::UP | keycode::RIGHT,
+                ..
+            } => {
+                self.copies = (self.copies + 1).min(99);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown {
+                keycode: keycode::DOWN | keycode::LEFT,
+                ..
+            } => {
+                self.copies = self.copies.saturating_sub(1).max(1);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown {
+                keycode: keycode::ESC,
+                ..
+            } => {
+                if let Some(ref c) = self.cancel_command {
+                    ctx.emit_command(c.clone());
+                }
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown {
+                keycode: keycode::ENTER,
+                ..
+            } => {
+                if let Some(ref c) = self.print_command {
+                    ctx.emit_command(c.clone());
+                }
+                EventOutcome::StopPropagation
+            }
             _ => EventOutcome::Ignored,
         }
     }
@@ -625,51 +1270,109 @@ impl ColorPanelComponent {
     }
 
     pub fn hex(&self) -> String {
-        format!("#{:02X}{:02X}{:02X}", self.color.r, self.color.g, self.color.b)
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            self.color.r, self.color.g, self.color.b
+        )
     }
 }
 
 impl Component for ColorPanelComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w.min(280).max(200), 156)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        painter.draw_material(bounds, RadiusScale::DEFAULT.panel, MaterialClass::Floating, ElevationToken::MEDIUM);
-        painter.fill_rounded_rect(Rect::new(bounds.x + 14, bounds.y + 14, 48, 30), 8.0, self.color, Some(theme.divider));
-        painter.draw_text_vcentered(Rect::new(bounds.x + 72, bounds.y + 14, 120, 30), &self.hex(), theme.tokens.text_primary, FontFace::Mono, 13.0);
+        painter.draw_material(
+            bounds,
+            RadiusScale::DEFAULT.panel,
+            MaterialClass::Floating,
+            ElevationToken::MEDIUM,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(bounds.x + 14, bounds.y + 14, 48, 30),
+            8.0,
+            self.color,
+            Some(theme.divider),
+        );
+        painter.draw_text_vcentered(
+            Rect::new(bounds.x + 72, bounds.y + 14, 120, 30),
+            &self.hex(),
+            theme.tokens.text_primary,
+            FontFace::Mono,
+            13.0,
+        );
         // R / G / B bars
-        let channels = [(self.color.r, ColorRgba::rgb(255, 69, 58)), (self.color.g, ColorRgba::rgb(48, 209, 88)), (self.color.b, ColorRgba::rgb(10, 132, 255))];
+        let channels = [
+            (self.color.r, ColorRgba::rgb(255, 69, 58)),
+            (self.color.g, ColorRgba::rgb(48, 209, 88)),
+            (self.color.b, ColorRgba::rgb(10, 132, 255)),
+        ];
         let bw = bounds.width.saturating_sub(28);
         for (i, (val, tint)) in channels.iter().enumerate() {
             let y = bounds.y + 56 + i as i32 * 22;
-            painter.fill_rounded_rect(Rect::new(bounds.x + 14, y, bw, 10), 5.0, theme.track_off, None);
+            painter.fill_rounded_rect(
+                Rect::new(bounds.x + 14, y, bw, 10),
+                5.0,
+                theme.track_off,
+                None,
+            );
             let fw = (bw as f32 * (*val as f32 / 255.0)) as u32;
-            if fw > 0 { painter.fill_rounded_rect(Rect::new(bounds.x + 14, y, fw, 10), 5.0, *tint, None); }
+            if fw > 0 {
+                painter.fill_rounded_rect(Rect::new(bounds.x + 14, y, fw, 10), 5.0, *tint, None);
+            }
         }
         // Swatches
         for (i, sw) in self.swatches.iter().enumerate() {
             let x = bounds.x + 14 + i as i32 * 32;
-            if x + 24 > bounds.right() { break; }
-            painter.fill_rounded_rect(Rect::new(x, bounds.y + 122, 24, 22), 6.0, *sw, Some(theme.divider));
+            if x + 24 > bounds.right() {
+                break;
+            }
+            painter.fill_rounded_rect(
+                Rect::new(x, bounds.y + 122, 24, 22),
+                6.0,
+                *sw,
+                Some(theme.divider),
+            );
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let mut changed = false;
         match event {
             UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
                 let ry = pos.y - ctx.bounds.y;
                 if (50..118).contains(&ry) {
-                    let frac = ((pos.x - (ctx.bounds.x + 14)) as f32 / ctx.bounds.width.saturating_sub(28).max(1) as f32).clamp(0.0, 1.0);
+                    let frac = ((pos.x - (ctx.bounds.x + 14)) as f32
+                        / ctx.bounds.width.saturating_sub(28).max(1) as f32)
+                        .clamp(0.0, 1.0);
                     let byte = (frac * 255.0).round() as u8;
-                    if ry < 72 { self.color.r = byte; } else if ry < 94 { self.color.g = byte; } else { self.color.b = byte; }
+                    if ry < 72 {
+                        self.color.r = byte;
+                    } else if ry < 94 {
+                        self.color.g = byte;
+                    } else {
+                        self.color.b = byte;
+                    }
                     changed = true;
                 } else if ry >= 118 {
                     let idx = ((pos.x - (ctx.bounds.x + 14)).max(0) / 32) as usize;
@@ -679,12 +1382,26 @@ impl Component for ColorPanelComponent {
                     }
                 }
             }
-            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => { self.color.b = self.color.b.saturating_add(16); changed = true; }
-            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => { self.color.b = self.color.b.saturating_sub(16); changed = true; }
+            UiEvent::KeyDown {
+                keycode: keycode::RIGHT,
+                ..
+            } => {
+                self.color.b = self.color.b.saturating_add(16);
+                changed = true;
+            }
+            UiEvent::KeyDown {
+                keycode: keycode::LEFT,
+                ..
+            } => {
+                self.color.b = self.color.b.saturating_sub(16);
+                changed = true;
+            }
             _ => return EventOutcome::Ignored,
         }
         if changed {
-            if let Some(cb) = &mut self.on_change { cb(self.color); }
+            if let Some(cb) = &mut self.on_change {
+                cb(self.color);
+            }
             ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
         }
         EventOutcome::StopPropagation
@@ -717,7 +1434,12 @@ pub struct RadialMenuComponent {
 
 impl RadialMenuComponent {
     pub fn new(items: Vec<RadialMenuItem>) -> Self {
-        Self { items, selected: None, open: true, cancel_command: None }
+        Self {
+            items,
+            selected: None,
+            open: true,
+            cancel_command: None,
+        }
     }
 
     pub fn hit_sector(&self, bounds: Rect, pos: dl_core::Point) -> Option<usize> {
@@ -742,12 +1464,25 @@ impl RadialMenuComponent {
 }
 
 impl Component for RadialMenuComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn is_modal_scope(&self) -> bool { self.open }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn is_modal_scope(&self) -> bool {
+        self.open
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         if !self.open {
             return MeasureResult::new(0, 0);
         }
@@ -755,7 +1490,13 @@ impl Component for RadialMenuComponent {
         MeasureResult::new(d, d)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         if !self.open || self.items.is_empty() {
             return;
         }
@@ -763,18 +1504,38 @@ impl Component for RadialMenuComponent {
         let cx = bounds.x + bounds.width as i32 / 2;
         let cy = bounds.y + bounds.height as i32 / 2;
         let radius = (bounds.width.min(bounds.height) as f32 * 0.34).max(40.0);
-        painter.draw_material(bounds, bounds.width.min(bounds.height) as f32 / 2.0, MaterialClass::Floating, ElevationToken::HIGH);
+        painter.draw_material(
+            bounds,
+            bounds.width.min(bounds.height) as f32 / 2.0,
+            MaterialClass::Floating,
+            ElevationToken::HIGH,
+        );
         let count = self.items.len();
         for (i, item) in self.items.iter().enumerate() {
-            let theta = -std::f32::consts::FRAC_PI_2 + (i as f32 + 0.5) * (std::f32::consts::TAU / count as f32);
+            let theta = -std::f32::consts::FRAC_PI_2
+                + (i as f32 + 0.5) * (std::f32::consts::TAU / count as f32);
             let px = cx + (radius * theta.cos()).round() as i32 - 34;
             let py = cy + (radius * theta.sin()).round() as i32 - 16;
             let pill = Rect::new(px, py, 68, 32);
             let active = self.selected == Some(i);
-            let bg = if active { theme.tokens.accent } else { theme.control_bg };
-            let fg = if active { theme.tokens.accent.on_color() } else { theme.tokens.text_primary };
+            let bg = if active {
+                theme.tokens.accent
+            } else {
+                theme.control_bg
+            };
+            let fg = if active {
+                theme.tokens.accent.on_color()
+            } else {
+                theme.tokens.text_primary
+            };
             painter.fill_rounded_rect(pill, 16.0, bg, Some(theme.divider));
-            painter.draw_text_centered(pill, &item.label, fg, FontFace::SansBold, (env.text_base_px - 1.5).max(10.0));
+            painter.draw_text_centered(
+                pill,
+                &item.label,
+                fg,
+                FontFace::SansBold,
+                (env.text_base_px - 1.5).max(10.0),
+            );
         }
     }
 
@@ -796,7 +1557,8 @@ impl Component for RadialMenuComponent {
                     if let Some(item) = self.items.get(idx) {
                         self.open = false;
                         ctx.emit_command(item.command.clone());
-                        ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                        ctx.dirty
+                            .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                         return EventOutcome::StopPropagation;
                     }
                 }
@@ -804,12 +1566,17 @@ impl Component for RadialMenuComponent {
                 if let Some(ref c) = self.cancel_command {
                     ctx.emit_command(c.clone());
                 }
-                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.dirty
+                    .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
             UiEvent::KeyDown { keycode: code, .. } => match *code {
                 keycode::RIGHT | keycode::DOWN if !self.items.is_empty() => {
-                    self.selected = Some(self.selected.map(|i| (i + 1) % self.items.len()).unwrap_or(0));
+                    self.selected = Some(
+                        self.selected
+                            .map(|i| (i + 1) % self.items.len())
+                            .unwrap_or(0),
+                    );
                     ctx.request_repaint();
                     EventOutcome::StopPropagation
                 }
@@ -824,7 +1591,9 @@ impl Component for RadialMenuComponent {
                         if let Some(item) = self.items.get(idx) {
                             self.open = false;
                             ctx.emit_command(item.command.clone());
-                            ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                            ctx.dirty.insert(
+                                DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                            );
                             return EventOutcome::StopPropagation;
                         }
                     }
@@ -835,7 +1604,8 @@ impl Component for RadialMenuComponent {
                     if let Some(ref c) = self.cancel_command {
                         ctx.emit_command(c.clone());
                     }
-                    ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    ctx.dirty
+                        .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                     EventOutcome::StopPropagation
                 }
                 _ => EventOutcome::Ignored,
@@ -850,7 +1620,10 @@ impl Component for RadialMenuComponent {
         }
         let mut n = A11yNode::new(id.raw(), A11yRole::Menu, "Radial Menu", bounds);
         n.focused = state.focused;
-        n.value_text = self.selected.and_then(|i| self.items.get(i)).map(|it| it.label.clone());
+        n.value_text = self
+            .selected
+            .and_then(|i| self.items.get(i))
+            .map(|it| it.label.clone());
         Some(n)
     }
 }
@@ -858,7 +1631,9 @@ impl Component for RadialMenuComponent {
 #[cfg(test)]
 mod specialized_tests {
     use super::*;
-    use crate::components::{CalendarGridComponent, ComboBoxComponent, FontPickerComponent, MediaControlsComponent};
+    use crate::components::{
+        CalendarGridComponent, ComboBoxComponent, FontPickerComponent, MediaControlsComponent,
+    };
     use crate::runtime::{ComponentTree, Environment, Modifiers, PointerKind};
     use dl_core::{Point, Size};
 
@@ -867,63 +1642,143 @@ mod specialized_tests {
         let mut tree = ComponentTree::new(Environment::default());
         let root = tree.insert(crate::components::StackComponent::column(4));
         tree.set_root(root);
-        let fp = tree.insert(FontPickerComponent::new(vec!["Inter".into(), "JetBrains Mono".into()], 14, false));
-        let cb = tree.insert(ComboBoxComponent::new("Choice", vec!["Alpha".into(), "Beta".into()]));
+        let fp = tree.insert(FontPickerComponent::new(
+            vec!["Inter".into(), "JetBrains Mono".into()],
+            14,
+            false,
+        ));
+        let cb = tree.insert(ComboBoxComponent::new(
+            "Choice",
+            vec!["Alpha".into(), "Beta".into()],
+        ));
         let cal = tree.insert(CalendarGridComponent::new(2024, 2, 28));
         assert_eq!(CalendarGridComponent::days_in_month(2024, 2), 29);
         assert_eq!(CalendarGridComponent::days_in_month(2025, 2), 28);
         let mc = tree.insert(MediaControlsComponent::new("Track 1"));
         let cp = tree.insert(ColorPanelComponent::new(ColorRgba::rgb(10, 20, 30)));
         tree.set_children(root, vec![fp, cb, cal, mc, cp]);
-        assert_eq!(tree.get::<ColorPanelComponent>(cp).unwrap().hex(), "#0A141E");
+        assert_eq!(
+            tree.get::<ColorPanelComponent>(cp).unwrap().hex(),
+            "#0A141E"
+        );
 
         // Trigger keyboard interactions directly on mounted controls.
         tree.set_focus(cal);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::RIGHT, text: None, modifiers: Modifiers::NONE, repeat: false });
-        assert_eq!(tree.get::<CalendarGridComponent>(cal).unwrap().selected_day, 29);
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::RIGHT,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
+        assert_eq!(
+            tree.get::<CalendarGridComponent>(cal).unwrap().selected_day,
+            29
+        );
 
         tree.set_focus(mc);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::SPACE, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::SPACE,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
         assert!(tree.get::<MediaControlsComponent>(mc).unwrap().playing);
 
         tree.set_focus(fp);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::ENTER, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::ENTER,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
         assert!(tree.get::<FontPickerComponent>(fp).unwrap().bold);
 
         tree.set_focus(cp);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::RIGHT, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::RIGHT,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
         assert_eq!(tree.get::<ColorPanelComponent>(cp).unwrap().color.b, 46);
 
         tree.set_focus(cb);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::DOWN, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::DOWN,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
         assert!(tree.get::<ComboBoxComponent>(cb).unwrap().open);
 
         // PrintPanel is a modal dialog; attach directly as active root to verify modal routing.
-        let pp = tree.insert(PrintPanelComponent::new("Doc", vec!["PDF".into(), "Laser".into()]));
+        let pp = tree.insert(PrintPanelComponent::new(
+            "Doc",
+            vec!["PDF".into(), "Laser".into()],
+        ));
         tree.set_root(pp);
         tree.set_focus(pp);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::UP, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::UP,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
         assert_eq!(tree.get::<PrintPanelComponent>(pp).unwrap().copies, 2);
         tree.layout(Size::new(360, 200));
-        assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Print Panel"));
+        assert!(tree
+            .last_a11y_tree
+            .nodes
+            .iter()
+            .any(|n| n.label == "Print Panel"));
         let _ = (PointerKind::Mouse, Point { x: 0, y: 0 });
     }
 
     #[test]
     fn sparkline_radial_menu_clipboard_history_and_dnd_work() {
         let mut tree = ComponentTree::new(Environment::default());
-        let spark = tree.insert(crate::components::SparklineComponent::new("CPU", vec![0.1, 0.5, 0.92]));
-        assert_eq!(tree.get::<crate::components::SparklineComponent>(spark).unwrap().latest_pct(), Some(92));
+        let spark = tree.insert(crate::components::SparklineComponent::new(
+            "CPU",
+            vec![0.1, 0.5, 0.92],
+        ));
+        assert_eq!(
+            tree.get::<crate::components::SparklineComponent>(spark)
+                .unwrap()
+                .latest_pct(),
+            Some(92)
+        );
         let radial = tree.insert(RadialMenuComponent::new(vec![
-            RadialMenuItem { label: "Copy".into(), icon: None, command: CommandId::new("edit.copy") },
-            RadialMenuItem { label: "Paste".into(), icon: None, command: CommandId::new("edit.paste") },
-            RadialMenuItem { label: "Cut".into(), icon: None, command: CommandId::new("edit.cut") },
+            RadialMenuItem {
+                label: "Copy".into(),
+                icon: None,
+                command: CommandId::new("edit.copy"),
+            },
+            RadialMenuItem {
+                label: "Paste".into(),
+                icon: None,
+                command: CommandId::new("edit.paste"),
+            },
+            RadialMenuItem {
+                label: "Cut".into(),
+                icon: None,
+                command: CommandId::new("edit.cut"),
+            },
         ]));
         tree.set_root(radial);
         tree.layout(Size::new(240, 240));
         tree.set_focus(radial);
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::RIGHT, text: None, modifiers: Modifiers::NONE, repeat: false });
-        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::ENTER, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::RIGHT,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
+        tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::ENTER,
+            text: None,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+        });
         let cmds = tree.take_commands();
         assert_eq!(cmds, vec![CommandId::new("edit.copy")]);
         assert!(!tree.get::<RadialMenuComponent>(radial).unwrap().open);
@@ -939,9 +1794,17 @@ mod specialized_tests {
         clip.clear();
         assert!(clip.entries().is_empty());
 
-        let mut dnd = crate::gestures::DragDropSession::begin("file:///a.txt", "text/uri-list", (10, 10), true);
+        let mut dnd = crate::gestures::DragDropSession::begin(
+            "file:///a.txt",
+            "text/uri-list",
+            (10, 10),
+            true,
+        );
         assert!(!dnd.offer_target(1, &["image/png"]));
         assert!(dnd.offer_target(2, &["text/uri-list"]));
-        assert_eq!(dnd.finish(), Some((2, "text/uri-list".into(), "file:///a.txt".into())));
+        assert_eq!(
+            dnd.finish(),
+            Some((2, "text/uri-list".into(), "file:///a.txt".into()))
+        );
     }
 }

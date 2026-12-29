@@ -2,8 +2,8 @@
 //! Declarative Rust composition API with keyed reconciliation built directly
 //! atop `ComponentTree` (zero macros required).
 
-use std::collections::{BTreeMap, HashSet};
 use std::any::TypeId;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::runtime::layout_engine::LayoutStyle;
 use crate::runtime::tree::{Component, ComponentTree, DirtyFlags, NodeId, NodeKey, TreeError};
@@ -83,7 +83,15 @@ impl UiNode {
 
 /// Mounts a declarative `UiNode` subtree into `tree` and returns its root `NodeId`.
 pub fn mount_node(tree: &mut ComponentTree, spec: UiNode) -> NodeId {
-    let UiNode { key, style, visible, enabled, factory, children, .. } = spec;
+    let UiNode {
+        key,
+        style,
+        visible,
+        enabled,
+        factory,
+        children,
+        ..
+    } = spec;
     let id = tree.insert_boxed(factory(), style, key);
     tree.set_node_enabled_visible(id, enabled, visible);
     let mut child_ids = Vec::with_capacity(children.len());
@@ -163,14 +171,26 @@ pub fn reconcile_children(
         let compatible = candidate.filter(|&eid| tree.component_type_id(eid) == Some(spec.type_id));
         let id = if let Some(existing_id) = compatible {
             reused.insert(existing_id);
-            let UiNode { key, style, visible, enabled, factory, updater, children, .. } = spec;
+            let UiNode {
+                key,
+                style,
+                visible,
+                enabled,
+                factory,
+                updater,
+                children,
+                ..
+            } = spec;
             if let Some(upd) = updater {
                 let mut changed = false;
                 let _ = tree.mutate_raw(existing_id, DirtyFlags::NONE, |c| {
                     changed = upd(c);
                 });
                 if changed {
-                    tree.mark_dirty(existing_id, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    tree.mark_dirty(
+                        existing_id,
+                        DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    );
                 }
             } else {
                 tree.replace_component_boxed(existing_id, factory(), style, key)?;
@@ -212,7 +232,7 @@ mod tests {
     use super::*;
     use crate::components::{ButtonComponent, LabelComponent, StackComponent};
     use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
-    use crate::runtime::{Environment, Painter, NodeInteraction};
+    use crate::runtime::{Environment, NodeInteraction, Painter};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -223,15 +243,37 @@ mod tests {
     }
 
     impl Component for LifecycleSpy {
-        fn as_any(&self) -> &dyn std::any::Any { self }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-        fn measure(&mut self, c: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn measure(
+            &mut self,
+            c: LayoutConstraints,
+            _: &[MeasureResult],
+            _: &Environment,
+        ) -> MeasureResult {
             MeasureResult::new(c.min_w.max(10), c.min_h.max(10))
         }
-        fn paint(&self, _: &mut Painter<'_>, _: dl_core::Rect, _: NodeInteraction, _: &Environment) {}
-        fn on_mount(&mut self, _: NodeId, _: &Environment) { self.log.borrow_mut().push(format!("mount:{}", self.tag)); }
-        fn on_update(&mut self, _: NodeId, _: &Environment) { self.log.borrow_mut().push(format!("update:{}", self.tag)); }
-        fn on_unmount(&mut self, _: NodeId) { self.log.borrow_mut().push(format!("unmount:{}", self.tag)); }
+        fn paint(
+            &self,
+            _: &mut Painter<'_>,
+            _: dl_core::Rect,
+            _: NodeInteraction,
+            _: &Environment,
+        ) {
+        }
+        fn on_mount(&mut self, _: NodeId, _: &Environment) {
+            self.log.borrow_mut().push(format!("mount:{}", self.tag));
+        }
+        fn on_update(&mut self, _: NodeId, _: &Environment) {
+            self.log.borrow_mut().push(format!("update:{}", self.tag));
+        }
+        fn on_unmount(&mut self, _: NodeId) {
+            self.log.borrow_mut().push(format!("unmount:{}", self.tag));
+        }
     }
 
     #[test]
@@ -278,7 +320,14 @@ mod tests {
         assert_eq!(tree.get::<LabelComponent>(orig_a).unwrap().text, "A2");
 
         // Remove `a` and `b` -> cleanly unmounted and stale ID rejected.
-        reconcile_children(&mut tree, root, vec![UiNode::new(LabelComponent::new("C")).key("c").update::<LabelComponent>(|_| false)]).unwrap();
+        reconcile_children(
+            &mut tree,
+            root,
+            vec![UiNode::new(LabelComponent::new("C"))
+                .key("c")
+                .update::<LabelComponent>(|_| false)],
+        )
+        .unwrap();
         assert!(!tree.is_alive(orig_a));
         assert!(!tree.is_alive(orig_b));
         assert_eq!(tree.children(root).len(), 1);
@@ -290,9 +339,14 @@ mod tests {
         let mut tree = ComponentTree::new(Environment::default());
         let root = mount_root(
             &mut tree,
-            UiNode::new(StackComponent::column(4))
-                .key("root")
-                .child(UiNode::new(LifecycleSpy { tag: "first", log: Rc::clone(&log), count: 7 }).key("item")),
+            UiNode::new(StackComponent::column(4)).key("root").child(
+                UiNode::new(LifecycleSpy {
+                    tag: "first",
+                    log: Rc::clone(&log),
+                    count: 7,
+                })
+                .key("item"),
+            ),
         )
         .unwrap();
         let orig = tree.find_by_key("item").unwrap();
@@ -316,12 +370,16 @@ mod tests {
         reconcile_children(
             &mut tree,
             root,
-            vec![UiNode::new(LifecycleSpy { tag: "ignored", log: Rc::clone(&log), count: 0 })
-                .key("item")
-                .update::<LifecycleSpy>(|s| {
-                    s.count += 1;
-                    true
-                })],
+            vec![UiNode::new(LifecycleSpy {
+                tag: "ignored",
+                log: Rc::clone(&log),
+                count: 0,
+            })
+            .key("item")
+            .update::<LifecycleSpy>(|s| {
+                s.count += 1;
+                true
+            })],
         )
         .unwrap();
         assert_eq!(tree.find_by_key("item"), Some(orig));
@@ -338,8 +396,14 @@ mod tests {
         let replaced = tree.find_by_key("item").unwrap();
         assert_ne!(replaced, orig);
         assert!(!tree.is_alive(orig));
-        assert_eq!(tree.get::<ButtonComponent>(replaced).unwrap().label, "NowButton");
-        assert_eq!(*log.borrow(), vec!["mount:first", "update:first", "unmount:first"]);
+        assert_eq!(
+            tree.get::<ButtonComponent>(replaced).unwrap().label,
+            "NowButton"
+        );
+        assert_eq!(
+            *log.borrow(),
+            vec!["mount:first", "update:first", "unmount:first"]
+        );
 
         // Nested replacement & stale handle rejection.
         let parent_box = UiNode::new(StackComponent::column(2))
@@ -349,11 +413,20 @@ mod tests {
         let inner_id = tree.find_by_key("inner").unwrap();
         assert!(tree.is_alive(inner_id));
         let wrap_id = tree.find_by_key("wrap").unwrap();
-        reconcile_children(&mut tree, wrap_id, vec![UiNode::new(ButtonComponent::new("btn")).key("inner")]).unwrap();
+        reconcile_children(
+            &mut tree,
+            wrap_id,
+            vec![UiNode::new(ButtonComponent::new("btn")).key("inner")],
+        )
+        .unwrap();
         assert!(!tree.is_alive(inner_id));
         assert!(tree.try_add_child(inner_id, wrap_id).is_err());
         assert!(tree.try_add_child(wrap_id, root).is_err());
-        assert_eq!(tree.try_set_children(root, vec![wrap_id, wrap_id]).unwrap_err(), TreeError::DuplicateChild(wrap_id));
+        assert_eq!(
+            tree.try_set_children(root, vec![wrap_id, wrap_id])
+                .unwrap_err(),
+            TreeError::DuplicateChild(wrap_id)
+        );
         assert_eq!(tree.children(root), vec![wrap_id]);
     }
 }

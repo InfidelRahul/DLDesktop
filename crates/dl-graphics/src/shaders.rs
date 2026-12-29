@@ -159,7 +159,10 @@ void main() {\n\
 
 #[cfg(test)]
 mod tests {
-    use crate::{DamageTracker, ExternalBufferDesc, BufferFormat, MaterialClass, MaterialTransition, PassKind, RenderGraph, RenderMetrics, RenderPass};
+    use crate::{
+        BufferFormat, DamageTracker, ExternalBufferDesc, MaterialClass, MaterialTransition,
+        PassKind, RenderGraph, RenderMetrics, RenderPass,
+    };
     use dl_core::{MaterialPolicy, PlatformCapabilities, Rect, ThemeMode};
 
     #[test]
@@ -186,18 +189,35 @@ mod tests {
     fn render_graph_inserts_blur_only_when_glass_present() {
         let vp = Rect::new(0, 0, 1280, 720);
         let mut g_solid = RenderGraph::default();
-        g_solid.push(RenderPass { kind: PassKind::Wallpaper, bounds: vp });
-        g_solid.push(RenderPass { kind: PassKind::ChromeOverlay, bounds: Rect::new(0, 0, 1280, 32) });
+        g_solid.push(RenderPass {
+            kind: PassKind::Wallpaper,
+            bounds: vp,
+        });
+        g_solid.push(RenderPass {
+            kind: PassKind::ChromeOverlay,
+            bounds: Rect::new(0, 0, 1280, 32),
+        });
         g_solid.finalize(vp);
         assert!(!g_solid.needs_backdrop_blur());
         assert_eq!(g_solid.passes().len(), 2);
 
         let mut g_glass = RenderGraph::default();
-        g_glass.push(RenderPass { kind: PassKind::Wallpaper, bounds: vp });
-        g_glass.push(RenderPass { kind: PassKind::GlassSurface { class: MaterialClass::Frosted }, bounds: Rect::new(100, 640, 400, 60) });
+        g_glass.push(RenderPass {
+            kind: PassKind::Wallpaper,
+            bounds: vp,
+        });
+        g_glass.push(RenderPass {
+            kind: PassKind::GlassSurface {
+                class: MaterialClass::Frosted,
+            },
+            bounds: Rect::new(100, 640, 400, 60),
+        });
         g_glass.finalize(vp);
         assert!(g_glass.needs_backdrop_blur());
-        assert!(matches!(g_glass.passes()[1].kind, PassKind::BackdropBlur { downscale: 2 }));
+        assert!(matches!(
+            g_glass.passes()[1].kind,
+            PassKind::BackdropBlur { downscale: 2 }
+        ));
     }
 
     #[test]
@@ -218,7 +238,25 @@ mod tests {
         m.record_zero_copy_import();
         m.record_shm_upload();
         assert!((m.zero_copy_ratio() - 0.5).abs() < 0.001);
-        assert!(ExternalBufferDesc { width: 100, height: 100, stride_bytes: 400, format: BufferFormat::Rgba8888, modifier: None, planes: 1 }.validate().is_ok());
-        assert!(ExternalBufferDesc { width: 100, height: 100, stride_bytes: 100, format: BufferFormat::Rgba8888, modifier: None, planes: 1 }.validate().is_err());
+        assert!(ExternalBufferDesc {
+            width: 100,
+            height: 100,
+            stride_bytes: 400,
+            format: BufferFormat::Rgba8888,
+            modifier: None,
+            planes: 1
+        }
+        .validate()
+        .is_ok());
+        assert!(ExternalBufferDesc {
+            width: 100,
+            height: 100,
+            stride_bytes: 100,
+            format: BufferFormat::Rgba8888,
+            modifier: None,
+            planes: 1
+        }
+        .validate()
+        .is_err());
     }
 }

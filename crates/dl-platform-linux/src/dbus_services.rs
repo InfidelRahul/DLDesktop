@@ -85,7 +85,11 @@ impl NetworkService for LinuxDbusNetworkService {
                 "/org/freedesktop/NetworkManager",
                 Some("org.freedesktop.DBus.Properties"),
                 "Set",
-                &("org.freedesktop.NetworkManager", "WirelessEnabled", Value::Bool(enabled)),
+                &(
+                    "org.freedesktop.NetworkManager",
+                    "WirelessEnabled",
+                    Value::Bool(enabled),
+                ),
             );
             if res.is_ok() {
                 return Ok(());
@@ -225,7 +229,9 @@ impl PowerService for LinuxDbusPowerService {
 /// Checks whether `org.freedesktop.PolicyKit1.Authority` is reachable on the system bus.
 pub fn check_polkit_authority() -> ServiceResult<bool> {
     let Some(conn) = system_bus() else {
-        return Err(ServiceError::Unsupported("system DBus unavailable for PolicyKit1".into()));
+        return Err(ServiceError::Unsupported(
+            "system DBus unavailable for PolicyKit1".into(),
+        ));
     };
     let reply = conn
         .call_method(

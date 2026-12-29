@@ -280,7 +280,11 @@ impl PresetTransaction {
         if candidate.logical_size.width < 320 || candidate.logical_size.height < 240 {
             return Err("logical workspace smaller than minimum 320x240");
         }
-        Ok(Self { previous, candidate, committed: false })
+        Ok(Self {
+            previous,
+            candidate,
+            committed: false,
+        })
     }
 
     pub fn commit(&mut self) -> OutputInfo {
@@ -301,10 +305,22 @@ mod tests {
     #[test]
     fn preset_transaction_rolls_back_and_rejects_invalid() {
         let prev = DisplayPreset::Standard720.output_info(
-            1, 2560, 1440, DisplayScaleOverride::Auto, 60_000, Rotation::Normal, Insets::zero(),
+            1,
+            2560,
+            1440,
+            DisplayScaleOverride::Auto,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
         );
         let next = DisplayPreset::Standard720.output_info(
-            1, 2560, 1440, DisplayScaleOverride::Scale150, 60_000, Rotation::Normal, Insets::zero(),
+            1,
+            2560,
+            1440,
+            DisplayScaleOverride::Scale150,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
         );
         let mut tx = PresetTransaction::begin(prev, next).unwrap();
         assert_eq!(tx.rollback(), prev);
@@ -319,23 +335,64 @@ mod tests {
     #[test]
     fn required_hidpi_3168x1440_and_2376x1080_share_1584x720_logical() {
         let p = DisplayPreset::Standard720;
-        let qhd = p.output_info(1, 3168, 1440, DisplayScaleOverride::Auto, 144_000, Rotation::Normal, Insets::zero());
+        let qhd = p.output_info(
+            1,
+            3168,
+            1440,
+            DisplayScaleOverride::Auto,
+            144_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         assert_eq!(qhd.physical_size, Size::new(3168, 1440));
         assert_eq!(qhd.logical_size, Size::new(1584, 720));
         assert_eq!(qhd.scale_120, 240); // 2.0x
 
-        let fhd = p.output_info(1, 2376, 1080, DisplayScaleOverride::Auto, 120_000, Rotation::Normal, Insets::zero());
+        let fhd = p.output_info(
+            1,
+            2376,
+            1080,
+            DisplayScaleOverride::Auto,
+            120_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         assert_eq!(fhd.physical_size, Size::new(2376, 1080));
         assert_eq!(fhd.logical_size, Size::new(1584, 720));
         assert_eq!(fhd.scale_120, 180); // 1.5x
 
-        assert!(qhd.differs_from(fhd), "same-aspect transition must still trigger reconfiguration");
+        assert!(
+            qhd.differs_from(fhd),
+            "same-aspect transition must still trigger reconfiguration"
+        );
 
         // Portrait equivalents
-        let qhd_p = p.output_info(1, 1440, 3168, DisplayScaleOverride::Auto, 144_000, Rotation::Normal, Insets::zero());
-        let fhd_p = p.output_info(1, 1080, 2376, DisplayScaleOverride::Auto, 120_000, Rotation::Normal, Insets::zero());
-        assert_eq!((qhd_p.logical_size, qhd_p.scale_120), (Size::new(720, 1584), 240));
-        assert_eq!((fhd_p.logical_size, fhd_p.scale_120), (Size::new(720, 1584), 180));
+        let qhd_p = p.output_info(
+            1,
+            1440,
+            3168,
+            DisplayScaleOverride::Auto,
+            144_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let fhd_p = p.output_info(
+            1,
+            1080,
+            2376,
+            DisplayScaleOverride::Auto,
+            120_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        assert_eq!(
+            (qhd_p.logical_size, qhd_p.scale_120),
+            (Size::new(720, 1584), 240)
+        );
+        assert_eq!(
+            (fhd_p.logical_size, fhd_p.scale_120),
+            (Size::new(720, 1584), 180)
+        );
     }
 
     #[test]
@@ -350,16 +407,35 @@ mod tests {
             (DisplayScaleOverride::Scale300, 360),
         ] {
             assert_eq!(DisplayScaleOverride::from_id(ov.id()), ov);
-            let out = DisplayPreset::Standard720.output_info(1, 3000, 1500, ov, 60_000, Rotation::Normal, Insets::zero());
+            let out = DisplayPreset::Standard720.output_info(
+                1,
+                3000,
+                1500,
+                ov,
+                60_000,
+                Rotation::Normal,
+                Insets::zero(),
+            );
             assert_eq!(out.scale_120, expected_120);
         }
-        assert_eq!(DisplayScaleOverride::from_id(255), DisplayScaleOverride::Auto);
+        assert_eq!(
+            DisplayScaleOverride::from_id(255),
+            DisplayScaleOverride::Auto
+        );
         assert_eq!(validate_scale_120(0), None);
         assert_eq!(validate_scale_120(999), None);
         assert_eq!(validate_scale_120(180), Some(180));
 
         // Zero/tiny dimensions clamp safely without panic or division by zero.
-        let tiny = DisplayPreset::Standard720.output_info(1, 0, 0, DisplayScaleOverride::Auto, 0, Rotation::Normal, Insets::zero());
+        let tiny = DisplayPreset::Standard720.output_info(
+            1,
+            0,
+            0,
+            DisplayScaleOverride::Auto,
+            0,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         assert_eq!(tiny.physical_size, Size::new(320, 240));
         assert!(tiny.scale_120 >= 60);
         assert!(tiny.refresh_mhz >= 30_000);
@@ -382,14 +458,41 @@ mod tests {
             seen.push(sz);
         }
         assert_eq!(DisplayPreset::Standard720.id(), 0);
-        assert_eq!(DisplayPreset::Compact540.output_geometry(1440, 3168).0, Size::new(540, 1188));
-        assert_eq!(DisplayPreset::Standard720.output_geometry(1440, 3168).0, Size::new(720, 1584));
-        assert_eq!(DisplayPreset::Fhd1080.output_geometry(1440, 3168).0, Size::new(1080, 2376));
-        assert_eq!(DisplayPreset::Res15K.output_geometry(1440, 3168).0, Size::new(1200, 2640));
-        assert_eq!(DisplayPreset::Res2K.output_geometry(1440, 3168).0, Size::new(1440, 3168));
-        assert_eq!(DisplayPreset::Res25K.output_geometry(1440, 3168).0, Size::new(1600, 3520));
-        assert_eq!(DisplayPreset::Res3K.output_geometry(1440, 3168).0, Size::new(1800, 3960));
-        assert_eq!(DisplayPreset::Res4K.output_geometry(1440, 3168).0, Size::new(2160, 4752));
-        assert_eq!(DisplayPreset::Native.output_geometry(1440, 3168), (Size::new(1440, 3168), 120));
+        assert_eq!(
+            DisplayPreset::Compact540.output_geometry(1440, 3168).0,
+            Size::new(540, 1188)
+        );
+        assert_eq!(
+            DisplayPreset::Standard720.output_geometry(1440, 3168).0,
+            Size::new(720, 1584)
+        );
+        assert_eq!(
+            DisplayPreset::Fhd1080.output_geometry(1440, 3168).0,
+            Size::new(1080, 2376)
+        );
+        assert_eq!(
+            DisplayPreset::Res15K.output_geometry(1440, 3168).0,
+            Size::new(1200, 2640)
+        );
+        assert_eq!(
+            DisplayPreset::Res2K.output_geometry(1440, 3168).0,
+            Size::new(1440, 3168)
+        );
+        assert_eq!(
+            DisplayPreset::Res25K.output_geometry(1440, 3168).0,
+            Size::new(1600, 3520)
+        );
+        assert_eq!(
+            DisplayPreset::Res3K.output_geometry(1440, 3168).0,
+            Size::new(1800, 3960)
+        );
+        assert_eq!(
+            DisplayPreset::Res4K.output_geometry(1440, 3168).0,
+            Size::new(2160, 4752)
+        );
+        assert_eq!(
+            DisplayPreset::Native.output_geometry(1440, 3168),
+            (Size::new(1440, 3168), 120)
+        );
     }
 }

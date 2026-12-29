@@ -102,7 +102,11 @@ impl PresenterCaps {
     /// Never reports zero-copy merely because an import extension exists: the client
     /// must actually supply a GPU buffer, and `DirectZeroCopy` additionally requires
     /// direct scanout without composition.
-    pub fn classify_buffer_path(&self, has_client_gpu_buffer: bool, direct_scanout: bool) -> ZeroCopyPathClass {
+    pub fn classify_buffer_path(
+        &self,
+        has_client_gpu_buffer: bool,
+        direct_scanout: bool,
+    ) -> ZeroCopyPathClass {
         let can_import = self.dmabuf_import || self.external_gpu_buffer_interop;
         if direct_scanout && has_client_gpu_buffer && can_import {
             ZeroCopyPathClass::DirectZeroCopy
@@ -129,23 +133,50 @@ mod tests {
             explicit_sync: true,
             format_count: 2,
         };
-        assert_eq!(gpu_caps.classify_buffer_path(true, true), ZeroCopyPathClass::DirectZeroCopy);
-        assert_eq!(gpu_caps.classify_buffer_path(true, false), ZeroCopyPathClass::GpuImportNoCpuCopy);
+        assert_eq!(
+            gpu_caps.classify_buffer_path(true, true),
+            ZeroCopyPathClass::DirectZeroCopy
+        );
+        assert_eq!(
+            gpu_caps.classify_buffer_path(true, false),
+            ZeroCopyPathClass::GpuImportNoCpuCopy
+        );
         // Host supports import, yet client submitted wl_shm CPU pixels -> CpuCopy, never zero-copy.
-        assert_eq!(gpu_caps.classify_buffer_path(false, false), ZeroCopyPathClass::CpuCopy);
-        assert_eq!(gpu_caps.classify_buffer_path(false, true), ZeroCopyPathClass::CpuCopy);
+        assert_eq!(
+            gpu_caps.classify_buffer_path(false, false),
+            ZeroCopyPathClass::CpuCopy
+        );
+        assert_eq!(
+            gpu_caps.classify_buffer_path(false, true),
+            ZeroCopyPathClass::CpuCopy
+        );
 
         let ext_caps = PresenterCaps {
             external_gpu_buffer_interop: true,
             explicit_sync: true,
             ..Default::default()
         };
-        assert_eq!(ext_caps.classify_buffer_path(true, false), ZeroCopyPathClass::GpuImportNoCpuCopy);
-        assert_eq!(ext_caps.classify_buffer_path(false, false), ZeroCopyPathClass::CpuCopy);
+        assert_eq!(
+            ext_caps.classify_buffer_path(true, false),
+            ZeroCopyPathClass::GpuImportNoCpuCopy
+        );
+        assert_eq!(
+            ext_caps.classify_buffer_path(false, false),
+            ZeroCopyPathClass::CpuCopy
+        );
 
         let shm_only = PresenterCaps::default();
-        assert_eq!(shm_only.classify_buffer_path(false, false), ZeroCopyPathClass::CpuCopy);
-        assert_eq!(shm_only.classify_buffer_path(true, false), ZeroCopyPathClass::Unsupported);
-        assert_eq!(shm_only.classify_buffer_path(true, true), ZeroCopyPathClass::Unsupported);
+        assert_eq!(
+            shm_only.classify_buffer_path(false, false),
+            ZeroCopyPathClass::CpuCopy
+        );
+        assert_eq!(
+            shm_only.classify_buffer_path(true, false),
+            ZeroCopyPathClass::Unsupported
+        );
+        assert_eq!(
+            shm_only.classify_buffer_path(true, true),
+            ZeroCopyPathClass::Unsupported
+        );
     }
 }

@@ -99,7 +99,9 @@ pub fn parse_vm_rss_kb(status_text: &str) -> u64 {
 pub fn sort_procs(procs: &mut [ProcEntry], sort: ProcSort) {
     match sort {
         ProcSort::Pid => procs.sort_by_key(|p| p.pid),
-        ProcSort::Rss => procs.sort_by(|a, b| b.rss_kb.cmp(&a.rss_kb).then_with(|| a.pid.cmp(&b.pid))),
+        ProcSort::Rss => {
+            procs.sort_by(|a, b| b.rss_kb.cmp(&a.rss_kb).then_with(|| a.pid.cmp(&b.pid)))
+        }
         ProcSort::Name => procs.sort_by(|a, b| {
             a.comm
                 .to_ascii_lowercase()
@@ -111,7 +113,11 @@ pub fn sort_procs(procs: &mut [ProcEntry], sort: ProcSort) {
 
 pub fn parse_cpu_stat(text: &str) -> Option<CpuSample> {
     let line = text.lines().find(|l| l.starts_with("cpu "))?;
-    let vals: Vec<u64> = line.split_whitespace().skip(1).filter_map(|s| s.parse().ok()).collect();
+    let vals: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|s| s.parse().ok())
+        .collect();
     if vals.len() < 4 {
         return None;
     }
@@ -169,7 +175,10 @@ pub fn parse_net_dev(text: &str) -> Option<NetStats> {
             found = true;
         }
     }
-    found.then_some(NetStats { rx_bytes: rx_total, tx_bytes: tx_total })
+    found.then_some(NetStats {
+        rx_bytes: rx_total,
+        tx_bytes: tx_total,
+    })
 }
 
 pub fn read_disk_stats(path: &str) -> Option<DiskStats> {
@@ -180,10 +189,17 @@ pub fn read_disk_stats(path: &str) -> Option<DiskStats> {
         return None;
     }
     let st = unsafe { buf.assume_init() };
-    let block = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
+    let block = if st.f_frsize > 0 {
+        st.f_frsize as u64
+    } else {
+        st.f_bsize as u64
+    };
     let total_bytes = (st.f_blocks as u64).saturating_mul(block);
     let free_bytes = (st.f_bavail as u64).saturating_mul(block);
-    (total_bytes > 0).then_some(DiskStats { total_bytes, free_bytes })
+    (total_bytes > 0).then_some(DiskStats {
+        total_bytes,
+        free_bytes,
+    })
 }
 
 pub fn format_bytes_short(bytes: u64) -> String {
@@ -203,15 +219,21 @@ pub fn format_bytes_short(bytes: u64) -> String {
 }
 
 pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
-    let curr_cpu = fs::read_to_string("/proc/stat").ok().and_then(|s| parse_cpu_stat(&s));
+    let curr_cpu = fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|s| parse_cpu_stat(&s));
     let cpu_pct = match (*prev_cpu, curr_cpu) {
         (Some(p), Some(c)) => Some(cpu_percent(p, c)),
         _ => None,
     };
     *prev_cpu = curr_cpu;
 
-    let mem = fs::read_to_string("/proc/meminfo").ok().and_then(|s| parse_meminfo(&s));
-    let net = fs::read_to_string("/proc/net/dev").ok().and_then(|s| parse_net_dev(&s));
+    let mem = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_meminfo(&s));
+    let net = fs::read_to_string("/proc/net/dev")
+        .ok()
+        .and_then(|s| parse_net_dev(&s));
     let disk = read_disk_stats("/");
     let loadavg = fs::read_to_string("/proc/loadavg")
         .ok()
@@ -244,7 +266,15 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
     }
     sort_procs(&mut procs, ProcSort::Pid);
 
-    SystemSnapshot { cpu_pct, mem, net, disk, loadavg, uptime_secs, top_procs: procs }
+    SystemSnapshot {
+        cpu_pct,
+        mem,
+        net,
+        disk,
+        loadavg,
+        uptime_secs,
+        top_procs: procs,
+    }
 }
 
 const CMD_CYCLE_SORT: &str = "monitor.cycle_sort";
@@ -339,7 +369,8 @@ impl MonitorApp {
         }
         if let Some(m) = &snap.mem {
             if m.total_kb > 0 {
-                let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64) * 100.0)
+                let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64)
+                    * 100.0)
                     .round()
                     .clamp(0.0, 100.0) as u8;
                 push_history(&mut mem_history, pct);
@@ -371,7 +402,12 @@ impl MonitorApp {
             .and_then(|pid| self.snap.top_procs.iter().find(|p| p.pid == pid))
             .or_else(|| self.snap.top_procs.first());
         match found {
-            Some(p) => format!("Selected PID {} · {} · RSS {}", p.pid, p.comm, format_bytes_short(p.rss_kb.saturating_mul(1024))),
+            Some(p) => format!(
+                "Selected PID {} · {} · RSS {}",
+                p.pid,
+                p.comm,
+                format_bytes_short(p.rss_kb.saturating_mul(1024))
+            ),
             None => "No accessible processes".into(),
         }
     }
@@ -391,8 +427,15 @@ impl MonitorApp {
         match &self.snap.mem {
             Some(m) => {
                 let used = m.total_kb.saturating_sub(m.available_kb);
-                let frac = if m.total_kb == 0 { 0.0 } else { used as f32 / m.total_kb as f32 };
-                (format!("Memory   {} / {} MB", used / 1024, m.total_kb / 1024), frac)
+                let frac = if m.total_kb == 0 {
+                    0.0
+                } else {
+                    used as f32 / m.total_kb as f32
+                };
+                (
+                    format!("Memory   {} / {} MB", used / 1024, m.total_kb / 1024),
+                    frac,
+                )
             }
             None => ("Memory   N/A".into(), 0.0),
         }
@@ -400,23 +443,44 @@ impl MonitorApp {
 
     fn meta_text(&self) -> String {
         let disk = match self.snap.disk {
-            Some(d) => format!("Storage {} / {}", format_bytes_short(d.total_bytes.saturating_sub(d.free_bytes)), format_bytes_short(d.total_bytes)),
+            Some(d) => format!(
+                "Storage {} / {}",
+                format_bytes_short(d.total_bytes.saturating_sub(d.free_bytes)),
+                format_bytes_short(d.total_bytes)
+            ),
             None => "Storage N/A".into(),
         };
         let net = match self.snap.net {
-            Some(n) => format!("RX {} TX {}", format_bytes_short(n.rx_bytes), format_bytes_short(n.tx_bytes)),
+            Some(n) => format!(
+                "RX {} TX {}",
+                format_bytes_short(n.rx_bytes),
+                format_bytes_short(n.tx_bytes)
+            ),
             None => "Net N/A".into(),
         };
         let load = self.snap.loadavg.as_deref().unwrap_or("N/A");
-        let up = self.snap.uptime_secs.map(|u| format!("{u}s")).unwrap_or_else(|| "N/A".into());
-        format!("{disk}  ·  {net}  ·  GPU {}  ·  Load {load}  ·  Up {up}", self.gpu_label)
+        let up = self
+            .snap
+            .uptime_secs
+            .map(|u| format!("{u}s"))
+            .unwrap_or_else(|| "N/A".into());
+        format!(
+            "{disk}  ·  {net}  ·  GPU {}  ·  Load {load}  ·  Up {up}",
+            self.gpu_label
+        )
     }
 
     fn proc_rows(&self) -> Vec<Vec<String>> {
         self.snap
             .top_procs
             .iter()
-            .map(|p| vec![p.pid.to_string(), format_bytes_short(p.rss_kb.saturating_mul(1024)), p.comm.clone()])
+            .map(|p| {
+                vec![
+                    p.pid.to_string(),
+                    format_bytes_short(p.rss_kb.saturating_mul(1024)),
+                    p.comm.clone(),
+                ]
+            })
             .collect()
     }
 
@@ -428,7 +492,8 @@ impl MonitorApp {
         }
         if let Some(m) = &self.snap.mem {
             if m.total_kb > 0 {
-                let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64) * 100.0)
+                let pct = ((m.total_kb.saturating_sub(m.available_kb) as f64 / m.total_kb as f64)
+                    * 100.0)
                     .round()
                     .clamp(0.0, 100.0) as u8;
                 push_history(&mut self.mem_history, pct);
@@ -437,7 +502,9 @@ impl MonitorApp {
     }
 
     fn sync_ui(&mut self, ctx: &mut AppContext) {
-        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else { return };
+        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
+            return;
+        };
         let cpu_t = self.cpu_text();
         let cpu_f = self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0;
         let cpu_hist = Self::history_samples(&self.cpu_history);
@@ -454,20 +521,64 @@ impl MonitorApp {
             ProcSort::Name => Some((2, SortOrder::Ascending)),
         };
         if let Some(win) = ctx.window_mut(wid) {
-            win.tree.update::<LabelComponent, _>(nodes.cpu_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = cpu_t);
-            win.tree.update::<ProgressBarComponent, _>(nodes.cpu_bar, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.fraction = cpu_f);
-            win.tree.update::<SparklineComponent, _>(nodes.cpu_spark, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |s| s.samples = cpu_hist);
-            win.tree.update::<LabelComponent, _>(nodes.mem_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = mem_t);
-            win.tree.update::<ProgressBarComponent, _>(nodes.mem_bar, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.fraction = mem_f);
-            win.tree.update::<SparklineComponent, _>(nodes.mem_spark, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |s| s.samples = mem_hist);
-            win.tree.update::<LabelComponent, _>(nodes.meta_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = meta_t);
-            win.tree.update::<LabelComponent, _>(nodes.detail_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = detail_t);
-            win.tree.update::<ButtonComponent, _>(nodes.interval_btn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.label = int_l);
-            win.tree.update::<ButtonComponent, _>(nodes.sort_btn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.label = sort_l);
-            win.tree.update::<DataTableComponent, _>(nodes.proc_table, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |dt| {
-                dt.rows = rows;
-                dt.sort = sort_col;
-            });
+            win.tree.update::<LabelComponent, _>(
+                nodes.cpu_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = cpu_t,
+            );
+            win.tree.update::<ProgressBarComponent, _>(
+                nodes.cpu_bar,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.fraction = cpu_f,
+            );
+            win.tree.update::<SparklineComponent, _>(
+                nodes.cpu_spark,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |s| s.samples = cpu_hist,
+            );
+            win.tree.update::<LabelComponent, _>(
+                nodes.mem_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = mem_t,
+            );
+            win.tree.update::<ProgressBarComponent, _>(
+                nodes.mem_bar,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.fraction = mem_f,
+            );
+            win.tree.update::<SparklineComponent, _>(
+                nodes.mem_spark,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |s| s.samples = mem_hist,
+            );
+            win.tree.update::<LabelComponent, _>(
+                nodes.meta_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = meta_t,
+            );
+            win.tree.update::<LabelComponent, _>(
+                nodes.detail_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = detail_t,
+            );
+            win.tree.update::<ButtonComponent, _>(
+                nodes.interval_btn,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.label = int_l,
+            );
+            win.tree.update::<ButtonComponent, _>(
+                nodes.sort_btn,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.label = sort_l,
+            );
+            win.tree.update::<DataTableComponent, _>(
+                nodes.proc_table,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |dt| {
+                    dt.rows = rows;
+                    dt.sort = sort_col;
+                },
+            );
             win.mark_dirty();
         }
     }
@@ -475,9 +586,17 @@ impl MonitorApp {
 
 impl Application for MonitorApp {
     fn on_startup(&mut self, ctx: &mut AppContext) {
-        ctx.commands.register_descriptor(CommandDescriptor::new(CMD_CYCLE_SORT, "Cycle Process Sort").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new(CMD_CYCLE_INTERVAL, "Cycle Refresh Interval").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new(CMD_REFRESH, "Refresh Metrics").category("View").shortcut(Shortcut::ctrl(keycode::KEY_R, "R")));
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new(CMD_CYCLE_SORT, "Cycle Process Sort").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new(CMD_CYCLE_INTERVAL, "Cycle Refresh Interval").category("View"),
+        );
+        ctx.commands.register_descriptor(
+            CommandDescriptor::new(CMD_REFRESH, "Refresh Metrics")
+                .category("View")
+                .shortcut(Shortcut::ctrl(keycode::KEY_R, "R")),
+        );
         ctx.menu_bar = MenuBarModel::new().add_menu(
             MenuModel::new("View")
                 .push(MenuNode::action(CMD_REFRESH))
@@ -507,11 +626,27 @@ impl Application for MonitorApp {
         let sort_label = self.sort.label().to_owned();
 
         if let Some(win) = ctx.window_mut(wid) {
-            let root = win.tree.insert(StackComponent::column(10).padding(InsetsPx::all(16)));
-            let hdr = win.tree.insert(StackComponent::row(8).align(MainAlign::SpaceBetween, CrossAlign::Center).specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug, LengthSpec::Hug]));
-            let title = win.tree.insert(LabelComponent::heading("System Monitor", 18.0));
-            let interval_btn = win.tree.insert(ButtonComponent::new(int_label).command(CMD_CYCLE_INTERVAL));
-            let sort_btn = win.tree.insert(ButtonComponent::new(sort_label).command(CMD_CYCLE_SORT));
+            let root = win
+                .tree
+                .insert(StackComponent::column(10).padding(InsetsPx::all(16)));
+            let hdr = win.tree.insert(
+                StackComponent::row(8)
+                    .align(MainAlign::SpaceBetween, CrossAlign::Center)
+                    .specs(vec![
+                        LengthSpec::Grow(1.0),
+                        LengthSpec::Hug,
+                        LengthSpec::Hug,
+                    ]),
+            );
+            let title = win
+                .tree
+                .insert(LabelComponent::heading("System Monitor", 18.0));
+            let interval_btn = win
+                .tree
+                .insert(ButtonComponent::new(int_label).command(CMD_CYCLE_INTERVAL));
+            let sort_btn = win
+                .tree
+                .insert(ButtonComponent::new(sort_label).command(CMD_CYCLE_SORT));
             win.tree.add_child(hdr, title);
             win.tree.add_child(hdr, interval_btn);
             win.tree.add_child(hdr, sort_btn);
@@ -519,8 +654,12 @@ impl Application for MonitorApp {
             let cpu_card = win.tree.insert(SurfaceComponent::card());
             let cpu_stack = win.tree.insert(StackComponent::column(6));
             let cpu_label = win.tree.insert(LabelComponent::new(cpu_t));
-            let cpu_bar = win.tree.insert(ProgressBarComponent::new("CPU Usage", cpu_f));
-            let cpu_spark = win.tree.insert(SparklineComponent::new("CPU History", cpu_hist));
+            let cpu_bar = win
+                .tree
+                .insert(ProgressBarComponent::new("CPU Usage", cpu_f));
+            let cpu_spark = win
+                .tree
+                .insert(SparklineComponent::new("CPU History", cpu_hist));
             win.tree.add_child(cpu_stack, cpu_label);
             win.tree.add_child(cpu_stack, cpu_bar);
             win.tree.add_child(cpu_stack, cpu_spark);
@@ -545,22 +684,37 @@ impl Application for MonitorApp {
 
             let proc_card = win.tree.insert_with_style(
                 SurfaceComponent::card(),
-                LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() },
+                LayoutStyle {
+                    height: LengthSpec::Grow(1.0),
+                    ..LayoutStyle::default()
+                },
                 None,
             );
             let proc_table = win.tree.insert_with_style(
                 DataTableComponent {
                     columns: vec![
-                        TableColumn { title: "PID".into(), width_px: 72 },
-                        TableColumn { title: "RAM".into(), width_px: 92 },
-                        TableColumn { title: "Process".into(), width_px: 260 },
+                        TableColumn {
+                            title: "PID".into(),
+                            width_px: 72,
+                        },
+                        TableColumn {
+                            title: "RAM".into(),
+                            width_px: 92,
+                        },
+                        TableColumn {
+                            title: "Process".into(),
+                            width_px: 260,
+                        },
                     ],
                     rows,
                     sort: Some((1, SortOrder::Descending)),
                     selection: Default::default(),
                     on_sort: None,
                 },
-                LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() },
+                LayoutStyle {
+                    height: LengthSpec::Grow(1.0),
+                    ..LayoutStyle::default()
+                },
                 None,
             );
             win.tree.add_child(proc_card, proc_table);
@@ -573,7 +727,19 @@ impl Application for MonitorApp {
             win.tree.add_child(root, proc_card);
             win.set_root(root);
 
-            self.nodes = Some(MonitorNodes { cpu_label, cpu_bar, cpu_spark, mem_label, mem_bar, mem_spark, meta_label, detail_label, interval_btn, sort_btn, proc_table });
+            self.nodes = Some(MonitorNodes {
+                cpu_label,
+                cpu_bar,
+                cpu_spark,
+                mem_label,
+                mem_bar,
+                mem_spark,
+                meta_label,
+                detail_label,
+                interval_btn,
+                sort_btn,
+                proc_table,
+            });
         }
     }
 
@@ -666,7 +832,9 @@ Inter-|   Receive                                                |  Transmit
         assert_eq!(format_bytes_short(2048), "2K");
         assert_eq!(format_bytes_short(5 * 1024 * 1024), "5.0M");
         assert_eq!(format_bytes_short(3 * 1024 * 1024 * 1024), "3.0G");
-        assert!(read_disk_stats("/").map(|d| d.total_bytes > 0).unwrap_or(true));
+        assert!(read_disk_stats("/")
+            .map(|d| d.total_bytes > 0)
+            .unwrap_or(true));
     }
 
     #[test]
@@ -674,9 +842,21 @@ Inter-|   Receive                                                |  Transmit
         assert_eq!(parse_vm_rss_kb("Name:\tsh\nVmRSS:\t   12345 kB\n"), 12_345);
         assert_eq!(parse_vm_rss_kb("Name:\tkthread\n"), 0);
         let mut procs = vec![
-            ProcEntry { pid: 20, comm: "zeta".into(), rss_kb: 100 },
-            ProcEntry { pid: 5, comm: "alpha".into(), rss_kb: 4000 },
-            ProcEntry { pid: 12, comm: "beta".into(), rss_kb: 800 },
+            ProcEntry {
+                pid: 20,
+                comm: "zeta".into(),
+                rss_kb: 100,
+            },
+            ProcEntry {
+                pid: 5,
+                comm: "alpha".into(),
+                rss_kb: 4000,
+            },
+            ProcEntry {
+                pid: 12,
+                comm: "beta".into(),
+                rss_kb: 800,
+            },
         ];
         sort_procs(&mut procs, ProcSort::Rss);
         assert_eq!(procs[0].pid, 5);
@@ -698,7 +878,11 @@ Inter-|   Receive                                                |  Transmit
         let mut h_test = TestHarness::new(MonitorApp::new(), Size::new(620, 560));
         let wid = h_test.runtime.ctx.active_window().unwrap();
         assert_eq!(h_test.runtime.app.refresh_interval_ms(), 1000);
-        assert!(h_test.runtime.app.on_command(&mut h_test.runtime.ctx, wid, &CommandId::new(CMD_CYCLE_INTERVAL)));
+        assert!(h_test.runtime.app.on_command(
+            &mut h_test.runtime.ctx,
+            wid,
+            &CommandId::new(CMD_CYCLE_INTERVAL)
+        ));
         assert_eq!(h_test.runtime.app.refresh_interval_ms(), 2000);
         assert!(!probe_gpu_label().is_empty());
         assert!(!h_test.render().is_empty());

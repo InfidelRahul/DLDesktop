@@ -82,11 +82,33 @@ pub fn draw_data_table(
         };
         let bold = FontAtlas::for_face(FontFace::SansBold);
         let hy = bold.centered_text_y(rect.y * s, hdr_h * s as u32, 11.0 * sf);
-        canvas.draw_text_ttf(hx * s, hy, &format!("{}{arrow}", col.title), theme.tokens.text_secondary, FontFace::SansBold, 11.0 * sf, Some(col.width_px * s as u32));
-        hdr_hits.push(HitEntry { rect: cr, action: ci });
+        canvas.draw_text_ttf(
+            hx * s,
+            hy,
+            &format!("{}{arrow}", col.title),
+            theme.tokens.text_secondary,
+            FontFace::SansBold,
+            11.0 * sf,
+            Some(col.width_px * s as u32),
+        );
+        hdr_hits.push(HitEntry {
+            rect: cr,
+            action: ci,
+        });
         hx += col.width_px as i32;
     }
-    canvas.fill_rect(sr(Rect::new(rect.x + 8, rect.y + hdr_h as i32, rect.width.saturating_sub(16), 1), s), theme.divider);
+    canvas.fill_rect(
+        sr(
+            Rect::new(
+                rect.x + 8,
+                rect.y + hdr_h as i32,
+                rect.width.saturating_sub(16),
+                1,
+            ),
+            s,
+        ),
+        theme.divider,
+    );
 
     let sans = FontAtlas::for_face(FontFace::Sans);
     let mut y = rect.y + hdr_h as i32 + 2;
@@ -97,7 +119,15 @@ pub fn draw_data_table(
         if selection.contains(ri) {
             let ac = theme.tokens.accent;
             canvas.fill_rounded_rect(
-                sr(Rect::new(rect.x + 6, y, rect.width.saturating_sub(12), row_h.saturating_sub(2)), s),
+                sr(
+                    Rect::new(
+                        rect.x + 6,
+                        y,
+                        rect.width.saturating_sub(12),
+                        row_h.saturating_sub(2),
+                    ),
+                    s,
+                ),
                 7.0 * sf,
                 ColorRgba::rgba(ac.r, ac.g, ac.b, 50),
                 None,
@@ -107,7 +137,15 @@ pub fn draw_data_table(
         let cy = sans.centered_text_y(y * s, row_h * s as u32, 11.5 * sf);
         for (ci, col) in columns.iter().enumerate() {
             if let Some(cell) = row.get(ci) {
-                canvas.draw_text_ttf(cx * s, cy, cell, theme.tokens.text_primary, FontFace::Sans, 11.5 * sf, Some(col.width_px.saturating_sub(6) * s as u32));
+                canvas.draw_text_ttf(
+                    cx * s,
+                    cy,
+                    cell,
+                    theme.tokens.text_primary,
+                    FontFace::Sans,
+                    11.5 * sf,
+                    Some(col.width_px.saturating_sub(6) * s as u32),
+                );
             }
             cx += col.width_px as i32;
         }

@@ -5,11 +5,11 @@
 //! Linux interfaces (`DRM/KMS`, `libinput`, `XWayland`, `PipeWire`,
 //! `NetworkManager`, `BlueZ`, and XDG Base Directories).
 
-pub mod native;
 #[cfg(feature = "a11y-dbus")]
 pub mod a11y_dbus;
 #[cfg(feature = "a11y-dbus")]
 pub mod dbus_services;
+pub mod native;
 #[cfg(feature = "services")]
 pub mod services;
 pub use native::{
@@ -61,20 +61,24 @@ impl LinuxHostProbe {
         let has_input_devices = !list_matching("/dev/input", "event").is_empty();
         let has_xwayland = find_in_path("Xwayland").is_some();
         let has_pipewire = find_in_path("pipewire").is_some();
-        let has_network_manager = find_in_path("NetworkManager").is_some()
-            || Path::new("/run/NetworkManager").exists();
-        let has_bluez = find_in_path("bluetoothd").is_some() || Path::new("/sys/class/bluetooth").exists();
+        let has_network_manager =
+            find_in_path("NetworkManager").is_some() || Path::new("/run/NetworkManager").exists();
+        let has_bluez =
+            find_in_path("bluetoothd").is_some() || Path::new("/sys/class/bluetooth").exists();
         let has_battery = has_battery_supply("/sys/class/power_supply");
-        let has_polkit = find_in_path("pkexec").is_some() || Path::new("/usr/lib/polkit-1").exists();
+        let has_polkit =
+            find_in_path("pkexec").is_some() || Path::new("/usr/lib/polkit-1").exists();
         let has_xdg_portal = Path::new("/usr/libexec/xdg-desktop-portal").exists()
             || Path::new("/usr/lib/xdg-desktop-portal").exists();
-        let has_seat_mgr = Path::new("/run/seatd.sock").exists()
-            || Path::new("/run/systemd/seats").exists();
+        let has_seat_mgr =
+            Path::new("/run/seatd.sock").exists() || Path::new("/run/systemd/seats").exists();
         let config_dir = xdg_config_dir();
         let runtime_dir = env::var_os("XDG_RUNTIME_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
-        let session_bus = env::var("DBUS_SESSION_BUS_ADDRESS").ok().filter(|s| !s.is_empty());
+        let session_bus = env::var("DBUS_SESSION_BUS_ADDRESS")
+            .ok()
+            .filter(|s| !s.is_empty());
 
         Self {
             drm_cards,
@@ -103,7 +107,10 @@ impl LinuxHostProbe {
     /// backend must confirm those after EGL/DRM negotiation succeeds.
     pub fn to_capabilities(&self) -> PlatformCapabilities {
         let connected_count = self.connected_connectors.len();
-        let has_modes = self.connected_connectors.iter().any(|c| !c.modes.is_empty());
+        let has_modes = self
+            .connected_connectors
+            .iter()
+            .any(|c| !c.modes.is_empty());
         PlatformCapabilities {
             graphics: GraphicsCapabilities {
                 hardware_acceleration: false,
@@ -146,7 +153,10 @@ pub struct LinuxDisplayService {
 
 impl LinuxDisplayService {
     pub fn new(initial: OutputInfo, config_dir: PathBuf) -> Self {
-        Self { current: initial, config_path: config_dir.join("display.toml") }
+        Self {
+            current: initial,
+            config_path: config_dir.join("display.toml"),
+        }
     }
 
     pub fn current(&self) -> OutputInfo {
@@ -172,8 +182,7 @@ impl LinuxDisplayService {
             Rotation::Normal,
             Insets::zero(),
         );
-        let mut tx = PresetTransaction::begin(self.current, candidate)
-            .map_err(|e| e.to_owned())?;
+        let mut tx = PresetTransaction::begin(self.current, candidate).map_err(|e| e.to_owned())?;
         if let Err(err) = apply_output(candidate) {
             self.current = tx.rollback();
             return Err(format!("rolled back display preset: {err}"));
@@ -189,7 +198,9 @@ impl LinuxDisplayService {
         let tmp = self.config_path.with_extension("toml.tmp");
         if let Err(err) = fs::write(&tmp, body).and_then(|_| fs::rename(&tmp, &self.config_path)) {
             self.current = tx.rollback();
-            return Err(format!("rolled back display preset after persist error: {err}"));
+            return Err(format!(
+                "rolled back display preset after persist error: {err}"
+            ));
         }
         self.current = tx.commit();
         Ok(self.current)
@@ -317,12 +328,22 @@ mod tests {
             session_bus: Some(String::from("unix:path=/run/user/1000/bus")),
         };
         let cc = card_only.to_capabilities();
-        assert!(!cc.graphics.hardware_acceleration, "must wait for backend negotiation");
-        assert!(!cc.graphics.dmabuf_import && !cc.graphics.explicit_sync && !cc.graphics.blur_supported);
-        assert!(!cc.display.multiple_outputs, "1 connected connector is single output");
+        assert!(
+            !cc.graphics.hardware_acceleration,
+            "must wait for backend negotiation"
+        );
+        assert!(
+            !cc.graphics.dmabuf_import && !cc.graphics.explicit_sync && !cc.graphics.blur_supported
+        );
+        assert!(
+            !cc.display.multiple_outputs,
+            "1 connected connector is single output"
+        );
         assert!(cc.display.refresh_rate_control);
         assert!(!cc.input.touch && cc.input.keyboard);
-        assert!(cc.system.audio && cc.system.networking && cc.system.battery && cc.system.notifications);
+        assert!(
+            cc.system.audio && cc.system.networking && cc.system.battery && cc.system.notifications
+        );
 
         // Two connected connectors genuinely advertise multiple_outputs.
         let mut dual = card_only;
@@ -341,16 +362,30 @@ mod tests {
         let dir = env::temp_dir().join(format!("dl_linux_disp_svc_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let init = DisplayPreset::Standard720.output_info(
-            1, 2560, 1440, DisplayScaleOverride::Auto, 60_000, Rotation::Normal, Insets::zero(),
+            1,
+            2560,
+            1440,
+            DisplayScaleOverride::Auto,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
         );
         let mut svc = LinuxDisplayService::new(init, dir.clone());
-        let err = svc.apply_preset(DisplayPreset::Standard720, DisplayScaleOverride::Scale200, |_| {
-            Err("simulated compositor rejection".into())
-        });
+        let err = svc.apply_preset(
+            DisplayPreset::Standard720,
+            DisplayScaleOverride::Scale200,
+            |_| Err("simulated compositor rejection".into()),
+        );
         assert!(err.is_err());
         assert_eq!(svc.current(), init, "failed apply must roll back cleanly");
 
-        let ok = svc.apply_preset(DisplayPreset::Standard720, DisplayScaleOverride::Scale150, |_| Ok(())).unwrap();
+        let ok = svc
+            .apply_preset(
+                DisplayPreset::Standard720,
+                DisplayScaleOverride::Scale150,
+                |_| Ok(()),
+            )
+            .unwrap();
         assert_eq!(ok.scale_120, 180);
         assert!(dir.join("display.toml").is_file());
         let _ = fs::remove_dir_all(&dir);

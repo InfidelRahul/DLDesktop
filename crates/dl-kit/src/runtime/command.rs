@@ -37,23 +37,57 @@ impl From<&str> for CommandId {
 /// Standard reusable command IDs shared across DLDesktop applications and menus.
 pub mod std_commands {
     use super::CommandId;
-    pub fn file_new() -> CommandId { CommandId::new("file.new") }
-    pub fn file_open() -> CommandId { CommandId::new("file.open") }
-    pub fn file_save() -> CommandId { CommandId::new("file.save") }
-    pub fn file_save_as() -> CommandId { CommandId::new("file.save_as") }
-    pub fn file_revert() -> CommandId { CommandId::new("file.revert") }
-    pub fn file_close_window() -> CommandId { CommandId::new("window.close") }
-    pub fn edit_undo() -> CommandId { CommandId::new("edit.undo") }
-    pub fn edit_redo() -> CommandId { CommandId::new("edit.redo") }
-    pub fn edit_cut() -> CommandId { CommandId::new("edit.cut") }
-    pub fn edit_copy() -> CommandId { CommandId::new("edit.copy") }
-    pub fn edit_paste() -> CommandId { CommandId::new("edit.paste") }
-    pub fn edit_select_all() -> CommandId { CommandId::new("edit.select_all") }
-    pub fn view_refresh() -> CommandId { CommandId::new("view.refresh") }
-    pub fn view_toggle_theme() -> CommandId { CommandId::new("view.toggle_theme") }
-    pub fn app_quit() -> CommandId { CommandId::new("app.quit") }
-    pub fn app_settings() -> CommandId { CommandId::new("app.settings") }
-    pub fn app_about() -> CommandId { CommandId::new("app.about") }
+    pub fn file_new() -> CommandId {
+        CommandId::new("file.new")
+    }
+    pub fn file_open() -> CommandId {
+        CommandId::new("file.open")
+    }
+    pub fn file_save() -> CommandId {
+        CommandId::new("file.save")
+    }
+    pub fn file_save_as() -> CommandId {
+        CommandId::new("file.save_as")
+    }
+    pub fn file_revert() -> CommandId {
+        CommandId::new("file.revert")
+    }
+    pub fn file_close_window() -> CommandId {
+        CommandId::new("window.close")
+    }
+    pub fn edit_undo() -> CommandId {
+        CommandId::new("edit.undo")
+    }
+    pub fn edit_redo() -> CommandId {
+        CommandId::new("edit.redo")
+    }
+    pub fn edit_cut() -> CommandId {
+        CommandId::new("edit.cut")
+    }
+    pub fn edit_copy() -> CommandId {
+        CommandId::new("edit.copy")
+    }
+    pub fn edit_paste() -> CommandId {
+        CommandId::new("edit.paste")
+    }
+    pub fn edit_select_all() -> CommandId {
+        CommandId::new("edit.select_all")
+    }
+    pub fn view_refresh() -> CommandId {
+        CommandId::new("view.refresh")
+    }
+    pub fn view_toggle_theme() -> CommandId {
+        CommandId::new("view.toggle_theme")
+    }
+    pub fn app_quit() -> CommandId {
+        CommandId::new("app.quit")
+    }
+    pub fn app_settings() -> CommandId {
+        CommandId::new("app.settings")
+    }
+    pub fn app_about() -> CommandId {
+        CommandId::new("app.about")
+    }
 }
 
 /// Keyboard equivalent attached to a command or menu item.
@@ -68,7 +102,10 @@ impl Shortcut {
     pub fn ctrl(keycode: u32, key_label: &str) -> Self {
         Self {
             keycode,
-            modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::NONE
+            },
             display: format!("Ctrl+{key_label}"),
         }
     }
@@ -76,7 +113,11 @@ impl Shortcut {
     pub fn ctrl_shift(keycode: u32, key_label: &str) -> Self {
         Self {
             keycode,
-            modifiers: Modifiers { ctrl: true, shift: true, ..Modifiers::NONE },
+            modifiers: Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::NONE
+            },
             display: format!("Ctrl+Shift+{key_label}"),
         }
     }
@@ -200,7 +241,11 @@ impl CommandRegistry {
         let id = descriptor.id.clone();
         self.entries.insert(
             id,
-            RegisteredCommand { descriptor, enabled_fn: None, handler: None },
+            RegisteredCommand {
+                descriptor,
+                enabled_fn: None,
+                handler: None,
+            },
         );
     }
 
@@ -223,9 +268,9 @@ impl CommandRegistry {
     }
 
     pub fn is_enabled(&self, id: &CommandId) -> bool {
-        self.entries.get(id).is_some_and(|e| {
-            e.descriptor.enabled && e.enabled_fn.as_ref().is_none_or(|p| p())
-        })
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.descriptor.enabled && e.enabled_fn.as_ref().is_none_or(|p| p()))
     }
 
     pub fn descriptor(&self, id: &CommandId) -> Option<CommandDescriptor> {
@@ -352,13 +397,25 @@ mod tests {
             move |_| c_ref.set(c_ref.get() + 1),
         );
         assert_eq!(
-            reg.match_shortcut(keycode::KEY_S, Modifiers { ctrl: true, ..Modifiers::NONE }),
+            reg.match_shortcut(
+                keycode::KEY_S,
+                Modifiers {
+                    ctrl: true,
+                    ..Modifiers::NONE
+                }
+            ),
             Some(save.clone())
         );
-        assert_eq!(reg.execute(&save, &CommandArg::None), CommandDispatchResult::Executed);
+        assert_eq!(
+            reg.execute(&save, &CommandArg::None),
+            CommandDispatchResult::Executed
+        );
         assert_eq!(count.get(), 1);
         reg.set_enabled(&save, false);
-        assert_eq!(reg.execute(&save, &CommandArg::None), CommandDispatchResult::Disabled);
+        assert_eq!(
+            reg.execute(&save, &CommandArg::None),
+            CommandDispatchResult::Disabled
+        );
         assert_eq!(count.get(), 1);
     }
 }

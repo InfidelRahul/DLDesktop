@@ -14,7 +14,9 @@ use crate::runtime::event::{keycode, EventOutcome, EventPhase, PointerButton, Ui
 use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
 use crate::runtime::painter::Painter;
 use crate::runtime::text_input::TextBuffer;
-use crate::runtime::tree::{Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction};
+use crate::runtime::tree::{
+    Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
+};
 use crate::tokens::RadiusScale;
 
 /// Single-line or heading text component with baseline measurement and RTL awareness.
@@ -29,34 +31,93 @@ pub struct LabelComponent {
 
 impl LabelComponent {
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into(), font_size_px: 0.0, bold: false, mono: false, color: None, role: A11yRole::Label }
+        Self {
+            text: text.into(),
+            font_size_px: 0.0,
+            bold: false,
+            mono: false,
+            color: None,
+            role: A11yRole::Label,
+        }
     }
 
     pub fn heading(text: impl Into<String>, px: f32) -> Self {
-        Self { text: text.into(), font_size_px: px, bold: true, mono: false, color: None, role: A11yRole::Heading }
+        Self {
+            text: text.into(),
+            font_size_px: px,
+            bold: true,
+            mono: false,
+            color: None,
+            role: A11yRole::Heading,
+        }
     }
 
     pub fn muted(text: impl Into<String>) -> Self {
-        Self { text: text.into(), font_size_px: 12.0, bold: false, mono: false, color: None, role: A11yRole::Label }
+        Self {
+            text: text.into(),
+            font_size_px: 12.0,
+            bold: false,
+            mono: false,
+            color: None,
+            role: A11yRole::Label,
+        }
     }
 }
 
 impl Component for LabelComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
-        let px = if self.font_size_px > 0.0 { self.font_size_px } else { env.text_base_px };
-        let face = if self.mono { FontFace::Mono } else if self.bold { FontFace::SansBold } else { FontFace::Sans };
-        let w = FontAtlas::for_face(face).measure_width(&self.text, px).ceil() as u32 + 2;
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
+        let px = if self.font_size_px > 0.0 {
+            self.font_size_px
+        } else {
+            env.text_base_px
+        };
+        let face = if self.mono {
+            FontFace::Mono
+        } else if self.bold {
+            FontFace::SansBold
+        } else {
+            FontFace::Sans
+        };
+        let w = FontAtlas::for_face(face)
+            .measure_width(&self.text, px)
+            .ceil() as u32
+            + 2;
         let h = (px * 1.4).ceil() as u32;
         let sz = constraints.clamp(w, h);
         MeasureResult::with_baseline(sz.width, sz.height, (px * 1.05).round() as u32)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
-        let px = if self.font_size_px > 0.0 { self.font_size_px } else { env.text_base_px };
-        let face = if self.mono { FontFace::Mono } else if self.bold { FontFace::SansBold } else { FontFace::Sans };
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
+        let px = if self.font_size_px > 0.0 {
+            self.font_size_px
+        } else {
+            env.text_base_px
+        };
+        let face = if self.mono {
+            FontFace::Mono
+        } else if self.bold {
+            FontFace::SansBold
+        } else {
+            FontFace::Sans
+        };
         let fg = self.color.unwrap_or(painter.theme().tokens.text_primary);
         painter.draw_text_vcentered(bounds, &self.text, fg, face, px);
     }
@@ -80,30 +141,72 @@ pub struct RichTextComponent {
 }
 
 impl Component for RichTextComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
         let mut total_w = 0u32;
         for sp in &self.spans {
-            let face = if sp.mono { FontFace::Mono } else if sp.bold { FontFace::SansBold } else { FontFace::Sans };
-            total_w += FontAtlas::for_face(face).measure_width(&sp.text, env.text_base_px).ceil() as u32;
+            let face = if sp.mono {
+                FontFace::Mono
+            } else if sp.bold {
+                FontFace::SansBold
+            } else {
+                FontFace::Sans
+            };
+            total_w += FontAtlas::for_face(face)
+                .measure_width(&sp.text, env.text_base_px)
+                .ceil() as u32;
         }
         let h = (env.text_base_px * 1.5).ceil() as u32;
         let sz = constraints.clamp(total_w, h);
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let mut x = bounds.x;
         let px = env.text_base_px;
         for sp in &self.spans {
-            let face = if sp.mono { FontFace::Mono } else if sp.bold { FontFace::SansBold } else { FontFace::Sans };
+            let face = if sp.mono {
+                FontFace::Mono
+            } else if sp.bold {
+                FontFace::SansBold
+            } else {
+                FontFace::Sans
+            };
             let w = FontAtlas::for_face(face).measure_width(&sp.text, px).ceil() as u32;
             let fg = sp.color.unwrap_or(painter.theme().tokens.text_primary);
-            painter.draw_text_vcentered(Rect::new(x, bounds.y, w.min(bounds.right().saturating_sub(x) as u32), bounds.height), &sp.text, fg, face, px);
+            painter.draw_text_vcentered(
+                Rect::new(
+                    x,
+                    bounds.y,
+                    w.min(bounds.right().saturating_sub(x) as u32),
+                    bounds.height,
+                ),
+                &sp.text,
+                fg,
+                face,
+                px,
+            );
             x += w as i32;
-            if x >= bounds.right() { break; }
+            if x >= bounds.right() {
+                break;
+            }
         }
     }
 
@@ -161,12 +264,18 @@ impl TextFieldComponent {
 
     pub fn displayed(&self) -> String {
         let raw = self.buffer.display_with_preedit();
-        if self.masked { "•".repeat(raw.chars().count()) } else { raw }
+        if self.masked {
+            "•".repeat(raw.chars().count())
+        } else {
+            raw
+        }
     }
 
     fn accept_text(&mut self, text: &str, ctx: &mut EventContext<'_>) {
         let filtered: String = if self.numeric_only {
-            text.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect()
+            text.chars()
+                .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+                .collect()
         } else {
             text.to_owned()
         };
@@ -177,26 +286,54 @@ impl TextFieldComponent {
         } else {
             self.buffer.insert_text(&filtered, Some("typing"));
         }
-        if let Some(cb) = &mut self.on_change { cb(self.buffer.text()); }
+        if let Some(cb) = &mut self.on_change {
+            cb(self.buffer.text());
+        }
         ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
     }
 }
 
 impl Component for TextFieldComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
-        let h = env.min_hit_target().max(40) + if matches!(self.validation, ValidationState::Valid) { 0 } else { 18 };
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
+        let h = env.min_hit_target().max(40)
+            + if matches!(self.validation, ValidationState::Valid) {
+                0
+            } else {
+                18
+            };
         let sz = constraints.clamp(constraints.max_w.min(320).max(120), h);
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         let has_msg = !matches!(self.validation, ValidationState::Valid);
-        let box_h = if has_msg { bounds.height.saturating_sub(18) } else { bounds.height };
+        let box_h = if has_msg {
+            bounds.height.saturating_sub(18)
+        } else {
+            bounds.height
+        };
         let box_r = Rect::new(bounds.x, bounds.y, bounds.width, box_h);
         let border = match &self.validation {
             ValidationState::Error(_) => Some(ColorRgba::rgb(255, 69, 58)),
@@ -204,20 +341,47 @@ impl Component for TextFieldComponent {
             ValidationState::Valid if state.focused => Some(theme.tokens.accent),
             ValidationState::Valid => Some(theme.divider),
         };
-        painter.fill_rounded_rect(box_r, RadiusScale::DEFAULT.control, theme.control_bg, border);
+        painter.fill_rounded_rect(
+            box_r,
+            RadiusScale::DEFAULT.control,
+            theme.control_bg,
+            border,
+        );
         let mut x = box_r.x + 12;
         if self.is_search {
-            painter.draw_icon(Rect::new(x, box_r.y + (box_h as i32 - 14) / 2, 14, 14), IconName::Search, IconVariant::Outline, theme.tokens.text_tertiary);
+            painter.draw_icon(
+                Rect::new(x, box_r.y + (box_h as i32 - 14) / 2, 14, 14),
+                IconName::Search,
+                IconVariant::Outline,
+                theme.tokens.text_tertiary,
+            );
             x += 20;
         }
         if let Some(p) = &self.prefix {
-            let pw = FontAtlas::for_face(FontFace::Sans).measure_width(p, env.text_base_px).ceil() as i32 + 6;
-            painter.draw_text_vcentered(Rect::new(x, box_r.y, pw as u32, box_h), p, theme.tokens.text_tertiary, FontFace::Sans, env.text_base_px);
+            let pw = FontAtlas::for_face(FontFace::Sans)
+                .measure_width(p, env.text_base_px)
+                .ceil() as i32
+                + 6;
+            painter.draw_text_vcentered(
+                Rect::new(x, box_r.y, pw as u32, box_h),
+                p,
+                theme.tokens.text_tertiary,
+                FontFace::Sans,
+                env.text_base_px,
+            );
             x += pw;
         }
         let shown = self.displayed();
-        let (txt, fg) = if shown.is_empty() { (self.placeholder.as_str(), theme.tokens.text_tertiary) } else { (shown.as_str(), theme.tokens.text_primary) };
-        let reserve = if self.max_chars.is_some() || self.suffix.is_some() { 54 } else { 12 };
+        let (txt, fg) = if shown.is_empty() {
+            (self.placeholder.as_str(), theme.tokens.text_tertiary)
+        } else {
+            (shown.as_str(), theme.tokens.text_primary)
+        };
+        let reserve = if self.max_chars.is_some() || self.suffix.is_some() {
+            54
+        } else {
+            12
+        };
         let avail_w = (box_r.right() - x - reserve).max(8) as u32;
         // Highlight selection background if focused and selected.
         if state.focused {
@@ -227,24 +391,71 @@ impl Component for TextFieldComponent {
                 let sel_chars: String = shown.chars().skip(s).take(e - s).collect();
                 let sx = x + atlas.measure_width(&pre_chars, env.text_base_px).round() as i32;
                 let sw = atlas.measure_width(&sel_chars, env.text_base_px).round() as u32;
-                painter.fill_rect(Rect::new(sx, box_r.y + 8, sw.min(avail_w), box_h.saturating_sub(16)), theme.tokens.accent.with_alpha(80));
+                painter.fill_rect(
+                    Rect::new(sx, box_r.y + 8, sw.min(avail_w), box_h.saturating_sub(16)),
+                    theme.tokens.accent.with_alpha(80),
+                );
             }
         }
-        painter.draw_text_vcentered(Rect::new(x, box_r.y, avail_w, box_h), txt, fg, FontFace::Sans, env.text_base_px);
+        painter.draw_text_vcentered(
+            Rect::new(x, box_r.y, avail_w, box_h),
+            txt,
+            fg,
+            FontFace::Sans,
+            env.text_base_px,
+        );
         if state.focused {
             let before_cursor: String = shown.chars().take(self.buffer.cursor()).collect();
-            let cx = x + FontAtlas::for_face(FontFace::Sans).measure_width(&before_cursor, env.text_base_px).round() as i32;
-            painter.fill_rect(Rect::new(cx.min(box_r.right() - 10), box_r.y + 9, 2, box_h.saturating_sub(18)), theme.tokens.accent);
+            let cx = x + FontAtlas::for_face(FontFace::Sans)
+                .measure_width(&before_cursor, env.text_base_px)
+                .round() as i32;
+            painter.fill_rect(
+                Rect::new(
+                    cx.min(box_r.right() - 10),
+                    box_r.y + 9,
+                    2,
+                    box_h.saturating_sub(18),
+                ),
+                theme.tokens.accent,
+            );
         }
         if let Some(max) = self.max_chars {
             let c = format!("{}/{}", self.buffer.char_count(), max);
-            painter.draw_text_vcentered(Rect::new(box_r.right() - 48, box_r.y, 42, box_h), &c, theme.tokens.text_tertiary, FontFace::Mono, 10.0);
+            painter.draw_text_vcentered(
+                Rect::new(box_r.right() - 48, box_r.y, 42, box_h),
+                &c,
+                theme.tokens.text_tertiary,
+                FontFace::Mono,
+                10.0,
+            );
         } else if let Some(suf) = &self.suffix {
-            painter.draw_text_vcentered(Rect::new(box_r.right() - 44, box_r.y, 38, box_h), suf, theme.tokens.text_tertiary, FontFace::Sans, 11.0);
+            painter.draw_text_vcentered(
+                Rect::new(box_r.right() - 44, box_r.y, 38, box_h),
+                suf,
+                theme.tokens.text_tertiary,
+                FontFace::Sans,
+                11.0,
+            );
         }
         match &self.validation {
-            ValidationState::Error(msg) => painter.draw_text(box_r.x + 4, box_r.bottom() + 2, msg, ColorRgba::rgb(255, 69, 58), FontFace::Sans, 11.0, Some(bounds.width)),
-            ValidationState::Warning(msg) => painter.draw_text(box_r.x + 4, box_r.bottom() + 2, msg, ColorRgba::rgb(255, 195, 10), FontFace::Sans, 11.0, Some(bounds.width)),
+            ValidationState::Error(msg) => painter.draw_text(
+                box_r.x + 4,
+                box_r.bottom() + 2,
+                msg,
+                ColorRgba::rgb(255, 69, 58),
+                FontFace::Sans,
+                11.0,
+                Some(bounds.width),
+            ),
+            ValidationState::Warning(msg) => painter.draw_text(
+                box_r.x + 4,
+                box_r.bottom() + 2,
+                msg,
+                ColorRgba::rgb(255, 195, 10),
+                FontFace::Sans,
+                11.0,
+                Some(bounds.width),
+            ),
             ValidationState::Valid => {}
         }
     }
@@ -254,41 +465,108 @@ impl Component for TextFieldComponent {
             return EventOutcome::Ignored;
         }
         match event {
-            UiEvent::PointerDown { button: PointerButton::Primary, .. } | UiEvent::TouchDown { .. } => {
+            UiEvent::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { .. } => {
                 ctx.request_focus = Some(ctx.node);
                 EventOutcome::StopPropagation
             }
             UiEvent::Ime(ime) => {
                 if self.buffer.handle_ime(ime.clone()) {
-                    if let Some(cb) = &mut self.on_change { cb(self.buffer.text()); }
+                    if let Some(cb) = &mut self.on_change {
+                        cb(self.buffer.text());
+                    }
                     ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                     return EventOutcome::StopPropagation;
                 }
                 EventOutcome::Ignored
             }
-            UiEvent::KeyDown { keycode: code, text, modifiers, .. } => {
+            UiEvent::KeyDown {
+                keycode: code,
+                text,
+                modifiers,
+                ..
+            } => {
                 if modifiers.ctrl {
                     match *code {
-                        keycode::KEY_A => { self.buffer.select_all(); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_C => { ctx.clipboard_write = self.buffer.copy_selection(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_X => { ctx.clipboard_write = self.buffer.cut_selection(); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_V => {
-                            if let Some(pasted) = ctx.clipboard_read.clone() { self.accept_text(&pasted, ctx); }
+                        keycode::KEY_A => {
+                            self.buffer.select_all();
+                            ctx.request_repaint();
                             return EventOutcome::StopPropagation;
                         }
-                        keycode::KEY_Z => { self.buffer.undo(); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_Y => { self.buffer.redo(); ctx.request_repaint(); return EventOutcome::StopPropagation; }
+                        keycode::KEY_C => {
+                            ctx.clipboard_write = self.buffer.copy_selection();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_X => {
+                            ctx.clipboard_write = self.buffer.cut_selection();
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_V => {
+                            if let Some(pasted) = ctx.clipboard_read.clone() {
+                                self.accept_text(&pasted, ctx);
+                            }
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_Z => {
+                            self.buffer.undo();
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_Y => {
+                            self.buffer.redo();
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
                         _ => {}
                     }
                 }
                 match *code {
-                    keycode::BACKSPACE => { self.buffer.backspace(); if let Some(cb) = &mut self.on_change { cb(self.buffer.text()); } ctx.request_repaint(); EventOutcome::StopPropagation }
-                    keycode::DELETE => { self.buffer.delete_forward(); if let Some(cb) = &mut self.on_change { cb(self.buffer.text()); } ctx.request_repaint(); EventOutcome::StopPropagation }
-                    keycode::LEFT => { self.buffer.move_left(modifiers.shift); ctx.request_repaint(); EventOutcome::StopPropagation }
-                    keycode::RIGHT => { self.buffer.move_right(modifiers.shift); ctx.request_repaint(); EventOutcome::StopPropagation }
-                    keycode::HOME => { self.buffer.move_home(modifiers.shift); ctx.request_repaint(); EventOutcome::StopPropagation }
-                    keycode::END => { self.buffer.move_end(modifiers.shift); ctx.request_repaint(); EventOutcome::StopPropagation }
-                    keycode::ENTER => { if let Some(cb) = &mut self.on_submit { cb(self.buffer.text()); } EventOutcome::StopPropagation }
+                    keycode::BACKSPACE => {
+                        self.buffer.backspace();
+                        if let Some(cb) = &mut self.on_change {
+                            cb(self.buffer.text());
+                        }
+                        ctx.request_repaint();
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::DELETE => {
+                        self.buffer.delete_forward();
+                        if let Some(cb) = &mut self.on_change {
+                            cb(self.buffer.text());
+                        }
+                        ctx.request_repaint();
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::LEFT => {
+                        self.buffer.move_left(modifiers.shift);
+                        ctx.request_repaint();
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::RIGHT => {
+                        self.buffer.move_right(modifiers.shift);
+                        ctx.request_repaint();
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::HOME => {
+                        self.buffer.move_home(modifiers.shift);
+                        ctx.request_repaint();
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::END => {
+                        self.buffer.move_end(modifiers.shift);
+                        ctx.request_repaint();
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::ENTER => {
+                        if let Some(cb) = &mut self.on_submit {
+                            cb(self.buffer.text());
+                        }
+                        EventOutcome::StopPropagation
+                    }
                     _ => {
                         if let Some(t) = text {
                             self.accept_text(t, ctx);
@@ -313,7 +591,11 @@ impl Component for TextFieldComponent {
 
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
         let mut n = A11yNode::text_input(id.raw(), &self.placeholder, bounds, state.focused);
-        n.value_text = Some(if self.masked { format!("{} characters", self.buffer.char_count()) } else { self.buffer.text().to_owned() });
+        n.value_text = Some(if self.masked {
+            format!("{} characters", self.buffer.char_count())
+        } else {
+            self.buffer.text().to_owned()
+        });
         n.description = match &self.validation {
             ValidationState::Error(e) => Some(e.clone()),
             ValidationState::Warning(w) => Some(w.clone()),
@@ -333,54 +615,134 @@ pub struct TextAreaComponent {
 
 impl TextAreaComponent {
     pub fn new(initial: &str, code_mode: bool) -> Self {
-        Self { buffer: TextBuffer::new(initial, true), show_line_numbers: code_mode, show_counters: true }
+        Self {
+            buffer: TextBuffer::new(initial, true),
+            show_line_numbers: code_mode,
+            show_counters: true,
+        }
     }
 }
 
 impl Component for TextAreaComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
-        let sz = constraints.clamp(constraints.max_w.min(480).max(160), constraints.max_h.min(200).max(96));
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let sz = constraints.clamp(
+            constraints.max_w.min(480).max(160),
+            constraints.max_h.min(200).max(96),
+        );
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        let border = if state.focused { Some(theme.tokens.accent) } else { Some(theme.divider) };
+        let border = if state.focused {
+            Some(theme.tokens.accent)
+        } else {
+            Some(theme.divider)
+        };
         painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, border);
         let gutter_w = if self.show_line_numbers { 38 } else { 0 };
         if self.show_line_numbers {
-            painter.fill_rect(Rect::new(bounds.x + gutter_w, bounds.y + 4, 1, bounds.height.saturating_sub(26)), theme.divider);
+            painter.fill_rect(
+                Rect::new(
+                    bounds.x + gutter_w,
+                    bounds.y + 4,
+                    1,
+                    bounds.height.saturating_sub(26),
+                ),
+                theme.divider,
+            );
         }
         let line_h = 20i32;
         let footer_h = if self.show_counters { 22i32 } else { 4i32 };
         let vis_lines = ((bounds.height as i32 - footer_h - 10) / line_h).max(1) as usize;
         let disp = self.buffer.display_with_preedit();
-        let face = if self.show_line_numbers { FontFace::Mono } else { FontFace::Sans };
-        for (idx, line) in disp.split('\n').skip(self.buffer.scroll_y_lines).take(vis_lines).enumerate() {
+        let face = if self.show_line_numbers {
+            FontFace::Mono
+        } else {
+            FontFace::Sans
+        };
+        for (idx, line) in disp
+            .split('\n')
+            .skip(self.buffer.scroll_y_lines)
+            .take(vis_lines)
+            .enumerate()
+        {
             let line_no = self.buffer.scroll_y_lines + idx + 1;
             let y = bounds.y + 8 + idx as i32 * line_h;
             if self.show_line_numbers {
-                painter.draw_text(bounds.x + 8, y, &format!("{:>3}", line_no), theme.tokens.text_tertiary, FontFace::Mono, 11.0, Some(26));
+                painter.draw_text(
+                    bounds.x + 8,
+                    y,
+                    &format!("{:>3}", line_no),
+                    theme.tokens.text_tertiary,
+                    FontFace::Mono,
+                    11.0,
+                    Some(26),
+                );
             }
-            painter.draw_text(bounds.x + gutter_w + 10, y, line, theme.tokens.text_primary, face, (env.text_base_px - 0.5).max(11.0), Some(bounds.width.saturating_sub((gutter_w + 18) as u32)));
+            painter.draw_text(
+                bounds.x + gutter_w + 10,
+                y,
+                line,
+                theme.tokens.text_primary,
+                face,
+                (env.text_base_px - 0.5).max(11.0),
+                Some(bounds.width.saturating_sub((gutter_w + 18) as u32)),
+            );
         }
         if self.show_counters {
-            let stats = format!("{} words · {} chars · {} lines", self.buffer.word_count(), self.buffer.char_count(), self.buffer.line_count());
-            painter.draw_text(bounds.x + 12, bounds.bottom() - 18, &stats, theme.tokens.text_tertiary, FontFace::Mono, 10.0, Some(bounds.width.saturating_sub(24)));
+            let stats = format!(
+                "{} words · {} chars · {} lines",
+                self.buffer.word_count(),
+                self.buffer.char_count(),
+                self.buffer.line_count()
+            );
+            painter.draw_text(
+                bounds.x + 12,
+                bounds.bottom() - 18,
+                &stats,
+                theme.tokens.text_tertiary,
+                FontFace::Mono,
+                10.0,
+                Some(bounds.width.saturating_sub(24)),
+            );
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let vis = ((ctx.bounds.height as i32 - 32) / 20).max(1) as usize;
         match event {
-            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } => { ctx.request_focus = Some(ctx.node); EventOutcome::StopPropagation }
+            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } => {
+                ctx.request_focus = Some(ctx.node);
+                EventOutcome::StopPropagation
+            }
             UiEvent::Scroll { dy, .. } => {
-                let next = (self.buffer.scroll_y_lines as i32 + (*dy / 20.0).round() as i32).clamp(0, self.buffer.line_count().saturating_sub(1) as i32);
+                let next = (self.buffer.scroll_y_lines as i32 + (*dy / 20.0).round() as i32)
+                    .clamp(0, self.buffer.line_count().saturating_sub(1) as i32);
                 self.buffer.scroll_y_lines = next as usize;
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
@@ -393,15 +755,48 @@ impl Component for TextAreaComponent {
                 }
                 EventOutcome::Ignored
             }
-            UiEvent::KeyDown { keycode: code, text, modifiers, .. } => {
+            UiEvent::KeyDown {
+                keycode: code,
+                text,
+                modifiers,
+                ..
+            } => {
                 if modifiers.ctrl {
                     match *code {
-                        keycode::KEY_Z => { self.buffer.undo(); self.buffer.ensure_cursor_visible(vis); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_Y => { self.buffer.redo(); self.buffer.ensure_cursor_visible(vis); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_A => { self.buffer.select_all(); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_C => { ctx.clipboard_write = self.buffer.copy_selection(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_X => { ctx.clipboard_write = self.buffer.cut_selection(); ctx.request_repaint(); return EventOutcome::StopPropagation; }
-                        keycode::KEY_V => { if let Some(p) = ctx.clipboard_read.clone() { self.buffer.insert_text(&p, None); self.buffer.ensure_cursor_visible(vis); ctx.request_repaint(); } return EventOutcome::StopPropagation; }
+                        keycode::KEY_Z => {
+                            self.buffer.undo();
+                            self.buffer.ensure_cursor_visible(vis);
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_Y => {
+                            self.buffer.redo();
+                            self.buffer.ensure_cursor_visible(vis);
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_A => {
+                            self.buffer.select_all();
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_C => {
+                            ctx.clipboard_write = self.buffer.copy_selection();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_X => {
+                            ctx.clipboard_write = self.buffer.cut_selection();
+                            ctx.request_repaint();
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::KEY_V => {
+                            if let Some(p) = ctx.clipboard_read.clone() {
+                                self.buffer.insert_text(&p, None);
+                                self.buffer.ensure_cursor_visible(vis);
+                                ctx.request_repaint();
+                            }
+                            return EventOutcome::StopPropagation;
+                        }
                         _ => {}
                     }
                 }
@@ -421,9 +816,14 @@ impl Component for TextAreaComponent {
                         } else if !modifiers.ctrl && !modifiers.alt {
                             if let Some(ch) = keycode::evdev_to_char(*code, modifiers.shift) {
                                 let mut s = [0u8; 4];
-                                self.buffer.insert_text(ch.encode_utf8(&mut s), Some("typing"));
-                            } else { return EventOutcome::Ignored; }
-                        } else { return EventOutcome::Ignored; }
+                                self.buffer
+                                    .insert_text(ch.encode_utf8(&mut s), Some("typing"));
+                            } else {
+                                return EventOutcome::Ignored;
+                            }
+                        } else {
+                            return EventOutcome::Ignored;
+                        }
                     }
                 }
                 self.buffer.ensure_cursor_visible(vis);
@@ -449,35 +849,103 @@ pub struct TokenInputComponent {
 }
 
 impl Component for TokenInputComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
-        let sz = constraints.clamp(constraints.max_w.min(360).max(160), env.min_hit_target().max(42));
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
+        let sz = constraints.clamp(
+            constraints.max_w.min(360).max(160),
+            env.min_hit_target().max(42),
+        );
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, theme.control_bg, Some(if state.focused { theme.tokens.accent } else { theme.divider }));
+        painter.fill_rounded_rect(
+            bounds,
+            RadiusScale::DEFAULT.control,
+            theme.control_bg,
+            Some(if state.focused {
+                theme.tokens.accent
+            } else {
+                theme.divider
+            }),
+        );
         let mut x = bounds.x + 8;
         for tok in &self.model.tokens {
-            let tw = FontAtlas::for_face(FontFace::Sans).measure_width(tok, 11.5).ceil() as u32 + 22;
-            let pill = Rect::new(x, bounds.y + 8, tw.min(bounds.right().saturating_sub(x) as u32), bounds.height.saturating_sub(16));
-            painter.fill_rounded_rect(pill, 12.0, theme.tokens.accent.with_alpha(52), Some(theme.tokens.accent));
-            painter.draw_text_vcentered(Rect::new(pill.x + 8, pill.y, pill.width.saturating_sub(12), pill.height), tok, theme.tokens.text_primary, FontFace::Sans, 11.5);
+            let tw = FontAtlas::for_face(FontFace::Sans)
+                .measure_width(tok, 11.5)
+                .ceil() as u32
+                + 22;
+            let pill = Rect::new(
+                x,
+                bounds.y + 8,
+                tw.min(bounds.right().saturating_sub(x) as u32),
+                bounds.height.saturating_sub(16),
+            );
+            painter.fill_rounded_rect(
+                pill,
+                12.0,
+                theme.tokens.accent.with_alpha(52),
+                Some(theme.tokens.accent),
+            );
+            painter.draw_text_vcentered(
+                Rect::new(
+                    pill.x + 8,
+                    pill.y,
+                    pill.width.saturating_sub(12),
+                    pill.height,
+                ),
+                tok,
+                theme.tokens.text_primary,
+                FontFace::Sans,
+                11.5,
+            );
             x += tw as i32 + 6;
-            if x >= bounds.right() - 24 { break; }
+            if x >= bounds.right() - 24 {
+                break;
+            }
         }
         if !self.draft.is_empty() && x < bounds.right() - 16 {
-            painter.draw_text_vcentered(Rect::new(x, bounds.y, (bounds.right() - x - 8) as u32, bounds.height), &self.draft, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+            painter.draw_text_vcentered(
+                Rect::new(x, bounds.y, (bounds.right() - x - 8) as u32, bounds.height),
+                &self.draft,
+                theme.tokens.text_primary,
+                FontFace::Sans,
+                env.text_base_px,
+            );
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
-        if let UiEvent::KeyDown { keycode: code, modifiers, .. } = event {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        if let UiEvent::KeyDown {
+            keycode: code,
+            modifiers,
+            ..
+        } = event
+        {
             match *code {
                 keycode::ENTER => {
                     if !self.draft.trim().is_empty() {
@@ -533,25 +1001,71 @@ impl AutocompleteComponent {
 }
 
 impl Component for AutocompleteComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
         let sugs = self.suggestions().len() as u32;
-        let sz = constraints.clamp(constraints.max_w.min(320).max(140), env.min_hit_target().max(40) + sugs * 30);
+        let sz = constraints.clamp(
+            constraints.max_w.min(320).max(140),
+            env.min_hit_target().max(40) + sugs * 30,
+        );
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        env: &Environment,
+    ) {
         let input_h = env.min_hit_target().max(40).min(bounds.height);
-        self.field.paint(painter, Rect::new(bounds.x, bounds.y, bounds.width, input_h), state, env);
+        self.field.paint(
+            painter,
+            Rect::new(bounds.x, bounds.y, bounds.width, input_h),
+            state,
+            env,
+        );
         let sugs = self.suggestions();
         if state.focused && !sugs.is_empty() && bounds.height > input_h + 6 {
-            let pop = Rect::new(bounds.x, bounds.y + input_h as i32 + 2, bounds.width, bounds.height.saturating_sub(input_h + 2));
-            painter.fill_rounded_rect(pop, RadiusScale::DEFAULT.menu, painter.theme().control_bg, Some(painter.theme().divider));
+            let pop = Rect::new(
+                bounds.x,
+                bounds.y + input_h as i32 + 2,
+                bounds.width,
+                bounds.height.saturating_sub(input_h + 2),
+            );
+            painter.fill_rounded_rect(
+                pop,
+                RadiusScale::DEFAULT.menu,
+                painter.theme().control_bg,
+                Some(painter.theme().divider),
+            );
             for (i, s) in sugs.iter().enumerate() {
-                painter.draw_text_vcentered(Rect::new(pop.x + 12, pop.y + i as i32 * 30, pop.width.saturating_sub(24), 30), s, painter.theme().tokens.text_primary, FontFace::Sans, env.text_base_px);
+                painter.draw_text_vcentered(
+                    Rect::new(
+                        pop.x + 12,
+                        pop.y + i as i32 * 30,
+                        pop.width.saturating_sub(24),
+                        30,
+                    ),
+                    s,
+                    painter.theme().tokens.text_primary,
+                    FontFace::Sans,
+                    env.text_base_px,
+                );
             }
         }
     }
@@ -614,36 +1128,102 @@ impl ComboBoxComponent {
 }
 
 impl Component for ComboBoxComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
         let ih = env.min_hit_target().max(40);
-        let pop_h = if self.open { self.filtered_options().len() as u32 * 30 + 6 } else { 0 };
+        let pop_h = if self.open {
+            self.filtered_options().len() as u32 * 30 + 6
+        } else {
+            0
+        };
         let sz = constraints.clamp(constraints.max_w.min(280).max(140), ih + pop_h);
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         let ih = env.min_hit_target().max(40);
-        self.field.paint(painter, Rect::new(bounds.x, bounds.y, bounds.width.saturating_sub(30), ih), state, env);
+        self.field.paint(
+            painter,
+            Rect::new(bounds.x, bounds.y, bounds.width.saturating_sub(30), ih),
+            state,
+            env,
+        );
         let btn = Rect::new(bounds.right() - 28, bounds.y, 28, ih);
-        painter.fill_rounded_rect(btn, RadiusScale::DEFAULT.control, theme.control_bg, Some(theme.divider));
-        let ch = if self.open { IconName::ChevronUp } else { IconName::ChevronDown };
-        painter.draw_icon(Rect::new(btn.x + 7, btn.y + (ih as i32 - 14) / 2, 14, 14), ch, IconVariant::Outline, theme.tokens.text_secondary);
+        painter.fill_rounded_rect(
+            btn,
+            RadiusScale::DEFAULT.control,
+            theme.control_bg,
+            Some(theme.divider),
+        );
+        let ch = if self.open {
+            IconName::ChevronUp
+        } else {
+            IconName::ChevronDown
+        };
+        painter.draw_icon(
+            Rect::new(btn.x + 7, btn.y + (ih as i32 - 14) / 2, 14, 14),
+            ch,
+            IconVariant::Outline,
+            theme.tokens.text_secondary,
+        );
         if self.open {
             let items = self.filtered_options();
             if !items.is_empty() && bounds.height > ih + 4 {
-                let pop = Rect::new(bounds.x, bounds.y + ih as i32 + 2, bounds.width, bounds.height.saturating_sub(ih + 2));
-                painter.fill_rounded_rect(pop, RadiusScale::DEFAULT.menu, theme.control_bg, Some(theme.divider));
+                let pop = Rect::new(
+                    bounds.x,
+                    bounds.y + ih as i32 + 2,
+                    bounds.width,
+                    bounds.height.saturating_sub(ih + 2),
+                );
+                painter.fill_rounded_rect(
+                    pop,
+                    RadiusScale::DEFAULT.menu,
+                    theme.control_bg,
+                    Some(theme.divider),
+                );
                 for (row_i, (orig_i, label)) in items.iter().enumerate() {
-                    let row = Rect::new(pop.x + 2, pop.y + 2 + row_i as i32 * 30, pop.width.saturating_sub(4), 28);
+                    let row = Rect::new(
+                        pop.x + 2,
+                        pop.y + 2 + row_i as i32 * 30,
+                        pop.width.saturating_sub(4),
+                        28,
+                    );
                     if self.selected_index == Some(*orig_i) {
-                        painter.fill_rounded_rect(row, 6.0, theme.tokens.accent.with_alpha(52), None);
+                        painter.fill_rounded_rect(
+                            row,
+                            6.0,
+                            theme.tokens.accent.with_alpha(52),
+                            None,
+                        );
                     }
-                    painter.draw_text_vcentered(Rect::new(row.x + 10, row.y, row.width.saturating_sub(20), row.height), label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+                    painter.draw_text_vcentered(
+                        Rect::new(row.x + 10, row.y, row.width.saturating_sub(20), row.height),
+                        label,
+                        theme.tokens.text_primary,
+                        FontFace::Sans,
+                        env.text_base_px,
+                    );
                 }
             }
         }
@@ -656,7 +1236,8 @@ impl Component for ComboBoxComponent {
                 ctx.request_focus = Some(ctx.node);
                 if pos.y <= ctx.bounds.y + ih && pos.x >= ctx.bounds.right() - 30 {
                     self.open = !self.open;
-                    ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    ctx.dirty
+                        .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                     return EventOutcome::StopPropagation;
                 }
                 if self.open && pos.y > ctx.bounds.y + ih {
@@ -665,20 +1246,31 @@ impl Component for ComboBoxComponent {
                         self.selected_index = Some(orig_i);
                         self.field.buffer.set_text(&val);
                         self.open = false;
-                        if let Some(cb) = &mut self.on_select { cb(orig_i, &val); }
-                        ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                        if let Some(cb) = &mut self.on_select {
+                            cb(orig_i, &val);
+                        }
+                        ctx.dirty
+                            .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                         return EventOutcome::StopPropagation;
                     }
                 }
             }
-            UiEvent::KeyDown { keycode: keycode::DOWN, .. } if !self.open => {
+            UiEvent::KeyDown {
+                keycode: keycode::DOWN,
+                ..
+            } if !self.open => {
                 self.open = true;
-                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.dirty
+                    .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 return EventOutcome::StopPropagation;
             }
-            UiEvent::KeyDown { keycode: keycode::ESC, .. } if self.open => {
+            UiEvent::KeyDown {
+                keycode: keycode::ESC,
+                ..
+            } if self.open => {
                 self.open = false;
-                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.dirty
+                    .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 return EventOutcome::StopPropagation;
             }
             _ => {}
@@ -687,7 +1279,12 @@ impl Component for ComboBoxComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
-        let mut n = A11yNode::new(id.raw(), A11yRole::TextInput, &self.field.placeholder, bounds);
+        let mut n = A11yNode::new(
+            id.raw(),
+            A11yRole::TextInput,
+            &self.field.placeholder,
+            bounds,
+        );
         n.focused = state.focused;
         n.value_text = Some(self.field.buffer.text().to_owned());
         n.description = Some(if self.open { "expanded" } else { "collapsed" }.into());
@@ -721,7 +1318,10 @@ impl FontPickerComponent {
     }
 
     pub fn current_family(&self) -> &str {
-        self.families.get(self.selected_family).map(String::as_str).unwrap_or("Inter")
+        self.families
+            .get(self.selected_family)
+            .map(String::as_str)
+            .unwrap_or("Inter")
     }
 
     fn notify(&mut self) {
@@ -733,34 +1333,124 @@ impl FontPickerComponent {
 }
 
 impl Component for FontPickerComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
-
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(340).max(200), env.min_hit_target().max(76))
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(
+            constraints.max_w.min(340).max(200),
+            env.min_hit_target().max(76),
+        )
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(theme.divider));
-        let face = if self.bold { FontFace::SansBold } else if self.current_family().to_ascii_lowercase().contains("mono") { FontFace::Mono } else { FontFace::Sans };
-        let summary = format!("{}  ·  {}px  ·  {}", self.current_family(), self.size_px, if self.bold { "Bold" } else { "Regular" });
-        painter.draw_text_vcentered(Rect::new(bounds.x + 12, bounds.y + 4, bounds.width.saturating_sub(24), 32), &summary, theme.tokens.text_primary, face, env.text_base_px);
+        painter.fill_rounded_rect(
+            bounds,
+            RadiusScale::DEFAULT.card,
+            theme.control_bg,
+            Some(theme.divider),
+        );
+        let face = if self.bold {
+            FontFace::SansBold
+        } else if self.current_family().to_ascii_lowercase().contains("mono") {
+            FontFace::Mono
+        } else {
+            FontFace::Sans
+        };
+        let summary = format!(
+            "{}  ·  {}px  ·  {}",
+            self.current_family(),
+            self.size_px,
+            if self.bold { "Bold" } else { "Regular" }
+        );
+        painter.draw_text_vcentered(
+            Rect::new(
+                bounds.x + 12,
+                bounds.y + 4,
+                bounds.width.saturating_sub(24),
+                32,
+            ),
+            &summary,
+            theme.tokens.text_primary,
+            face,
+            env.text_base_px,
+        );
         let btn_y = bounds.y + 40;
         let third = bounds.width.saturating_sub(28) / 3;
-        painter.fill_rounded_rect(Rect::new(bounds.x + 10, btn_y, third, 28), 6.0, theme.control_hover, Some(theme.divider));
-        painter.draw_text_centered(Rect::new(bounds.x + 10, btn_y, third, 28), "Next Family", theme.tokens.text_primary, FontFace::Sans, 11.5);
-        painter.fill_rounded_rect(Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28), 6.0, theme.control_hover, Some(theme.divider));
-        painter.draw_text_centered(Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28), "- / + Size", theme.tokens.text_primary, FontFace::Sans, 11.5);
-        let b_bg = if self.bold { theme.tokens.accent } else { theme.control_hover };
-        let b_fg = if self.bold { b_bg.on_color() } else { theme.tokens.text_primary };
-        painter.fill_rounded_rect(Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28), 6.0, b_bg, Some(theme.divider));
-        painter.draw_text_centered(Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28), "Bold", b_fg, FontFace::SansBold, 11.5);
+        painter.fill_rounded_rect(
+            Rect::new(bounds.x + 10, btn_y, third, 28),
+            6.0,
+            theme.control_hover,
+            Some(theme.divider),
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x + 10, btn_y, third, 28),
+            "Next Family",
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            11.5,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28),
+            6.0,
+            theme.control_hover,
+            Some(theme.divider),
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28),
+            "- / + Size",
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            11.5,
+        );
+        let b_bg = if self.bold {
+            theme.tokens.accent
+        } else {
+            theme.control_hover
+        };
+        let b_fg = if self.bold {
+            b_bg.on_color()
+        } else {
+            theme.tokens.text_primary
+        };
+        painter.fill_rounded_rect(
+            Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28),
+            6.0,
+            b_bg,
+            Some(theme.divider),
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28),
+            "Bold",
+            b_fg,
+            FontFace::SansBold,
+            11.5,
+        );
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let changed = match event {
             UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
                 let rel = (pos.x - ctx.bounds.x).max(0) as u32;
@@ -768,15 +1458,37 @@ impl Component for FontPickerComponent {
                 if rel < w / 3 {
                     self.selected_family = (self.selected_family + 1) % self.families.len();
                 } else if rel < (w * 2) / 3 {
-                    self.size_px = if rel < w / 2 { self.size_px.saturating_sub(1).max(8) } else { (self.size_px + 1).min(72) };
+                    self.size_px = if rel < w / 2 {
+                        self.size_px.saturating_sub(1).max(8)
+                    } else {
+                        (self.size_px + 1).min(72)
+                    };
                 } else {
                     self.bold = !self.bold;
                 }
                 true
             }
-            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => { self.size_px = (self.size_px + 1).min(72); true }
-            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => { self.size_px = self.size_px.saturating_sub(1).max(8); true }
-            UiEvent::KeyDown { keycode: keycode::ENTER | keycode::SPACE, .. } => { self.bold = !self.bold; true }
+            UiEvent::KeyDown {
+                keycode: keycode::RIGHT,
+                ..
+            } => {
+                self.size_px = (self.size_px + 1).min(72);
+                true
+            }
+            UiEvent::KeyDown {
+                keycode: keycode::LEFT,
+                ..
+            } => {
+                self.size_px = self.size_px.saturating_sub(1).max(8);
+                true
+            }
+            UiEvent::KeyDown {
+                keycode: keycode::ENTER | keycode::SPACE,
+                ..
+            } => {
+                self.bold = !self.bold;
+                true
+            }
             _ => return EventOutcome::Ignored,
         };
         if changed {
@@ -789,7 +1501,12 @@ impl Component for FontPickerComponent {
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
         let mut n = A11yNode::new(id.raw(), A11yRole::Button, "Font Picker", bounds);
         n.focused = state.focused;
-        n.value_text = Some(format!("{} {}px bold={}", self.current_family(), self.size_px, self.bold));
+        n.value_text = Some(format!(
+            "{} {}px bold={}",
+            self.current_family(),
+            self.size_px,
+            self.bold
+        ));
         Some(n)
     }
 }

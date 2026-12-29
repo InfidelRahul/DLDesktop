@@ -23,11 +23,22 @@ struct LifecycleTracker {
 }
 
 impl Component for LifecycleTracker {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w.min(120), constraints.max_h.min(48))
     }
 
@@ -103,12 +114,13 @@ impl Application for DemoApp {
         self.win_b = Some(b);
 
         if let Some(win) = ctx.window_mut(a) {
-            let root = win.tree.insert(StackComponent::column(12).padding(InsetsPx::all(16)));
+            let root = win
+                .tree
+                .insert(StackComponent::column(12).padding(InsetsPx::all(16)));
             let title = win.tree.insert(LabelComponent::heading("Workspace", 18.0));
-            let btn = win.tree.insert(
-                ButtonComponent::primary("Save")
-                    .command(std_commands::file_save()),
-            );
+            let btn = win
+                .tree
+                .insert(ButtonComponent::primary("Save").command(std_commands::file_save()));
             let sw = win.tree.insert(SwitchComponent::new("Dark Mode", true));
             let tf = win.tree.insert(TextFieldComponent::new("Name"));
             win.tree.add_child(root, title);
@@ -119,10 +131,18 @@ impl Application for DemoApp {
         }
     }
 
-    fn on_activate(&mut self, _: &mut AppContext) { self.activated += 1; }
-    fn on_suspend(&mut self, _: &mut AppContext) { self.suspended += 1; }
-    fn on_resume(&mut self, _: &mut AppContext) { self.resumed += 1; }
-    fn on_shutdown(&mut self, _: &mut AppContext) { self.shut_down = true; }
+    fn on_activate(&mut self, _: &mut AppContext) {
+        self.activated += 1;
+    }
+    fn on_suspend(&mut self, _: &mut AppContext) {
+        self.suspended += 1;
+    }
+    fn on_resume(&mut self, _: &mut AppContext) {
+        self.resumed += 1;
+    }
+    fn on_shutdown(&mut self, _: &mut AppContext) {
+        self.shut_down = true;
+    }
 }
 
 #[test]
@@ -147,7 +167,10 @@ fn app_lifecycle_multi_window_commands_menus_and_restore() {
     harness.send(UiEvent::KeyDown {
         keycode: keycode::KEY_S,
         text: None,
-        modifiers: Modifiers { ctrl: true, ..Modifiers::NONE },
+        modifiers: Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        },
         repeat: false,
     });
     assert_eq!(saved.get(), 1);
@@ -156,7 +179,9 @@ fn app_lifecycle_multi_window_commands_menus_and_restore() {
     let file_menu = harness.runtime.ctx.menu_bar.find_menu("File").unwrap();
     let entries = file_menu.resolve(&harness.runtime.ctx.commands);
     assert_eq!(entries.len(), 3);
-    assert!(matches!(&entries[0], ResolvedMenuEntry::Action { label, shortcut: Some(sc), enabled: true, .. } if label == "Save" && sc == "Ctrl+S"));
+    assert!(
+        matches!(&entries[0], ResolvedMenuEntry::Action { label, shortcut: Some(sc), enabled: true, .. } if label == "Save" && sc == "Ctrl+S")
+    );
 
     // Suspend/resume/active window switch.
     let wb = harness.runtime.app.win_b.unwrap();
@@ -170,9 +195,23 @@ fn app_lifecycle_multi_window_commands_menus_and_restore() {
     assert_eq!(harness.runtime.app.resumed, 1);
 
     // Theme + scale propagation.
-    harness.runtime.ctx.set_theme(ThemeMode::Light, AccentColor::Purple);
-    harness.runtime.ctx.window_mut(harness.runtime.app.win_a.unwrap()).unwrap().set_scale(2);
-    let env = *harness.runtime.ctx.window(harness.runtime.app.win_a.unwrap()).unwrap().tree.environment();
+    harness
+        .runtime
+        .ctx
+        .set_theme(ThemeMode::Light, AccentColor::Purple);
+    harness
+        .runtime
+        .ctx
+        .window_mut(harness.runtime.app.win_a.unwrap())
+        .unwrap()
+        .set_scale(2);
+    let env = *harness
+        .runtime
+        .ctx
+        .window(harness.runtime.app.win_a.unwrap())
+        .unwrap()
+        .tree
+        .environment();
     assert_eq!(env.theme_mode, ThemeMode::Light);
     assert_eq!(env.accent, AccentColor::Purple);
     assert_eq!(env.scale, 2);
@@ -224,7 +263,10 @@ fn component_lifecycle_capture_bubble_and_generational_removal() {
         modifiers: Modifiers::NONE,
         click_count: 1,
     });
-    assert_eq!(*phases.borrow(), vec![EventPhase::Capture, EventPhase::Target, EventPhase::Bubble]);
+    assert_eq!(
+        *phases.borrow(),
+        vec![EventPhase::Capture, EventPhase::Target, EventPhase::Bubble]
+    );
 
     // Clean layout pass skipped when nothing changed.
     let before = tree.layout_passes();
@@ -265,7 +307,11 @@ fn modal_dialog_traps_keyboard_pointer_and_accessibility_focus() {
     let mut tree = ComponentTree::new(Environment::default());
     let root = tree.insert(OverlayContainerComponent);
     let bg_btn = tree.insert(ButtonComponent::new("Background"));
-    let modal = tree.insert(DialogComponent::new(DialogKind::Confirm, "Delete?", "Cannot undo"));
+    let modal = tree.insert(DialogComponent::new(
+        DialogKind::Confirm,
+        "Delete?",
+        "Cannot undo",
+    ));
     let cancel_btn = tree.insert(ButtonComponent::new("Cancel"));
     let ok_btn = tree.insert(ButtonComponent::new("Delete").variant(ButtonVariant::Destructive));
 
@@ -286,7 +332,12 @@ fn modal_dialog_traps_keyboard_pointer_and_accessibility_focus() {
     assert_eq!(f1, f3);
 
     // Accessibility tree excludes background button behind active modal.
-    let labels: Vec<String> = tree.last_a11y_tree.nodes.iter().map(|n| n.label.clone()).collect();
+    let labels: Vec<String> = tree
+        .last_a11y_tree
+        .nodes
+        .iter()
+        .map(|n| n.label.clone())
+        .collect();
     assert!(labels.contains(&"Delete?".to_owned()));
     assert!(labels.contains(&"Cancel".to_owned()));
     assert!(!labels.contains(&"Background".to_owned()));
@@ -295,7 +346,11 @@ fn modal_dialog_traps_keyboard_pointer_and_accessibility_focus() {
     tree.set_visible(modal, false);
     assert!(!tree.is_modal_active());
     tree.rebuild_semantics();
-    assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Background"));
+    assert!(tree
+        .last_a11y_tree
+        .nodes
+        .iter()
+        .any(|n| n.label == "Background"));
 }
 
 #[test]
@@ -304,7 +359,9 @@ fn controls_text_clipboard_virtualized_list_and_command_palette() {
     let root = tree.insert(StackComponent::column(8));
     let tf = tree.insert(TextFieldComponent::new("Email"));
     let cb = tree.insert(CheckboxComponent::new("Agree", CheckState::Indeterminate));
-    let list_data: Vec<(String, String)> = (0..10_000).map(|i| (format!("Row {i}"), "payload".into())).collect();
+    let list_data: Vec<(String, String)> = (0..10_000)
+        .map(|i| (format!("Row {i}"), "payload".into()))
+        .collect();
     let lv = tree.insert(ListViewComponent::new(list_data, 40));
     let sp = tree.insert(SpinnerComponent::default());
 
@@ -317,22 +374,70 @@ fn controls_text_clipboard_virtualized_list_and_command_palette() {
 
     // Focus TextField, type, select all, copy, paste.
     tree.set_focus(tf);
-    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_A, text: Some("hi".into()), modifiers: Modifiers::NONE, repeat: false });
-    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_A, text: None, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, repeat: false });
-    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_C, text: None, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, repeat: false });
+    tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::KEY_A,
+        text: Some("hi".into()),
+        modifiers: Modifiers::NONE,
+        repeat: false,
+    });
+    tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::KEY_A,
+        text: None,
+        modifiers: Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        },
+        repeat: false,
+    });
+    tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::KEY_C,
+        text: None,
+        modifiers: Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        },
+        repeat: false,
+    });
     assert_eq!(tree.take_clipboard_mirror().as_deref(), Some("hi"));
-    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::END, text: None, modifiers: Modifiers::NONE, repeat: false });
-    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::KEY_V, text: None, modifiers: Modifiers { ctrl: true, ..Modifiers::NONE }, repeat: false });
-    assert_eq!(tree.get::<TextFieldComponent>(tf).unwrap().buffer.text(), "hihi");
+    tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::END,
+        text: None,
+        modifiers: Modifiers::NONE,
+        repeat: false,
+    });
+    tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::KEY_V,
+        text: None,
+        modifiers: Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        },
+        repeat: false,
+    });
+    assert_eq!(
+        tree.get::<TextFieldComponent>(tf).unwrap().buffer.text(),
+        "hihi"
+    );
 
     // IME preedit/commit inside TextField.
     tree.dispatch_event(UiEvent::Ime(ImeEvent::Commit("!".into())));
-    assert_eq!(tree.get::<TextFieldComponent>(tf).unwrap().buffer.text(), "hihi!");
+    assert_eq!(
+        tree.get::<TextFieldComponent>(tf).unwrap().buffer.text(),
+        "hihi!"
+    );
 
     // Indeterminate checkbox toggles cleanly to Checked.
     tree.set_focus(cb);
-    tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::SPACE, text: None, modifiers: Modifiers::NONE, repeat: false });
-    assert_eq!(tree.get::<CheckboxComponent>(cb).unwrap().state, CheckState::Checked);
+    tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::SPACE,
+        text: None,
+        modifiers: Modifiers::NONE,
+        repeat: false,
+    });
+    assert_eq!(
+        tree.get::<CheckboxComponent>(cb).unwrap().state,
+        CheckState::Checked
+    );
 
     // Virtualized 10,000-item list paints strictly the visible viewport window.
     let mut canvas = Canvas::new(500, 480, PixelFormat::Argb8888);
@@ -341,8 +446,15 @@ fn controls_text_clipboard_virtualized_list_and_command_palette() {
         let mut painter = Painter::new(&mut canvas, &theme, None, None);
         tree.paint(&mut painter);
     }
-    let rendered = tree.get::<ListViewComponent>(lv).unwrap().last_rendered_count.get();
-    assert!(rendered > 0 && rendered < 25, "expected O(visible) rows, got {rendered}");
+    let rendered = tree
+        .get::<ListViewComponent>(lv)
+        .unwrap()
+        .last_rendered_count
+        .get();
+    assert!(
+        rendered > 0 && rendered < 25,
+        "expected O(visible) rows, got {rendered}"
+    );
 
     // Touch target check honors >=48px on touch-first environment.
     assert!(tree.environment().min_hit_target() >= 48);
@@ -361,7 +473,9 @@ fn controls_text_clipboard_virtualized_list_and_command_palette() {
 
 #[test]
 fn performance_baseline_layout_and_virtual_scroll_benchmark() {
-    let items: Vec<(String, String)> = (0..10_000).map(|i| (format!("Item {i}"), format!("Value {i}"))).collect();
+    let items: Vec<(String, String)> = (0..10_000)
+        .map(|i| (format!("Item {i}"), format!("Value {i}")))
+        .collect();
     let mut tree = ComponentTree::new(Environment::default());
     let lv = tree.insert(ListViewComponent::new(items, 40));
     tree.set_root(lv);
@@ -378,7 +492,11 @@ fn performance_baseline_layout_and_virtual_scroll_benchmark() {
         tree.paint(&mut painter);
     }
     let paint_us = t1.elapsed().as_micros();
-    let rendered = tree.get::<ListViewComponent>(lv).unwrap().last_rendered_count.get();
+    let rendered = tree
+        .get::<ListViewComponent>(lv)
+        .unwrap()
+        .last_rendered_count
+        .get();
     println!("bench: 10k virtualized list layout={layout_us}us paint={paint_us}us rendered_rows={rendered}");
     assert!(rendered <= 20);
 }
@@ -409,7 +527,10 @@ fn dirty_subtree_paint_skipping_text_cache_image_and_ime_rect() {
         p.draw_image_rgba(Rect::new(0, 0, 2, 2), 1, 1, &[255, 0, 0, 255]);
         tree.paint_dirty(&mut p, &[top_b]);
     }
-    assert!(tree.dirty_paint_skips() > skips_before, "clean disjoint node should be skipped");
+    assert!(
+        tree.dirty_paint_skips() > skips_before,
+        "clean disjoint node should be skipped"
+    );
 
     // Focused text input reports its logical caret rect for Wayland IME.
     tree.set_focus(tf);
@@ -440,8 +561,17 @@ fn component_tree_enforces_structural_integrity_and_atomic_updates() {
     assert_eq!(tree.try_add_child(c, c), Err(TreeError::SelfCycle(c)));
 
     // Indirect cycle A -> B -> C -> A rejected (both RootCannotHaveParent and CycleDetected).
-    assert_eq!(tree.try_add_child(c, a), Err(TreeError::RootCannotHaveParent(a)));
-    assert_eq!(tree.try_add_child(c, b), Err(TreeError::CycleDetected { parent: c, child: b }));
+    assert_eq!(
+        tree.try_add_child(c, a),
+        Err(TreeError::RootCannotHaveParent(a))
+    );
+    assert_eq!(
+        tree.try_add_child(c, b),
+        Err(TreeError::CycleDetected {
+            parent: c,
+            child: b
+        })
+    );
 
     // Duplicate child rejected.
     assert_eq!(tree.try_add_child(a, b), Err(TreeError::DuplicateChild(b)));
@@ -457,7 +587,10 @@ fn component_tree_enforces_structural_integrity_and_atomic_updates() {
 
     // Atomic `try_set_children` leaves original children untouched on any failure.
     let before = tree.children(a);
-    assert_eq!(tree.try_set_children(a, vec![d, d]), Err(TreeError::DuplicateChild(d)));
+    assert_eq!(
+        tree.try_set_children(a, vec![d, d]),
+        Err(TreeError::DuplicateChild(d))
+    );
     assert_eq!(tree.children(a), before);
     assert_eq!(tree.parent(d), Some(c));
 

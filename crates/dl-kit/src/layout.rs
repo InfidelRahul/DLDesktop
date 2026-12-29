@@ -69,14 +69,29 @@ pub struct InsetsPx {
 }
 
 impl InsetsPx {
-    pub const ZERO: Self = Self { top: 0, right: 0, bottom: 0, left: 0 };
+    pub const ZERO: Self = Self {
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+    };
 
     pub const fn all(v: u32) -> Self {
-        Self { top: v, right: v, bottom: v, left: v }
+        Self {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
     }
 
     pub const fn sym(horiz: u32, vert: u32) -> Self {
-        Self { top: vert, right: horiz, bottom: vert, left: horiz }
+        Self {
+            top: vert,
+            right: horiz,
+            bottom: vert,
+            left: horiz,
+        }
     }
 
     pub fn apply(self, r: Rect) -> Rect {
@@ -84,7 +99,8 @@ impl InsetsPx {
             r.x + self.left as i32,
             r.y + self.top as i32,
             r.width.saturating_sub(self.left.saturating_add(self.right)),
-            r.height.saturating_sub(self.top.saturating_add(self.bottom)),
+            r.height
+                .saturating_sub(self.top.saturating_add(self.bottom)),
         )
     }
 }
@@ -99,7 +115,10 @@ pub struct SizeConstraint {
 
 impl SizeConstraint {
     pub fn clamp(self, w: u32, h: u32) -> (u32, u32) {
-        (w.clamp(self.min_w, self.max_w), h.clamp(self.min_h, self.max_h))
+        (
+            w.clamp(self.min_w, self.max_w),
+            h.clamp(self.min_h, self.max_h),
+        )
     }
 }
 
@@ -112,7 +131,11 @@ pub struct Transform2D {
 
 impl Default for Transform2D {
     fn default() -> Self {
-        Self { tx: 0.0, ty: 0.0, scale: 1.0 }
+        Self {
+            tx: 0.0,
+            ty: 0.0,
+            scale: 1.0,
+        }
     }
 }
 
@@ -161,7 +184,9 @@ pub fn flex_rects(area: Rect, axis: Axis, items: &[FlexSpec], gap: u32) -> Vec<R
         .sum();
     let remaining = main_len.saturating_sub(total_gap.saturating_add(fixed_sum));
 
-    let last_flex_idx = items.iter().rposition(|s| matches!(s, FlexSpec::Grow(_) | FlexSpec::Spacer));
+    let last_flex_idx = items
+        .iter()
+        .rposition(|s| matches!(s, FlexSpec::Grow(_) | FlexSpec::Spacer));
     let mut alloc_flex = 0u32;
     let mut out = Vec::with_capacity(items.len());
     let mut cursor = match axis {
@@ -253,13 +278,19 @@ pub fn split_view(area: Rect, axis: Axis, primary_px: u32, divider_px: u32) -> (
             let p = primary_px.min(area.width.saturating_sub(divider_px));
             let s_x = area.x + (p + divider_px) as i32;
             let s_w = area.width.saturating_sub(p + divider_px);
-            (Rect::new(area.x, area.y, p, area.height), Rect::new(s_x, area.y, s_w, area.height))
+            (
+                Rect::new(area.x, area.y, p, area.height),
+                Rect::new(s_x, area.y, s_w, area.height),
+            )
         }
         Axis::Vertical => {
             let p = primary_px.min(area.height.saturating_sub(divider_px));
             let s_y = area.y + (p + divider_px) as i32;
             let s_h = area.height.saturating_sub(p + divider_px);
-            (Rect::new(area.x, area.y, area.width, p), Rect::new(area.x, s_y, area.width, s_h))
+            (
+                Rect::new(area.x, area.y, area.width, p),
+                Rect::new(area.x, s_y, area.width, s_h),
+            )
         }
     }
 }
@@ -272,9 +303,15 @@ pub fn aspect_ratio_fit(bounds: Rect, ratio_w: u32, ratio_h: u32) -> Rect {
     let target = ratio_w as f32 / ratio_h as f32;
     let cur = bounds.width as f32 / bounds.height as f32;
     let (w, h) = if cur > target {
-        (((bounds.height as f32 * target).round() as u32).min(bounds.width), bounds.height)
+        (
+            ((bounds.height as f32 * target).round() as u32).min(bounds.width),
+            bounds.height,
+        )
     } else {
-        (bounds.width, ((bounds.width as f32 / target).round() as u32).min(bounds.height))
+        (
+            bounds.width,
+            ((bounds.width as f32 / target).round() as u32).min(bounds.height),
+        )
     };
     center_in(bounds, w, h)
 }
@@ -333,7 +370,12 @@ mod tests {
     #[test]
     fn flex_split_aspect_clip_and_virtualization_work() {
         let area = Rect::new(0, 0, 500, 300);
-        let flex = flex_rects(area, Axis::Horizontal, &[FlexSpec::Fixed(100), FlexSpec::Grow(1), FlexSpec::Grow(2)], 10);
+        let flex = flex_rects(
+            area,
+            Axis::Horizontal,
+            &[FlexSpec::Fixed(100), FlexSpec::Grow(1), FlexSpec::Grow(2)],
+            10,
+        );
         assert_eq!(flex[0].width, 100);
         assert_eq!(flex[1].width + flex[2].width, 380);
         assert!(flex[2].width > flex[1].width);
@@ -348,16 +390,32 @@ mod tests {
         assert_eq!(fit.height, 225);
         assert_eq!(fit.y, 87);
 
-        assert_eq!(clip_rect(Rect::new(-10, 5, 50, 50), Rect::new(0, 0, 30, 30)), Some(Rect::new(0, 5, 30, 25)));
-        assert_eq!(clip_rect(Rect::new(100, 100, 20, 20), Rect::new(0, 0, 30, 30)), None);
+        assert_eq!(
+            clip_rect(Rect::new(-10, 5, 50, 50), Rect::new(0, 0, 30, 30)),
+            Some(Rect::new(0, 5, 30, 25))
+        );
+        assert_eq!(
+            clip_rect(Rect::new(100, 100, 20, 20), Rect::new(0, 0, 30, 30)),
+            None
+        );
 
-        let mut sc = ScrollState { offset_px: 400, content_len_px: 40_000, viewport_len_px: 400 };
+        let mut sc = ScrollState {
+            offset_px: 400,
+            content_len_px: 40_000,
+            viewport_len_px: 400,
+        };
         let range = sc.visible_range(1000, 40, 2);
         assert_eq!(range, 8..23);
         sc.scroll_by(-1000);
         assert_eq!(sc.offset_px, 0);
-        assert_eq!(ResponsiveClass::from_logical_width(400), ResponsiveClass::Compact);
-        assert_eq!(ResponsiveClass::from_logical_width(1440), ResponsiveClass::Wide);
+        assert_eq!(
+            ResponsiveClass::from_logical_width(400),
+            ResponsiveClass::Compact
+        );
+        assert_eq!(
+            ResponsiveClass::from_logical_width(1440),
+            ResponsiveClass::Wide
+        );
         assert!(ZLayer::Modal > ZLayer::Overlay && ZLayer::Overlay > ZLayer::Dock);
     }
 }

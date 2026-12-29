@@ -111,14 +111,20 @@ impl WindowContent {
 
     pub fn resize(&mut self, size: Size) {
         let clamped = Size::new(
-            size.width.max(self.options.min_size.width.min(size.width.max(1))),
-            size.height.max(self.options.min_size.height.min(size.height.max(1))),
+            size.width
+                .max(self.options.min_size.width.min(size.width.max(1))),
+            size.height
+                .max(self.options.min_size.height.min(size.height.max(1))),
         );
         if self.size != clamped {
             self.size = clamped;
             self.tree.damage.mark_full();
             if let Some(root) = self.tree.root() {
-                self.tree.mark_dirty(root, crate::runtime::tree::DirtyFlags::LAYOUT | crate::runtime::tree::DirtyFlags::PAINT);
+                self.tree.mark_dirty(
+                    root,
+                    crate::runtime::tree::DirtyFlags::LAYOUT
+                        | crate::runtime::tree::DirtyFlags::PAINT,
+                );
             }
             self.dirty = true;
         }
@@ -163,9 +169,13 @@ impl WindowContent {
                 self.close_requested = true;
                 return;
             }
-            UiEvent::KeyDown { keycode, modifiers, .. } => {
+            UiEvent::KeyDown {
+                keycode, modifiers, ..
+            } => {
                 if let Some(cmd) = self.commands.match_shortcut(*keycode, *modifiers) {
-                    if self.commands.execute(&cmd, &CommandArg::None) == CommandDispatchResult::Executed {
+                    if self.commands.execute(&cmd, &CommandArg::None)
+                        == CommandDispatchResult::Executed
+                    {
                         self.dirty = true;
                         return;
                     }
@@ -195,7 +205,9 @@ impl WindowContent {
         self.dirty = false;
         let dmg = self.tree.damage.take_damage();
         if dmg.is_empty() {
-            vec![DamageRect { rect: Rect::new(0, 0, self.size.width, self.size.height) }]
+            vec![DamageRect {
+                rect: Rect::new(0, 0, self.size.width, self.size.height),
+            }]
         } else {
             dmg
         }

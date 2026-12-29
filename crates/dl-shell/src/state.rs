@@ -32,14 +32,42 @@ pub enum ShellMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragKind {
-    Move { window: WindowId, start_pointer: Point, start_rect: Rect },
-    ResizeLeft { window: WindowId, start_pointer: Point, start_rect: Rect },
-    ResizeRight { window: WindowId, start_pointer: Point, start_rect: Rect },
-    ResizeBottom { window: WindowId, start_pointer: Point, start_rect: Rect },
-    ResizeBottomLeft { window: WindowId, start_pointer: Point, start_rect: Rect },
-    ResizeBottomRight { window: WindowId, start_pointer: Point, start_rect: Rect },
-    BrightnessSlider { track: Rect },
-    VolumeSlider { track: Rect },
+    Move {
+        window: WindowId,
+        start_pointer: Point,
+        start_rect: Rect,
+    },
+    ResizeLeft {
+        window: WindowId,
+        start_pointer: Point,
+        start_rect: Rect,
+    },
+    ResizeRight {
+        window: WindowId,
+        start_pointer: Point,
+        start_rect: Rect,
+    },
+    ResizeBottom {
+        window: WindowId,
+        start_pointer: Point,
+        start_rect: Rect,
+    },
+    ResizeBottomLeft {
+        window: WindowId,
+        start_pointer: Point,
+        start_rect: Rect,
+    },
+    ResizeBottomRight {
+        window: WindowId,
+        start_pointer: Point,
+        start_rect: Rect,
+    },
+    BrightnessSlider {
+        track: Rect,
+    },
+    VolumeSlider {
+        track: Rect,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,17 +130,31 @@ pub struct DockItem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellAction {
     FocusWindow(WindowId),
-    MoveResizeWindow { id: WindowId, rect: Rect },
+    MoveResizeWindow {
+        id: WindowId,
+        rect: Rect,
+    },
     MinimizeWindow(WindowId),
     MaximizeWindow(WindowId),
     RestoreWindow(WindowId),
     CloseWindow(WindowId),
     SwitchWorkspace(WorkspaceId),
-    AddWorkspace { name: String },
-    MoveWindowToWorkspace { id: WindowId, workspace: WorkspaceId },
-    LaunchApp { desktop_id: String },
-    OpenPath { path: String },
-    RunInTerminal { command: String },
+    AddWorkspace {
+        name: String,
+    },
+    MoveWindowToWorkspace {
+        id: WindowId,
+        workspace: WorkspaceId,
+    },
+    LaunchApp {
+        desktop_id: String,
+    },
+    OpenPath {
+        path: String,
+    },
+    RunInTerminal {
+        command: String,
+    },
     RequestPower(PowerAction),
     SetThemeMode(ThemeMode),
     SetUiStyle(UiStyle),
@@ -278,7 +320,11 @@ impl ShellState {
         ordered.sort_by(|a, b| {
             let a_dl = !a.desktop_id.starts_with("org.dl.");
             let b_dl = !b.desktop_id.starts_with("org.dl.");
-            a_dl.cmp(&b_dl).then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            a_dl.cmp(&b_dl).then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
         });
         ordered
     }
@@ -304,9 +350,16 @@ impl ShellState {
                 18u32,
                 if work.width >= 680 { 5usize } else { 4usize },
             ),
-            LayoutClass::Compact => (14u32, 10u32, 14u32, if work.width >= 420 { 4usize } else { 3usize }),
+            LayoutClass::Compact => (
+                14u32,
+                10u32,
+                14u32,
+                if work.width >= 420 { 4usize } else { 3usize },
+            ),
         };
-        let inner_w = work.width.saturating_sub(margin_x * 2 + gap_x * (cols.saturating_sub(1) as u32));
+        let inner_w = work
+            .width
+            .saturating_sub(margin_x * 2 + gap_x * (cols.saturating_sub(1) as u32));
         let tile_w = (inner_w / cols as u32).clamp(64, 112);
         let tile_h = 88u32;
         let used_w = tile_w * cols as u32 + gap_x * (cols.saturating_sub(1) as u32);
@@ -338,7 +391,11 @@ impl ShellState {
         LayoutInputs {
             output: self.output,
             top_bar_height: self.top_bar_height(),
-            dock_reserved_height: if compact { DOCK_RESERVED_COMPACT } else { DOCK_RESERVED_WIDE },
+            dock_reserved_height: if compact {
+                DOCK_RESERVED_COMPACT
+            } else {
+                DOCK_RESERVED_WIDE
+            },
             has_touch: self.capabilities.input.touch,
             has_pointer: self.capabilities.input.pointer,
             has_keyboard: self.capabilities.input.keyboard,
@@ -401,7 +458,11 @@ impl ShellState {
                     .iter()
                     .filter_map(|c| dl_kit::overlays::fuzzy_score(q, c))
                     .max();
-                [s_name, s_comment, s_cat].into_iter().flatten().max().map(|score| (score, a))
+                [s_name, s_comment, s_cat]
+                    .into_iter()
+                    .flatten()
+                    .max()
+                    .map(|score| (score, a))
             })
             .collect();
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
@@ -500,7 +561,11 @@ impl ShellState {
 
     pub fn toggle_mode(&mut self, target: ShellMode) {
         self.active_drag = None;
-        self.mode = if self.mode == target { ShellMode::Desktop } else { target };
+        self.mode = if self.mode == target {
+            ShellMode::Desktop
+        } else {
+            target
+        };
         if self.mode == ShellMode::QuickSettings {
             self.unread_notifications = false;
         }
@@ -512,7 +577,9 @@ impl ShellState {
         let mut items: Vec<DockItem> = Vec::new();
         for pinned_id in &self.dock_pinned {
             let app = self.apps.iter().find(|a| &a.desktop_id == pinned_id);
-            let label = app.map(|a| a.name.clone()).unwrap_or_else(|| pinned_id.clone());
+            let label = app
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| pinned_id.clone());
             let icon = app.map(|a| a.icon.clone()).unwrap_or_default();
             let running_windows: Vec<WindowId> = all_windows
                 .iter()
@@ -548,7 +615,11 @@ impl ShellState {
             } else {
                 items.push(DockItem {
                     id: key,
-                    label: if win.title.is_empty() { win.app_id.clone() } else { win.title.clone() },
+                    label: if win.title.is_empty() {
+                        win.app_id.clone()
+                    } else {
+                        win.title.clone()
+                    },
                     icon: String::new(),
                     pinned: false,
                     running_windows: vec![win.id],
@@ -611,15 +682,20 @@ impl ShellState {
         let btn_notifications = Rect::new(rx, top_bar.y, bell_w.max(0) as u32, bar_h);
 
         let clock_w: u32 = if !small_720 && !self.date_label.is_empty() {
-            if center_notch.is_some() && safe.width < 900 { 52 } else { 136 }
+            if center_notch.is_some() && safe.width < 900 {
+                52
+            } else {
+                136
+            }
         } else {
             50
         };
-        let battery_w: u32 = if !small_720 && self.quick_settings.battery_pct.is_some() && center_notch.is_none() {
-            46
-        } else {
-            0
-        };
+        let battery_w: u32 =
+            if !small_720 && self.quick_settings.battery_pct.is_some() && center_notch.is_none() {
+                46
+            } else {
+                0
+            };
         let status_icons_w: u32 = match layout_class {
             LayoutClass::WideDesktop | LayoutClass::Tablet => 46,
             LayoutClass::Portrait if !small_720 && center_notch.is_none() => 44,
@@ -645,12 +721,13 @@ impl ShellState {
 
         // Dock (§8): capsule radius 22, padding 8x10, gap 7, hairline separator.
         let dock_items = self.dock_items(all_windows);
-        let (max_pct, slot_size, base_gap, min_gap, divider_extra, pad_x, pad_y) = match layout_class {
-            LayoutClass::WideDesktop => (92u32, 50u32, 7u32, 5u32, 9u32, 10u32, 8u32),
-            LayoutClass::Tablet => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
-            LayoutClass::Portrait => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
-            LayoutClass::Compact => (96u32, 42u32, 6u32, 4u32, 7u32, 8u32, 7u32),
-        };
+        let (max_pct, slot_size, base_gap, min_gap, divider_extra, pad_x, pad_y) =
+            match layout_class {
+                LayoutClass::WideDesktop => (92u32, 50u32, 7u32, 5u32, 9u32, 10u32, 8u32),
+                LayoutClass::Tablet => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
+                LayoutClass::Portrait => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
+                LayoutClass::Compact => (96u32, 42u32, 6u32, 4u32, 7u32, 8u32, 7u32),
+            };
         let dock_h = slot_size + pad_y * 2;
         let dock_margin_bottom = 6u32;
         let total_buttons = dock_items.len() + 2; // Launcher + Overview
@@ -665,9 +742,14 @@ impl ShellState {
             ((max_dock_w - fixed_w) / gap_count).clamp(min_gap, base_gap)
         };
         let desired_dock_w = fixed_w.saturating_add(gap_count.saturating_mul(slot_gap));
-        let dock_w = desired_dock_w.min(max_dock_w).min(safe.width).max(slot_size * 2 + pad_x * 2);
+        let dock_w = desired_dock_w
+            .min(max_dock_w)
+            .min(safe.width)
+            .max(slot_size * 2 + pad_x * 2);
         let dock_x = safe.x + (safe.width.saturating_sub(dock_w) as i32) / 2;
-        let dock_y = safe.bottom().saturating_sub((dock_h + dock_margin_bottom) as i32);
+        let dock_y = safe
+            .bottom()
+            .saturating_sub((dock_h + dock_margin_bottom) as i32);
         let dock = Rect::new(dock_x, dock_y, dock_w, dock_h);
 
         let inner_y = dock.y + ((dock.height.saturating_sub(slot_size)) as i32) / 2;
@@ -689,9 +771,13 @@ impl ShellState {
 
         let work = inputs.work_area();
         let mut desktop_icons = Vec::new();
-        if self.mode == ShellMode::Desktop && self.ui_style == UiStyle::Mobile && !self.apps.is_empty() {
+        if self.mode == ShellMode::Desktop
+            && self.ui_style == UiStyle::Mobile
+            && !self.apps.is_empty()
+        {
             let ordered = self.mobile_apps();
-            let (cols, tile_w, tile_h, gap_x, gap_y, start_x, max_scroll) = self.mobile_grid_metrics(work);
+            let (cols, tile_w, tile_h, gap_x, gap_y, start_x, max_scroll) =
+                self.mobile_grid_metrics(work);
             let scroll_y = self.mobile_scroll_y.clamp(0, max_scroll);
             let grid_top = work.y + 88 - scroll_y;
             for (idx, app) in ordered.into_iter().enumerate() {
@@ -745,21 +831,26 @@ impl ShellState {
                     .filter(|w| w.workspace == active_workspace && w.state != WindowState::Closed)
                     .collect();
                 if !visible.is_empty() {
-                    let cols = if narrow { 2usize } else { 3usize }.min(visible.len()).max(1);
+                    let cols = if narrow { 2usize } else { 3usize }
+                        .min(visible.len())
+                        .max(1);
                     let rows = visible.len().div_ceil(cols);
                     let grid_top = py + pill_h as i32 + 12;
                     let grid_h = panel.bottom().saturating_sub(grid_top + 12).max(1) as u32;
                     let grid_w = panel.width.saturating_sub(24);
                     let gap = 12u32;
-                    let cell_w = grid_w.saturating_sub(gap * (cols.saturating_sub(1) as u32)) / (cols as u32);
-                    let cell_h = grid_h.saturating_sub(gap * (rows.saturating_sub(1) as u32)) / (rows as u32);
+                    let cell_w = grid_w.saturating_sub(gap * (cols.saturating_sub(1) as u32))
+                        / (cols as u32);
+                    let cell_h = grid_h.saturating_sub(gap * (rows.saturating_sub(1) as u32))
+                        / (rows as u32);
                     for (idx, w) in visible.iter().enumerate() {
                         let col = (idx % cols) as u32;
                         let row = (idx / cols) as u32;
                         let cx = panel.x + 12 + (col * (cell_w + gap)) as i32;
                         let cy = grid_top + (row * (cell_h + gap)) as i32;
                         let card = Rect::new(cx, cy, cell_w, cell_h);
-                        let close_btn = Rect::new(card.right().saturating_sub(32), card.y + 4, 28, 28);
+                        let close_btn =
+                            Rect::new(card.right().saturating_sub(32), card.y + 4, 28, 28);
                         overview_cards.push((card, close_btn, w.id));
                     }
                 }
@@ -772,7 +863,9 @@ impl ShellState {
                 } else {
                     work.width.saturating_sub(24)
                 };
-                let ph = (work.height * 80 / 100).max(260).min(work.height.saturating_sub(16));
+                let ph = (work.height * 80 / 100)
+                    .max(260)
+                    .min(work.height.saturating_sub(16));
                 let px = work.x + (work.width.saturating_sub(pw) as i32) / 2;
                 let py = work.y + (work.height.saturating_sub(ph) as i32) / 2;
                 let panel = Rect::new(px, py, pw, ph);
@@ -788,11 +881,14 @@ impl ShellState {
                 launcher_search = Some(search_rect);
 
                 let filtered = self.filtered_apps();
-                let cols = if compact && grid_area_w < 340 { 3usize } else { 4usize };
+                let cols = if compact && grid_area_w < 340 {
+                    3usize
+                } else {
+                    4usize
+                };
                 let gap = 10u32;
-                let cell_w = grid_area_w
-                    .saturating_sub(gap * (cols.saturating_sub(1) as u32))
-                    / cols as u32;
+                let cell_w =
+                    grid_area_w.saturating_sub(gap * (cols.saturating_sub(1) as u32)) / cols as u32;
                 let icon_sz = if wide_launcher { 62u32 } else { 50u32 };
                 let cell_h = icon_sz + 26;
                 let grid_top = search_rect.bottom() + 18;
@@ -804,7 +900,8 @@ impl ShellState {
                         break;
                     }
                     let cx = grid_x + (col * (cell_w + gap)) as i32;
-                    launcher_slots.push((Rect::new(cx, cy, cell_w, cell_h), app.desktop_id.clone()));
+                    launcher_slots
+                        .push((Rect::new(cx, cy, cell_w, cell_h), app.desktop_id.clone()));
                 }
 
                 if wide_launcher {
@@ -888,7 +985,12 @@ impl ShellState {
                 if rem_h >= 68 {
                     let card = Rect::new(panel.x + pad as i32, cy, inner_w, rem_h as u32);
                     qs_notif_card = Some(card);
-                    notif_dismiss_all = Some(Rect::new(card.right().saturating_sub(68), card.y + 6, 58, 22));
+                    notif_dismiss_all = Some(Rect::new(
+                        card.right().saturating_sub(68),
+                        card.y + 6,
+                        58,
+                        22,
+                    ));
                     let mut ny = card.y + 34;
                     for notif in self.notifications.iter().rev() {
                         let row_h = 44u32;
@@ -902,13 +1004,24 @@ impl ShellState {
                 }
             }
             ShellMode::Notifications => {
-                let pw = if small_720 { work.width.saturating_sub(24) } else { 330u32.min(work.width.saturating_sub(24)) };
-                let ph = (work.height * 65 / 100).max(160).min(work.height.saturating_sub(12));
+                let pw = if small_720 {
+                    work.width.saturating_sub(24)
+                } else {
+                    330u32.min(work.width.saturating_sub(24))
+                };
+                let ph = (work.height * 65 / 100)
+                    .max(160)
+                    .min(work.height.saturating_sub(12));
                 let px = safe.right().saturating_sub(pw as i32 + 12);
                 let py = top_bar.bottom() + 6;
                 let panel = Rect::new(px, py, pw, ph);
                 overlay_panel = Some(panel);
-                notif_dismiss_all = Some(Rect::new(panel.right().saturating_sub(76), panel.y + 10, 64, 28));
+                notif_dismiss_all = Some(Rect::new(
+                    panel.right().saturating_sub(76),
+                    panel.y + 10,
+                    64,
+                    28,
+                ));
                 let mut ny = panel.y + 46;
                 for notif in self.notifications.iter().rev() {
                     let row_h = 54u32;
@@ -923,7 +1036,11 @@ impl ShellState {
             ShellMode::SystemMenu => {
                 // §15 glass dropdown menu: min-width 225, radius 11, padding 5.
                 let mw = 228u32.min(work.width.saturating_sub(16));
-                let row_h = if self.capabilities.input.touch { 34u32 } else { 29u32 };
+                let row_h = if self.capabilities.input.touch {
+                    34u32
+                } else {
+                    29u32
+                };
                 let items = [
                     (SystemMenuItem::Launcher, false),
                     (SystemMenuItem::Overview, false),
@@ -936,7 +1053,8 @@ impl ShellState {
                     (SystemMenuItem::LogOut, false),
                 ];
                 let sep_count = items.iter().filter(|(_, sep)| *sep).count() as u32;
-                let mh = (10 + items.len() as u32 * row_h + sep_count * 7).min(work.height.saturating_sub(12));
+                let mh = (10 + items.len() as u32 * row_h + sep_count * 7)
+                    .min(work.height.saturating_sub(12));
                 let mx = if self.system_menu_anchor_right {
                     safe.right().saturating_sub(mw as i32 + 10)
                 } else {
@@ -950,7 +1068,10 @@ impl ShellState {
                     if iy + row_h as i32 > panel.bottom() - 4 {
                         break;
                     }
-                    system_menu_items.push((Rect::new(panel.x + 5, iy, panel.width.saturating_sub(10), row_h), item));
+                    system_menu_items.push((
+                        Rect::new(panel.x + 5, iy, panel.width.saturating_sub(10), row_h),
+                        item,
+                    ));
                     iy += row_h as i32 + if sep_after { 7 } else { 0 };
                 }
             }
@@ -1006,7 +1127,9 @@ impl ShellState {
         // Edge resize zones sit strictly below the titlebar so top-bar dragging never conflicts.
         let out = 12i32;
         let inn = 10i32;
-        let corner_in = (tokens.resize_handle_touch as i32).max(20).min((frame.width / 3) as i32);
+        let corner_in = (tokens.resize_handle_touch as i32)
+            .max(20)
+            .min((frame.width / 3) as i32);
         let body_top = titlebar.bottom();
         let body_h = frame.bottom().saturating_sub(body_top).max(0) as u32;
         let corner_span_y = corner_in.min(body_h as i32);
@@ -1133,7 +1256,9 @@ impl ShellState {
                         return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
                     }
                     return vec![
-                        ShellAction::LaunchApp { desktop_id: item.id },
+                        ShellAction::LaunchApp {
+                            desktop_id: item.id,
+                        },
                         ShellAction::Redraw,
                     ];
                 }
@@ -1186,7 +1311,10 @@ impl ShellState {
                     for (rect, desktop_id) in regions.launcher_slots {
                         if rect.contains(pos) {
                             self.mode = ShellMode::Desktop;
-                            return vec![ShellAction::LaunchApp { desktop_id }, ShellAction::Redraw];
+                            return vec![
+                                ShellAction::LaunchApp { desktop_id },
+                                ShellAction::Redraw,
+                            ];
                         }
                     }
                     return vec![ShellAction::Redraw];
@@ -1301,15 +1429,35 @@ impl ShellState {
             }
             if mapped {
                 let resize_kind = if chrome.resize_bl.contains(pos) {
-                    Some(DragKind::ResizeBottomLeft { window: wid, start_pointer: pos, start_rect: win.geometry })
+                    Some(DragKind::ResizeBottomLeft {
+                        window: wid,
+                        start_pointer: pos,
+                        start_rect: win.geometry,
+                    })
                 } else if chrome.resize_br.contains(pos) {
-                    Some(DragKind::ResizeBottomRight { window: wid, start_pointer: pos, start_rect: win.geometry })
+                    Some(DragKind::ResizeBottomRight {
+                        window: wid,
+                        start_pointer: pos,
+                        start_rect: win.geometry,
+                    })
                 } else if chrome.resize_left.contains(pos) {
-                    Some(DragKind::ResizeLeft { window: wid, start_pointer: pos, start_rect: win.geometry })
+                    Some(DragKind::ResizeLeft {
+                        window: wid,
+                        start_pointer: pos,
+                        start_rect: win.geometry,
+                    })
                 } else if chrome.resize_right.contains(pos) {
-                    Some(DragKind::ResizeRight { window: wid, start_pointer: pos, start_rect: win.geometry })
+                    Some(DragKind::ResizeRight {
+                        window: wid,
+                        start_pointer: pos,
+                        start_rect: win.geometry,
+                    })
                 } else if chrome.resize_bottom.contains(pos) {
-                    Some(DragKind::ResizeBottom { window: wid, start_pointer: pos, start_rect: win.geometry })
+                    Some(DragKind::ResizeBottom {
+                        window: wid,
+                        start_pointer: pos,
+                        start_rect: win.geometry,
+                    })
                 } else {
                     None
                 };
@@ -1318,7 +1466,10 @@ impl ShellState {
                     return vec![ShellAction::FocusWindow(wid), ShellAction::Redraw];
                 }
             }
-            return vec![ShellAction::FocusWindow(wid), ShellAction::ForwardToCompositor];
+            return vec![
+                ShellAction::FocusWindow(wid),
+                ShellAction::ForwardToCompositor,
+            ];
         }
 
         // 5. Tablet/Mobile app grid: drag to scroll, tap to launch.
@@ -1369,7 +1520,11 @@ impl ShellState {
         vec![ShellAction::Redraw]
     }
 
-    pub fn on_pointer_move(&mut self, pos: Point, all_windows: &[WindowRecord]) -> Vec<ShellAction> {
+    pub fn on_pointer_move(
+        &mut self,
+        pos: Point,
+        all_windows: &[WindowRecord],
+    ) -> Vec<ShellAction> {
         if let Some((start_y, start_scroll, ref mut moved, _)) = self.mobile_grid_drag {
             let dy = pos.y - start_y;
             if dy.abs() >= 10 {
@@ -1400,46 +1555,134 @@ impl ShellState {
                 }
                 vec![ShellAction::Redraw]
             }
-            DragKind::Move { window, start_pointer, start_rect } => {
-                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+            DragKind::Move {
+                window,
+                start_pointer,
+                start_rect,
+            } => {
+                let Some(win) = all_windows
+                    .iter()
+                    .find(|w| w.id == window && w.state == WindowState::Mapped)
+                else {
                     self.active_drag = None;
                     return vec![ShellAction::Redraw];
                 };
                 let dx = pos.x - start_pointer.x;
                 let dy = pos.y - start_pointer.y;
                 let next = LayoutEngine::clamp_into(
-                    Rect::new(start_rect.x + dx, start_rect.y + dy, start_rect.width, start_rect.height),
+                    Rect::new(
+                        start_rect.x + dx,
+                        start_rect.y + dy,
+                        start_rect.width,
+                        start_rect.height,
+                    ),
                     work,
                     win.min_size,
                 );
-                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+                vec![
+                    ShellAction::MoveResizeWindow {
+                        id: window,
+                        rect: next,
+                    },
+                    ShellAction::Redraw,
+                ]
             }
-            DragKind::ResizeLeft { window, start_pointer, start_rect } => {
-                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+            DragKind::ResizeLeft {
+                window,
+                start_pointer,
+                start_rect,
+            } => {
+                let Some(win) = all_windows
+                    .iter()
+                    .find(|w| w.id == window && w.state == WindowState::Mapped)
+                else {
                     self.active_drag = None;
                     return vec![ShellAction::Redraw];
                 };
-                let next = resize_rect_from_edges(start_rect, pos.x - start_pointer.x, 0, true, false, work, win.min_size);
-                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+                let next = resize_rect_from_edges(
+                    start_rect,
+                    pos.x - start_pointer.x,
+                    0,
+                    true,
+                    false,
+                    work,
+                    win.min_size,
+                );
+                vec![
+                    ShellAction::MoveResizeWindow {
+                        id: window,
+                        rect: next,
+                    },
+                    ShellAction::Redraw,
+                ]
             }
-            DragKind::ResizeRight { window, start_pointer, start_rect } => {
-                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+            DragKind::ResizeRight {
+                window,
+                start_pointer,
+                start_rect,
+            } => {
+                let Some(win) = all_windows
+                    .iter()
+                    .find(|w| w.id == window && w.state == WindowState::Mapped)
+                else {
                     self.active_drag = None;
                     return vec![ShellAction::Redraw];
                 };
-                let next = resize_rect_from_edges(start_rect, pos.x - start_pointer.x, 0, false, false, work, win.min_size);
-                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+                let next = resize_rect_from_edges(
+                    start_rect,
+                    pos.x - start_pointer.x,
+                    0,
+                    false,
+                    false,
+                    work,
+                    win.min_size,
+                );
+                vec![
+                    ShellAction::MoveResizeWindow {
+                        id: window,
+                        rect: next,
+                    },
+                    ShellAction::Redraw,
+                ]
             }
-            DragKind::ResizeBottom { window, start_pointer, start_rect } => {
-                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+            DragKind::ResizeBottom {
+                window,
+                start_pointer,
+                start_rect,
+            } => {
+                let Some(win) = all_windows
+                    .iter()
+                    .find(|w| w.id == window && w.state == WindowState::Mapped)
+                else {
                     self.active_drag = None;
                     return vec![ShellAction::Redraw];
                 };
-                let next = resize_rect_from_edges(start_rect, 0, pos.y - start_pointer.y, false, true, work, win.min_size);
-                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+                let next = resize_rect_from_edges(
+                    start_rect,
+                    0,
+                    pos.y - start_pointer.y,
+                    false,
+                    true,
+                    work,
+                    win.min_size,
+                );
+                vec![
+                    ShellAction::MoveResizeWindow {
+                        id: window,
+                        rect: next,
+                    },
+                    ShellAction::Redraw,
+                ]
             }
-            DragKind::ResizeBottomLeft { window, start_pointer, start_rect } => {
-                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+            DragKind::ResizeBottomLeft {
+                window,
+                start_pointer,
+                start_rect,
+            } => {
+                let Some(win) = all_windows
+                    .iter()
+                    .find(|w| w.id == window && w.state == WindowState::Mapped)
+                else {
                     self.active_drag = None;
                     return vec![ShellAction::Redraw];
                 };
@@ -1452,10 +1695,23 @@ impl ShellState {
                     work,
                     win.min_size,
                 );
-                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+                vec![
+                    ShellAction::MoveResizeWindow {
+                        id: window,
+                        rect: next,
+                    },
+                    ShellAction::Redraw,
+                ]
             }
-            DragKind::ResizeBottomRight { window, start_pointer, start_rect } => {
-                let Some(win) = all_windows.iter().find(|w| w.id == window && w.state == WindowState::Mapped) else {
+            DragKind::ResizeBottomRight {
+                window,
+                start_pointer,
+                start_rect,
+            } => {
+                let Some(win) = all_windows
+                    .iter()
+                    .find(|w| w.id == window && w.state == WindowState::Mapped)
+                else {
                     self.active_drag = None;
                     return vec![ShellAction::Redraw];
                 };
@@ -1468,7 +1724,13 @@ impl ShellState {
                     work,
                     win.min_size,
                 );
-                vec![ShellAction::MoveResizeWindow { id: window, rect: next }, ShellAction::Redraw]
+                vec![
+                    ShellAction::MoveResizeWindow {
+                        id: window,
+                        rect: next,
+                    },
+                    ShellAction::Redraw,
+                ]
             }
         }
     }
@@ -1501,7 +1763,9 @@ impl ShellState {
                 vec![ShellAction::Redraw]
             }
             SystemMenuItem::Settings => vec![
-                ShellAction::LaunchApp { desktop_id: "org.dl.settings.desktop".into() },
+                ShellAction::LaunchApp {
+                    desktop_id: "org.dl.settings.desktop".into(),
+                },
                 ShellAction::Redraw,
             ],
             SystemMenuItem::ToggleClockWidget => {
@@ -1513,7 +1777,10 @@ impl ShellState {
                     ThemeMode::Dark => ThemeMode::Light,
                     ThemeMode::Light => ThemeMode::Dark,
                 };
-                vec![ShellAction::SetThemeMode(self.theme_mode), ShellAction::Redraw]
+                vec![
+                    ShellAction::SetThemeMode(self.theme_mode),
+                    ShellAction::Redraw,
+                ]
             }
             SystemMenuItem::TogglePowerSaver => {
                 self.quick_settings.power_saver = !self.quick_settings.power_saver;
@@ -1521,14 +1788,23 @@ impl ShellState {
             }
             SystemMenuItem::ToggleReducedMotion => {
                 self.reduced_motion = !self.reduced_motion;
-                vec![ShellAction::SetReducedMotion(self.reduced_motion), ShellAction::Redraw]
+                vec![
+                    ShellAction::SetReducedMotion(self.reduced_motion),
+                    ShellAction::Redraw,
+                ]
             }
             SystemMenuItem::ToggleHighContrast => {
                 self.high_contrast = !self.high_contrast;
-                vec![ShellAction::SetHighContrast(self.high_contrast), ShellAction::Redraw]
+                vec![
+                    ShellAction::SetHighContrast(self.high_contrast),
+                    ShellAction::Redraw,
+                ]
             }
             SystemMenuItem::LogOut => {
-                vec![ShellAction::RequestPower(PowerAction::Logout), ShellAction::Redraw]
+                vec![
+                    ShellAction::RequestPower(PowerAction::Logout),
+                    ShellAction::Redraw,
+                ]
             }
         }
     }
@@ -1572,7 +1848,10 @@ impl ShellState {
                     ThemeMode::Dark => ThemeMode::Light,
                     ThemeMode::Light => ThemeMode::Dark,
                 };
-                vec![ShellAction::SetThemeMode(self.theme_mode), ShellAction::Redraw]
+                vec![
+                    ShellAction::SetThemeMode(self.theme_mode),
+                    ShellAction::Redraw,
+                ]
             }
             QuickToggle::DoNotDisturb => {
                 self.quick_settings.do_not_disturb = !self.quick_settings.do_not_disturb;

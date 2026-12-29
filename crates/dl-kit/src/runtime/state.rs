@@ -89,7 +89,9 @@ pub struct SubscriptionGuard {
 
 impl SubscriptionGuard {
     fn new(cancel: impl FnOnce() + 'static) -> Self {
-        Self { cancel: Some(Box::new(cancel)) }
+        Self {
+            cancel: Some(Box::new(cancel)),
+        }
     }
 
     pub fn detach(mut self) {
@@ -144,7 +146,9 @@ pub struct Observable<T: 'static> {
 
 impl<T: 'static> Clone for Observable<T> {
     fn clone(&self) -> Self {
-        Self { inner: Rc::clone(&self.inner) }
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
     }
 }
 
@@ -284,7 +288,11 @@ impl<T: 'static> Observable<T> {
             Self::assert_owner_thread(&inner);
             let id = SubscriptionId(inner.next_id);
             inner.next_id += 1;
-            inner.observers.push(ObserverEntry { id, alive: true, cb: Box::new(cb) });
+            inner.observers.push(ObserverEntry {
+                id,
+                alive: true,
+                cb: Box::new(cb),
+            });
             id
         };
         let weak = Rc::downgrade(&self.inner);
@@ -301,7 +309,12 @@ impl<T: 'static> Observable<T> {
     }
 
     pub fn observer_count(&self) -> usize {
-        self.inner.borrow().observers.iter().filter(|o| o.alive).count()
+        self.inner
+            .borrow()
+            .observers
+            .iter()
+            .filter(|o| o.alive)
+            .count()
     }
 
     fn schedule_notify(&self) {
@@ -394,7 +407,10 @@ impl<U: Clone + PartialEq + 'static> Computed<U> {
         });
         let mut scope = StateScope::new();
         scope.track(guard);
-        Self { output, _scope: scope }
+        Self {
+            output,
+            _scope: scope,
+        }
     }
 
     pub fn from_pair<A: Clone + 'static, B: Clone + 'static>(
@@ -429,7 +445,10 @@ impl<U: Clone + PartialEq + 'static> Computed<U> {
                 }
             }));
         }
-        Self { output, _scope: scope }
+        Self {
+            output,
+            _scope: scope,
+        }
     }
 
     pub fn get(&self) -> U {
@@ -453,7 +472,9 @@ pub struct State<T: 'static> {
 
 impl<T: 'static> Clone for State<T> {
     fn clone(&self) -> Self {
-        Self { obs: self.obs.clone() }
+        Self {
+            obs: self.obs.clone(),
+        }
     }
 }
 
@@ -465,7 +486,9 @@ impl<T: std::fmt::Debug + 'static> std::fmt::Debug for State<T> {
 
 impl<T: 'static> State<T> {
     pub fn new(value: T) -> Self {
-        Self { obs: Observable::new(value) }
+        Self {
+            obs: Observable::new(value),
+        }
     }
 
     pub fn from_observable(obs: Observable<T>) -> Self {
@@ -507,7 +530,9 @@ impl<T: 'static> State<T> {
     }
 
     pub fn read_only(&self) -> ReadOnlyState<T> {
-        ReadOnlyState { obs: self.obs.clone() }
+        ReadOnlyState {
+            obs: self.obs.clone(),
+        }
     }
 
     pub fn binding(&self) -> Binding<T>
@@ -531,7 +556,9 @@ pub struct ReadOnlyState<T: 'static> {
 
 impl<T: 'static> Clone for ReadOnlyState<T> {
     fn clone(&self) -> Self {
-        Self { obs: self.obs.clone() }
+        Self {
+            obs: self.obs.clone(),
+        }
     }
 }
 
@@ -560,13 +587,19 @@ pub struct Binding<T: 'static> {
 
 impl<T: 'static> Clone for Binding<T> {
     fn clone(&self) -> Self {
-        Self { get: Rc::clone(&self.get), set: Rc::clone(&self.set) }
+        Self {
+            get: Rc::clone(&self.get),
+            set: Rc::clone(&self.set),
+        }
     }
 }
 
 impl<T: 'static> Binding<T> {
     pub fn new(get: impl Fn() -> T + 'static, set: impl Fn(T) + 'static) -> Self {
-        Self { get: Rc::new(get), set: Rc::new(set) }
+        Self {
+            get: Rc::new(get),
+            set: Rc::new(set),
+        }
     }
 
     pub fn constant(value: T) -> Self
@@ -605,7 +638,9 @@ impl<M: Send + 'static> Default for UiDispatcher<M> {
 
 impl<M: Send + 'static> UiDispatcher<M> {
     pub fn new() -> Self {
-        Self { queue: Arc::new(Mutex::new(VecDeque::new())) }
+        Self {
+            queue: Arc::new(Mutex::new(VecDeque::new())),
+        }
     }
 
     /// Safe to invoke from any worker thread; returns `false` if poisoned.

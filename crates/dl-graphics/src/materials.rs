@@ -37,11 +37,20 @@ pub struct MaterialParams {
 impl MaterialClass {
     /// Resolves physical shader parameters for `mode`, user `opacity_pct` (`10..=100`),
     /// and runtime `MaterialPolicy` without ever producing illegible contrast.
-    pub fn resolve(self, mode: ThemeMode, opacity_pct: u8, policy: MaterialPolicy) -> MaterialParams {
+    pub fn resolve(
+        self,
+        mode: ThemeMode,
+        opacity_pct: u8,
+        policy: MaterialPolicy,
+    ) -> MaterialParams {
         let dark = mode == ThemeMode::Dark;
         let t = (opacity_pct.clamp(10, 100) as f32) / 100.0;
         if policy.quality == MaterialQuality::Solid || self == Self::SolidFallback {
-            let tint = if dark { ColorRgba::rgb(26, 29, 38) } else { ColorRgba::rgb(245, 247, 252) };
+            let tint = if dark {
+                ColorRgba::rgb(26, 29, 38)
+            } else {
+                ColorRgba::rgb(245, 247, 252)
+            };
             return MaterialParams {
                 blur_radius_px: 0.0,
                 tint,
@@ -61,23 +70,75 @@ impl MaterialClass {
             (Self::Clear, true) => ((13, 16, 26), 0.06, 0.42, 24.0, 1.38, 0.0, 0.0, 0.0, 0.55),
             (Self::Clear, false) => ((250, 252, 255), 0.08, 0.48, 24.0, 1.34, 0.0, 0.0, 0.0, 0.50),
             (Self::Frosted, true) => ((16, 20, 34), 0.14, 0.54, 30.0, 1.56, 20.0, 8.0, 0.36, 0.80),
-            (Self::Frosted, false) => ((248, 250, 255), 0.18, 0.58, 30.0, 1.50, 18.0, 8.0, 0.22, 0.72),
+            (Self::Frosted, false) => (
+                (248, 250, 255),
+                0.18,
+                0.58,
+                30.0,
+                1.50,
+                18.0,
+                8.0,
+                0.22,
+                0.72,
+            ),
             (Self::Elevated, true) => ((22, 26, 38), 0.24, 0.72, 26.0, 1.48, 18.0, 6.0, 0.34, 0.65),
-            (Self::Elevated, false) => ((249, 251, 255), 0.30, 0.76, 26.0, 1.42, 16.0, 6.0, 0.20, 0.58),
-            (Self::Floating, true) => ((18, 21, 30), 0.20, 0.82, 28.0, 1.52, 26.0, 10.0, 0.42, 0.75),
-            (Self::Floating, false) => ((246, 248, 253), 0.26, 0.86, 28.0, 1.46, 22.0, 8.0, 0.24, 0.65),
+            (Self::Elevated, false) => (
+                (249, 251, 255),
+                0.30,
+                0.76,
+                26.0,
+                1.42,
+                16.0,
+                6.0,
+                0.20,
+                0.58,
+            ),
+            (Self::Floating, true) => {
+                ((18, 21, 30), 0.20, 0.82, 28.0, 1.52, 26.0, 10.0, 0.42, 0.75)
+            }
+            (Self::Floating, false) => (
+                (246, 248, 253),
+                0.26,
+                0.86,
+                28.0,
+                1.46,
+                22.0,
+                8.0,
+                0.24,
+                0.65,
+            ),
             (Self::Modal, true) => ((14, 16, 25), 0.46, 0.88, 36.0, 1.60, 34.0, 12.0, 0.52, 0.90),
-            (Self::Modal, false) => ((248, 249, 254), 0.52, 0.90, 36.0, 1.52, 28.0, 10.0, 0.28, 0.82),
+            (Self::Modal, false) => (
+                (248, 249, 254),
+                0.52,
+                0.90,
+                36.0,
+                1.52,
+                28.0,
+                10.0,
+                0.28,
+                0.82,
+            ),
             (Self::SolidFallback, _) => unreachable!(),
         };
         let min_floor = if policy.high_contrast { 0.82 } else { 0.0 };
         MaterialParams {
-            blur_radius_px: if blur_ok { blur_max * (0.25 + 0.75 * t) } else { 0.0 },
+            blur_radius_px: if blur_ok {
+                blur_max * (0.25 + 0.75 * t)
+            } else {
+                0.0
+            },
             tint: ColorRgba::rgb(rgb.0, rgb.1, rgb.2),
             tint_alpha: (lo + (hi - lo) * t).max(min_floor).clamp(0.04, 0.96),
             saturation_boost: if blur_ok { sat } else { 1.08 },
             specular_top_highlight: if dark { 0.11 } else { 0.36 },
-            border_alpha: if policy.high_contrast { 0.42 } else if dark { 0.14 } else { 0.18 },
+            border_alpha: if policy.high_contrast {
+                0.42
+            } else if dark {
+                0.14
+            } else {
+                0.18
+            },
             shadow_spread_px: spread,
             shadow_offset_y_px: oy,
             shadow_alpha: sa,
@@ -97,7 +158,12 @@ pub struct MaterialTransition {
 
 impl MaterialTransition {
     pub fn new(from: MaterialParams, to: MaterialParams, duration_ms: u32) -> Self {
-        Self { from, to, elapsed_ms: 0, duration_ms }
+        Self {
+            from,
+            to,
+            elapsed_ms: 0,
+            duration_ms,
+        }
     }
 
     pub fn advance(&mut self, delta_ms: u32) -> MaterialParams {
@@ -121,7 +187,10 @@ impl MaterialTransition {
             ),
             tint_alpha: lerp(self.from.tint_alpha, self.to.tint_alpha),
             saturation_boost: lerp(self.from.saturation_boost, self.to.saturation_boost),
-            specular_top_highlight: lerp(self.from.specular_top_highlight, self.to.specular_top_highlight),
+            specular_top_highlight: lerp(
+                self.from.specular_top_highlight,
+                self.to.specular_top_highlight,
+            ),
             border_alpha: lerp(self.from.border_alpha, self.to.border_alpha),
             shadow_spread_px: lerp(self.from.shadow_spread_px, self.to.shadow_spread_px),
             shadow_offset_y_px: lerp(self.from.shadow_offset_y_px, self.to.shadow_offset_y_px),

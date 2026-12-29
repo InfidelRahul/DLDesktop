@@ -17,7 +17,11 @@ pub struct DamageTracker {
 
 impl DamageTracker {
     pub fn new(viewport: Rect) -> Self {
-        Self { regions: Vec::new(), viewport: Some(viewport), full_damage: true }
+        Self {
+            regions: Vec::new(),
+            viewport: Some(viewport),
+            full_damage: true,
+        }
     }
 
     pub fn set_viewport(&mut self, viewport: Rect) {
@@ -59,9 +63,15 @@ impl DamageTracker {
         if self.full_damage {
             self.full_damage = false;
             self.regions.clear();
-            return self.viewport.map(|rect| vec![DamageRect { rect }]).unwrap_or_default();
+            return self
+                .viewport
+                .map(|rect| vec![DamageRect { rect }])
+                .unwrap_or_default();
         }
-        self.regions.drain(..).map(|rect| DamageRect { rect }).collect()
+        self.regions
+            .drain(..)
+            .map(|rect| DamageRect { rect })
+            .collect()
     }
 
     pub fn is_dirty(&self) -> bool {

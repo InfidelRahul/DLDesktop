@@ -25,12 +25,32 @@ pub enum GestureOwner {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GestureKind {
-    Tap { pos: Point },
-    LongPress { pos: Point },
-    Pan { start: Point, current: Point, dx: f32, dy: f32, vx: f32, vy: f32 },
-    EdgeSwipe { edge: ScreenEdge, delta: f32 },
-    TwoFingerSwipe { dx: f32, dy: f32 },
-    Pinch { scale: f32, center: Point },
+    Tap {
+        pos: Point,
+    },
+    LongPress {
+        pos: Point,
+    },
+    Pan {
+        start: Point,
+        current: Point,
+        dx: f32,
+        dy: f32,
+        vx: f32,
+        vy: f32,
+    },
+    EdgeSwipe {
+        edge: ScreenEdge,
+        delta: f32,
+    },
+    TwoFingerSwipe {
+        dx: f32,
+        dy: f32,
+    },
+    Pinch {
+        scale: f32,
+        center: Point,
+    },
     Cancelled,
 }
 
@@ -147,8 +167,13 @@ impl GestureArbiter {
                 }
             }
             let (avg_dx, avg_dy) = self.two_finger_delta()?;
-            if avg_dx.abs() >= DEFAULT_SWIPE_THRESHOLD_PX || avg_dy.abs() >= DEFAULT_SWIPE_THRESHOLD_PX {
-                return Some(GestureKind::TwoFingerSwipe { dx: avg_dx, dy: avg_dy });
+            if avg_dx.abs() >= DEFAULT_SWIPE_THRESHOLD_PX
+                || avg_dy.abs() >= DEFAULT_SWIPE_THRESHOLD_PX
+            {
+                return Some(GestureKind::TwoFingerSwipe {
+                    dx: avg_dx,
+                    dy: avg_dy,
+                });
             }
             return None;
         }
@@ -182,7 +207,14 @@ impl GestureArbiter {
 
         let vx = (pos.x - prev.x) as f32 / dt_s;
         let vy = (pos.y - prev.y) as f32 / dt_s;
-        Some(GestureKind::Pan { start, current: pos, dx: dx_total, dy: dy_total, vx, vy })
+        Some(GestureKind::Pan {
+            start,
+            current: pos,
+            dx: dx_total,
+            dy: dy_total,
+            vx,
+            vy,
+        })
     }
 
     pub fn touch_up(&mut self, slot: i32, time_ms: u32) -> Option<GestureKind> {
@@ -239,7 +271,10 @@ impl GestureArbiter {
         let mut it = self.touches.values();
         let a = it.next()?.current;
         let b = it.next()?.current;
-        Some(Point { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+        Some(Point {
+            x: (a.x + b.x) / 2,
+            y: (a.y + b.y) / 2,
+        })
     }
 
     fn two_finger_delta(&self) -> Option<(f32, f32)> {
@@ -260,15 +295,31 @@ mod tests {
     fn arbitrates_tap_long_press_edge_swipe_pinch_and_cancel() {
         let mut ga = GestureArbiter::new(1000, 600);
         ga.touch_down(0, Point { x: 200, y: 200 }, 0);
-        assert_eq!(ga.touch_up(0, 120), Some(GestureKind::Tap { pos: Point { x: 200, y: 200 } }));
+        assert_eq!(
+            ga.touch_up(0, 120),
+            Some(GestureKind::Tap {
+                pos: Point { x: 200, y: 200 }
+            })
+        );
         assert_eq!(ga.owner(), GestureOwner::Unclaimed);
 
         ga.touch_down(0, Point { x: 200, y: 200 }, 0);
-        assert_eq!(ga.touch_up(0, 620), Some(GestureKind::LongPress { pos: Point { x: 200, y: 200 } }));
+        assert_eq!(
+            ga.touch_up(0, 620),
+            Some(GestureKind::LongPress {
+                pos: Point { x: 200, y: 200 }
+            })
+        );
 
         ga.touch_down(0, Point { x: 990, y: 300 }, 0);
         let g = ga.touch_motion(0, Point { x: 950, y: 300 }, 20);
-        assert!(matches!(g, Some(GestureKind::EdgeSwipe { edge: ScreenEdge::Right, .. })));
+        assert!(matches!(
+            g,
+            Some(GestureKind::EdgeSwipe {
+                edge: ScreenEdge::Right,
+                ..
+            })
+        ));
         assert_eq!(ga.owner(), GestureOwner::CompositorEdge);
         assert_eq!(ga.cancel_all(), GestureKind::Cancelled);
         assert_eq!(ga.owner(), GestureOwner::Unclaimed);

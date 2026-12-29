@@ -28,7 +28,8 @@ pub fn default_app_dirs() -> Vec<PathBuf> {
             dirs.push(PathBuf::from(home).join(".local/share/applications"));
         }
     }
-    let data_dirs = env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let data_dirs =
+        env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
     for part in data_dirs.split(':').filter(|s| !s.is_empty()) {
         dirs.push(PathBuf::from(part).join("applications"));
     }
@@ -58,7 +59,10 @@ pub fn scan_applications(dirs: &[PathBuf]) -> Vec<DesktopApp> {
     scan_applications_for_desktop(dirs, &current_desktops)
 }
 
-pub fn scan_applications_for_desktop(dirs: &[PathBuf], current_desktops: &[String]) -> Vec<DesktopApp> {
+pub fn scan_applications_for_desktop(
+    dirs: &[PathBuf],
+    current_desktops: &[String],
+) -> Vec<DesktopApp> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
     for root in dirs {
@@ -194,14 +198,10 @@ pub fn parse_desktop_entry(
     if entry_type.as_deref() != Some("Application") || hidden || no_display {
         return None;
     }
-    if !only_show_in.is_empty()
-        && !current_desktops.iter().any(|d| only_show_in.contains(d))
-    {
+    if !only_show_in.is_empty() && !current_desktops.iter().any(|d| only_show_in.contains(d)) {
         return None;
     }
-    if !not_show_in.is_empty()
-        && current_desktops.iter().any(|d| not_show_in.contains(d))
-    {
+    if !not_show_in.is_empty() && current_desktops.iter().any(|d| not_show_in.contains(d)) {
         return None;
     }
     if let Some(ref te) = try_exec {
@@ -448,7 +448,8 @@ Exec=/bin/false
         let nodisp = "[Desktop Entry]\nType=Application\nName=X\nExec=/bin/true\nNoDisplay=true\n";
         assert!(parse_desktop_entry("x.desktop", nodisp, &dl).is_none());
 
-        let only_other = "[Desktop Entry]\nType=Application\nName=X\nExec=/bin/true\nOnlyShowIn=KDE;\n";
+        let only_other =
+            "[Desktop Entry]\nType=Application\nName=X\nExec=/bin/true\nOnlyShowIn=KDE;\n";
         assert!(parse_desktop_entry("x.desktop", only_other, &dl).is_none());
 
         let not_dl = "[Desktop Entry]\nType=Application\nName=X\nExec=/bin/true\nNotShowIn=DL;\n";
@@ -525,7 +526,16 @@ Exec=/bin/false
         };
         let (prog, argv) = build_exec_argv(&app, &["one.txt".into(), "two.txt".into()]).unwrap();
         assert_eq!(prog, "/bin/viewer");
-        assert_eq!(argv, vec!["--title=Viewer", "--pct=100%", "--file=one.txt", "one.txt", "two.txt"]);
+        assert_eq!(
+            argv,
+            vec![
+                "--title=Viewer",
+                "--pct=100%",
+                "--file=one.txt",
+                "one.txt",
+                "two.txt"
+            ]
+        );
         let (_, argv_empty) = build_exec_argv(&app, &[]).unwrap();
         assert_eq!(argv_empty, vec!["--title=Viewer", "--pct=100%"]);
     }

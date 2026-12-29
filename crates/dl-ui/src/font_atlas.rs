@@ -78,12 +78,8 @@ fn validate_dlfa(bytes: &[u8]) -> bool {
         let e = 12 + idx * 10;
         let w = bytes[e] as usize;
         let h = bytes[e + 1] as usize;
-        let off = u32::from_le_bytes([
-            bytes[e + 6],
-            bytes[e + 7],
-            bytes[e + 8],
-            bytes[e + 9],
-        ]) as usize;
+        let off =
+            u32::from_le_bytes([bytes[e + 6], bytes[e + 7], bytes[e + 8], bytes[e + 9]]) as usize;
         let Some(len) = w.checked_mul(h) else {
             return false;
         };
@@ -198,7 +194,14 @@ impl FontAtlas {
             return None;
         }
         Some((
-            GlyphMetric { w, h, left, top, adv, off },
+            GlyphMetric {
+                w,
+                h,
+                left,
+                top,
+                adv,
+                off,
+            },
             &self.bytes[start..end],
         ))
     }
@@ -206,7 +209,8 @@ impl FontAtlas {
     /// Samples glyph alpha with bilinear filtering in atlas space for smooth scaling.
     #[inline]
     pub fn sample_alpha(w: usize, h: usize, data: &[u8], fx: f32, fy: f32) -> f32 {
-        if w == 0 || h == 0 || fx < -0.5 || fy < -0.5 || fx > w as f32 - 0.5 || fy > h as f32 - 0.5 {
+        if w == 0 || h == 0 || fx < -0.5 || fy < -0.5 || fx > w as f32 - 0.5 || fy > h as f32 - 0.5
+        {
             return 0.0;
         }
         let sx = fx.clamp(0.0, (w - 1) as f32);
@@ -263,8 +267,17 @@ mod tests {
 
     #[test]
     fn loads_all_four_atlases_and_measures_text() {
-        for face in [FontFace::Sans, FontFace::SansBold, FontFace::Mono, FontFace::Clock] {
-            assert!(validate_dlfa(face.embedded_bytes()), "invalid embedded {:?}", face);
+        for face in [
+            FontFace::Sans,
+            FontFace::SansBold,
+            FontFace::Mono,
+            FontFace::Clock,
+        ] {
+            assert!(
+                validate_dlfa(face.embedded_bytes()),
+                "invalid embedded {:?}",
+                face
+            );
             let atlas = FontAtlas::for_face(face);
             assert_eq!(atlas.count, 95, "expected 95 ASCII glyphs");
             let (m, data) = atlas.glyph('0').expect("glyph 0");
@@ -307,6 +320,9 @@ mod tests {
         let cap_h = atlas.cap_height(target_px);
         let top_pad = (baseline - cap_h) - rect_y as f32;
         let bot_pad = (rect_y as f32 + rect_h as f32) - baseline;
-        assert!((top_pad - bot_pad).abs() <= 1.0, "top={top_pad} bot={bot_pad}");
+        assert!(
+            (top_pad - bot_pad).abs() <= 1.0,
+            "top={top_pad} bot={bot_pad}"
+        );
     }
 }

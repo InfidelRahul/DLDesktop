@@ -66,7 +66,10 @@ impl TextLayoutCache {
 }
 
 use crate::focus::draw_focus_ring;
-use crate::icon_system::{draw_app_icon_direct, draw_bootstrap_compat, draw_glyph_cached, AppIconId, Appearance, IconName, IconVariant};
+use crate::icon_system::{
+    draw_app_icon_direct, draw_bootstrap_compat, draw_glyph_cached, AppIconId, Appearance,
+    IconName, IconVariant,
+};
 use crate::runtime::text_input::TextDirection;
 use crate::theme::KitTheme;
 use crate::tokens::ElevationToken;
@@ -110,7 +113,12 @@ impl<'a> Painter<'a> {
             damage,
             metrics,
             stack: Vec::new(),
-            current: PainterState { tx: 0, ty: 0, clip: Some(vp), opacity: 1.0 },
+            current: PainterState {
+                tx: 0,
+                ty: 0,
+                clip: Some(vp),
+                opacity: 1.0,
+            },
             direction: TextDirection::Ltr,
         }
     }
@@ -209,7 +217,8 @@ impl<'a> Painter<'a> {
         let abs = self.to_logical_abs(rect);
         let fill_c = self.apply_opacity(fill);
         let border_c = border.map(|b| self.apply_opacity(b));
-        self.canvas.fill_rounded_rect(self.to_phys(abs), radius * sf, fill_c, border_c);
+        self.canvas
+            .fill_rounded_rect(self.to_phys(abs), radius * sf, fill_c, border_c);
     }
 
     pub fn fill_rounded_gradient(
@@ -242,18 +251,41 @@ impl<'a> Painter<'a> {
         }
         let s = self.scale();
         let sf = s as f32;
-        let abs = self.to_logical_abs(Rect::new(rect.x, rect.y + elev.offset_y, rect.width, rect.height));
-        let alpha = ((elev.alpha as f32) * self.current.opacity).round().clamp(0.0, 255.0) as u8;
-        self.canvas.fill_rounded_rect_shadow(self.to_phys(abs), radius * sf, elev.blur_px * sf, s, alpha);
+        let abs = self.to_logical_abs(Rect::new(
+            rect.x,
+            rect.y + elev.offset_y,
+            rect.width,
+            rect.height,
+        ));
+        let alpha = ((elev.alpha as f32) * self.current.opacity)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        self.canvas.fill_rounded_rect_shadow(
+            self.to_phys(abs),
+            radius * sf,
+            elev.blur_px * sf,
+            s,
+            alpha,
+        );
     }
 
     /// Draws a Horizon Glass surface resolving material tint, alpha, border, and specular edge.
-    pub fn draw_material(&mut self, rect: Rect, radius: f32, class: MaterialClass, elevation: ElevationToken) {
-        let params: MaterialParams = class.resolve(self.theme.mode, 76, dl_core::MaterialPolicy {
-            quality: dl_core::MaterialQuality::TranslucentFlat,
-            reduced_motion: false,
-            high_contrast: false,
-        });
+    pub fn draw_material(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        class: MaterialClass,
+        elevation: ElevationToken,
+    ) {
+        let params: MaterialParams = class.resolve(
+            self.theme.mode,
+            76,
+            dl_core::MaterialPolicy {
+                quality: dl_core::MaterialQuality::TranslucentFlat,
+                reduced_motion: false,
+                high_contrast: false,
+            },
+        );
         let dark = self.theme.mode == dl_core::ThemeMode::Dark;
         let base_alpha = (params.tint_alpha * 255.0).round().clamp(40.0, 250.0) as u8;
         let top = if dark {
@@ -282,8 +314,14 @@ impl<'a> Painter<'a> {
             return;
         }
         let s = self.scale();
-        let a = Point { x: (p0.x + self.current.tx) * s, y: (p0.y + self.current.ty) * s };
-        let b = Point { x: (p1.x + self.current.tx) * s, y: (p1.y + self.current.ty) * s };
+        let a = Point {
+            x: (p0.x + self.current.tx) * s,
+            y: (p0.y + self.current.ty) * s,
+        };
+        let b = Point {
+            x: (p1.x + self.current.tx) * s,
+            y: (p1.y + self.current.ty) * s,
+        };
         let dx = b.x - a.x;
         let dy = b.y - a.y;
         let steps = dx.abs().max(dy.abs()).max(1);
@@ -332,7 +370,12 @@ impl<'a> Painter<'a> {
                     let dist = ((ox * ox + oy * oy) as f32).sqrt();
                     let cov = (half_t + 0.5 - dist).clamp(0.0, 1.0);
                     if cov > 0.01 {
-                        self.canvas.blend_pixel(px.round() as i32 + ox, py.round() as i32 + oy, c, cov);
+                        self.canvas.blend_pixel(
+                            px.round() as i32 + ox,
+                            py.round() as i32 + oy,
+                            c,
+                            cov,
+                        );
                     }
                 }
             }
@@ -359,7 +402,10 @@ impl<'a> Painter<'a> {
         let abs_y = (y + self.current.ty) * s;
         #[cfg(feature = "shaping")]
         if needs_shaping(text, self.direction.is_rtl()) {
-            let base = self.direction.is_rtl().then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            let base = self
+                .direction
+                .is_rtl()
+                .then_some(dl_ui::text_engine::ScriptDirection::Rtl);
             let drawn = with_shared_shaper(|sh| {
                 if sh.font_count() == 0 {
                     return false;
@@ -374,7 +420,8 @@ impl<'a> Painter<'a> {
             }
         }
         let mw = max_width.map(|w| w.saturating_mul(s as u32));
-        self.canvas.draw_text_ttf(abs_x, abs_y, text, c, face, px * sf, mw);
+        self.canvas
+            .draw_text_ttf(abs_x, abs_y, text, c, face, px * sf, mw);
     }
 
     pub fn draw_text_centered(
@@ -394,13 +441,17 @@ impl<'a> Painter<'a> {
         if needs_shaping(text, self.direction.is_rtl()) {
             let phys = self.to_phys(abs);
             let fpx = px * self.scale() as f32;
-            let base = self.direction.is_rtl().then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            let base = self
+                .direction
+                .is_rtl()
+                .then_some(dl_ui::text_engine::ScriptDirection::Rtl);
             let drawn = with_shared_shaper(|sh| {
                 if sh.font_count() == 0 {
                     return false;
                 }
                 let line = sh.shape_line(text, fpx, base, &[]);
-                let tx = phys.x + ((phys.width as f32 - line.total_advance_px) * 0.5).round() as i32;
+                let tx =
+                    phys.x + ((phys.width as f32 - line.total_advance_px) * 0.5).round() as i32;
                 let baseline_y = phys.y + ((phys.height as f32 + fpx * 0.72) * 0.5).round() as i32;
                 sh.draw_shaped_line(self.canvas, tx, baseline_y, &line, fpx, c);
                 true
@@ -409,13 +460,23 @@ impl<'a> Painter<'a> {
                 return;
             }
         }
-        self.canvas.draw_text_ttf_centered(self.to_phys(abs), text, c, face, px * self.scale() as f32, false);
+        self.canvas.draw_text_ttf_centered(
+            self.to_phys(abs),
+            text,
+            c,
+            face,
+            px * self.scale() as f32,
+            false,
+        );
     }
 
     pub fn measure_text(&self, text: &str, face: FontFace, px: f32) -> f32 {
         #[cfg(feature = "shaping")]
         if needs_shaping(text, self.direction.is_rtl()) {
-            let base = self.direction.is_rtl().then_some(dl_ui::text_engine::ScriptDirection::Rtl);
+            let base = self
+                .direction
+                .is_rtl()
+                .then_some(dl_ui::text_engine::ScriptDirection::Rtl);
             return with_shared_shaper(|sh| {
                 if sh.font_count() > 0 {
                     sh.shape_line(text, px, base, &[]).total_advance_px
@@ -485,13 +546,26 @@ impl<'a> Painter<'a> {
         );
     }
 
-    pub fn draw_icon(&mut self, rect: Rect, icon: IconName, variant: IconVariant, color: ColorRgba) {
+    pub fn draw_icon(
+        &mut self,
+        rect: Rect,
+        icon: IconName,
+        variant: IconVariant,
+        color: ColorRgba,
+    ) {
         if self.clip_logical(rect).is_none() {
             return;
         }
         let abs = self.to_logical_abs(rect);
         let c = self.apply_opacity(color);
-        draw_glyph_cached(self.canvas, self.to_phys(abs), icon, variant, c, self.theme.tokens.accent);
+        draw_glyph_cached(
+            self.canvas,
+            self.to_phys(abs),
+            icon,
+            variant,
+            c,
+            self.theme.tokens.accent,
+        );
     }
 
     pub fn draw_bootstrap_icon(&mut self, rect: Rect, icon: BootstrapIcon, color: ColorRgba) {
@@ -499,7 +573,12 @@ impl<'a> Painter<'a> {
             return;
         }
         let abs = self.to_logical_abs(rect);
-        draw_bootstrap_compat(self.canvas, self.to_phys(abs), icon, self.apply_opacity(color));
+        draw_bootstrap_compat(
+            self.canvas,
+            self.to_phys(abs),
+            icon,
+            self.apply_opacity(color),
+        );
     }
 
     pub fn draw_app_icon(&mut self, rect: Rect, id: AppIconId) {
@@ -522,11 +601,16 @@ impl<'a> Painter<'a> {
 
     /// Draws an RGBA image using cover scaling into logical `rect`.
     pub fn draw_image_rgba(&mut self, rect: Rect, src_w: usize, src_h: usize, rgba: &[u8]) {
-        if self.clip_logical(rect).is_none() || src_w == 0 || src_h == 0 || rgba.len() < src_w * src_h * 4 {
+        if self.clip_logical(rect).is_none()
+            || src_w == 0
+            || src_h == 0
+            || rgba.len() < src_w * src_h * 4
+        {
             return;
         }
         let abs = self.to_logical_abs(rect);
-        self.canvas.blit_image_cover(self.to_phys(abs), src_w, src_h, rgba);
+        self.canvas
+            .blit_image_cover(self.to_phys(abs), src_w, src_h, rgba);
     }
 
     pub fn record_frame_time(&mut self, elapsed_us: u64) {
@@ -563,7 +647,9 @@ impl<'a> Painter<'a> {
     }
 
     fn apply_opacity(&self, c: ColorRgba) -> ColorRgba {
-        let a = ((c.a as f32) * self.current.opacity).round().clamp(0.0, 255.0) as u8;
+        let a = ((c.a as f32) * self.current.opacity)
+            .round()
+            .clamp(0.0, 255.0) as u8;
         c.with_alpha(a)
     }
 }
@@ -594,16 +680,38 @@ mod tests {
         let mut cache = TextLayoutCache::default();
         let mut painter = Painter::new(&mut canvas, &theme, None, None);
 
-        for sample in ["नमस्ते दुनिया", "مرحبا بالعالم", "שלום עולם", "مرحبا DLDesktop"] {
+        for sample in [
+            "नमस्ते दुनिया",
+            "مرحبا بالعالم",
+            "שלום עולם",
+            "مرحبا DLDesktop",
+        ] {
             let w_painter = painter.measure_text(sample, FontFace::Sans, 16.0);
             let w_cache = cache.measure_width(sample, FontFace::Sans, 16.0);
-            assert!((w_painter - w_cache).abs() < 0.01, "measure mismatch for {sample}");
+            assert!(
+                (w_painter - w_cache).abs() < 0.01,
+                "measure mismatch for {sample}"
+            );
             assert!(w_painter > 0.0);
         }
 
-        painter.draw_text(12, 16, "नमस्ते दुनिया", ColorRgba::rgb(255, 255, 255), FontFace::Sans, 16.0, Some(300));
+        painter.draw_text(
+            12,
+            16,
+            "नमस्ते दुनिया",
+            ColorRgba::rgb(255, 255, 255),
+            FontFace::Sans,
+            16.0,
+            Some(300),
+        );
         painter.set_direction(TextDirection::Rtl);
-        painter.draw_text_vcentered(Rect::new(12, 48, 300, 32), "مرحبا DLDesktop", ColorRgba::rgb(255, 255, 255), FontFace::Sans, 16.0);
+        painter.draw_text_vcentered(
+            Rect::new(12, 48, 300, 32),
+            "مرحبا DLDesktop",
+            ColorRgba::rgb(255, 255, 255),
+            FontFace::Sans,
+            16.0,
+        );
         if with_shared_shaper(|s| s.font_count() > 0) {
             assert!(canvas.as_bytes().iter().any(|&b| b != 0));
         }

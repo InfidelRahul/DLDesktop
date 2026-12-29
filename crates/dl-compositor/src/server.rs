@@ -41,7 +41,11 @@ extern "C" {
 
 /// Verifies that a connected Unix-domain peer runs under the same effective UID.
 pub fn verify_peer_same_uid(stream: &UnixStream) -> bool {
-    let mut cred = UCred { pid: 0, uid: u32::MAX, gid: u32::MAX };
+    let mut cred = UCred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
     let mut len = std::mem::size_of::<UCred>() as u32;
     let rc = unsafe {
         getsockopt(
@@ -65,7 +69,9 @@ pub struct CompositorHandle {
 
 impl CompositorHandle {
     pub fn send(&self, cmd: HostCommand) -> Result<(), String> {
-        self.tx.send(cmd).map_err(|e| format!("compositor channel closed: {e}"))
+        self.tx
+            .send(cmd)
+            .map_err(|e| format!("compositor channel closed: {e}"))
     }
 
     /// Attaches an opaque native window pointer (`EGLNativeWindowType`, etc.).
@@ -73,14 +79,23 @@ impl CompositorHandle {
     /// # Safety
     ///
     /// `native_window` must stay valid until `detach_native_window()` returns.
-    pub unsafe fn attach_native_window(&self, native_window: *mut core::ffi::c_void) -> Result<(), String> {
-        self.send(HostCommand::AttachNativeWindow { native_window_ptr: native_window as usize })
+    pub unsafe fn attach_native_window(
+        &self,
+        native_window: *mut core::ffi::c_void,
+    ) -> Result<(), String> {
+        self.send(HostCommand::AttachNativeWindow {
+            native_window_ptr: native_window as usize,
+        })
     }
 
     /// Synchronously detaches the active native window so the host may safely release it.
     pub fn detach_native_window(&self) {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        if self.tx.send(HostCommand::DetachNativeWindow { ack: tx }).is_ok() {
+        if self
+            .tx
+            .send(HostCommand::DetachNativeWindow { ack: tx })
+            .is_ok()
+        {
             let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
         }
     }
@@ -133,18 +148,22 @@ impl DlCompositorServer {
         listener.set_nonblocking(true)?;
         let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600));
 
-        let display: Display<DlCompositorState> = Display::new()
-            .map_err(|e| io::Error::other(format!("display init: {e}")))?;
+        let display: Display<DlCompositorState> =
+            Display::new().map_err(|e| io::Error::other(format!("display init: {e}")))?;
         let dh = display.handle();
         let state = DlCompositorState::new(&dh, output_info, capabilities, on_event)
             .map_err(io::Error::other)?;
 
         let (tx, cmd_rx) = channel::channel::<HostCommand>();
-        let handle = CompositorHandle { tx, socket_path: socket_path.clone() };
+        let handle = CompositorHandle {
+            tx,
+            socket_path: socket_path.clone(),
+        };
 
         #[cfg(feature = "linux-egl")]
         let default_factory: Option<PresenterFactory> = Some(Box::new(|output, mode| {
-            crate::renderer::EglPresenter::new(output, mode).map(|p| Box::new(p) as Box<dyn PresenterBackend>)
+            crate::renderer::EglPresenter::new(output, mode)
+                .map(|p| Box::new(p) as Box<dyn PresenterBackend>)
         }));
         #[cfg(not(feature = "linux-egl"))]
         let default_factory: Option<PresenterFactory> = None;
@@ -193,8 +212,8 @@ impl DlCompositorServer {
     }
 
     pub fn run(mut self) -> io::Result<()> {
-        let mut event_loop: EventLoop<'static, DlCompositorState> = EventLoop::try_new()
-            .map_err(|e| io::Error::other(format!("calloop init: {e}")))?;
+        let mut event_loop: EventLoop<'static, DlCompositorState> =
+            EventLoop::try_new().map_err(|e| io::Error::other(format!("calloop init: {e}")))?;
         let loop_handle = event_loop.handle();
         let signal = event_loop.get_signal();
 
@@ -209,32 +228,44 @@ impl DlCompositorServer {
         let listener = self.listener;
         let mut dh_accept = dh.clone();
         loop_handle
-            .insert_source(Generic::new(listener, Interest::READ, Mode::Level), move |_, sock, st| {
-                loop {
-                    match sock.accept() {
-                        Ok((stream, _)) => {
-                            if !verify_peer_same_uid(&stream) {
-                                continue;
+            .insert_source(
+                Generic::new(listener, Interest::READ, Mode::Level),
+                move |_, sock, st| {
+                    loop {
+                        match sock.accept() {
+                            Ok((stream, _)) => {
+                                if !verify_peer_same_uid(&stream) {
+                                    continue;
+                                }
+                                let _ = stream.set_nonblocking(true);
+                                if dh_accept
+                                    .insert_client(stream, Arc::new(ClientState::default()))
+                                    .is_ok()
+                                {
+                                    st.clients_connected += 1;
+                                    st.emit(HostEvent::ClientConnected {
+                                        total: st.clients_connected,
+                                    });
+                                }
                             }
-                            let _ = stream.set_nonblocking(true);
-                            if dh_accept.insert_client(stream, Arc::new(ClientState::default())).is_ok() {
-                                st.clients_connected += 1;
-                                st.emit(HostEvent::ClientConnected { total: st.clients_connected });
-                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(_) => break,
                         }
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(_) => break,
                     }
-                }
-                Ok(PostAction::Continue)
-            })
+                    Ok(PostAction::Continue)
+                },
+            )
             .map_err(|e| io::Error::other(format!("insert listener: {e}")))?;
 
         // 2. Dispatch Wayland client requests when display poll fd becomes readable.
         let mut display = self.display;
         loop_handle
             .insert_source(
-                Generic::new(unsafe { BorrowedFd::borrow_raw(display_fd.as_raw_fd()) }, Interest::READ, Mode::Level),
+                Generic::new(
+                    unsafe { BorrowedFd::borrow_raw(display_fd.as_raw_fd()) },
+                    Interest::READ,
+                    Mode::Level,
+                ),
                 move |_, _, st| {
                     let _ = display.dispatch_clients(st);
                     let _ = display.flush_clients();
@@ -269,14 +300,23 @@ impl DlCompositorServer {
                         }
                         if let Some(ref mut p) = *slot {
                             match unsafe {
-                                p.attach_native_window(&st.output, native_window_ptr as *mut core::ffi::c_void)
+                                p.attach_native_window(
+                                    &st.output,
+                                    native_window_ptr as *mut core::ffi::c_void,
+                                )
                             } {
                                 Ok(()) => {
                                     let zc = p.caps();
                                     let fmts = p.query_dmabuf_formats();
                                     let fmt_count = fmts.len();
                                     // Presenter attached a live GPU context; promote real negotiated graphics flags.
-                                    st.configure_backend_graphics_caps(true, true, zc.dmabuf_import, zc.explicit_sync, fmts);
+                                    st.configure_backend_graphics_caps(
+                                        true,
+                                        true,
+                                        zc.dmabuf_import,
+                                        zc.explicit_sync,
+                                        fmts,
+                                    );
                                     st.emit(HostEvent::GpuCapsReported {
                                         dmabuf_import: zc.dmabuf_import,
                                         dmabuf_modifiers: zc.dmabuf_modifiers,
@@ -289,7 +329,9 @@ impl DlCompositorServer {
                                     match p.render_scene(st) {
                                         Ok(true) => {
                                             st.frames_committed += 1;
-                                            st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
+                                            st.emit(HostEvent::FrameCommitted {
+                                                count: st.frames_committed,
+                                            });
                                         }
                                         Ok(false) => {}
                                         Err(err) => st.emit(HostEvent::Error(err)),
@@ -312,7 +354,9 @@ impl DlCompositorServer {
                             match p.render_scene(st) {
                                 Ok(true) => {
                                     st.frames_committed += 1;
-                                    st.emit(HostEvent::FrameCommitted { count: st.frames_committed });
+                                    st.emit(HostEvent::FrameCommitted {
+                                        count: st.frames_committed,
+                                    });
                                 }
                                 Err(err) => st.emit(HostEvent::Error(err)),
                                 Ok(false) => {}
@@ -339,7 +383,11 @@ impl DlCompositorServer {
 
         // 4. Optional host-provided auxiliary event sources (e.g. external buffer bridge sockets).
         let aux_cleanup = if let Some(setup) = self.aux_hook.take() {
-            Some(setup(&self.run_dir, loop_handle.clone(), Rc::clone(&presenter))?)
+            Some(setup(
+                &self.run_dir,
+                loop_handle.clone(),
+                Rc::clone(&presenter),
+            )?)
         } else {
             None
         };
@@ -364,7 +412,9 @@ impl DlCompositorServer {
 /// Keeps compositor physical mode and logical geometry synced to the live surface dimensions,
 /// including same-aspect-ratio transitions.
 pub fn sync_output_to_surface(presenter: &dyn PresenterBackend, st: &mut DlCompositorState) {
-    let Some(sz) = presenter.query_surface_size() else { return };
+    let Some(sz) = presenter.query_surface_size() else {
+        return;
+    };
     if sz.width < 320 || sz.height < 240 {
         return;
     }

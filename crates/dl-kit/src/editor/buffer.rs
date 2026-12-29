@@ -25,7 +25,11 @@ impl LineEnding {
     }
 
     pub fn detect(text: &str) -> Self {
-        if text.contains("\r\n") { Self::CrLf } else { Self::Lf }
+        if text.contains("\r\n") {
+            Self::CrLf
+        } else {
+            Self::Lf
+        }
     }
 }
 
@@ -76,7 +80,10 @@ impl TextEncoding {
                     if (ch as u32) <= 0xFF {
                         out.push(ch as u8);
                     } else {
-                        return Err(format!("character U+{:04X} cannot be encoded as ISO-8859-1", ch as u32));
+                        return Err(format!(
+                            "character U+{:04X} cannot be encoded as ISO-8859-1",
+                            ch as u32
+                        ));
                     }
                 }
                 Ok(out)
@@ -133,7 +140,11 @@ impl PieceTableBuffer {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         let len = normalized.len();
         let pieces = if len > 0 {
-            vec![Piece { source: SourceBuf::Original, start: 0, len }]
+            vec![Piece {
+                source: SourceBuf::Original,
+                start: 0,
+                len,
+            }]
         } else {
             Vec::new()
         };
@@ -248,7 +259,11 @@ impl PieceTableBuffer {
         self.push_undo();
         let add_start = self.add.len();
         self.add.push_str(&sanitized);
-        let new_piece = Piece { source: SourceBuf::Add, start: add_start, len: sanitized.len() };
+        let new_piece = Piece {
+            source: SourceBuf::Add,
+            start: add_start,
+            len: sanitized.len(),
+        };
         self.splice_pieces(pos, 0, Some(new_piece));
         self.cached_len += sanitized.len();
         self.lines_dirty = true;
@@ -269,8 +284,12 @@ impl PieceTableBuffer {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(snap) = self.undo_stack.pop() else { return false };
-        self.redo_stack.push(Snapshot { pieces: self.pieces.clone() });
+        let Some(snap) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.redo_stack.push(Snapshot {
+            pieces: self.pieces.clone(),
+        });
         self.pieces = snap.pieces;
         self.cached_len = self.pieces.iter().map(|p| p.len).sum();
         self.lines_dirty = true;
@@ -279,8 +298,12 @@ impl PieceTableBuffer {
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(snap) = self.redo_stack.pop() else { return false };
-        self.undo_stack.push(Snapshot { pieces: self.pieces.clone() });
+        let Some(snap) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.undo_stack.push(Snapshot {
+            pieces: self.pieces.clone(),
+        });
         self.pieces = snap.pieces;
         self.cached_len = self.pieces.iter().map(|p| p.len).sum();
         self.lines_dirty = true;
@@ -288,8 +311,12 @@ impl PieceTableBuffer {
         true
     }
 
-    pub fn can_undo(&self) -> bool { !self.undo_stack.is_empty() }
-    pub fn can_redo(&self) -> bool { !self.redo_stack.is_empty() }
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
 
     pub fn line_count(&mut self) -> usize {
         self.ensure_lines();
@@ -298,7 +325,9 @@ impl PieceTableBuffer {
 
     pub fn line_text(&mut self, line_idx: usize) -> String {
         self.ensure_lines();
-        let Some(&start) = self.line_starts.get(line_idx) else { return String::new() };
+        let Some(&start) = self.line_starts.get(line_idx) else {
+            return String::new();
+        };
         let end = self
             .line_starts
             .get(line_idx + 1)
@@ -401,13 +430,16 @@ impl PieceTableBuffer {
         }
         let mut off = 0usize;
         while off < folded.len() {
-            let Some(idx) = folded[off..].find(&pat) else { break };
+            let Some(idx) = folded[off..].find(&pat) else {
+                break;
+            };
             let f_start = off + idx;
             let f_end = f_start + pat.len();
             if f_end > 0 && f_end <= folded_ends.len() {
                 let orig_s = folded_starts[f_start];
                 let orig_e = folded_ends[f_end - 1];
-                if orig_e > orig_s && full.is_char_boundary(orig_s) && full.is_char_boundary(orig_e) {
+                if orig_e > orig_s && full.is_char_boundary(orig_s) && full.is_char_boundary(orig_e)
+                {
                     hits.push((orig_s, orig_e));
                 }
             }
@@ -440,7 +472,11 @@ impl PieceTableBuffer {
         self.pieces = if out.is_empty() {
             Vec::new()
         } else {
-            vec![Piece { source: SourceBuf::Add, start: add_start, len: out.len() }]
+            vec![Piece {
+                source: SourceBuf::Add,
+                start: add_start,
+                len: out.len(),
+            }]
         };
         self.cached_len = out.len();
         self.lines_dirty = true;
@@ -491,7 +527,9 @@ impl PieceTableBuffer {
     }
 
     fn push_undo(&mut self) {
-        self.undo_stack.push(Snapshot { pieces: self.pieces.clone() });
+        self.undo_stack.push(Snapshot {
+            pieces: self.pieces.clone(),
+        });
         if self.undo_stack.len() > 256 {
             self.undo_stack.remove(0);
         }
@@ -531,7 +569,11 @@ impl PieceTableBuffer {
             }
             // Left surviving segment.
             if pos > p_start {
-                out.push(Piece { source: p.source, start: p.start, len: pos - p_start });
+                out.push(Piece {
+                    source: p.source,
+                    start: p.start,
+                    len: pos - p_start,
+                });
             }
             if !inserted {
                 if let Some(np) = insert {
@@ -542,7 +584,11 @@ impl PieceTableBuffer {
             // Right surviving segment.
             if del_end < p_end {
                 let skip = del_end - p_start;
-                out.push(Piece { source: p.source, start: p.start + skip, len: p.len - skip });
+                out.push(Piece {
+                    source: p.source,
+                    start: p.start + skip,
+                    len: p.len - skip,
+                });
             }
         }
         if !inserted {
@@ -584,7 +630,9 @@ pub fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     }
     let start = clamp_char_boundary(text, byte_pos);
     let mut iter = text[start..].char_indices();
-    let Some((_, first)) = iter.next() else { return text.len() };
+    let Some((_, first)) = iter.next() else {
+        return text.len();
+    };
     let mut end = start + first.len_utf8();
     let mut prev = first;
     let mut ri_count = usize::from(is_regional_indicator(first));
@@ -684,13 +732,17 @@ pub fn word_range_at(text: &str, byte_pos: usize) -> (usize, usize) {
     while s > 0 {
         let prev = prev_grapheme_boundary(text, s);
         let ch = text[prev..s].chars().next().unwrap_or(' ');
-        if !is_word_char(ch) { break; }
+        if !is_word_char(ch) {
+            break;
+        }
         s = prev;
     }
     while e < text.len() {
         let next = next_grapheme_boundary(text, e);
         let ch = text[e..next].chars().next().unwrap_or(' ');
-        if !is_word_char(ch) { break; }
+        if !is_word_char(ch) {
+            break;
+        }
         e = next;
     }
     (s, e)

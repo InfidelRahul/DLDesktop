@@ -22,8 +22,12 @@ pub use gesture::{
     DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,
 };
 pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
-pub use tokens::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
-pub use window::{WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId};
+pub use tokens::{
+    AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle,
+};
+pub use window::{
+    WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId,
+};
 
 #[cfg(test)]
 mod tests {
@@ -54,11 +58,20 @@ mod tests {
         let work = inputs.work_area();
         let rect = LayoutEngine::initial_floating_rect(&inputs, Size::new(200, 140), 0);
 
-        assert!(rect.width < work.width, "desktop margin should remain visible horizontally");
-        assert!(rect.height < work.height, "desktop margin should remain visible vertically");
+        assert!(
+            rect.width < work.width,
+            "desktop margin should remain visible horizontally"
+        );
+        assert!(
+            rect.height < work.height,
+            "desktop margin should remain visible vertically"
+        );
         assert!(rect.x >= work.x && rect.right() <= work.right());
         assert!(rect.y >= work.y && rect.bottom() <= work.bottom());
-        assert_eq!(inputs.recommended_titlebar_height(&DesignTokens::for_mode(ThemeMode::Dark)), 40);
+        assert_eq!(
+            inputs.recommended_titlebar_height(&DesignTokens::for_mode(ThemeMode::Dark)),
+            40
+        );
     }
 
     #[test]
@@ -94,8 +107,14 @@ mod tests {
             assert_eq!(inputs.layout_class(), expected, "{w}x{h}");
             let work = inputs.work_area();
             let rect = LayoutEngine::initial_floating_rect(&inputs, Size::new(240, 180), 0);
-            assert!(rect.x >= work.x && rect.right() <= work.right(), "{w}x{h}: {rect:?} vs {work:?}");
-            assert!(rect.y >= work.y && rect.bottom() <= work.bottom(), "{w}x{h}: {rect:?} vs {work:?}");
+            assert!(
+                rect.x >= work.x && rect.right() <= work.right(),
+                "{w}x{h}: {rect:?} vs {work:?}"
+            );
+            assert!(
+                rect.y >= work.y && rect.bottom() <= work.bottom(),
+                "{w}x{h}: {rect:?} vs {work:?}"
+            );
         }
     }
 
@@ -121,7 +140,11 @@ mod tests {
             ),
             ..portrait
         };
-        let clamped = LayoutEngine::clamp_into(wm.window(w1).unwrap().geometry, landscape.work_area(), Size::new(200, 140));
+        let clamped = LayoutEngine::clamp_into(
+            wm.window(w1).unwrap().geometry,
+            landscape.work_area(),
+            Size::new(200, 140),
+        );
         wm.move_resize(w1, clamped).unwrap();
 
         assert_eq!(wm.active_workspace(), ws2);
@@ -133,15 +156,33 @@ mod tests {
     #[test]
     fn window_lifecycle_restores_focus_and_removes_popups() {
         let mut wm = WindowManager::new();
-        let w1 = wm.create_window(WindowRole::Toplevel, "a", "One", Rect::new(10, 10, 300, 200));
-        let w2 = wm.create_window(WindowRole::Toplevel, "b", "Two", Rect::new(40, 40, 300, 200));
-        let pop = wm.create_window(WindowRole::Popup { parent: w2 }, "b", "Menu", Rect::new(50, 50, 120, 80));
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "a",
+            "One",
+            Rect::new(10, 10, 300, 200),
+        );
+        let w2 = wm.create_window(
+            WindowRole::Toplevel,
+            "b",
+            "Two",
+            Rect::new(40, 40, 300, 200),
+        );
+        let pop = wm.create_window(
+            WindowRole::Popup { parent: w2 },
+            "b",
+            "Menu",
+            Rect::new(50, 50, 120, 80),
+        );
         wm.map_window(w1).unwrap();
         wm.map_window(w2).unwrap();
         wm.map_window(pop).unwrap();
 
         let serial = wm.issue_configure(w2, Rect::new(0, 0, 400, 300)).unwrap();
-        assert_eq!(wm.window(w2).unwrap().pending_configure_serial, Some(serial));
+        assert_eq!(
+            wm.window(w2).unwrap().pending_configure_serial,
+            Some(serial)
+        );
         wm.ack_configure(w2, serial).unwrap();
         assert_eq!(wm.window(w2).unwrap().pending_configure_serial, None);
 
@@ -157,16 +198,32 @@ mod tests {
     #[test]
     fn material_policy_degrades_gracefully() {
         let sw = PlatformCapabilities::minimal();
-        assert_eq!(MaterialPolicy::resolve(sw, false, false).quality, MaterialQuality::Solid);
+        assert_eq!(
+            MaterialPolicy::resolve(sw, false, false).quality,
+            MaterialQuality::Solid
+        );
 
         let mut gpu = sw;
         gpu.graphics.hardware_acceleration = true;
-        assert_eq!(MaterialPolicy::resolve(gpu, false, false).quality, MaterialQuality::TranslucentFlat);
+        assert_eq!(
+            MaterialPolicy::resolve(gpu, false, false).quality,
+            MaterialQuality::TranslucentFlat
+        );
 
         gpu.graphics.blur_supported = true;
-        assert_eq!(MaterialPolicy::resolve(gpu, false, false).quality, MaterialQuality::GlassBlur);
-        assert_eq!(MaterialPolicy::resolve(gpu, true, true).quality, MaterialQuality::Solid);
-        assert_eq!(DesignTokens::for_mode(ThemeMode::Dark).motion_duration_ms(MaterialPolicy::resolve(gpu, true, false)), 60);
+        assert_eq!(
+            MaterialPolicy::resolve(gpu, false, false).quality,
+            MaterialQuality::GlassBlur
+        );
+        assert_eq!(
+            MaterialPolicy::resolve(gpu, true, true).quality,
+            MaterialQuality::Solid
+        );
+        assert_eq!(
+            DesignTokens::for_mode(ThemeMode::Dark)
+                .motion_duration_ms(MaterialPolicy::resolve(gpu, true, false)),
+            60
+        );
     }
 
     #[test]

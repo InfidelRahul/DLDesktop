@@ -19,10 +19,18 @@ fn cmd_rect(cmd: &SceneCommand) -> Option<Rect> {
         | SceneCommand::Icon { rect, .. }
         | SceneCommand::RoundedRect { rect, .. }
         | SceneCommand::Text { rect, .. } => Some(*rect),
-        SceneCommand::ClockWidget { rect, .. } => {
-            Some(Rect::new(rect.x - 8, rect.y - 6, rect.width + 16, rect.height + 16))
-        }
-        SceneCommand::GradientRect { rect, shadow_spread, shadow_offset_y, .. } => {
+        SceneCommand::ClockWidget { rect, .. } => Some(Rect::new(
+            rect.x - 8,
+            rect.y - 6,
+            rect.width + 16,
+            rect.height + 16,
+        )),
+        SceneCommand::GradientRect {
+            rect,
+            shadow_spread,
+            shadow_offset_y,
+            ..
+        } => {
             let s = *shadow_spread as i32;
             let oy = *shadow_offset_y as i32;
             Some(Rect::new(
@@ -76,7 +84,10 @@ fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: Col
     draw_glyph_cached(canvas, rect, name, IconVariant::Outline, color, color);
 }
 
-pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i32, i32), (i32, i32), u64)> {
+pub fn span_bounds_and_key(
+    cmds: &[&SceneCommand],
+    buf_scale: i32,
+) -> Option<((i32, i32), (i32, i32), u64)> {
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
@@ -114,7 +125,11 @@ pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i
     mix(&mut h, &buf_scale.to_le_bytes());
     for cmd in cmds {
         match cmd {
-            SceneCommand::Wallpaper { rect, dark, variant } => {
+            SceneCommand::Wallpaper {
+                rect,
+                dark,
+                variant,
+            } => {
                 mix(&mut h, &[1, u8::from(*dark), *variant]);
                 hash_rect(&mut h, *rect);
             }
@@ -124,7 +139,12 @@ pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i
                 hash_col(&mut h, *color);
                 mix(&mut h, format!("{glyph:?}").as_bytes());
             }
-            SceneCommand::ClockWidget { rect, time, date, dark } => {
+            SceneCommand::ClockWidget {
+                rect,
+                time,
+                date,
+                dark,
+            } => {
                 mix(&mut h, &[3, u8::from(*dark)]);
                 hash_rect(&mut h, *rect);
                 mix(&mut h, time.as_bytes());
@@ -162,7 +182,13 @@ pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i
                 mix(&mut h, &shadow_spread.to_le_bytes());
                 mix(&mut h, &shadow_offset_y.to_le_bytes());
             }
-            SceneCommand::RoundedRect { rect, color, border, radius, blur_hint } => {
+            SceneCommand::RoundedRect {
+                rect,
+                color,
+                border,
+                radius,
+                blur_hint,
+            } => {
                 mix(&mut h, &[5, u8::from(*blur_hint)]);
                 hash_rect(&mut h, *rect);
                 hash_col(&mut h, *color);
@@ -174,8 +200,18 @@ pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i
                 }
                 mix(&mut h, &radius.to_le_bytes());
             }
-            SceneCommand::Text { rect, text, color, centered, bold, dimmed } => {
-                mix(&mut h, &[6, u8::from(*centered), u8::from(*bold), u8::from(*dimmed)]);
+            SceneCommand::Text {
+                rect,
+                text,
+                color,
+                centered,
+                bold,
+                dimmed,
+            } => {
+                mix(
+                    &mut h,
+                    &[6, u8::from(*centered), u8::from(*bold), u8::from(*dimmed)],
+                );
                 hash_rect(&mut h, *rect);
                 hash_col(&mut h, *color);
                 mix(&mut h, text.as_bytes());
@@ -188,10 +224,7 @@ pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<((i
     Some(((min_x, min_y), (lw, lh), h))
 }
 
-pub fn rasterize_span_to_canvas(
-    cmds: &[&SceneCommand],
-    buf_scale: i32,
-) -> Option<RasterizedSpan> {
+pub fn rasterize_span_to_canvas(cmds: &[&SceneCommand], buf_scale: i32) -> Option<RasterizedSpan> {
     let ((min_x, min_y), (lw_i, lh_i), _) = span_bounds_and_key(cmds, buf_scale)?;
     let lw = lw_i as usize;
     let lh = lh_i as usize;
@@ -200,7 +233,11 @@ pub fn rasterize_span_to_canvas(
 
     for cmd in cmds {
         match cmd {
-            SceneCommand::Wallpaper { rect, dark, variant } => {
+            SceneCommand::Wallpaper {
+                rect,
+                dark,
+                variant,
+            } => {
                 canvas.draw_wallpaper_variant(
                     Rect::new(
                         (rect.x - min_x) * bs as i32,
@@ -225,7 +262,12 @@ pub fn rasterize_span_to_canvas(
                     *color,
                 );
             }
-            SceneCommand::ClockWidget { rect, time, date, dark: _ } => {
+            SceneCommand::ClockWidget {
+                rect,
+                time,
+                date,
+                dark: _,
+            } => {
                 // §7: always-dark frosted glass card (r=18, rgba(20,22,36,0.34), white 18% border).
                 let rx = (rect.x - min_x) * bs as i32;
                 let ry = (rect.y - min_y) * bs as i32;
@@ -237,7 +279,13 @@ pub fn rasterize_span_to_canvas(
                 let border = ColorRgba::rgba(255, 255, 255, 68);
                 let fg = ColorRgba::rgb(255, 255, 255);
                 let sub = ColorRgba::rgba(255, 255, 255, 235);
-                canvas.fill_rounded_rect_shadow(Rect::new(rx, ry, rw, rh), rad, 8.0 * bs as f32, 3 * bs as i32, 54);
+                canvas.fill_rounded_rect_shadow(
+                    Rect::new(rx, ry, rw, rh),
+                    rad,
+                    8.0 * bs as f32,
+                    3 * bs as i32,
+                    54,
+                );
                 canvas.fill_rounded_rect_gradient(
                     Rect::new(rx, ry, rw, rh),
                     rad,
@@ -250,14 +298,22 @@ pub fn rasterize_span_to_canvas(
                 let time_px = (if is_large { 34.0 } else { 22.0 }) * bs as f32;
                 let date_px = (if is_large { 13.0 } else { 10.5 }) * bs as f32;
                 if date.is_empty() {
-                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), time, fg, FontFace::Clock, time_px, true);
+                    canvas.draw_text_ttf_centered(
+                        Rect::new(rx, ry, rw, rh),
+                        time,
+                        fg,
+                        FontFace::Clock,
+                        time_px,
+                        true,
+                    );
                 } else {
                     let clock_atlas = FontAtlas::for_face(FontFace::Clock);
                     let date_atlas = FontAtlas::for_face(FontFace::SansBold);
                     let gap = (if is_large { 4.0 } else { 2.0 }) * bs as f32;
                     let total_h = time_px + gap + date_px;
                     let start_y = ry as f32 + (rh as f32 - total_h) * 0.5;
-                    let time_rect = Rect::new(rx, start_y.round() as i32, rw, time_px.round() as u32);
+                    let time_rect =
+                        Rect::new(rx, start_y.round() as i32, rw, time_px.round() as u32);
                     let date_rect = Rect::new(
                         rx,
                         (start_y + time_px + gap).round() as i32,
@@ -268,10 +324,32 @@ pub fn rasterize_span_to_canvas(
                     let tw = clock_atlas.measure_width(time, time_px);
                     let dw = date_atlas.measure_width(date, date_px);
                     let max_w = (rw as f32 - pad_x * 2.0).max(16.0);
-                    let eff_t = if tw > max_w { time_px * (max_w / tw) } else { time_px };
-                    let eff_d = if dw > max_w { date_px * (max_w / dw) } else { date_px };
-                    canvas.draw_text_ttf_centered(time_rect, time, fg, FontFace::Clock, eff_t, true);
-                    canvas.draw_text_ttf_centered(date_rect, date, sub, FontFace::SansBold, eff_d, true);
+                    let eff_t = if tw > max_w {
+                        time_px * (max_w / tw)
+                    } else {
+                        time_px
+                    };
+                    let eff_d = if dw > max_w {
+                        date_px * (max_w / dw)
+                    } else {
+                        date_px
+                    };
+                    canvas.draw_text_ttf_centered(
+                        time_rect,
+                        time,
+                        fg,
+                        FontFace::Clock,
+                        eff_t,
+                        true,
+                    );
+                    canvas.draw_text_ttf_centered(
+                        date_rect,
+                        date,
+                        sub,
+                        FontFace::SansBold,
+                        eff_d,
+                        true,
+                    );
                 }
             }
             SceneCommand::GradientRect {
@@ -303,7 +381,13 @@ pub fn rasterize_span_to_canvas(
                 }
                 canvas.fill_rounded_rect_gradient(r, rad, *top, *bottom, *border, *top_highlight);
             }
-            SceneCommand::RoundedRect { rect, color, border, radius, .. } => {
+            SceneCommand::RoundedRect {
+                rect,
+                color,
+                border,
+                radius,
+                ..
+            } => {
                 canvas.fill_rounded_rect(
                     Rect::new(
                         (rect.x - min_x) * bs as i32,
@@ -316,7 +400,14 @@ pub fn rasterize_span_to_canvas(
                     *border,
                 );
             }
-            SceneCommand::Text { rect, text, color, centered, bold, dimmed } => {
+            SceneCommand::Text {
+                rect,
+                text,
+                color,
+                centered,
+                bold,
+                dimmed,
+            } => {
                 let mut col = *color;
                 if *dimmed {
                     col.a = col.a.saturating_mul(3) / 4;
@@ -325,7 +416,11 @@ pub fn rasterize_span_to_canvas(
                 let ry = (rect.y - min_y) * bs as i32;
                 let rw = rect.width * bs as u32;
                 let rh = rect.height * bs as u32;
-                let face = if *bold { FontFace::SansBold } else { FontFace::Sans };
+                let face = if *bold {
+                    FontFace::SansBold
+                } else {
+                    FontFace::Sans
+                };
                 let avail_w = if *centered {
                     rw.saturating_sub(2 * bs as u32)
                 } else {
@@ -338,7 +433,14 @@ pub fn rasterize_span_to_canvas(
                     px = (px * (avail_w as f32 / w)).max(9.0 * bs as f32);
                 }
                 if *centered {
-                    canvas.draw_text_ttf_centered(Rect::new(rx, ry, rw, rh), text, col, face, px, false);
+                    canvas.draw_text_ttf_centered(
+                        Rect::new(rx, ry, rw, rh),
+                        text,
+                        col,
+                        face,
+                        px,
+                        false,
+                    );
                 } else {
                     let ty = atlas.centered_text_y(ry, rh, px);
                     canvas.draw_text_ttf(

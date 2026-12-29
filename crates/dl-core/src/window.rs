@@ -59,7 +59,11 @@ pub struct WindowRecord {
 pub enum WmError {
     UnknownWindow(WindowId),
     UnknownWorkspace(WorkspaceId),
-    InvalidTransition { id: WindowId, from: WindowState, action: &'static str },
+    InvalidTransition {
+        id: WindowId,
+        from: WindowState,
+        action: &'static str,
+    },
     CannotRemoveLastWorkspace,
 }
 
@@ -96,7 +100,10 @@ impl WindowManager {
             next_workspace_id: 2,
             next_serial: 1,
             active_workspace: initial_ws,
-            workspaces: vec![Workspace { id: initial_ws, name: String::from("Workspace 1") }],
+            workspaces: vec![Workspace {
+                id: initial_ws,
+                name: String::from("Workspace 1"),
+            }],
             windows: BTreeMap::new(),
             z_order: Vec::new(),
             focus_history: Vec::new(),
@@ -114,7 +121,10 @@ impl WindowManager {
     pub fn add_workspace(&mut self, name: impl Into<String>) -> WorkspaceId {
         let id = WorkspaceId(self.next_workspace_id);
         self.next_workspace_id += 1;
-        self.workspaces.push(Workspace { id, name: name.into() });
+        self.workspaces.push(Workspace {
+            id,
+            name: name.into(),
+        });
         id
     }
 
@@ -209,7 +219,10 @@ impl WindowManager {
     }
 
     pub fn issue_configure(&mut self, id: WindowId, geometry: Rect) -> Result<u32, WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         let serial = self.next_serial;
         self.next_serial = self.next_serial.wrapping_add(1).max(1);
         w.geometry = geometry;
@@ -218,7 +231,10 @@ impl WindowManager {
     }
 
     pub fn ack_configure(&mut self, id: WindowId, serial: u32) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         w.last_acked_serial = serial;
         if w.pending_configure_serial == Some(serial) {
             w.pending_configure_serial = None;
@@ -232,7 +248,10 @@ impl WindowManager {
         title: Option<String>,
         app_id: Option<String>,
     ) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if let Some(t) = title {
             w.title = t;
         }
@@ -243,9 +262,16 @@ impl WindowManager {
     }
 
     pub fn map_window(&mut self, id: WindowId) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "map" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "map",
+            });
         }
         w.state = WindowState::Mapped;
         if !self.z_order.contains(&id) {
@@ -261,7 +287,11 @@ impl WindowManager {
             (w.workspace, w.state)
         };
         if state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: state, action: "focus" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: state,
+                action: "focus",
+            });
         }
         if state == WindowState::Minimized {
             self.restore_window(id)?;
@@ -279,9 +309,16 @@ impl WindowManager {
     }
 
     pub fn minimize_window(&mut self, id: WindowId) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "minimize" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "minimize",
+            });
         }
         if matches!(w.state, WindowState::Mapped) {
             w.restore_geometry = Some(w.geometry);
@@ -293,9 +330,16 @@ impl WindowManager {
     }
 
     pub fn maximize_window(&mut self, id: WindowId, target_bounds: Rect) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "maximize" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "maximize",
+            });
         }
         if w.restore_geometry.is_none() {
             w.restore_geometry = Some(w.geometry);
@@ -306,9 +350,16 @@ impl WindowManager {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, output_bounds: Rect) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "fullscreen" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "fullscreen",
+            });
         }
         if w.restore_geometry.is_none() {
             w.restore_geometry = Some(w.geometry);
@@ -319,9 +370,16 @@ impl WindowManager {
     }
 
     pub fn restore_window(&mut self, id: WindowId) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "restore" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "restore",
+            });
         }
         if let Some(prev) = w.restore_geometry.take() {
             w.geometry = prev;
@@ -334,9 +392,16 @@ impl WindowManager {
     }
 
     pub fn move_resize(&mut self, id: WindowId, rect: Rect) -> Result<Rect, WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "move_resize" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "move_resize",
+            });
         }
         let mut width = rect.width.max(w.min_size.width);
         let mut height = rect.height.max(w.min_size.height);
@@ -361,9 +426,16 @@ impl WindowManager {
         if !self.workspaces.iter().any(|w| w.id == ws) {
             return Err(WmError::UnknownWorkspace(ws));
         }
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         if w.state == WindowState::Closed {
-            return Err(WmError::InvalidTransition { id, from: w.state, action: "move_workspace" });
+            return Err(WmError::InvalidTransition {
+                id,
+                from: w.state,
+                action: "move_workspace",
+            });
         }
         w.workspace = ws;
         w.focused = ws == self.active_workspace && w.focused;
@@ -372,7 +444,10 @@ impl WindowManager {
     }
 
     pub fn set_always_on_top(&mut self, id: WindowId, pinned: bool) -> Result<(), WmError> {
-        let w = self.windows.get_mut(&id).ok_or(WmError::UnknownWindow(id))?;
+        let w = self
+            .windows
+            .get_mut(&id)
+            .ok_or(WmError::UnknownWindow(id))?;
         w.always_on_top = pinned;
         self.recompute_z_layers();
         Ok(())

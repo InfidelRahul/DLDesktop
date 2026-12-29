@@ -2,12 +2,14 @@
 //! `dl-about`: system-information and licensing app powered by the retained
 //! `dl-kit` application runtime, component tree, commands, and `SystemInfoService`.
 
-use dl_core::{Size};
+use dl_core::Size;
 use dl_kit::components::*;
+use dl_kit::icon_system::IconName;
 use dl_kit::layout::InsetsPx;
 use dl_kit::runtime::*;
-use dl_kit::icon_system::IconName;
-use dl_platform_linux::services::{linux_service_registry, parse_cpu_model, parse_mem_total_mib, parse_os_release};
+use dl_platform_linux::services::{
+    linux_service_registry, parse_cpu_model, parse_mem_total_mib, parse_os_release,
+};
 
 const CMD_TOGGLE_VIEW: &str = "about.toggle_licenses";
 
@@ -42,10 +44,16 @@ impl AboutApp {
             vec![
                 ("DLDesktop".into(), "MIT OR Apache-2.0 (Clean-room)".into()),
                 ("DLKit / DLGraphics".into(), "MIT OR Apache-2.0".into()),
-                ("Horizon Glass Icons".into(), "MIT OR Apache-2.0 (532 glyphs, 40 apps)".into()),
+                (
+                    "Horizon Glass Icons".into(),
+                    "MIT OR Apache-2.0 (532 glyphs, 40 apps)".into(),
+                ),
                 ("Inter Fonts".into(), "SIL OFL-1.1 / Apache-2.0".into()),
                 ("JetBrains Mono".into(), "Apache-2.0".into()),
-                ("Legacy Icon Atlas".into(), "Bootstrap Icons 1.13.2 (MIT)".into()),
+                (
+                    "Legacy Icon Atlas".into(),
+                    "Bootstrap Icons 1.13.2 (MIT)".into(),
+                ),
                 ("Smithay / Wayland".into(), "MIT".into()),
             ]
         } else {
@@ -61,7 +69,10 @@ impl AboutApp {
                 ("Processor".into(), self.info.cpu_model.clone()),
                 ("Memory".into(), mem),
                 ("Framework".into(), "DLKit Retained Runtime v0.2".into()),
-                ("Icons".into(), "Horizon Glass (532 glyphs, 40 app icons)".into()),
+                (
+                    "Icons".into(),
+                    "Horizon Glass (532 glyphs, 40 app icons)".into(),
+                ),
                 ("Browser".into(), "Chromium 156 (Debian arm64)".into()),
             ]
         }
@@ -70,18 +81,30 @@ impl AboutApp {
     fn sync_ui(&mut self, ctx: &mut AppContext) {
         let Some(wid) = self.window_id else { return };
         let rows = self.rows();
-        let next_label = if self.show_licenses { "System" } else { "Licenses" };
+        let next_label = if self.show_licenses {
+            "System"
+        } else {
+            "Licenses"
+        };
         if let Some(win) = ctx.window_mut(wid) {
             if let Some(btn) = self.toggle_btn {
-                win.tree.update::<ButtonComponent, _>(btn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| {
-                    b.label = next_label.to_owned();
-                });
+                win.tree.update::<ButtonComponent, _>(
+                    btn,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |b| {
+                        b.label = next_label.to_owned();
+                    },
+                );
             }
             if let Some(list) = self.list_node {
-                win.tree.update::<ListViewComponent, _>(list, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |lv| {
-                    lv.items = rows;
-                    lv.scroll.offset_px = 0;
-                });
+                win.tree.update::<ListViewComponent, _>(
+                    list,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |lv| {
+                        lv.items = rows;
+                        lv.scroll.offset_px = 0;
+                    },
+                );
             }
             win.mark_dirty();
         }
@@ -98,9 +121,8 @@ impl Application for AboutApp {
                 .category("View")
                 .shortcut(Shortcut::ctrl(keycode::KEY_R, "R")),
         );
-        ctx.menu_bar = MenuBarModel::new().add_menu(
-            MenuModel::new("View").push(MenuNode::action(CMD_TOGGLE_VIEW)),
-        );
+        ctx.menu_bar = MenuBarModel::new()
+            .add_menu(MenuModel::new("View").push(MenuNode::action(CMD_TOGGLE_VIEW)));
 
         let wid = ctx.create_window(WindowOptions {
             app_id: "org.dl.about".into(),
@@ -114,7 +136,9 @@ impl Application for AboutApp {
         let initial_rows = self.rows();
 
         if let Some(win) = ctx.window_mut(wid) {
-            let root = win.tree.insert(StackComponent::column(14).padding(InsetsPx::all(20)));
+            let root = win
+                .tree
+                .insert(StackComponent::column(14).padding(InsetsPx::all(20)));
             let header = win.tree.insert(
                 StackComponent::row(12)
                     .align(MainAlign::SpaceBetween, CrossAlign::Center)
@@ -122,7 +146,9 @@ impl Application for AboutApp {
             );
             let title_col = win.tree.insert(StackComponent::column(2));
             let title = win.tree.insert(LabelComponent::heading("DLDesktop", 20.0));
-            let subtitle = win.tree.insert(LabelComponent::muted("Version 0.2.0 · Horizon Glass"));
+            let subtitle = win
+                .tree
+                .insert(LabelComponent::muted("Version 0.2.0 · Horizon Glass"));
             win.tree.add_child(title_col, title);
             win.tree.add_child(title_col, subtitle);
 
@@ -136,7 +162,10 @@ impl Application for AboutApp {
 
             let list = win.tree.insert_with_style(
                 ListViewComponent::new(initial_rows, 42),
-                LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() },
+                LayoutStyle {
+                    height: LengthSpec::Grow(1.0),
+                    ..LayoutStyle::default()
+                },
                 Some(NodeKey("about-list".into())),
             );
             let card = win.tree.insert(SurfaceComponent::card());
@@ -185,9 +214,19 @@ mod tests {
 
     #[test]
     fn parses_linux_proc_and_os_release_cleanly() {
-        assert_eq!(parse_os_release("NAME=Debian\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n").as_deref(), Some("Debian GNU/Linux 13 (trixie)"));
-        assert_eq!(parse_cpu_model("processor\t: 0\nmodel name\t: ARMv9 Cortex\n").as_deref(), Some("ARMv9 Cortex"));
-        assert_eq!(parse_mem_total_mib("MemTotal:       16384000 kB\n"), Some(16000));
+        assert_eq!(
+            parse_os_release("NAME=Debian\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n")
+                .as_deref(),
+            Some("Debian GNU/Linux 13 (trixie)")
+        );
+        assert_eq!(
+            parse_cpu_model("processor\t: 0\nmodel name\t: ARMv9 Cortex\n").as_deref(),
+            Some("ARMv9 Cortex")
+        );
+        assert_eq!(
+            parse_mem_total_mib("MemTotal:       16384000 kB\n"),
+            Some(16000)
+        );
     }
 
     #[test]
@@ -202,7 +241,14 @@ mod tests {
         ));
         assert!(harness.runtime.app.show_licenses);
         let list_id = harness.runtime.app.list_node.unwrap();
-        let list = harness.runtime.ctx.window(wid).unwrap().tree.get::<ListViewComponent>(list_id).unwrap();
+        let list = harness
+            .runtime
+            .ctx
+            .window(wid)
+            .unwrap()
+            .tree
+            .get::<ListViewComponent>(list_id)
+            .unwrap();
         assert!(list.items.iter().any(|(k, _)| k == "DLKit / DLGraphics"));
         assert!(!harness.render().is_empty());
     }

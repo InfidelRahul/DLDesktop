@@ -43,7 +43,9 @@ where
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let rem = deadline.saturating_duration_since(Instant::now());
-        let ev = rx.recv_timeout(rem).unwrap_or_else(|_| panic!("timed out waiting for {label}"));
+        let ev = rx
+            .recv_timeout(rem)
+            .unwrap_or_else(|_| panic!("timed out waiting for {label}"));
         if pred(&ev) {
             return ev;
         }
@@ -63,7 +65,11 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
         .filter_map(|&(bin, app_id, title)| find_app_bin(bin).map(|p| (bin, p, app_id, title)))
         .collect();
     if resolved.len() != bins.len() {
-        eprintln!("skipping apps_e2e: built-in release/debug binaries not present ({}/{})", resolved.len(), bins.len());
+        eprintln!(
+            "skipping apps_e2e: built-in release/debug binaries not present ({}/{})",
+            resolved.len(),
+            bins.len()
+        );
         return;
     }
 
@@ -89,13 +95,28 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
     );
     let caps = PlatformCapabilities {
         graphics: GraphicsCapabilities::default(),
-        display: DisplayCapabilities { rotation: true, multiple_outputs: true, refresh_rate_control: true, safe_area_insets: true },
-        input: InputCapabilities { touch: true, pointer: true, keyboard: true, stylus: false },
+        display: DisplayCapabilities {
+            rotation: true,
+            multiple_outputs: true,
+            refresh_rate_control: true,
+            safe_area_insets: true,
+        },
+        input: InputCapabilities {
+            touch: true,
+            pointer: true,
+            keyboard: true,
+            stylus: false,
+        },
         system: SystemCapabilities::default(),
-        integration: IntegrationCapabilities { clipboard: true, ime: true, file_portal: false },
+        integration: IntegrationCapabilities {
+            clipboard: true,
+            ime: true,
+            file_portal: false,
+        },
     };
 
-    let server = DlCompositorServer::new(&run_dir, "wayland-0", portrait, caps, Some(on_event)).unwrap();
+    let server =
+        DlCompositorServer::new(&run_dir, "wayland-0", portrait, caps, Some(on_event)).unwrap();
     let handle = server.handle();
     let sock_path = handle.socket_path.clone();
     let server_thread = thread::spawn(move || server.run().unwrap());
@@ -111,7 +132,11 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
             .spawn()
             .unwrap_or_else(|e| panic!("failed to spawn {bin}: {e}"));
 
-        let mapped = match wait_for(&ev_rx, |e| matches!(e, HostEvent::WindowMapped(_)), &format!("{bin} map")) {
+        let mapped = match wait_for(
+            &ev_rx,
+            |e| matches!(e, HostEvent::WindowMapped(_)),
+            &format!("{bin} map"),
+        ) {
             HostEvent::WindowMapped(w) => w,
             _ => unreachable!(),
         };
@@ -132,8 +157,20 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
         // Tap real shell titlebar Close button -> app exits cleanly.
         let close_x = updated.geometry.x as f64 + 22.0;
         let close_y = updated.geometry.y as f64 + 20.0;
-        handle.send(HostCommand::TouchDown { slot: 0, x: close_x, y: close_y, time_ms: 100 }).unwrap();
-        handle.send(HostCommand::TouchUp { slot: 0, time_ms: 110 }).unwrap();
+        handle
+            .send(HostCommand::TouchDown {
+                slot: 0,
+                x: close_x,
+                y: close_y,
+                time_ms: 100,
+            })
+            .unwrap();
+        handle
+            .send(HostCommand::TouchUp {
+                slot: 0,
+                time_ms: 110,
+            })
+            .unwrap();
 
         let _ = wait_for(
             &ev_rx,
@@ -152,7 +189,10 @@ fn real_builtin_apps_map_commit_and_close_via_shell_button() {
             }
             thread::sleep(Duration::from_millis(15));
         };
-        assert!(status.success(), "{bin} exited with non-zero status: {status}");
+        assert!(
+            status.success(),
+            "{bin} exited with non-zero status: {status}"
+        );
     }
 
     handle.shutdown();

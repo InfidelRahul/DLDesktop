@@ -20,9 +20,9 @@ use crate::controls::ButtonVariant;
 use crate::icon_system::IconName;
 use crate::layout::InsetsPx;
 use crate::runtime::{
-    mount_root, reconcile_children, track_reads, AnimationScheduler, Binding, CommandId,
-    Component, ComponentTree, Environment, LengthSpec, NavigationStackState, NodeId,
-    Painter, SubscriptionGuard, TreeError, UiNode,
+    mount_root, reconcile_children, track_reads, AnimationScheduler, Binding, CommandId, Component,
+    ComponentTree, Environment, LengthSpec, NavigationStackState, NodeId, Painter,
+    SubscriptionGuard, TreeError, UiNode,
 };
 
 /// Inherited appearance settings and typed dependency-injection map propagated
@@ -73,7 +73,9 @@ impl EnvironmentValues {
     }
 
     pub fn get<T: 'static>(&self) -> Option<&T> {
-        self.injected.get(&TypeId::of::<T>()).and_then(|v| v.downcast_ref::<T>())
+        self.injected
+            .get(&TypeId::of::<T>())
+            .and_then(|v| v.downcast_ref::<T>())
     }
 }
 
@@ -134,16 +136,36 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    pub fn tween(tag: impl Into<String>, duration_ms: u32, curve: crate::tokens::MotionCurve) -> Self {
-        Self { tag: tag.into(), duration_ms, spring: None, curve }
+    pub fn tween(
+        tag: impl Into<String>,
+        duration_ms: u32,
+        curve: crate::tokens::MotionCurve,
+    ) -> Self {
+        Self {
+            tag: tag.into(),
+            duration_ms,
+            spring: None,
+            curve,
+        }
     }
 
     pub fn spring(tag: impl Into<String>, spec: crate::runtime::SpringSpec) -> Self {
-        Self { tag: tag.into(), duration_ms: 240, spring: Some(spec), curve: crate::tokens::MotionCurve::SpringSettle }
+        Self {
+            tag: tag.into(),
+            duration_ms: 240,
+            spring: Some(spec),
+            curve: crate::tokens::MotionCurve::SpringSettle,
+        }
     }
 
     /// Runs `mutate` and enqueues the transition on `scheduler`.
-    pub fn apply<R>(self, scheduler: &mut AnimationScheduler, from: f32, to: f32, mutate: impl FnOnce() -> R) -> (R, crate::runtime::AnimationId) {
+    pub fn apply<R>(
+        self,
+        scheduler: &mut AnimationScheduler,
+        from: f32,
+        to: f32,
+        mutate: impl FnOnce() -> R,
+    ) -> (R, crate::runtime::AnimationId) {
         let out = mutate();
         let id = match self.spring {
             Some(spec) => scheduler.animate_spring(None, self.tag, from, to, spec),
@@ -253,14 +275,23 @@ impl<V: View> ViewHost<V> {
     }
 
     /// Evaluates `mutate` inside an explicit animation transaction scheduled on `self.animations`.
-    pub fn with_animation<R>(&mut self, tx: Transaction, from: f32, to: f32, mutate: impl FnOnce() -> R) -> (R, crate::runtime::AnimationId) {
+    pub fn with_animation<R>(
+        &mut self,
+        tx: Transaction,
+        from: f32,
+        to: f32,
+        mutate: impl FnOnce() -> R,
+    ) -> (R, crate::runtime::AnimationId) {
         let res = tx.apply(&mut self.animations, from, to, mutate);
         self.invalidate();
         res
     }
 
     fn evaluate(&mut self) -> UiNode {
-        let ctx = ViewContext { env: &self.env, nav: &self.nav };
+        let ctx = ViewContext {
+            env: &self.env,
+            nav: &self.nav,
+        };
         let (spec, registrars) = track_reads(|| self.view.build(&ctx));
         let flag = Rc::clone(&self.dirty);
         let hook = Rc::clone(&self.on_invalidate);
@@ -383,12 +414,13 @@ pub fn button(label: impl Into<String>, on_click: impl FnMut() + 'static) -> UiN
     let lbl_upd = lbl.clone();
     let cb = Rc::new(RefCell::new(on_click));
     let cb_u = Rc::clone(&cb);
-    UiNode::new(ButtonComponent::new(lbl).on_click(move || (cb.borrow_mut())())).update::<ButtonComponent>(move |b| {
-        let ch = b.label != lbl_upd;
-        b.label = lbl_upd;
-        b.on_click = Some(Box::new(move || (cb_u.borrow_mut())()));
-        ch
-    })
+    UiNode::new(ButtonComponent::new(lbl).on_click(move || (cb.borrow_mut())()))
+        .update::<ButtonComponent>(move |b| {
+            let ch = b.label != lbl_upd;
+            b.label = lbl_upd;
+            b.on_click = Some(Box::new(move || (cb_u.borrow_mut())()));
+            ch
+        })
 }
 
 pub fn primary_button(label: impl Into<String>, on_click: impl FnMut() + 'static) -> UiNode {
@@ -396,7 +428,12 @@ pub fn primary_button(label: impl Into<String>, on_click: impl FnMut() + 'static
     let lbl_upd = lbl.clone();
     let cb = Rc::new(RefCell::new(on_click));
     let cb_u = Rc::clone(&cb);
-    UiNode::new(ButtonComponent::new(lbl).variant(ButtonVariant::Primary).on_click(move || (cb.borrow_mut())())).update::<ButtonComponent>(move |b| {
+    UiNode::new(
+        ButtonComponent::new(lbl)
+            .variant(ButtonVariant::Primary)
+            .on_click(move || (cb.borrow_mut())()),
+    )
+    .update::<ButtonComponent>(move |b| {
         let ch = b.label != lbl_upd;
         b.label = lbl_upd;
         b.variant = ButtonVariant::Primary;
@@ -430,11 +467,21 @@ pub fn checkbox(label: impl Into<String>, binding: Binding<bool>) -> UiNode {
     let lbl = label.into();
     let val = binding.get();
     let b_cb = binding.clone();
-    let initial = if val { crate::controls::CheckState::Checked } else { crate::controls::CheckState::Unchecked };
+    let initial = if val {
+        crate::controls::CheckState::Checked
+    } else {
+        crate::controls::CheckState::Unchecked
+    };
     let mut cb = CheckboxComponent::new(lbl.clone(), initial);
-    cb.on_change = Some(Box::new(move |st| b_cb.set(matches!(st, crate::controls::CheckState::Checked))));
+    cb.on_change = Some(Box::new(move |st| {
+        b_cb.set(matches!(st, crate::controls::CheckState::Checked))
+    }));
     UiNode::new(cb).update::<CheckboxComponent>(move |c| {
-        let next = if val { crate::controls::CheckState::Checked } else { crate::controls::CheckState::Unchecked };
+        let next = if val {
+            crate::controls::CheckState::Checked
+        } else {
+            crate::controls::CheckState::Unchecked
+        };
         let ch = c.state != next || c.label != lbl;
         c.label = lbl;
         c.state = next;
@@ -465,7 +512,9 @@ pub fn text_field(placeholder: impl Into<String>, binding: Binding<String>) -> U
     tf.on_change = Some(Box::new(move |s| b_cb.set(s.to_owned())));
     UiNode::new(tf).update::<TextFieldComponent>(move |t| {
         let ch = t.buffer.text() != val;
-        if ch { t.buffer.set_text(&val); }
+        if ch {
+            t.buffer.set_text(&val);
+        }
         t.placeholder = ph;
         ch
     })
@@ -480,7 +529,9 @@ pub fn search_field(placeholder: impl Into<String>, binding: Binding<String>) ->
     tf.on_change = Some(Box::new(move |s| b_cb.set(s.to_owned())));
     UiNode::new(tf).update::<TextFieldComponent>(move |t| {
         let ch = t.buffer.text() != val;
-        if ch { t.buffer.set_text(&val); }
+        if ch {
+            t.buffer.set_text(&val);
+        }
         ch
     })
 }
@@ -588,12 +639,20 @@ pub fn for_each<T>(
 /// Navigation stack container rendering breadcrumb trail + active destination body.
 pub fn navigation_stack_view(nav: &NavigationStackState, body: UiNode) -> UiNode {
     let crumbs: Vec<String> = nav.path().to_vec();
-    let bc = UiNode::new(BreadcrumbComponent { segments: crumbs, on_click: None }).key("nav-breadcrumb");
+    let bc = UiNode::new(BreadcrumbComponent {
+        segments: crumbs,
+        on_click: None,
+    })
+    .key("nav-breadcrumb");
     v_stack(8, vec![bc, body.with_grow(1.0)]).key("nav-stack")
 }
 
 /// Declarative tab bar view coupled to active index and change callback.
-pub fn tab_bar_view(tabs: Vec<String>, active: usize, on_select: impl FnMut(usize) + 'static) -> UiNode {
+pub fn tab_bar_view(
+    tabs: Vec<String>,
+    active: usize,
+    on_select: impl FnMut(usize) + 'static,
+) -> UiNode {
     let mut tb = TabBarComponent::new(tabs, active);
     tb.on_select = Some(Box::new(on_select));
     UiNode::new(tb)
@@ -601,7 +660,12 @@ pub fn tab_bar_view(tabs: Vec<String>, active: usize, on_select: impl FnMut(usiz
 
 /// Declarative modal sheet wrapper anchored with placement policy.
 pub fn sheet_view(placement: SheetPlacement, extent_px: u32, open: bool, child: UiNode) -> UiNode {
-    UiNode::new(SheetComponent { placement, extent_px }).visible(open).child(child)
+    UiNode::new(SheetComponent {
+        placement,
+        extent_px,
+    })
+    .visible(open)
+    .child(child)
 }
 
 /// Declarative modal alert dialog with primary confirmation button child.
@@ -630,16 +694,21 @@ pub fn confirmation_dialog_view(
     confirm_command: impl Into<CommandId>,
     cancel_command: impl Into<CommandId>,
 ) -> UiNode {
-    let cancel = UiNode::new(ButtonComponent::new(cancel_label).command(cancel_command)).key("dialog-cancel");
+    let cancel = UiNode::new(ButtonComponent::new(cancel_label).command(cancel_command))
+        .key("dialog-cancel");
     let confirm = UiNode::new(
         ButtonComponent::new(confirm_label)
             .variant(ButtonVariant::Primary)
             .command(confirm_command),
     )
     .key("dialog-confirm");
-    UiNode::new(DialogComponent::new(crate::overlays::DialogKind::Confirm, title, body))
-        .child(cancel)
-        .child(confirm)
+    UiNode::new(DialogComponent::new(
+        crate::overlays::DialogKind::Confirm,
+        title,
+        body,
+    ))
+    .child(cancel)
+    .child(confirm)
 }
 
 /// Audits a laid-out `ComponentTree` for preview diagnostics: missing a11y
@@ -658,7 +727,10 @@ pub fn inspect_preview(tree: &ComponentTree, touch_first: bool) -> Vec<PreviewDi
             diags.push(PreviewDiagnostic {
                 severity: "error",
                 node_id: node.id,
-                message: format!("accessible node {:?} '{}' laid out with zero bounds", node.role, node.label),
+                message: format!(
+                    "accessible node {:?} '{}' laid out with zero bounds",
+                    node.role, node.label
+                ),
             });
         }
         if touch_first
@@ -713,7 +785,11 @@ pub fn run_preview<V: View>(view: V, cfg: PreviewConfig) -> Result<PreviewResult
     tree.layout(cfg.size);
     let diagnostics = inspect_preview(&tree, cfg.touch_first);
     let theme = env.to_kit_theme();
-    let mut canvas = Canvas::new(cfg.size.width.max(1) as usize, cfg.size.height.max(1) as usize, dl_ui::PixelFormat::Argb8888);
+    let mut canvas = Canvas::new(
+        cfg.size.width.max(1) as usize,
+        cfg.size.height.max(1) as usize,
+        dl_ui::PixelFormat::Argb8888,
+    );
     {
         let mut painter = Painter::new(&mut canvas, &theme, None, None);
         painter.clear(theme.tokens.background);
@@ -774,7 +850,11 @@ mod tests {
 
         let mut tree = ComponentTree::new(Environment::default());
         let mut host = ViewHost::new(
-            CounterView { count: count.clone(), show_extra: show_extra.clone(), items: items.clone() },
+            CounterView {
+                count: count.clone(),
+                show_extra: show_extra.clone(),
+                items: items.clone(),
+            },
             env_vals,
         );
         host.mount(&mut tree).unwrap();
@@ -788,7 +868,11 @@ mod tests {
         assert!(host.is_dirty());
         assert!(host.sync(&mut tree).unwrap());
         assert_eq!(tree.find_by_key("header"), Some(hdr_id));
-        assert!(tree.get::<LabelComponent>(hdr_id).unwrap().text.contains("Count: 1 DL"));
+        assert!(tree
+            .get::<LabelComponent>(hdr_id)
+            .unwrap()
+            .text
+            .contains("Count: 1 DL"));
 
         // Reordering collection preserves item NodeIds and unmounts removed rows.
         items.set(vec!["beta".into(), "gamma".into()]);
@@ -813,8 +897,17 @@ mod tests {
 
         // Preview harness renders dark and light touch configurations cleanly.
         let dark = run_preview(
-            CounterView { count: count.clone(), show_extra: show_extra.clone(), items: items.clone() },
-            PreviewConfig { label: "dark-phone".into(), size: Size::new(412, 800), theme_mode: ThemeMode::Dark, touch_first: true },
+            CounterView {
+                count: count.clone(),
+                show_extra: show_extra.clone(),
+                items: items.clone(),
+            },
+            PreviewConfig {
+                label: "dark-phone".into(),
+                size: Size::new(412, 800),
+                theme_mode: ThemeMode::Dark,
+                touch_first: true,
+            },
         )
         .unwrap();
         assert!(dark.node_count >= 5);
@@ -829,7 +922,10 @@ mod tests {
         );
         let mut tree = ComponentTree::new(Environment::default());
         let root = host.mount(&mut tree).unwrap();
-        assert_eq!(tree.get::<LabelComponent>(root).unwrap().text, "ImperativeChild");
+        assert_eq!(
+            tree.get::<LabelComponent>(root).unwrap().text,
+            "ImperativeChild"
+        );
         host.nav.push("details");
         assert_eq!(host.nav.current(), Some("details"));
         host.invalidate();
@@ -855,13 +951,27 @@ mod tests {
                                     SheetPlacement::Bottom,
                                     260,
                                     false,
-                                    alert_view(crate::overlays::DialogKind::Info, "Heads up", "Saved", "OK", "app.ok"),
+                                    alert_view(
+                                        crate::overlays::DialogKind::Info,
+                                        "Heads up",
+                                        "Saved",
+                                        "OK",
+                                        "app.ok",
+                                    ),
                                 )
                                 .key("sheet"),
-                                confirmation_dialog_view("Delete?", "Undoable", "Delete", "Cancel", "app.del", "app.cancel")
-                                    .key("confirm")
-                                    .visible(false),
-                                tab_bar_view(vec!["One".into(), "Two".into()], 0, |_| {}).key("tabs"),
+                                confirmation_dialog_view(
+                                    "Delete?",
+                                    "Undoable",
+                                    "Delete",
+                                    "Cancel",
+                                    "app.del",
+                                    "app.cancel",
+                                )
+                                .key("confirm")
+                                .visible(false),
+                                tab_bar_view(vec!["One".into(), "Two".into()], 0, |_| {})
+                                    .key("tabs"),
                             ],
                         ),
                     )
@@ -885,13 +995,23 @@ mod tests {
         );
         assert!(fired.get() >= 1);
         assert!(host.animations.active_count() <= 1);
-        assert_eq!(TransitionSpec::Fade { duration_ms: 200 }.duration_ms(true), 0);
-        assert_eq!(TransitionSpec::Fade { duration_ms: 200 }.duration_ms(false), 200);
+        assert_eq!(
+            TransitionSpec::Fade { duration_ms: 200 }.duration_ms(true),
+            0
+        );
+        assert_eq!(
+            TransitionSpec::Fade { duration_ms: 200 }.duration_ms(false),
+            200
+        );
         assert!(host.sync(&mut tree).unwrap());
 
         // Constraint conflict & zero-size diagnostics run cleanly on real trees.
         tree.layout(Size::new(400, 600));
-        let bad_style = crate::runtime::LayoutStyle { min_w: 200, max_w: 100, ..crate::runtime::LayoutStyle::default() };
+        let bad_style = crate::runtime::LayoutStyle {
+            min_w: 200,
+            max_w: 100,
+            ..crate::runtime::LayoutStyle::default()
+        };
         assert!(!crate::runtime::diagnose_style(&bad_style).is_empty());
         let (_rects, over_diags) = crate::runtime::solve_stack_diagnosed(
             dl_core::Rect::new(0, 0, 100, 40),

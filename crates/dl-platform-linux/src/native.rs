@@ -221,7 +221,18 @@ mod tests {
     #[test]
     fn builds_rootless_xwayland_args_and_bounded_backoff() {
         let args = xwayland_launch_args(2, Some(Path::new("/run/user/1000/Xauth")));
-        assert_eq!(args, vec![":2", "-rootless", "-terminate", "-nolisten", "tcp", "-auth", "/run/user/1000/Xauth"]);
+        assert_eq!(
+            args,
+            vec![
+                ":2",
+                "-rootless",
+                "-terminate",
+                "-nolisten",
+                "tcp",
+                "-auth",
+                "/run/user/1000/Xauth"
+            ]
+        );
 
         let mut b = RestartBackoff::new(3, 200, 600);
         assert_eq!(b.record_failure(), Some(Duration::from_millis(200)));

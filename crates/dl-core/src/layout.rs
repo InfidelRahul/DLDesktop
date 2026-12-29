@@ -43,9 +43,10 @@ impl LayoutInputs {
     pub fn work_area(&self) -> Rect {
         let safe = self.output.usable_bounds();
         let top = safe.y.saturating_add(self.top_bar_height as i32);
-        let height = safe
-            .height
-            .saturating_sub(self.top_bar_height.saturating_add(self.dock_reserved_height));
+        let height = safe.height.saturating_sub(
+            self.top_bar_height
+                .saturating_add(self.dock_reserved_height),
+        );
         Rect::new(safe.x, top, safe.width, height)
     }
 
@@ -66,7 +67,10 @@ impl LayoutInputs {
     }
 
     pub fn is_compact_width(&self) -> bool {
-        matches!(self.layout_class(), LayoutClass::Compact | LayoutClass::Portrait)
+        matches!(
+            self.layout_class(),
+            LayoutClass::Compact | LayoutClass::Portrait
+        )
     }
 
     pub fn recommended_titlebar_height(&self, tokens: &DesignTokens) -> u32 {
@@ -83,7 +87,11 @@ pub struct LayoutEngine;
 impl LayoutEngine {
     /// Computes initial floating placement for a newly opened window while keeping
     /// desktop background visible around windows on phones, tablets, and laptops.
-    pub fn initial_floating_rect(inputs: &LayoutInputs, min_size: Size, cascade_index: usize) -> Rect {
+    pub fn initial_floating_rect(
+        inputs: &LayoutInputs,
+        min_size: Size,
+        cascade_index: usize,
+    ) -> Rect {
         Self::initial_floating_rect_for_app(inputs, "", min_size, cascade_index)
     }
 
@@ -105,9 +113,22 @@ impl LayoutEngine {
         );
 
         let is_settings = app_id.to_ascii_lowercase().contains("settings");
-        if is_settings && matches!(inputs.layout_class(), LayoutClass::WideDesktop | LayoutClass::Tablet) {
-            let target_w = 760u32.min(area.width.saturating_sub(24)).max(eff_min.width).min(area.width);
-            let target_h = area.height.saturating_sub(24).min(860).max(eff_min.height).min(area.height);
+        if is_settings
+            && matches!(
+                inputs.layout_class(),
+                LayoutClass::WideDesktop | LayoutClass::Tablet
+            )
+        {
+            let target_w = 760u32
+                .min(area.width.saturating_sub(24))
+                .max(eff_min.width)
+                .min(area.width);
+            let target_h = area
+                .height
+                .saturating_sub(24)
+                .min(860)
+                .max(eff_min.height)
+                .min(area.height);
             let offset = (cascade_index as i32 % 4) * 20;
             let base_x = area.x + ((area.width - target_w) as i32) / 2;
             let base_y = area.y + ((area.height - target_h) as i32) / 2;
@@ -150,8 +171,15 @@ impl LayoutEngine {
         let offset = (cascade_index as i32 % 5) * step;
 
         let base_x = area.x + ((area.width - target_w) as i32) / 2;
-        let base_y = area.y + margin.min(((area.height.saturating_sub(target_h)) as i32) / 2).max(0);
-        Self::clamp_into(Rect::new(base_x + offset, base_y + offset, target_w, target_h), area, eff_min)
+        let base_y = area.y
+            + margin
+                .min(((area.height.saturating_sub(target_h)) as i32) / 2)
+                .max(0);
+        Self::clamp_into(
+            Rect::new(base_x + offset, base_y + offset, target_w, target_h),
+            area,
+            eff_min,
+        )
     }
 
     /// Re-clamps an existing floating window after rotation, resize, or safe-area change
@@ -198,7 +226,14 @@ mod tests {
 
     #[test]
     fn settings_window_uses_balanced_horizon_proportions_on_wide_desktop() {
-        let out = OutputInfo::from_logical(1, Size::new(1584, 720), 240, 144_000, Rotation::Normal, Insets::zero());
+        let out = OutputInfo::from_logical(
+            1,
+            Size::new(1584, 720),
+            240,
+            144_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
         let inputs = LayoutInputs {
             output: out,
             top_bar_height: 30,
@@ -208,7 +243,12 @@ mod tests {
             has_keyboard: true,
             window_count: 1,
         };
-        let r = LayoutEngine::initial_floating_rect_for_app(&inputs, "org.dl.settings", Size::new(200, 140), 0);
+        let r = LayoutEngine::initial_floating_rect_for_app(
+            &inputs,
+            "org.dl.settings",
+            Size::new(200, 140),
+            0,
+        );
         assert_eq!(r.width, 760);
         assert!(r.height >= 580 && r.height <= inputs.work_area().height);
     }

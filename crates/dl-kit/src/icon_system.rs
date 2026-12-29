@@ -257,15 +257,25 @@ impl DLIconRegistry {
             "global-search" => "launcher-search",
             other => other,
         };
-        IconName::all().iter().copied().find(|i| i.kebab_name() == canonical)
+        IconName::all()
+            .iter()
+            .copied()
+            .find(|i| i.kebab_name() == canonical)
     }
 
     pub fn app_by_name(kebab: &str) -> Option<AppIconId> {
-        AppIconId::all().iter().copied().find(|a| a.spec().name == kebab)
+        AppIconId::all()
+            .iter()
+            .copied()
+            .find(|a| a.spec().name == kebab)
     }
 
     pub fn glyphs_in_category(category: &str) -> Vec<IconName> {
-        IconName::all().iter().copied().filter(|i| i.category() == category).collect()
+        IconName::all()
+            .iter()
+            .copied()
+            .filter(|i| i.category() == category)
+            .collect()
     }
 }
 
@@ -278,7 +288,10 @@ pub struct DLIconCache {
 
 impl DLIconCache {
     pub fn new(max_entries: usize) -> Self {
-        Self { glyph_tiles: HashMap::new(), max_entries: max_entries.max(16) }
+        Self {
+            glyph_tiles: HashMap::new(),
+            max_entries: max_entries.max(16),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -293,7 +306,12 @@ impl DLIconCache {
         self.glyph_tiles.clear();
     }
 
-    fn key(name: IconName, px_size: u32, variant: IconVariant, scale_120: u32) -> (IconName, u32, IconVariant, u32) {
+    fn key(
+        name: IconName,
+        px_size: u32,
+        variant: IconVariant,
+        scale_120: u32,
+    ) -> (IconName, u32, IconVariant, u32) {
         (name, px_size, variant, scale_120)
     }
 
@@ -326,7 +344,11 @@ pub struct DLIconAnimation {
 }
 
 impl DLIconAnimation {
-    pub const REST: Self = Self { progress: 0.0, rotation_rad: 0.0, scale: 1.0 };
+    pub const REST: Self = Self {
+        progress: 0.0,
+        rotation_rad: 0.0,
+        scale: 1.0,
+    };
 
     pub fn hover_scale(hovered: bool, pressed: bool, reduce_motion: bool) -> Self {
         if reduce_motion {
@@ -339,7 +361,11 @@ impl DLIconAnimation {
         } else {
             1.0
         };
-        Self { progress: if pressed { 1.0 } else { 0.0 }, rotation_rad: 0.0, scale }
+        Self {
+            progress: if pressed { 1.0 } else { 0.0 },
+            rotation_rad: 0.0,
+            scale,
+        }
     }
 
     pub fn spinner_at(elapsed_ms: u32, reduce_motion: bool) -> Self {
@@ -347,7 +373,11 @@ impl DLIconAnimation {
             return Self::REST;
         }
         let frac = (elapsed_ms % 900) as f32 / 900.0;
-        Self { progress: frac, rotation_rad: frac * core::f32::consts::TAU, scale: 1.0 }
+        Self {
+            progress: frac,
+            rotation_rad: frac * core::f32::consts::TAU,
+            scale: 1.0,
+        }
     }
 }
 
@@ -445,13 +475,30 @@ pub fn draw_glyph_cached(
 }
 
 /// Drop-in SDF vector upgrade for legacy `BootstrapIcon` call sites.
-pub fn draw_bootstrap_compat(canvas: &mut Canvas, rect: Rect, icon: BootstrapIcon, color: ColorRgba) {
-    draw_glyph_cached(canvas, rect, icon_from_bootstrap(icon), IconVariant::Outline, color, color);
+pub fn draw_bootstrap_compat(
+    canvas: &mut Canvas,
+    rect: Rect,
+    icon: BootstrapIcon,
+    color: ColorRgba,
+) {
+    draw_glyph_cached(
+        canvas,
+        rect,
+        icon_from_bootstrap(icon),
+        IconVariant::Outline,
+        color,
+        color,
+    );
 }
 
 /// Renders a dimensional rounded-squircle Horizon Glass app icon directly into
 /// physical pixel `rect` without double-scaling.
-pub fn draw_app_icon_direct(canvas: &mut Canvas, rect: Rect, id: AppIconId, appearance: Appearance) {
+pub fn draw_app_icon_direct(
+    canvas: &mut Canvas,
+    rect: Rect,
+    id: AppIconId,
+    appearance: Appearance,
+) {
     let spec = id.spec();
     let (gt, gb, rim_a) = match appearance {
         Appearance::Dark => (
@@ -514,11 +561,21 @@ fn render_app_icon_raw(
                     g = g * (1.0 - sa) + 255.0 * sa;
                     b = b * (1.0 - sa) + 255.0 * sa;
                 }
-                canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(r as u8, g as u8, b as u8), cov);
+                canvas.blend_pixel(
+                    ox + px,
+                    oy + py,
+                    ColorRgba::rgb(r as u8, g as u8, b as u8),
+                    cov,
+                );
                 let rim_d = (d + 8.0 * s).abs();
                 let rcov = (1.0 - rim_d / (6.0 * s).max(1.0)).clamp(0.0, 1.0);
                 if rcov > 0.002 {
-                    canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(255, 255, 255), rcov * rim_a * (1.0 - tv * 0.72));
+                    canvas.blend_pixel(
+                        ox + px,
+                        oy + py,
+                        ColorRgba::rgb(255, 255, 255),
+                        rcov * rim_a * (1.0 - tv * 0.72),
+                    );
                 }
             }
         }
@@ -542,11 +599,19 @@ fn render_app_icon_raw(
                 let (ds, df) = if is_fill {
                     (op_fill_sdf(gx, gys, op), op_fill_sdf(gx, gy, op))
                 } else {
-                    (op_stroke_sdf(gx, gys, op) - hsw, op_stroke_sdf(gx, gy, op) - hsw)
+                    (
+                        op_stroke_sdf(gx, gys, op) - hsw,
+                        op_stroke_sdf(gx, gy, op) - hsw,
+                    )
                 };
                 let cs = (0.5 - ds / aa).clamp(0.0, 1.0);
                 if cs > 0.002 {
-                    canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(4, 6, 18), cs * 0.20 * opacity);
+                    canvas.blend_pixel(
+                        ox + px,
+                        oy + py,
+                        ColorRgba::rgb(4, 6, 18),
+                        cs * 0.20 * opacity,
+                    );
                 }
                 let cf = (0.5 - df / aa).clamp(0.0, 1.0);
                 if cf > 0.002 {
@@ -597,14 +662,24 @@ impl DLIconRenderer {
             let tile = c.get_or_rasterize(icon.name, px_size, eff_variant, scale_120);
             blit_dual_layer(canvas, ox, oy, px_size, tile, fg, accent);
         } else {
-            let tile = rasterize_glyph_layers(icon.name.ops(), px_size, eff_variant, icon_theme.stroke_width);
+            let tile = rasterize_glyph_layers(
+                icon.name.ops(),
+                px_size,
+                eff_variant,
+                icon_theme.stroke_width,
+            );
             blit_dual_layer(canvas, ox, oy, px_size, &tile, fg, accent);
         }
     }
 
     /// Renders a dimensional rounded-squircle application icon with gradient,
     /// ambient glow, glass sheen, specular bezel rim, and offset drop shadows.
-    pub fn draw_app_icon(canvas: &mut Canvas, top_left: (i32, i32), app: &DLAppIcon, theme: &KitTheme) {
+    pub fn draw_app_icon(
+        canvas: &mut Canvas,
+        top_left: (i32, i32),
+        app: &DLAppIcon,
+        theme: &KitTheme,
+    ) {
         let spec = app.id.spec();
         let icon_theme = DLIconTheme::from_kit(theme);
         let appearance = icon_theme.resolve_appearance(app.appearance);
@@ -658,11 +733,21 @@ impl DLIconRenderer {
                         g = g * (1.0 - sa) + 255.0 * sa;
                         b = b * (1.0 - sa) + 255.0 * sa;
                     }
-                    canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(r as u8, g as u8, b as u8), cov);
+                    canvas.blend_pixel(
+                        ox + px,
+                        oy + py,
+                        ColorRgba::rgb(r as u8, g as u8, b as u8),
+                        cov,
+                    );
                     let rim_d = (d + 8.0 * s).abs();
                     let rcov = (1.0 - rim_d / (6.0 * s).max(1.0)).clamp(0.0, 1.0);
                     if rcov > 0.002 {
-                        canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(255, 255, 255), rcov * rim_a * (1.0 - tv * 0.72));
+                        canvas.blend_pixel(
+                            ox + px,
+                            oy + py,
+                            ColorRgba::rgb(255, 255, 255),
+                            rcov * rim_a * (1.0 - tv * 0.72),
+                        );
                     }
                 }
             }
@@ -687,11 +772,19 @@ impl DLIconRenderer {
                     let (ds, df) = if is_fill {
                         (op_fill_sdf(gx, gys, op), op_fill_sdf(gx, gy, op))
                     } else {
-                        (op_stroke_sdf(gx, gys, op) - hsw, op_stroke_sdf(gx, gy, op) - hsw)
+                        (
+                            op_stroke_sdf(gx, gys, op) - hsw,
+                            op_stroke_sdf(gx, gy, op) - hsw,
+                        )
                     };
                     let cs = (0.5 - ds / aa).clamp(0.0, 1.0);
                     if cs > 0.002 {
-                        canvas.blend_pixel(ox + px, oy + py, ColorRgba::rgb(4, 6, 18), cs * 0.20 * opacity);
+                        canvas.blend_pixel(
+                            ox + px,
+                            oy + py,
+                            ColorRgba::rgb(4, 6, 18),
+                            cs * 0.20 * opacity,
+                        );
                     }
                     let cf = (0.5 - df / aa).clamp(0.0, 1.0);
                     if cf > 0.002 {
@@ -703,7 +796,15 @@ impl DLIconRenderer {
     }
 }
 
-fn blit_dual_layer(canvas: &mut Canvas, ox: i32, oy: i32, size: u32, tile: &[(u8, u8)], fg: ColorRgba, accent: ColorRgba) {
+fn blit_dual_layer(
+    canvas: &mut Canvas,
+    ox: i32,
+    oy: i32,
+    size: u32,
+    tile: &[(u8, u8)],
+    fg: ColorRgba,
+    accent: ColorRgba,
+) {
     let w = size as usize;
     for y in 0..w {
         for x in 0..w {
@@ -719,7 +820,12 @@ fn blit_dual_layer(canvas: &mut Canvas, ox: i32, oy: i32, size: u32, tile: &[(u8
 }
 
 /// Produces `(primary_alpha, accent_alpha)` per pixel for crisp cached tinting.
-fn rasterize_glyph_layers(ops: &[VecOp], px_size: u32, variant: IconVariant, base_sw: f32) -> Vec<(u8, u8)> {
+fn rasterize_glyph_layers(
+    ops: &[VecOp],
+    px_size: u32,
+    variant: IconVariant,
+    base_sw: f32,
+) -> Vec<(u8, u8)> {
     let sz = px_size as usize;
     let mut out = vec![(0u8, 0u8); sz * sz];
     let scale = px_size as f32 / 24.0;
@@ -774,7 +880,11 @@ fn rasterize_glyph_layers(ops: &[VecOp], px_size: u32, variant: IconVariant, bas
                 let sw = hsw * op_sw(op);
                 match variant {
                     IconVariant::Outline | IconVariant::Monochrome => {
-                        let d = if filled { op_fill_sdf(gx, gy, op) } else { op_stroke_sdf(gx, gy, op) - sw };
+                        let d = if filled {
+                            op_fill_sdf(gx, gy, op)
+                        } else {
+                            op_stroke_sdf(gx, gy, op) - sw
+                        };
                         let cov = (0.5 - d / aa).clamp(0.0, 1.0);
                         fg_a = fg_a.max(cov);
                     }
@@ -784,38 +894,73 @@ fn rasterize_glyph_layers(ops: &[VecOp], px_size: u32, variant: IconVariant, bas
                         } else if closed && tier == 1 {
                             fg_a = fg_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0));
                         } else if closed {
-                            fg_a = fg_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * 0.35);
-                            fg_a = fg_a.max((0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0) * 0.9);
+                            fg_a = fg_a
+                                .max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * 0.35);
+                            fg_a = fg_a.max(
+                                (0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0) * 0.9,
+                            );
                         } else {
-                            fg_a = fg_a.max((0.5 - (op_stroke_sdf(gx, gy, op) - sw * 1.25) / aa).clamp(0.0, 1.0));
+                            fg_a = fg_a.max(
+                                (0.5 - (op_stroke_sdf(gx, gy, op) - sw * 1.25) / aa)
+                                    .clamp(0.0, 1.0),
+                            );
                         }
                     }
                     IconVariant::Duotone => {
                         if filled {
                             let cov = (0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0);
-                            if tier >= 2 { ac_a = ac_a.max(cov); } else { fg_a = fg_a.max(cov); }
+                            if tier >= 2 {
+                                ac_a = ac_a.max(cov);
+                            } else {
+                                fg_a = fg_a.max(cov);
+                            }
                         } else if closed && tier == 1 {
-                            ac_a = ac_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * 0.22);
-                            fg_a = fg_a.max((0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0));
+                            ac_a = ac_a
+                                .max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * 0.22);
+                            fg_a = fg_a
+                                .max((0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0));
                         } else if closed {
-                            ac_a = ac_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * 0.32);
-                            ac_a = ac_a.max((0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0));
+                            ac_a = ac_a
+                                .max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * 0.32);
+                            ac_a = ac_a
+                                .max((0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0));
                         } else {
                             let cov = (0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0);
-                            if tier >= 2 { ac_a = ac_a.max(cov * 0.92); } else { fg_a = fg_a.max(cov); }
+                            if tier >= 2 {
+                                ac_a = ac_a.max(cov * 0.92);
+                            } else {
+                                fg_a = fg_a.max(cov);
+                            }
                         }
                     }
                     IconVariant::Hierarchical => {
-                        let ta = match tier { 1 => 1.0, 2 => 0.56, _ => 0.30 };
+                        let ta = match tier {
+                            1 => 1.0,
+                            2 => 0.56,
+                            _ => 0.30,
+                        };
                         if filled {
                             let cov = (0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * ta;
-                            if tier == 1 { ac_a = ac_a.max(cov); } else { fg_a = fg_a.max(cov); }
+                            if tier == 1 {
+                                ac_a = ac_a.max(cov);
+                            } else {
+                                fg_a = fg_a.max(cov);
+                            }
                         } else if closed && tier >= 2 {
-                            fg_a = fg_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * ta * 0.42);
-                            fg_a = fg_a.max((0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0) * ta);
+                            fg_a = fg_a.max(
+                                (0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0) * ta * 0.42,
+                            );
+                            fg_a = fg_a.max(
+                                (0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0) * ta,
+                            );
                         } else {
-                            let cov = (0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0) * ta;
-                            if tier == 1 { ac_a = ac_a.max(cov); } else { fg_a = fg_a.max(cov); }
+                            let cov =
+                                (0.5 - (op_stroke_sdf(gx, gy, op) - sw) / aa).clamp(0.0, 1.0) * ta;
+                            if tier == 1 {
+                                ac_a = ac_a.max(cov);
+                            } else {
+                                fg_a = fg_a.max(cov);
+                            }
                         }
                     }
                 }
@@ -841,7 +986,12 @@ fn op_bbox(op: VecOp) -> (f32, f32, f32, f32) {
         VecOp::Circle { cx, cy, r, .. } => (cx - r, cy - r, cx + r, cy + r),
         VecOp::Ellipse { cx, cy, rx, ry, .. } => (cx - rx, cy - ry, cx + rx, cy + ry),
         VecOp::Poly { pts, .. } => {
-            let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            let (mut x0, mut y0, mut x1, mut y1) = (
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            );
             for &(x, y) in pts {
                 x0 = x0.min(x);
                 y0 = y0.min(y);
@@ -954,7 +1104,11 @@ fn point_in_poly(px: f32, py: f32, pts: &[(f32, f32)]) -> bool {
     for i in 0..n {
         let (xi, yi) = pts[i];
         let (xj, yj) = pts[j];
-        let denom = if (yj - yi).abs() < 1e-6 { 1e-6 } else { yj - yi };
+        let denom = if (yj - yi).abs() < 1e-6 {
+            1e-6
+        } else {
+            yj - yi
+        };
         if ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / denom + xi) {
             inside = !inside;
         }
@@ -986,7 +1140,14 @@ fn op_stroke_sdf(px: f32, py: f32, op: VecOp) -> f32 {
             }
             best
         }
-        VecOp::Arc { cx, cy, r, start_deg, end_deg, .. } => {
+        VecOp::Arc {
+            cx,
+            cy,
+            r,
+            start_deg,
+            end_deg,
+            ..
+        } => {
             let mut sweep = end_deg - start_deg;
             if sweep < 0.0 {
                 sweep += 360.0;
@@ -1018,9 +1179,15 @@ fn op_fill_sdf(px: f32, py: f32, op: VecOp) -> f32 {
             let d = ((px - cx) / rx.max(1e-4)).hypot((py - cy) / ry.max(1e-4));
             (d - 1.0) * rx.min(ry)
         }
-        VecOp::Poly { pts, closed: true, .. } => {
+        VecOp::Poly {
+            pts, closed: true, ..
+        } => {
             let d = op_stroke_sdf(px, py, op);
-            if point_in_poly(px, py, pts) { -d } else { d }
+            if point_in_poly(px, py, pts) {
+                -d
+            } else {
+                d
+            }
         }
         _ => 999.0,
     }
@@ -1036,9 +1203,18 @@ mod tests {
     fn registry_renders_all_variants_caches_and_exposes_a11y() {
         assert!(DLIconRegistry::glyph_count() >= 350);
         assert_eq!(DLIconRegistry::app_icon_count(), 40);
-        assert_eq!(DLIconRegistry::by_name("mission-control"), Some(IconName::WorkspaceOverview));
-        assert_eq!(DLIconRegistry::by_name("global-search"), Some(IconName::LauncherSearch));
-        assert_eq!(DLIconRegistry::by_name("close"), Some(IconName::WindowClose));
+        assert_eq!(
+            DLIconRegistry::by_name("mission-control"),
+            Some(IconName::WorkspaceOverview)
+        );
+        assert_eq!(
+            DLIconRegistry::by_name("global-search"),
+            Some(IconName::LauncherSearch)
+        );
+        assert_eq!(
+            DLIconRegistry::by_name("close"),
+            Some(IconName::WindowClose)
+        );
         assert_eq!(DLIconRegistry::app_by_name("files"), Some(AppIconId::Files));
 
         let theme = KitTheme::new(
@@ -1059,31 +1235,49 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let icon = DLIcon::new(IconName::Wifi).size(24).variant(var).color(IconColor::Primary);
-            DLIconRenderer::draw_icon(&mut canvas, (8 + i as i32 * 30, 8), &icon, &theme, Some(&mut cache));
+            let icon = DLIcon::new(IconName::Wifi)
+                .size(24)
+                .variant(var)
+                .color(IconColor::Primary);
+            DLIconRenderer::draw_icon(
+                &mut canvas,
+                (8 + i as i32 * 30, 8),
+                &icon,
+                &theme,
+                Some(&mut cache),
+            );
         }
         assert_eq!(cache.len(), 5);
         // Re-drawing hits the cache without growing entries.
         DLIconRenderer::draw_icon(
             &mut canvas,
             (8, 8),
-            &DLIcon::new(IconName::Wifi).size(24).variant(IconVariant::Outline),
+            &DLIcon::new(IconName::Wifi)
+                .size(24)
+                .variant(IconVariant::Outline),
             &theme,
             Some(&mut cache),
         );
         assert_eq!(cache.len(), 5);
 
-        let app = DLAppIcon::new(AppIconId::Files).size(48).appearance(Appearance::Adaptive);
+        let app = DLAppIcon::new(AppIconId::Files)
+            .size(48)
+            .appearance(Appearance::Adaptive);
         DLIconRenderer::draw_app_icon(&mut canvas, (10, 42), &app, &theme);
         assert!(canvas.as_bytes().iter().any(|&b| b > 0));
 
         let anim = DLIconAnimation::spinner_at(450, false);
         assert!((anim.rotation_rad - core::f32::consts::PI).abs() < 0.01);
-        assert_eq!(DLIconAnimation::spinner_at(450, true), DLIconAnimation::REST);
+        assert_eq!(
+            DLIconAnimation::spinner_at(450, true),
+            DLIconAnimation::REST
+        );
 
         let icon = DLIcon::new(IconName::Settings).label("System Settings");
         let node = DLIconAccessibility::node(7, &icon, Rect::new(0, 0, 24, 24)).unwrap();
         assert_eq!(node.label, "System Settings");
-        assert!(DLIconAccessibility::node(8, &icon.decorative(true), Rect::new(0, 0, 24, 24)).is_none());
+        assert!(
+            DLIconAccessibility::node(8, &icon.decorative(true), Rect::new(0, 0, 24, 24)).is_none()
+        );
     }
 }

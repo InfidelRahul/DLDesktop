@@ -172,11 +172,17 @@ impl A11yTree {
     }
 
     pub fn root_ids(&self) -> Vec<u64> {
-        self.nodes.iter().filter(|n| n.parent_id.is_none()).map(|n| n.id).collect()
+        self.nodes
+            .iter()
+            .filter(|n| n.parent_id.is_none())
+            .map(|n| n.id)
+            .collect()
     }
 
     pub fn children_of(&self, parent_id: u64) -> Vec<u64> {
-        self.node(parent_id).map(|n| n.child_ids.clone()).unwrap_or_default()
+        self.node(parent_id)
+            .map(|n| n.child_ids.clone())
+            .unwrap_or_default()
     }
 
     /// Recomputes `index_in_parent` and `child_ids` consistently from `parent_id` links.

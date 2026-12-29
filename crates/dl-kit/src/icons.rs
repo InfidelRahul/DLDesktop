@@ -66,30 +66,86 @@ impl PresenceStatus {
     }
 }
 
-pub fn draw_icon(canvas: &mut Canvas, pos: (i32, i32), size: IconSize, icon: BootstrapIcon, color: ColorRgba, scale: i32) {
+pub fn draw_icon(
+    canvas: &mut Canvas,
+    pos: (i32, i32),
+    size: IconSize,
+    icon: BootstrapIcon,
+    color: ColorRgba,
+    scale: i32,
+) {
     let d = size as u32;
-    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(pos.0, pos.1, d, d), scale), icon, color);
+    crate::icon_system::draw_bootstrap_compat(
+        canvas,
+        sr(Rect::new(pos.0, pos.1, d, d), scale),
+        icon,
+        color,
+    );
 }
 
-pub fn draw_dot_indicator(canvas: &mut Canvas, center: (i32, i32), diameter: u32, color: ColorRgba, scale: i32) {
-    let r = Rect::new(center.0 - (diameter / 2) as i32, center.1 - (diameter / 2) as i32, diameter, diameter);
-    canvas.fill_rounded_rect(sr(r, scale), diameter as f32 * 0.5 * scale as f32, color, None);
+pub fn draw_dot_indicator(
+    canvas: &mut Canvas,
+    center: (i32, i32),
+    diameter: u32,
+    color: ColorRgba,
+    scale: i32,
+) {
+    let r = Rect::new(
+        center.0 - (diameter / 2) as i32,
+        center.1 - (diameter / 2) as i32,
+        diameter,
+        diameter,
+    );
+    canvas.fill_rounded_rect(
+        sr(r, scale),
+        diameter as f32 * 0.5 * scale as f32,
+        color,
+        None,
+    );
 }
 
 pub fn draw_counter_badge(canvas: &mut Canvas, top_left: (i32, i32), count: u32, theme: &KitTheme) {
     if count == 0 {
         return;
     }
-    let label = if count > 99 { String::from("99+") } else { count.to_string() };
+    let label = if count > 99 {
+        String::from("99+")
+    } else {
+        count.to_string()
+    };
     let w = (16 + label.len().saturating_sub(1) * 5) as u32;
     let r = Rect::new(top_left.0, top_left.1, w, 16);
-    canvas.fill_rounded_rect(sr(r, theme.scale), 8.0 * theme.scale as f32, ColorRgba::rgb(255, 69, 58), None);
-    canvas.draw_text_ttf_centered(sr(r, theme.scale), &label, ColorRgba::rgb(255, 255, 255), FontFace::SansBold, 9.5 * theme.scale as f32, false);
+    canvas.fill_rounded_rect(
+        sr(r, theme.scale),
+        8.0 * theme.scale as f32,
+        ColorRgba::rgb(255, 69, 58),
+        None,
+    );
+    canvas.draw_text_ttf_centered(
+        sr(r, theme.scale),
+        &label,
+        ColorRgba::rgb(255, 255, 255),
+        FontFace::SansBold,
+        9.5 * theme.scale as f32,
+        false,
+    );
 }
 
 pub fn draw_shortcut_chip(canvas: &mut Canvas, rect: Rect, shortcut: &str, theme: &KitTheme) {
-    canvas.fill_rounded_rect(sr(rect, theme.scale), 5.0 * theme.scale as f32, theme.control_bg, Some(theme.divider));
-    canvas.draw_text_ttf_centered(sr(rect, theme.scale), shortcut, theme.tokens.text_secondary, FontFace::Mono, 9.5 * theme.scale as f32, false);
+    canvas.fill_rounded_rect(
+        sr(rect, theme.scale),
+        5.0 * theme.scale as f32,
+        theme.control_bg,
+        Some(theme.divider),
+    );
+    canvas.draw_text_ttf_centered(
+        sr(rect, theme.scale),
+        shortcut,
+        theme.tokens.text_secondary,
+        FontFace::Mono,
+        9.5 * theme.scale as f32,
+        false,
+    );
 }
 
 pub fn icon_for_extension(ext: &str) -> BootstrapIcon {

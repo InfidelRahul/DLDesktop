@@ -15,7 +15,9 @@ use crate::layout::ScrollState;
 use crate::runtime::event::{EventOutcome, EventPhase, PointerButton, UiEvent};
 use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
 use crate::runtime::painter::Painter;
-use crate::runtime::tree::{Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction};
+use crate::runtime::tree::{
+    Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
+};
 use crate::tokens::RadiusScale;
 
 /// Key/value list row component.
@@ -27,26 +29,68 @@ pub struct ListItemComponent {
 
 impl ListItemComponent {
     pub fn new(title: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { title: title.into(), value: value.into(), selected: false }
+        Self {
+            title: title.into(),
+            value: value.into(),
+            selected: false,
+        }
     }
 }
 
 impl Component for ListItemComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        env: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, env.min_hit_target().max(42))
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        let bg = if self.selected { theme.tokens.accent.with_alpha(52) } else { theme.control_bg };
+        let bg = if self.selected {
+            theme.tokens.accent.with_alpha(52)
+        } else {
+            theme.control_bg
+        };
         painter.fill_rounded_rect(bounds, 10.0, bg, Some(theme.divider));
         let key_w = (bounds.width * 36 / 100).clamp(96, 180);
-        painter.draw_text_vcentered(Rect::new(bounds.x + 14, bounds.y, key_w, bounds.height), &self.title, theme.tokens.text_secondary, FontFace::SansBold, env.text_base_px);
-        painter.draw_text_vcentered(Rect::new(bounds.x + 22 + key_w as i32, bounds.y, bounds.width.saturating_sub(key_w + 36), bounds.height), &self.value, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        painter.draw_text_vcentered(
+            Rect::new(bounds.x + 14, bounds.y, key_w, bounds.height),
+            &self.title,
+            theme.tokens.text_secondary,
+            FontFace::SansBold,
+            env.text_base_px,
+        );
+        painter.draw_text_vcentered(
+            Rect::new(
+                bounds.x + 22 + key_w as i32,
+                bounds.y,
+                bounds.width.saturating_sub(key_w + 36),
+                bounds.height,
+            ),
+            &self.value,
+            theme.tokens.text_primary,
+            FontFace::Sans,
+            env.text_base_px,
+        );
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
@@ -81,19 +125,42 @@ impl ListViewComponent {
 }
 
 impl Component for ListViewComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn clips_children(&self) -> bool { true }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn clips_children(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         self.scroll.content_len_px = self.items.len() as u32 * self.row_height;
-        let h = self.scroll.content_len_px.min(constraints.max_h).max(constraints.min_h);
+        let h = self
+            .scroll
+            .content_len_px
+            .min(constraints.max_h)
+            .max(constraints.min_h);
         self.scroll.viewport_len_px = h;
         MeasureResult::new(constraints.max_w, h)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         let mut sc = self.scroll;
         sc.viewport_len_px = bounds.height;
@@ -104,15 +171,38 @@ impl Component for ListViewComponent {
             let (ref title, ref subtitle) = self.items[idx];
             let y = bounds.y + (idx as u32 * self.row_height) as i32 - sc.offset_px as i32;
             let row = Rect::new(bounds.x, y, bounds.width, self.row_height.saturating_sub(2));
-            let bg = if self.selection.contains(idx) { theme.tokens.accent.with_alpha(58) } else { theme.control_bg };
+            let bg = if self.selection.contains(idx) {
+                theme.tokens.accent.with_alpha(58)
+            } else {
+                theme.control_bg
+            };
             painter.fill_rounded_rect(row, 8.0, bg, Some(theme.divider));
-            painter.draw_text_vcentered(Rect::new(row.x + 12, row.y, row.width * 4 / 10, row.height), title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px);
-            painter.draw_text_vcentered(Rect::new(row.x + 12 + (row.width * 4 / 10) as i32, row.y, row.width * 55 / 100, row.height), subtitle, theme.tokens.text_secondary, FontFace::Sans, env.text_base_px);
+            painter.draw_text_vcentered(
+                Rect::new(row.x + 12, row.y, row.width * 4 / 10, row.height),
+                title,
+                theme.tokens.text_primary,
+                FontFace::SansBold,
+                env.text_base_px,
+            );
+            painter.draw_text_vcentered(
+                Rect::new(
+                    row.x + 12 + (row.width * 4 / 10) as i32,
+                    row.y,
+                    row.width * 55 / 100,
+                    row.height,
+                ),
+                subtitle,
+                theme.tokens.text_secondary,
+                FontFace::Sans,
+                env.text_base_px,
+            );
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         match event {
             UiEvent::Scroll { dy, .. } => {
                 self.scroll.content_len_px = self.items.len() as u32 * self.row_height;
@@ -121,11 +211,19 @@ impl Component for ListViewComponent {
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { pos, button: PointerButton::Primary, .. } | UiEvent::TouchUp { pos, .. } => {
-                let idx = ((pos.y - ctx.bounds.y + self.scroll.offset_px as i32).max(0) as u32 / self.row_height) as usize;
+            UiEvent::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchUp { pos, .. } => {
+                let idx = ((pos.y - ctx.bounds.y + self.scroll.offset_px as i32).max(0) as u32
+                    / self.row_height) as usize;
                 if idx < self.items.len() {
                     self.selection.select_single(idx);
-                    if let Some(cb) = &mut self.on_activate { cb(idx); }
+                    if let Some(cb) = &mut self.on_activate {
+                        cb(idx);
+                    }
                     ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                     return EventOutcome::StopPropagation;
                 }
@@ -152,17 +250,36 @@ pub struct DataTableComponent {
 }
 
 impl Component for DataTableComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn clips_children(&self) -> bool { true }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn clips_children(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         let h = 34 + self.rows.len() as u32 * 32;
         MeasureResult::new(constraints.max_w, h.min(constraints.max_h))
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         let hdr = Rect::new(bounds.x, bounds.y, bounds.width, 32);
         painter.fill_rounded_rect(hdr, 8.0, theme.control_hover, Some(theme.divider));
@@ -173,12 +290,20 @@ impl Component for DataTableComponent {
                 Some((sc, SortOrder::Descending)) if sc == ci => format!("{} v", col.title),
                 _ => col.title.clone(),
             };
-            painter.draw_text_vcentered(Rect::new(x, hdr.y, col.width_px, hdr.height), &label, theme.tokens.text_secondary, FontFace::SansBold, 11.5);
+            painter.draw_text_vcentered(
+                Rect::new(x, hdr.y, col.width_px, hdr.height),
+                &label,
+                theme.tokens.text_secondary,
+                FontFace::SansBold,
+                11.5,
+            );
             x += col.width_px as i32;
         }
         for (ri, row) in self.rows.iter().enumerate() {
             let y = hdr.bottom() + ri as i32 * 32;
-            if y > bounds.bottom() { break; }
+            if y > bounds.bottom() {
+                break;
+            }
             let rr = Rect::new(bounds.x, y, bounds.width, 30);
             if self.selection.contains(ri) {
                 painter.fill_rounded_rect(rr, 6.0, theme.tokens.accent.with_alpha(52), None);
@@ -186,7 +311,13 @@ impl Component for DataTableComponent {
             let mut rx = rr.x + 8;
             for (ci, col) in self.columns.iter().enumerate() {
                 if let Some(cell) = row.get(ci) {
-                    painter.draw_text_vcentered(Rect::new(rx, rr.y, col.width_px, rr.height), cell, theme.tokens.text_primary, FontFace::Sans, (env.text_base_px - 0.5).max(11.0));
+                    painter.draw_text_vcentered(
+                        Rect::new(rx, rr.y, col.width_px, rr.height),
+                        cell,
+                        theme.tokens.text_primary,
+                        FontFace::Sans,
+                        (env.text_base_px - 0.5).max(11.0),
+                    );
                 }
                 rx += col.width_px as i32;
             }
@@ -204,7 +335,9 @@ impl Component for DataTableComponent {
                             _ => SortOrder::Ascending,
                         };
                         self.sort = Some((ci, next_order));
-                        if let Some(cb) = &mut self.on_sort { cb(ci, next_order); }
+                        if let Some(cb) = &mut self.on_sort {
+                            cb(ci, next_order);
+                        }
                         ctx.request_repaint();
                         return EventOutcome::StopPropagation;
                     }
@@ -223,7 +356,12 @@ impl Component for DataTableComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
-        Some(A11yNode::new(id.raw(), A11yRole::Table, "Data Table", bounds))
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Table,
+            "Data Table",
+            bounds,
+        ))
     }
 }
 
@@ -234,26 +372,71 @@ pub struct TreeViewComponent {
 }
 
 impl Component for TreeViewComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
-        MeasureResult::new(constraints.max_w, (self.rows.len() as u32 * 30).min(constraints.max_h))
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(
+            constraints.max_w,
+            (self.rows.len() as u32 * 30).min(constraints.max_h),
+        )
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         for (i, row) in self.rows.iter().enumerate() {
             let y = bounds.y + i as i32 * 30;
-            if y > bounds.bottom() { break; }
+            if y > bounds.bottom() {
+                break;
+            }
             let indent = (row.depth as i32) * 18;
             if self.selected_id == Some(row.id) {
-                painter.fill_rounded_rect(Rect::new(bounds.x, y, bounds.width, 28), 6.0, theme.tokens.accent.with_alpha(54), None);
+                painter.fill_rounded_rect(
+                    Rect::new(bounds.x, y, bounds.width, 28),
+                    6.0,
+                    theme.tokens.accent.with_alpha(54),
+                    None,
+                );
             }
             if row.has_children {
-                painter.draw_icon(Rect::new(bounds.x + indent + 4, y + 8, 12, 12), if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight }, IconVariant::Outline, theme.tokens.text_secondary);
+                painter.draw_icon(
+                    Rect::new(bounds.x + indent + 4, y + 8, 12, 12),
+                    if row.expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    },
+                    IconVariant::Outline,
+                    theme.tokens.text_secondary,
+                );
             }
-            painter.draw_text_vcentered(Rect::new(bounds.x + indent + 22, y, bounds.width.saturating_sub((indent + 28) as u32), 28), &row.label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+            painter.draw_text_vcentered(
+                Rect::new(
+                    bounds.x + indent + 22,
+                    y,
+                    bounds.width.saturating_sub((indent + 28) as u32),
+                    28,
+                ),
+                &row.label,
+                theme.tokens.text_primary,
+                FontFace::Sans,
+                env.text_base_px,
+            );
         }
     }
 
@@ -261,7 +444,9 @@ impl Component for TreeViewComponent {
         if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
             let idx = ((pos.y - ctx.bounds.y).max(0) / 30) as usize;
             if let Some(row) = self.rows.get_mut(idx) {
-                if row.has_children { row.expanded = !row.expanded; }
+                if row.has_children {
+                    row.expanded = !row.expanded;
+                }
                 self.selected_id = Some(row.id);
                 ctx.request_repaint();
                 return EventOutcome::StopPropagation;
@@ -277,24 +462,68 @@ pub struct TimelineComponent {
 }
 
 impl Component for TimelineComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, self.items.len() as u32 * 48)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         for (i, it) in self.items.iter().enumerate() {
             let y = bounds.y + i as i32 * 48;
-            painter.fill_rounded_rect(Rect::new(bounds.x + 8, y + 10, 10, 10), 5.0, theme.tokens.accent, None);
+            painter.fill_rounded_rect(
+                Rect::new(bounds.x + 8, y + 10, 10, 10),
+                5.0,
+                theme.tokens.accent,
+                None,
+            );
             if i + 1 < self.items.len() {
                 painter.fill_rect(Rect::new(bounds.x + 12, y + 22, 2, 32), theme.divider);
             }
-            painter.draw_text(bounds.x + 28, y + 4, &it.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px, Some(bounds.width.saturating_sub(110)));
-            painter.draw_text(bounds.x + 28, y + 24, &it.detail, theme.tokens.text_secondary, FontFace::Sans, 11.5, Some(bounds.width.saturating_sub(40)));
-            painter.draw_text(bounds.right() - 78, y + 4, &it.timestamp, theme.tokens.text_tertiary, FontFace::Mono, 10.5, Some(72));
+            painter.draw_text(
+                bounds.x + 28,
+                y + 4,
+                &it.title,
+                theme.tokens.text_primary,
+                FontFace::SansBold,
+                env.text_base_px,
+                Some(bounds.width.saturating_sub(110)),
+            );
+            painter.draw_text(
+                bounds.x + 28,
+                y + 24,
+                &it.detail,
+                theme.tokens.text_secondary,
+                FontFace::Sans,
+                11.5,
+                Some(bounds.width.saturating_sub(40)),
+            );
+            painter.draw_text(
+                bounds.right() - 78,
+                y + 4,
+                &it.timestamp,
+                theme.tokens.text_tertiary,
+                FontFace::Mono,
+                10.5,
+                Some(72),
+            );
         }
     }
 }
@@ -307,18 +536,50 @@ pub struct EmptyStateComponent {
 }
 
 impl Component for EmptyStateComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, 120)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let cx = bounds.x + bounds.width as i32 / 2;
-        painter.draw_icon(Rect::new(cx - 18, bounds.y + 16, 36, 36), self.icon, IconVariant::Outline, painter.theme().tokens.text_tertiary);
-        painter.draw_text_centered(Rect::new(bounds.x, bounds.y + 60, bounds.width, 24), &self.title, painter.theme().tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0);
-        painter.draw_text_centered(Rect::new(bounds.x, bounds.y + 84, bounds.width, 22), &self.subtitle, painter.theme().tokens.text_secondary, FontFace::Sans, 12.0);
+        painter.draw_icon(
+            Rect::new(cx - 18, bounds.y + 16, 36, 36),
+            self.icon,
+            IconVariant::Outline,
+            painter.theme().tokens.text_tertiary,
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x, bounds.y + 60, bounds.width, 24),
+            &self.title,
+            painter.theme().tokens.text_primary,
+            FontFace::SansBold,
+            env.text_base_px + 1.0,
+        );
+        painter.draw_text_centered(
+            Rect::new(bounds.x, bounds.y + 84, bounds.width, 22),
+            &self.subtitle,
+            painter.theme().tokens.text_secondary,
+            FontFace::Sans,
+            12.0,
+        );
     }
 }
 
@@ -328,15 +589,29 @@ pub struct SkeletonComponent {
 }
 
 impl Component for SkeletonComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, self.height_px.max(12))
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
-        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.xs, painter.theme().control_hover, None);
+        painter.fill_rounded_rect(
+            bounds,
+            RadiusScale::DEFAULT.xs,
+            painter.theme().control_hover,
+            None,
+        );
     }
 }
 
@@ -349,15 +624,28 @@ pub struct ProgressBarComponent {
 
 impl ProgressBarComponent {
     pub fn new(label: impl Into<String>, fraction: f32) -> Self {
-        Self { label: label.into(), fraction: fraction.clamp(0.0, 1.0), color: None }
+        Self {
+            label: label.into(),
+            fraction: fraction.clamp(0.0, 1.0),
+            color: None,
+        }
     }
 }
 
 impl Component for ProgressBarComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, 10)
     }
 
@@ -367,7 +655,12 @@ impl Component for ProgressBarComponent {
         painter.fill_rounded_rect(bounds, r, theme.track_off, None);
         let fw = (bounds.width as f32 * self.fraction.clamp(0.0, 1.0)).round() as u32;
         if fw > 0 {
-            painter.fill_rounded_rect(Rect::new(bounds.x, bounds.y, fw, bounds.height), r, self.color.unwrap_or(theme.tokens.accent), None);
+            painter.fill_rounded_rect(
+                Rect::new(bounds.x, bounds.y, fw, bounds.height),
+                r,
+                self.color.unwrap_or(theme.tokens.accent),
+                None,
+            );
         }
     }
 
@@ -385,22 +678,53 @@ pub struct SpinnerComponent {
 }
 
 impl Default for SpinnerComponent {
-    fn default() -> Self { Self { phase_rad: 0.0, radius_px: 12.0 } }
+    fn default() -> Self {
+        Self {
+            phase_rad: 0.0,
+            radius_px: 12.0,
+        }
+    }
 }
 
 impl Component for SpinnerComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, _: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        _: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         let d = (self.radius_px * 2.0 + 6.0).ceil() as u32;
         MeasureResult::new(d, d)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
-        let center = dl_core::Point { x: bounds.x + bounds.width as i32 / 2, y: bounds.y + bounds.height as i32 / 2 };
-        painter.draw_arc_ring(center, self.radius_px, 2.5, 0.0, std::f32::consts::TAU, painter.theme().track_off);
-        painter.draw_arc_ring(center, self.radius_px, 2.5, self.phase_rad, std::f32::consts::PI * 0.9, painter.theme().tokens.accent);
+        let center = dl_core::Point {
+            x: bounds.x + bounds.width as i32 / 2,
+            y: bounds.y + bounds.height as i32 / 2,
+        };
+        painter.draw_arc_ring(
+            center,
+            self.radius_px,
+            2.5,
+            0.0,
+            std::f32::consts::TAU,
+            painter.theme().track_off,
+        );
+        painter.draw_arc_ring(
+            center,
+            self.radius_px,
+            2.5,
+            self.phase_rad,
+            std::f32::consts::PI * 0.9,
+            painter.theme().tokens.accent,
+        );
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
@@ -418,25 +742,60 @@ pub struct LoadingStateComponent {
 
 impl LoadingStateComponent {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into(), phase_rad: 0.0 }
+        Self {
+            message: message.into(),
+            phase_rad: 0.0,
+        }
     }
 }
 
 impl Component for LoadingStateComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(280).max(constraints.min_w), constraints.min_h.max(96))
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(
+            constraints.max_w.min(280).max(constraints.min_w),
+            constraints.min_h.max(96),
+        )
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
         let cx = bounds.x + bounds.width as i32 / 2;
         let cy = bounds.y + bounds.height as i32 / 2 - 12;
         let center = dl_core::Point { x: cx, y: cy };
-        painter.draw_arc_ring(center, 14.0, 2.5, 0.0, std::f32::consts::TAU, theme.track_off);
-        painter.draw_arc_ring(center, 14.0, 2.5, self.phase_rad, std::f32::consts::PI * 0.9, theme.tokens.accent);
+        painter.draw_arc_ring(
+            center,
+            14.0,
+            2.5,
+            0.0,
+            std::f32::consts::TAU,
+            theme.track_off,
+        );
+        painter.draw_arc_ring(
+            center,
+            14.0,
+            2.5,
+            self.phase_rad,
+            std::f32::consts::PI * 0.9,
+            theme.tokens.accent,
+        );
         painter.draw_text_centered(
             Rect::new(bounds.x + 12, cy + 20, bounds.width.saturating_sub(24), 24),
             &self.message,
@@ -481,43 +840,128 @@ impl ErrorStateComponent {
     fn retry_rect(&self, bounds: Rect, env: &Environment) -> Rect {
         let w = 112u32;
         let h = env.min_hit_target().max(36);
-        Rect::new(bounds.x + (bounds.width as i32 - w as i32) / 2, bounds.y + 84, w, h)
+        Rect::new(
+            bounds.x + (bounds.width as i32 - w as i32) / 2,
+            bounds.y + 84,
+            w,
+            h,
+        )
     }
 }
 
 impl Component for ErrorStateComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
-
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(340).max(constraints.min_w), constraints.min_h.max(132))
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(
+            constraints.max_w.min(340).max(constraints.min_w),
+            constraints.min_h.max(132),
+        )
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(dl_core::ColorRgba::rgba(220, 62, 62, 120)));
-        painter.draw_icon(Rect::new(bounds.x + (bounds.width as i32 - 24) / 2, bounds.y + 12, 24, 24), IconName::Warning, IconVariant::Outline, dl_core::ColorRgba::rgb(235, 87, 87));
-        painter.draw_text_centered(Rect::new(bounds.x + 12, bounds.y + 40, bounds.width.saturating_sub(24), 20), &self.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0);
-        painter.draw_text_centered(Rect::new(bounds.x + 12, bounds.y + 60, bounds.width.saturating_sub(24), 20), &self.detail, theme.tokens.text_secondary, FontFace::Sans, env.text_base_px - 1.0);
+        painter.fill_rounded_rect(
+            bounds,
+            RadiusScale::DEFAULT.card,
+            theme.control_bg,
+            Some(dl_core::ColorRgba::rgba(220, 62, 62, 120)),
+        );
+        painter.draw_icon(
+            Rect::new(
+                bounds.x + (bounds.width as i32 - 24) / 2,
+                bounds.y + 12,
+                24,
+                24,
+            ),
+            IconName::Warning,
+            IconVariant::Outline,
+            dl_core::ColorRgba::rgb(235, 87, 87),
+        );
+        painter.draw_text_centered(
+            Rect::new(
+                bounds.x + 12,
+                bounds.y + 40,
+                bounds.width.saturating_sub(24),
+                20,
+            ),
+            &self.title,
+            theme.tokens.text_primary,
+            FontFace::SansBold,
+            env.text_base_px + 1.0,
+        );
+        painter.draw_text_centered(
+            Rect::new(
+                bounds.x + 12,
+                bounds.y + 60,
+                bounds.width.saturating_sub(24),
+                20,
+            ),
+            &self.detail,
+            theme.tokens.text_secondary,
+            FontFace::Sans,
+            env.text_base_px - 1.0,
+        );
         if self.retry_command.is_some() || self.on_retry.is_some() {
             let rr = self.retry_rect(bounds, env);
-            let bg = if state.pressed { theme.tokens.accent.scale_brightness(0.84) } else { theme.tokens.accent };
+            let bg = if state.pressed {
+                theme.tokens.accent.scale_brightness(0.84)
+            } else {
+                theme.tokens.accent
+            };
             painter.fill_rounded_rect(rr, RadiusScale::DEFAULT.control, bg, None);
-            painter.draw_text_centered(rr, &self.retry_label, bg.on_color(), FontFace::SansBold, env.text_base_px);
+            painter.draw_text_centered(
+                rr,
+                &self.retry_label,
+                bg.on_color(),
+                FontFace::SansBold,
+                env.text_base_px,
+            );
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let trigger = match event {
-            UiEvent::PointerDown { button: PointerButton::Primary, .. } | UiEvent::TouchDown { .. } => true,
-            UiEvent::KeyDown { keycode, .. } => matches!(*keycode, crate::runtime::event::keycode::ENTER | crate::runtime::event::keycode::SPACE),
+            UiEvent::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { .. } => true,
+            UiEvent::KeyDown { keycode, .. } => matches!(
+                *keycode,
+                crate::runtime::event::keycode::ENTER | crate::runtime::event::keycode::SPACE
+            ),
             _ => false,
         };
         if trigger && (self.retry_command.is_some() || self.on_retry.is_some()) {
-            if let Some(cmd) = &self.retry_command { ctx.emit_command(cmd.clone()); }
-            if let Some(cb) = &mut self.on_retry { cb(); }
+            if let Some(cmd) = &self.retry_command {
+                ctx.emit_command(cmd.clone());
+            }
+            if let Some(cb) = &mut self.on_retry {
+                cb();
+            }
             ctx.request_repaint();
             return EventOutcome::StopPropagation;
         }
@@ -525,7 +969,12 @@ impl Component for ErrorStateComponent {
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
-        let mut n = A11yNode::new(id.raw(), A11yRole::Card, format!("Error: {} - {}", self.title, self.detail), bounds);
+        let mut n = A11yNode::new(
+            id.raw(),
+            A11yRole::Card,
+            format!("Error: {} - {}", self.title, self.detail),
+            bounds,
+        );
         n.live = crate::a11y::LiveRegion::Assertive;
         n.focused = state.focused;
         Some(n)
@@ -545,7 +994,12 @@ impl CalendarGridComponent {
     pub fn new(year: u16, month: u8, selected_day: u8) -> Self {
         let m = month.clamp(1, 12);
         let max_d = Self::days_in_month(year, m);
-        Self { year, month: m, selected_day: selected_day.clamp(1, max_d), on_select: None }
+        Self {
+            year,
+            month: m,
+            selected_day: selected_day.clamp(1, max_d),
+            on_select: None,
+        }
     }
 
     pub fn is_leap_year(year: u16) -> bool {
@@ -556,7 +1010,13 @@ impl CalendarGridComponent {
         match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
-            2 => if Self::is_leap_year(year) { 29 } else { 28 },
+            2 => {
+                if Self::is_leap_year(year) {
+                    29
+                } else {
+                    28
+                }
+            }
             _ => 30,
         }
     }
@@ -575,29 +1035,70 @@ impl CalendarGridComponent {
         const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
         let mut y = year as i32;
         let m = month as i32;
-        if m < 3 { y -= 1; }
+        if m < 3 {
+            y -= 1;
+        }
         ((y + y / 4 - y / 100 + y / 400 + T[(m - 1) as usize] + 1) % 7) as usize
     }
 }
 
 impl Component for CalendarGridComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
-    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w.min(280).max(210), 236)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        _: NodeInteraction,
+        env: &Environment,
+    ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(theme.divider));
+        painter.fill_rounded_rect(
+            bounds,
+            RadiusScale::DEFAULT.card,
+            theme.control_bg,
+            Some(theme.divider),
+        );
         let hdr = format!("<   {:04}-{:02}   >", self.year, self.month);
-        painter.draw_text_centered(Rect::new(bounds.x, bounds.y + 6, bounds.width, 28), &hdr, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px);
+        painter.draw_text_centered(
+            Rect::new(bounds.x, bounds.y + 6, bounds.width, 28),
+            &hdr,
+            theme.tokens.text_primary,
+            FontFace::SansBold,
+            env.text_base_px,
+        );
         let cell_w = (bounds.width.saturating_sub(16) / 7).max(24) as i32;
         let days_hdr = ["S", "M", "T", "W", "T", "F", "S"];
         for (i, d) in days_hdr.iter().enumerate() {
-            painter.draw_text_centered(Rect::new(bounds.x + 8 + i as i32 * cell_w, bounds.y + 36, cell_w as u32, 20), d, theme.tokens.text_tertiary, FontFace::SansBold, 11.0);
+            painter.draw_text_centered(
+                Rect::new(
+                    bounds.x + 8 + i as i32 * cell_w,
+                    bounds.y + 36,
+                    cell_w as u32,
+                    20,
+                ),
+                d,
+                theme.tokens.text_tertiary,
+                FontFace::SansBold,
+                11.0,
+            );
         }
         let start_col = Self::first_weekday_sun0(self.year, self.month);
         let total_days = Self::days_in_month(self.year, self.month);
@@ -605,23 +1106,46 @@ impl Component for CalendarGridComponent {
             let slot = start_col + (day as usize - 1);
             let col = (slot % 7) as i32;
             let row = (slot / 7) as i32;
-            let r = Rect::new(bounds.x + 8 + col * cell_w, bounds.y + 60 + row * 28, cell_w as u32 - 2, 26);
+            let r = Rect::new(
+                bounds.x + 8 + col * cell_w,
+                bounds.y + 60 + row * 28,
+                cell_w as u32 - 2,
+                26,
+            );
             if day == self.selected_day {
                 painter.fill_rounded_rect(r, 6.0, theme.tokens.accent, None);
-                painter.draw_text_centered(r, &day.to_string(), theme.tokens.accent.on_color(), FontFace::SansBold, 12.0);
+                painter.draw_text_centered(
+                    r,
+                    &day.to_string(),
+                    theme.tokens.accent.on_color(),
+                    FontFace::SansBold,
+                    12.0,
+                );
             } else {
-                painter.draw_text_centered(r, &day.to_string(), theme.tokens.text_primary, FontFace::Sans, 12.0);
+                painter.draw_text_centered(
+                    r,
+                    &day.to_string(),
+                    theme.tokens.text_primary,
+                    FontFace::Sans,
+                    12.0,
+                );
             }
         }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
         let mut changed = false;
         match event {
             UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
                 if pos.y <= ctx.bounds.y + 36 {
-                    if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 { self.step_month(-1); } else { self.step_month(1); }
+                    if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 {
+                        self.step_month(-1);
+                    } else {
+                        self.step_month(1);
+                    }
                     changed = true;
                 } else {
                     let cell_w = (ctx.bounds.width.saturating_sub(16) / 7).max(24) as i32;
@@ -640,28 +1164,59 @@ impl Component for CalendarGridComponent {
                 use crate::runtime::event::keycode as kc;
                 let max_d = Self::days_in_month(self.year, self.month);
                 match *keycode {
-                    kc::RIGHT => { self.selected_day = (self.selected_day + 1).min(max_d); changed = true; }
-                    kc::LEFT => { self.selected_day = self.selected_day.saturating_sub(1).max(1); changed = true; }
-                    kc::DOWN => { self.selected_day = (self.selected_day + 7).min(max_d); changed = true; }
-                    kc::UP => { self.selected_day = self.selected_day.saturating_sub(7).max(1); changed = true; }
-                    kc::PAGE_DOWN => { self.step_month(1); changed = true; }
-                    kc::PAGE_UP => { self.step_month(-1); changed = true; }
+                    kc::RIGHT => {
+                        self.selected_day = (self.selected_day + 1).min(max_d);
+                        changed = true;
+                    }
+                    kc::LEFT => {
+                        self.selected_day = self.selected_day.saturating_sub(1).max(1);
+                        changed = true;
+                    }
+                    kc::DOWN => {
+                        self.selected_day = (self.selected_day + 7).min(max_d);
+                        changed = true;
+                    }
+                    kc::UP => {
+                        self.selected_day = self.selected_day.saturating_sub(7).max(1);
+                        changed = true;
+                    }
+                    kc::PAGE_DOWN => {
+                        self.step_month(1);
+                        changed = true;
+                    }
+                    kc::PAGE_UP => {
+                        self.step_month(-1);
+                        changed = true;
+                    }
                     _ => return EventOutcome::Ignored,
                 }
             }
             _ => return EventOutcome::Ignored,
         }
         if changed {
-            if let Some(cb) = &mut self.on_select { cb(self.year, self.month, self.selected_day); }
+            if let Some(cb) = &mut self.on_select {
+                cb(self.year, self.month, self.selected_day);
+            }
             ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
         }
         EventOutcome::StopPropagation
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
-        let mut n = A11yNode::new(id.raw(), A11yRole::Card, format!("Calendar {:04}-{:02}-{:02}", self.year, self.month, self.selected_day), bounds);
+        let mut n = A11yNode::new(
+            id.raw(),
+            A11yRole::Card,
+            format!(
+                "Calendar {:04}-{:02}-{:02}",
+                self.year, self.month, self.selected_day
+            ),
+            bounds,
+        );
         n.focused = state.focused;
-        n.value_text = Some(format!("{:04}-{:02}-{:02}", self.year, self.month, self.selected_day));
+        n.value_text = Some(format!(
+            "{:04}-{:02}-{:02}",
+            self.year, self.month, self.selected_day
+        ));
         Some(n)
     }
 }
@@ -677,26 +1232,47 @@ pub struct SparklineComponent {
 
 impl SparklineComponent {
     pub fn new(label: impl Into<String>, samples: Vec<f32>) -> Self {
-        Self { label: label.into(), samples, color: None, height_px: 44 }
+        Self {
+            label: label.into(),
+            samples,
+            color: None,
+            height_px: 44,
+        }
     }
 
     pub fn latest_pct(&self) -> Option<u8> {
-        self.samples.last().map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u8)
+        self.samples
+            .last()
+            .map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u8)
     }
 }
 
 impl Component for SparklineComponent {
-    fn as_any(&self) -> &dyn Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
 
-    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+    fn measure(
+        &mut self,
+        constraints: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
         MeasureResult::new(constraints.max_w, self.height_px.max(24))
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
         let tint = self.color.unwrap_or(theme.tokens.accent);
-        painter.fill_rounded_rect(bounds, 8.0, theme.track_off.with_alpha(90), Some(theme.divider));
+        painter.fill_rounded_rect(
+            bounds,
+            8.0,
+            theme.track_off.with_alpha(90),
+            Some(theme.divider),
+        );
         if self.samples.is_empty() || bounds.width <= 8 || bounds.height <= 8 {
             return;
         }

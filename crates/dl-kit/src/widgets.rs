@@ -32,8 +32,16 @@ pub fn draw_card(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme)
     let s = theme.scale;
     let sf = s as f32;
     let dark = theme.mode == dl_core::ThemeMode::Dark;
-    let top = if dark { ColorRgba::rgba(255, 255, 255, 16) } else { ColorRgba::rgba(255, 255, 255, 232) };
-    let bot = if dark { ColorRgba::rgba(255, 255, 255, 10) } else { ColorRgba::rgba(248, 250, 255, 224) };
+    let top = if dark {
+        ColorRgba::rgba(255, 255, 255, 16)
+    } else {
+        ColorRgba::rgba(255, 255, 255, 232)
+    };
+    let bot = if dark {
+        ColorRgba::rgba(255, 255, 255, 10)
+    } else {
+        ColorRgba::rgba(248, 250, 255, 224)
+    };
     let border = ColorRgba::rgba(
         if dark { 255 } else { 18 },
         if dark { 255 } else { 22 },
@@ -67,7 +75,11 @@ pub fn draw_button(
     } else {
         theme.control_bg
     };
-    let border = if state.focused { Some(theme.tokens.accent) } else { Some(theme.divider) };
+    let border = if state.focused {
+        Some(theme.tokens.accent)
+    } else {
+        Some(theme.divider)
+    };
     canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, bg, border);
     let fg = if primary {
         theme.tokens.accent.on_color()
@@ -76,14 +88,23 @@ pub fn draw_button(
     } else {
         theme.tokens.text_primary
     };
-    let face = if primary { FontFace::SansBold } else { FontFace::Sans };
+    let face = if primary {
+        FontFace::SansBold
+    } else {
+        FontFace::Sans
+    };
     let atlas = FontAtlas::for_face(face);
     let px = 12.5 * sf;
     if let Some(ic) = icon {
         let icon_d = 14u32;
         let ix = rect.x + 12;
         let iy = rect.y + ((rect.height.saturating_sub(icon_d)) / 2) as i32;
-        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(ix, iy, icon_d, icon_d), s), ic, fg);
+        crate::icon_system::draw_bootstrap_compat(
+            canvas,
+            sr(Rect::new(ix, iy, icon_d, icon_d), s),
+            ic,
+            fg,
+        );
         let ty = atlas.centered_text_y(rect.y * s, rect.height * s as u32, px);
         canvas.draw_text_ttf(
             (ix + icon_d as i32 + 7) * s,
@@ -100,7 +121,12 @@ pub fn draw_button(
 }
 
 pub fn draw_switch(canvas: &mut Canvas, rect: Rect, on: bool, theme: &KitTheme) {
-    canvas.draw_toggle_switch(sr(rect, theme.scale), on, theme.tokens.accent, theme.track_off);
+    canvas.draw_toggle_switch(
+        sr(rect, theme.scale),
+        on,
+        theme.tokens.accent,
+        theme.track_off,
+    );
 }
 
 pub fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, theme: &KitTheme) {
@@ -112,33 +138,49 @@ pub fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, theme: &Kit
     canvas.fill_rounded_rect(sr(track, s), 2.0 * sf, theme.track_off, None);
     let fw = ((track_area.width as f32) * frac.clamp(0.0, 1.0)).round() as u32;
     if fw > 0 {
-        canvas.fill_rounded_rect(sr(Rect::new(track.x, track.y, fw, th), s), 2.0 * sf, theme.tokens.accent, None);
+        canvas.fill_rounded_rect(
+            sr(Rect::new(track.x, track.y, fw, th), s),
+            2.0 * sf,
+            theme.tokens.accent,
+            None,
+        );
     }
     let kd = 16u32;
-    let kx = (track.x + fw as i32 - (kd / 2) as i32).clamp(track.x - 2, track.right() - kd as i32 + 2);
+    let kx =
+        (track.x + fw as i32 - (kd / 2) as i32).clamp(track.x - 2, track.right() - kd as i32 + 2);
     let ky = track_area.y + ((track_area.height.saturating_sub(kd)) / 2) as i32;
     let knob = Rect::new(kx, ky, kd, kd);
     canvas.fill_rounded_rect_shadow(sr(knob, s), kd as f32 * 0.5 * sf, 4.0 * sf, s, 88);
-    canvas.fill_rounded_rect(sr(knob, s), kd as f32 * 0.5 * sf, ColorRgba::rgb(255, 255, 255), Some(ColorRgba::rgba(0, 0, 0, 32)));
+    canvas.fill_rounded_rect(
+        sr(knob, s),
+        kd as f32 * 0.5 * sf,
+        ColorRgba::rgb(255, 255, 255),
+        Some(ColorRgba::rgba(0, 0, 0, 32)),
+    );
 }
 
-pub fn draw_badge(canvas: &mut Canvas, rect: Rect, icon: BootstrapIcon, color: ColorRgba, theme: &KitTheme) {
+pub fn draw_badge(
+    canvas: &mut Canvas,
+    rect: Rect,
+    icon: BootstrapIcon,
+    color: ColorRgba,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
     canvas.fill_rounded_rect(sr(rect, s), 7.0 * sf, color, None);
     let id = (rect.width.min(rect.height) * 58 / 100).max(12);
     let ix = rect.x + ((rect.width.saturating_sub(id)) / 2) as i32;
     let iy = rect.y + ((rect.height.saturating_sub(id)) / 2) as i32;
-    crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(ix, iy, id, id), s), icon, color.on_color());
+    crate::icon_system::draw_bootstrap_compat(
+        canvas,
+        sr(Rect::new(ix, iy, id, id), s),
+        icon,
+        color.on_color(),
+    );
 }
 
-pub fn draw_list_row(
-    canvas: &mut Canvas,
-    rect: Rect,
-    key: &str,
-    value: &str,
-    theme: &KitTheme,
-) {
+pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
     draw_card(canvas, rect, 10.0, theme);
@@ -181,7 +223,11 @@ pub fn draw_checkbox(
     let bx = rect.x + 2;
     let by = rect.y + ((rect.height.saturating_sub(box_d)) / 2) as i32;
     let box_r = Rect::new(bx, by, box_d, box_d);
-    let fill = if checked { theme.tokens.accent } else { theme.control_bg };
+    let fill = if checked {
+        theme.tokens.accent
+    } else {
+        theme.control_bg
+    };
     let border = if state.focused {
         Some(theme.tokens.accent)
     } else if checked {
@@ -191,7 +237,8 @@ pub fn draw_checkbox(
     };
     canvas.fill_rounded_rect(sr(box_r, s), 6.0 * sf, fill, border);
     if checked {
-        crate::icon_system::draw_bootstrap_compat(canvas, 
+        crate::icon_system::draw_bootstrap_compat(
+            canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
             theme.tokens.accent.on_color(),
@@ -280,7 +327,12 @@ pub fn draw_tabs(
     }
     let s = theme.scale;
     let sf = s as f32;
-    canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, theme.control_bg, Some(theme.divider));
+    canvas.fill_rounded_rect(
+        sr(rect, s),
+        10.0 * sf,
+        theme.control_bg,
+        Some(theme.divider),
+    );
     let pad = 3i32;
     let inner_w = rect.width.saturating_sub((pad * 2) as u32);
     let seg_w = inner_w / labels.len() as u32;
@@ -307,11 +359,18 @@ pub fn draw_tabs(
             sr(seg, s),
             label,
             fg,
-            if active { FontFace::SansBold } else { FontFace::Sans },
+            if active {
+                FontFace::SansBold
+            } else {
+                FontFace::Sans
+            },
             12.0 * sf,
             false,
         );
-        hits.push(HitEntry { rect: seg, action: idx });
+        hits.push(HitEntry {
+            rect: seg,
+            action: idx,
+        });
     }
     hits
 }
@@ -406,14 +465,25 @@ impl TextField {
             (self.text.as_str(), theme.tokens.text_primary)
         };
         let tx = (rect.x + 12) * s;
-        canvas.draw_text_ttf(tx, ty, display, fg, FontFace::Sans, px, Some(rect.width.saturating_sub(24) * s as u32));
+        canvas.draw_text_ttf(
+            tx,
+            ty,
+            display,
+            fg,
+            FontFace::Sans,
+            px,
+            Some(rect.width.saturating_sub(24) * s as u32),
+        );
         if self.focused {
             let prefix: String = self.text.chars().take(self.cursor).collect();
             let cx = tx + sans.measure_width(&prefix, px).ceil() as i32;
             let max_cx = (rect.right() - 10) * s;
             let ch = (rect.height.saturating_sub(14).max(12)) * s as u32;
             let cy = rect.y * s + ((rect.height * s as u32 - ch) / 2) as i32;
-            canvas.fill_rect(Rect::new(cx.min(max_cx), cy, (2 * s).max(1) as u32, ch), theme.tokens.accent);
+            canvas.fill_rect(
+                Rect::new(cx.min(max_cx), cy, (2 * s).max(1) as u32, ch),
+                theme.tokens.accent,
+            );
         }
     }
 }
@@ -469,8 +539,24 @@ pub fn draw_dialog(
     let by = dy + dh as i32 - 54;
     let sec = Rect::new(dx + 20, by, bw, 36);
     let pri = Rect::new(dx + 32 + bw as i32, by, bw, 36);
-    draw_button(canvas, sec, secondary_label, None, false, WidgetState::default(), theme);
-    draw_button(canvas, pri, primary_label, None, true, WidgetState::default(), theme);
+    draw_button(
+        canvas,
+        sec,
+        secondary_label,
+        None,
+        false,
+        WidgetState::default(),
+        theme,
+    );
+    draw_button(
+        canvas,
+        pri,
+        primary_label,
+        None,
+        true,
+        WidgetState::default(),
+        theme,
+    );
     (dialog, sec, pri)
 }
 
@@ -504,12 +590,36 @@ mod tests {
         );
         let mut canvas = Canvas::new(424, 324, PixelFormat::Argb8888);
         draw_card(&mut canvas, stacked[0], 10.0, &theme);
-        draw_button(&mut canvas, Rect::new(20, 20, 120, 40), "Open", Some(BootstrapIcon::Folder), true, WidgetState::default(), &theme);
-        draw_list_row(&mut canvas, Rect::new(20, 80, 360, 44), "Version", "0.2.0", &theme);
+        draw_button(
+            &mut canvas,
+            Rect::new(20, 20, 120, 40),
+            "Open",
+            Some(BootstrapIcon::Folder),
+            true,
+            WidgetState::default(),
+            &theme,
+        );
+        draw_list_row(
+            &mut canvas,
+            Rect::new(20, 80, 360, 44),
+            "Version",
+            "0.2.0",
+            &theme,
+        );
         draw_slider(&mut canvas, Rect::new(20, 140, 200, 24), 0.65, &theme);
         draw_switch(&mut canvas, Rect::new(240, 140, 40, 22), true, &theme);
-        draw_badge(&mut canvas, Rect::new(300, 140, 28, 28), BootstrapIcon::Cpu, theme.tokens.accent, &theme);
-        let non_zero = canvas.as_bytes().chunks_exact(4).filter(|p| p[0] | p[1] | p[2] | p[3] != 0).count();
+        draw_badge(
+            &mut canvas,
+            Rect::new(300, 140, 28, 28),
+            BootstrapIcon::Cpu,
+            theme.tokens.accent,
+            &theme,
+        );
+        let non_zero = canvas
+            .as_bytes()
+            .chunks_exact(4)
+            .filter(|p| p[0] | p[1] | p[2] | p[3] != 0)
+            .count();
         assert!(non_zero > 2000);
 
         let a11y = A11yNode::switch(1, "Blur", Rect::new(240, 140, 40, 22), true);
@@ -526,9 +636,29 @@ mod tests {
             1,
         );
         let mut canvas = Canvas::new(480, 360, PixelFormat::Argb8888);
-        draw_checkbox(&mut canvas, Rect::new(16, 16, 180, 32), "Hidden", true, WidgetState::default(), &theme);
-        draw_radio(&mut canvas, Rect::new(16, 56, 180, 32), "Dark", false, WidgetState::default(), &theme);
-        let hits = draw_tabs(&mut canvas, Rect::new(16, 96, 300, 36), &["General", "Display", "About"], 1, &theme);
+        draw_checkbox(
+            &mut canvas,
+            Rect::new(16, 16, 180, 32),
+            "Hidden",
+            true,
+            WidgetState::default(),
+            &theme,
+        );
+        draw_radio(
+            &mut canvas,
+            Rect::new(16, 56, 180, 32),
+            "Dark",
+            false,
+            WidgetState::default(),
+            &theme,
+        );
+        let hits = draw_tabs(
+            &mut canvas,
+            Rect::new(16, 96, 300, 36),
+            &["General", "Display", "About"],
+            1,
+            &theme,
+        );
         assert_eq!(hits.len(), 3);
         assert_eq!(hits[1].action, 1);
 
@@ -557,9 +687,21 @@ mod tests {
             &theme,
         );
         assert!(dlg.width >= 240 && sec.right() < pri.x);
-        assert_eq!(A11yNode::checkbox(2, "Hidden", Rect::new(0, 0, 10, 10), true).role, A11yRole::Checkbox);
-        assert_eq!(A11yNode::radio(3, "Dark", Rect::new(0, 0, 10, 10), false).role, A11yRole::Radio);
-        assert_eq!(A11yNode::tab(4, "Display", Rect::new(0, 0, 10, 10), true).role, A11yRole::Tab);
-        assert_eq!(A11yNode::text_input(5, "Search", Rect::new(0, 0, 10, 10), true).role, A11yRole::TextInput);
+        assert_eq!(
+            A11yNode::checkbox(2, "Hidden", Rect::new(0, 0, 10, 10), true).role,
+            A11yRole::Checkbox
+        );
+        assert_eq!(
+            A11yNode::radio(3, "Dark", Rect::new(0, 0, 10, 10), false).role,
+            A11yRole::Radio
+        );
+        assert_eq!(
+            A11yNode::tab(4, "Display", Rect::new(0, 0, 10, 10), true).role,
+            A11yRole::Tab
+        );
+        assert_eq!(
+            A11yNode::text_input(5, "Search", Rect::new(0, 0, 10, 10), true).role,
+            A11yRole::TextInput
+        );
     }
 }

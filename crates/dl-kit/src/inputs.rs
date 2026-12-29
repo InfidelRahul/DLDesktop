@@ -81,8 +81,12 @@ impl InputField {
         let mut x = rect.x + 10;
         let mut avail = rect.width.saturating_sub(20);
         if self.is_search {
-            crate::icon_system::draw_bootstrap_compat(canvas, 
-                sr(Rect::new(x, rect.y + (rect.height as i32 - 14) / 2, 14, 14), s),
+            crate::icon_system::draw_bootstrap_compat(
+                canvas,
+                sr(
+                    Rect::new(x, rect.y + (rect.height as i32 - 14) / 2, 14, 14),
+                    s,
+                ),
                 BootstrapIcon::Search,
                 theme.tokens.text_tertiary,
             );
@@ -94,7 +98,15 @@ impl InputField {
         let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
         if let Some(p) = &self.prefix {
             let pw = sans.measure_width(p, px).ceil() as i32 / s + 6;
-            canvas.draw_text_ttf(x * s, ty, p, theme.tokens.text_tertiary, FontFace::Sans, px, None);
+            canvas.draw_text_ttf(
+                x * s,
+                ty,
+                p,
+                theme.tokens.text_tertiary,
+                FontFace::Sans,
+                px,
+                None,
+            );
             x += pw;
             avail = avail.saturating_sub(pw as u32);
         }
@@ -104,13 +116,41 @@ impl InputField {
         } else {
             (shown.as_str(), theme.tokens.text_primary)
         };
-        let suffix_reserve = if self.suffix.is_some() || self.max_chars.is_some() { 54 } else { 0 };
-        canvas.draw_text_ttf(x * s, ty, txt, fg, FontFace::Sans, px, Some(avail.saturating_sub(suffix_reserve) * s as u32));
+        let suffix_reserve = if self.suffix.is_some() || self.max_chars.is_some() {
+            54
+        } else {
+            0
+        };
+        canvas.draw_text_ttf(
+            x * s,
+            ty,
+            txt,
+            fg,
+            FontFace::Sans,
+            px,
+            Some(avail.saturating_sub(suffix_reserve) * s as u32),
+        );
         if let Some(max) = self.max_chars {
             let counter = format!("{}/{}", self.field.text.chars().count(), max);
-            canvas.draw_text_ttf((rect.right() - 48) * s, ty, &counter, theme.tokens.text_tertiary, FontFace::Mono, 9.5 * sf, Some(42 * s as u32));
+            canvas.draw_text_ttf(
+                (rect.right() - 48) * s,
+                ty,
+                &counter,
+                theme.tokens.text_tertiary,
+                FontFace::Mono,
+                9.5 * sf,
+                Some(42 * s as u32),
+            );
         } else if let Some(suf) = &self.suffix {
-            canvas.draw_text_ttf((rect.right() - 44) * s, ty, suf, theme.tokens.text_tertiary, FontFace::Sans, 10.5 * sf, Some(38 * s as u32));
+            canvas.draw_text_ttf(
+                (rect.right() - 44) * s,
+                ty,
+                suf,
+                theme.tokens.text_tertiary,
+                FontFace::Sans,
+                10.5 * sf,
+                Some(38 * s as u32),
+            );
         }
     }
 }
@@ -131,7 +171,12 @@ impl TextArea {
         } else {
             text.lines().map(str::to_owned).collect()
         };
-        Self { lines, cursor_line: 0, cursor_col: 0, show_line_numbers: code_mode }
+        Self {
+            lines,
+            cursor_line: 0,
+            cursor_col: 0,
+            show_line_numbers: code_mode,
+        }
     }
 
     pub fn char_count(&self) -> usize {
@@ -139,14 +184,25 @@ impl TextArea {
     }
 
     pub fn word_count(&self) -> usize {
-        self.lines.iter().map(|l| l.split_whitespace().count()).sum()
+        self.lines
+            .iter()
+            .map(|l| l.split_whitespace().count())
+            .sum()
     }
 
     pub fn insert_newline(&mut self) {
-        let cur = self.lines.get_mut(self.cursor_line).map(|line| {
-            let byte_idx = line.char_indices().nth(self.cursor_col).map(|(i, _)| i).unwrap_or(line.len());
-            line.split_off(byte_idx)
-        }).unwrap_or_default();
+        let cur = self
+            .lines
+            .get_mut(self.cursor_line)
+            .map(|line| {
+                let byte_idx = line
+                    .char_indices()
+                    .nth(self.cursor_col)
+                    .map(|(i, _)| i)
+                    .unwrap_or(line.len());
+                line.split_off(byte_idx)
+            })
+            .unwrap_or_default();
         self.cursor_line += 1;
         self.cursor_col = 0;
         self.lines.insert(self.cursor_line, cur);
@@ -155,24 +211,52 @@ impl TextArea {
     pub fn draw(&self, canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
         let s = theme.scale;
         let sf = s as f32;
-        canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, theme.control_bg, Some(theme.divider));
+        canvas.fill_rounded_rect(
+            sr(rect, s),
+            10.0 * sf,
+            theme.control_bg,
+            Some(theme.divider),
+        );
         let gutter_w = if self.show_line_numbers { 34 } else { 0 };
         if self.show_line_numbers {
-            canvas.fill_rect(sr(Rect::new(rect.x + gutter_w, rect.y + 4, 1, rect.height.saturating_sub(8)), s), theme.divider);
+            canvas.fill_rect(
+                sr(
+                    Rect::new(
+                        rect.x + gutter_w,
+                        rect.y + 4,
+                        1,
+                        rect.height.saturating_sub(8),
+                    ),
+                    s,
+                ),
+                theme.divider,
+            );
         }
         let line_h = 20i32;
         let max_lines = (rect.height.saturating_sub(12) as i32 / line_h).max(1) as usize;
         for (i, line) in self.lines.iter().take(max_lines).enumerate() {
             let y = rect.y + 8 + i as i32 * line_h;
             if self.show_line_numbers {
-                canvas.draw_text_ttf((rect.x + 8) * s, y * s, &format!("{:>2}", i + 1), theme.tokens.text_tertiary, FontFace::Mono, 10.5 * sf, Some(22 * s as u32));
+                canvas.draw_text_ttf(
+                    (rect.x + 8) * s,
+                    y * s,
+                    &format!("{:>2}", i + 1),
+                    theme.tokens.text_tertiary,
+                    FontFace::Mono,
+                    10.5 * sf,
+                    Some(22 * s as u32),
+                );
             }
             canvas.draw_text_ttf(
                 (rect.x + gutter_w + 10) * s,
                 y * s,
                 line,
                 theme.tokens.text_primary,
-                if self.show_line_numbers { FontFace::Mono } else { FontFace::Sans },
+                if self.show_line_numbers {
+                    FontFace::Mono
+                } else {
+                    FontFace::Sans
+                },
                 11.5 * sf,
                 Some(rect.width.saturating_sub((gutter_w + 20) as u32) * s as u32),
             );
@@ -202,7 +286,11 @@ impl TokenInput {
 }
 
 /// Filters candidate strings for autocomplete and command inputs.
-pub fn filter_autocomplete<'a>(candidates: &'a [&'a str], query: &str, limit: usize) -> Vec<&'a str> {
+pub fn filter_autocomplete<'a>(
+    candidates: &'a [&'a str],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a str> {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
         return candidates.iter().copied().take(limit).collect();
@@ -245,7 +333,11 @@ impl DateValue {
             4 | 6 | 9 | 11 => 30,
             2 => {
                 let leap = (self.year % 4 == 0 && self.year % 100 != 0) || self.year % 400 == 0;
-                if leap { 29 } else { 28 }
+                if leap {
+                    29
+                } else {
+                    28
+                }
             }
             _ => 0,
         };

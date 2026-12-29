@@ -15,7 +15,9 @@ use crate::a11y::{A11yNode, A11yRole, A11yTree};
 use crate::focus::FocusManager;
 use crate::layout::{InsetsPx, ResponsiveClass};
 use crate::runtime::command::CommandId;
-use crate::runtime::event::{keycode, A11yAction, EventOutcome, EventPhase, PointerButton, UiEvent};
+use crate::runtime::event::{
+    keycode, A11yAction, EventOutcome, EventPhase, PointerButton, UiEvent,
+};
 use crate::runtime::layout_engine::{LayoutConstraints, LayoutStyle, MeasureResult};
 use crate::runtime::painter::Painter;
 use crate::runtime::text_input::TextDirection;
@@ -41,14 +43,22 @@ impl std::fmt::Display for TreeError {
             Self::NodeNotFound(id) => write!(f, "node {id:?} not found or stale"),
             Self::SelfCycle(id) => write!(f, "cannot attach node {id:?} as its own child"),
             Self::CycleDetected { parent, child } => {
-                write!(f, "attaching {child:?} under {parent:?} would create a cycle")
+                write!(
+                    f,
+                    "attaching {child:?} under {parent:?} would create a cycle"
+                )
             }
             Self::DuplicateChild(id) => write!(f, "duplicate child {id:?} rejected"),
             Self::DuplicateKey(k) => write!(f, "duplicate sibling key {k:?} rejected"),
             Self::IncompatibleType { node, key } => {
-                write!(f, "incompatible component type during reconciliation of {node:?} (key={key:?})")
+                write!(
+                    f,
+                    "incompatible component type during reconciliation of {node:?} (key={key:?})"
+                )
             }
-            Self::RootCannotHaveParent(id) => write!(f, "root node {id:?} cannot be attached as a child"),
+            Self::RootCannotHaveParent(id) => {
+                write!(f, "root node {id:?} cannot be attached as a child")
+            }
             Self::RootMustBeDetached(id) => write!(f, "root node {id:?} already has a parent"),
         }
     }
@@ -69,7 +79,10 @@ impl NodeId {
     }
 
     pub fn from_raw(raw: u64) -> Self {
-        Self { index: raw as u32, generation: (raw >> 32) as u32 }
+        Self {
+            index: raw as u32,
+            generation: (raw >> 32) as u32,
+        }
     }
 }
 
@@ -174,7 +187,11 @@ impl Environment {
     }
 
     pub fn min_hit_target(&self) -> u32 {
-        if self.touch_first { 48 } else { 28 }
+        if self.touch_first {
+            48
+        } else {
+            28
+        }
     }
 }
 
@@ -224,7 +241,8 @@ impl<'a> EventContext<'a> {
     }
 
     pub fn request_relayout(&mut self) {
-        self.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        self.dirty
+            .insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
     }
 
     pub fn announce(&mut self, text: impl Into<String>, assertive: bool) {
@@ -261,7 +279,12 @@ pub trait Component: 'static {
     }
 
     /// Returns child rects inside `bounds` (in parent coordinates matching `bounds`).
-    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], env: &Environment) -> Vec<Rect> {
+    fn arrange(
+        &mut self,
+        bounds: Rect,
+        children: &[MeasureResult],
+        env: &Environment,
+    ) -> Vec<Rect> {
         let _ = env;
         vec![bounds; children.len()]
     }
@@ -282,10 +305,24 @@ pub trait Component: 'static {
     }
 
     /// Paints this node's own background/chrome before children.
-    fn paint(&self, _painter: &mut Painter<'_>, _bounds: Rect, _state: NodeInteraction, _env: &Environment) {}
+    fn paint(
+        &self,
+        _painter: &mut Painter<'_>,
+        _bounds: Rect,
+        _state: NodeInteraction,
+        _env: &Environment,
+    ) {
+    }
 
     /// Paints foreground overlays/borders/scrollbars after children.
-    fn paint_after_children(&self, _painter: &mut Painter<'_>, _bounds: Rect, _state: NodeInteraction, _env: &Environment) {}
+    fn paint_after_children(
+        &self,
+        _painter: &mut Painter<'_>,
+        _bounds: Rect,
+        _state: NodeInteraction,
+        _env: &Environment,
+    ) {
+    }
 
     /// Handles normalized events across Capture → Target → Bubble phases.
     fn handle_event(&mut self, _event: &UiEvent, _ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -462,7 +499,12 @@ impl ComponentTree {
         self.insert_with_style(component, LayoutStyle::default(), None)
     }
 
-    pub fn insert_boxed(&mut self, component: Box<dyn Component>, style: LayoutStyle, key: Option<NodeKey>) -> NodeId {
+    pub fn insert_boxed(
+        &mut self,
+        component: Box<dyn Component>,
+        style: LayoutStyle,
+        key: Option<NodeKey>,
+    ) -> NodeId {
         let (index, generation) = if let Some(idx) = self.free_list.pop() {
             let gen = self.slots[idx as usize].generation.wrapping_add(1);
             (idx, gen)
@@ -541,7 +583,9 @@ impl ComponentTree {
     }
 
     pub fn key_of(&self, id: NodeId) -> Option<&str> {
-        self.slot(id).and_then(|s| s.key.as_ref()).map(|k| k.0.as_str())
+        self.slot(id)
+            .and_then(|s| s.key.as_ref())
+            .map(|k| k.0.as_str())
     }
 
     pub fn set_node_enabled_visible(&mut self, id: NodeId, enabled: bool, visible: bool) {
@@ -557,7 +601,10 @@ impl ComponentTree {
         let old_parent = self.parent(child);
         self.detach_from_parent(child);
         if let Some(op) = old_parent {
-            self.mark_dirty(op, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+            self.mark_dirty(
+                op,
+                DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+            );
         }
         self.sync_modal_stack();
         self.rebuild_focus_order();
@@ -582,7 +629,10 @@ impl ComponentTree {
         if self.is_ancestor(child, parent) {
             return Err(TreeError::CycleDetected { parent, child });
         }
-        if self.slot(parent).is_some_and(|p| p.children.contains(&child)) {
+        if self
+            .slot(parent)
+            .is_some_and(|p| p.children.contains(&child))
+        {
             return Err(TreeError::DuplicateChild(child));
         }
         let old_parent = self.parent(child);
@@ -595,10 +645,16 @@ impl ComponentTree {
         }
         if let Some(op) = old_parent {
             if op != parent {
-                self.mark_dirty(op, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                self.mark_dirty(
+                    op,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                );
             }
         }
-        self.mark_dirty(parent, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        self.mark_dirty(
+            parent,
+            DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+        );
         self.sync_modal_stack();
         self.rebuild_focus_order();
         Ok(())
@@ -610,7 +666,11 @@ impl ComponentTree {
 
     /// Atomically validates the full proposed child list before mutating the tree.
     /// Any error leaves the existing tree structure completely unchanged.
-    pub fn try_set_children(&mut self, parent: NodeId, children: Vec<NodeId>) -> Result<(), TreeError> {
+    pub fn try_set_children(
+        &mut self,
+        parent: NodeId,
+        children: Vec<NodeId>,
+    ) -> Result<(), TreeError> {
         if !self.is_alive(parent) {
             return Err(TreeError::NodeNotFound(parent));
         }
@@ -633,7 +693,10 @@ impl ComponentTree {
             }
         }
         // Detach previous children no longer present and detach moved children from old parents.
-        let old: Vec<NodeId> = self.slot(parent).map(|s| s.children.clone()).unwrap_or_default();
+        let old: Vec<NodeId> = self
+            .slot(parent)
+            .map(|s| s.children.clone())
+            .unwrap_or_default();
         let mut dirty_parents = Vec::new();
         for c in old {
             if !seen.contains(&c) {
@@ -661,9 +724,15 @@ impl ComponentTree {
             }
         }
         for op in dirty_parents {
-            self.mark_dirty(op, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+            self.mark_dirty(
+                op,
+                DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+            );
         }
-        self.mark_dirty(parent, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        self.mark_dirty(
+            parent,
+            DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+        );
         self.sync_modal_stack();
         self.rebuild_focus_order();
         Ok(())
@@ -675,7 +744,13 @@ impl ComponentTree {
 
     /// Replaces the component implementation stored inside an existing node in place,
     /// preserving its `NodeId`, parent/child links, and key while marking dirty.
-    pub fn replace_component_boxed(&mut self, id: NodeId, mut next: Box<dyn Component>, style: LayoutStyle, key: Option<NodeKey>) -> Result<(), TreeError> {
+    pub fn replace_component_boxed(
+        &mut self,
+        id: NodeId,
+        mut next: Box<dyn Component>,
+        style: LayoutStyle,
+        key: Option<NodeKey>,
+    ) -> Result<(), TreeError> {
         if !self.is_alive(id) {
             return Err(TreeError::NodeNotFound(id));
         }
@@ -705,12 +780,20 @@ impl ComponentTree {
     }
 
     /// Applies an in-place updater closure to a retained component node's erased instance.
-    pub fn mutate_raw(&mut self, id: NodeId, flags: DirtyFlags, f: impl FnOnce(&mut dyn Component)) -> Result<(), TreeError> {
+    pub fn mutate_raw(
+        &mut self,
+        id: NodeId,
+        flags: DirtyFlags,
+        f: impl FnOnce(&mut dyn Component),
+    ) -> Result<(), TreeError> {
         if !self.is_alive(id) {
             return Err(TreeError::NodeNotFound(id));
         }
         let env = self.env;
-        let mut comp = self.slot_mut(id).and_then(|s| s.component.take()).ok_or(TreeError::NodeNotFound(id))?;
+        let mut comp = self
+            .slot_mut(id)
+            .and_then(|s| s.component.take())
+            .ok_or(TreeError::NodeNotFound(id))?;
         f(comp.as_mut());
         comp.on_update(id, &env);
         if let Some(slot) = self.slot_mut(id) {
@@ -723,7 +806,9 @@ impl ComponentTree {
     }
 
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
-        self.slot(id).map(|s| s.children.clone()).unwrap_or_default()
+        self.slot(id)
+            .map(|s| s.children.clone())
+            .unwrap_or_default()
     }
 
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
@@ -738,7 +823,10 @@ impl ComponentTree {
         if let Some(s) = self.slot_mut(id) {
             if s.style != style {
                 s.style = style;
-                self.mark_dirty(id, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                self.mark_dirty(
+                    id,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                );
             }
         }
     }
@@ -756,13 +844,22 @@ impl ComponentTree {
         };
         if changed {
             if !visible {
-                if self.hovered == Some(id) { self.hovered = None; }
-                if self.pressed == Some(id) { self.pressed = None; }
-                if self.pointer_capture == Some(id) { self.pointer_capture = None; }
+                if self.hovered == Some(id) {
+                    self.hovered = None;
+                }
+                if self.pressed == Some(id) {
+                    self.pressed = None;
+                }
+                if self.pointer_capture == Some(id) {
+                    self.pointer_capture = None;
+                }
             }
             self.mark_dirty(id, DirtyFlags::ALL);
             if let Some(p) = self.parent(id) {
-                self.mark_dirty(p, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                self.mark_dirty(
+                    p,
+                    DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                );
             }
             self.sync_modal_stack();
             self.rebuild_focus_order();
@@ -791,7 +888,10 @@ impl ComponentTree {
             self.root = None;
         }
         if let Some(p) = parent {
-            self.mark_dirty(p, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+            self.mark_dirty(
+                p,
+                DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+            );
         }
         self.sync_modal_stack();
         self.rebuild_focus_order();
@@ -818,9 +918,15 @@ impl ComponentTree {
                 self.free_list.push(id.index);
             }
         }
-        if self.hovered == Some(id) { self.hovered = None; }
-        if self.pressed == Some(id) { self.pressed = None; }
-        if self.pointer_capture == Some(id) { self.pointer_capture = None; }
+        if self.hovered == Some(id) {
+            self.hovered = None;
+        }
+        if self.pressed == Some(id) {
+            self.pressed = None;
+        }
+        if self.pointer_capture == Some(id) {
+            self.pointer_capture = None;
+        }
         self.modal_stack.retain(|&m| m != id);
     }
 
@@ -894,7 +1000,9 @@ impl ComponentTree {
         let mut cur = self.parent(id);
         while let Some(anc) = cur {
             if let Some(s) = self.slot_mut(anc) {
-                if s.subtree_dirty && (!flags.contains(DirtyFlags::LAYOUT) || s.dirty.contains(DirtyFlags::LAYOUT)) {
+                if s.subtree_dirty
+                    && (!flags.contains(DirtyFlags::LAYOUT) || s.dirty.contains(DirtyFlags::LAYOUT))
+                {
                     break;
                 }
                 s.subtree_dirty = true;
@@ -955,9 +1063,11 @@ impl ComponentTree {
         let Some(root) = self.root else {
             return;
         };
-        let needs_layout = self
-            .slot(root)
-            .is_some_and(|s| s.dirty.contains(DirtyFlags::LAYOUT) || s.bounds.width != viewport.width || s.bounds.height != viewport.height);
+        let needs_layout = self.slot(root).is_some_and(|s| {
+            s.dirty.contains(DirtyFlags::LAYOUT)
+                || s.bounds.width != viewport.width
+                || s.bounds.height != viewport.height
+        });
         if !needs_layout {
             return;
         }
@@ -970,16 +1080,18 @@ impl ComponentTree {
     }
 
     fn measure_node(&mut self, id: NodeId, incoming: LayoutConstraints) -> MeasureResult {
-        let Some((visible, style, dirty_layout, cached, cached_meas, children)) = self.slot(id).map(|s| {
-            (
-                s.visible,
-                s.style,
-                s.dirty.contains(DirtyFlags::LAYOUT),
-                s.cached_constraints,
-                s.measured,
-                s.children.clone(),
-            )
-        }) else {
+        let Some((visible, style, dirty_layout, cached, cached_meas, children)) =
+            self.slot(id).map(|s| {
+                (
+                    s.visible,
+                    s.style,
+                    s.dirty.contains(DirtyFlags::LAYOUT),
+                    s.cached_constraints,
+                    s.measured,
+                    s.children.clone(),
+                )
+            })
+        else {
             return MeasureResult::default();
         };
         if !visible {
@@ -998,7 +1110,13 @@ impl ComponentTree {
         let inner_constraints = eff.shrink(style.padding);
         let mut child_measures = Vec::with_capacity(children.len());
         for c in children {
-            child_measures.push(self.measure_node(c, LayoutConstraints::loose(Size::new(inner_constraints.max_w, inner_constraints.max_h))));
+            child_measures.push(self.measure_node(
+                c,
+                LayoutConstraints::loose(Size::new(
+                    inner_constraints.max_w,
+                    inner_constraints.max_h,
+                )),
+            ));
         }
         let env = self.env;
         let mut measured = MeasureResult::default();
@@ -1022,7 +1140,10 @@ impl ComponentTree {
     }
 
     fn arrange_node(&mut self, id: NodeId, bounds: Rect) {
-        let Some((visible, old_bounds, children)) = self.slot(id).map(|s| (s.visible, s.bounds, s.children.clone())) else {
+        let Some((visible, old_bounds, children)) = self
+            .slot(id)
+            .map(|s| (s.visible, s.bounds, s.children.clone()))
+        else {
             return;
         };
         if let Some(s) = self.slot_mut(id) {
@@ -1083,20 +1204,33 @@ impl ComponentTree {
     pub fn focused_text_input_rect(&self) -> Option<Rect> {
         let id = self.focused()?;
         let slot = self.slot(id)?;
-        let sem = slot.component.as_ref()?.semantics(id, slot.bounds, NodeInteraction {
-            hovered: self.hovered == Some(id),
-            pressed: self.pressed == Some(id),
-            focused: true,
-            enabled: slot.enabled,
-            visible: slot.visible,
-        })?;
+        let sem = slot.component.as_ref()?.semantics(
+            id,
+            slot.bounds,
+            NodeInteraction {
+                hovered: self.hovered == Some(id),
+                pressed: self.pressed == Some(id),
+                focused: true,
+                enabled: slot.enabled,
+                visible: slot.visible,
+            },
+        )?;
         matches!(sem.role, A11yRole::TextInput | A11yRole::TextArea).then_some(slot.bounds)
     }
 
     fn paint_node(&mut self, id: NodeId, painter: &mut Painter<'_>, damage: Option<&[Rect]>) {
-        let Some((visible, enabled, bounds, children, subtree_dirty, node_dirty)) = self.slot(id).map(|s| {
-            (s.visible, s.enabled, s.bounds, s.children.clone(), s.subtree_dirty, s.dirty.contains(DirtyFlags::PAINT))
-        }) else {
+        let Some((visible, enabled, bounds, children, subtree_dirty, node_dirty)) =
+            self.slot(id).map(|s| {
+                (
+                    s.visible,
+                    s.enabled,
+                    s.bounds,
+                    s.children.clone(),
+                    s.subtree_dirty,
+                    s.dirty.contains(DirtyFlags::PAINT),
+                )
+            })
+        else {
             return;
         };
         if !visible || bounds.width == 0 || bounds.height == 0 {
@@ -1184,7 +1318,10 @@ impl ComponentTree {
     }
 
     fn collect_semantics(&mut self, id: NodeId, parent_a11y_id: Option<u64>, out: &mut A11yTree) {
-        let Some((visible, enabled, bounds, children)) = self.slot(id).map(|s| (s.visible, s.enabled, s.bounds, s.children.clone())) else {
+        let Some((visible, enabled, bounds, children)) = self
+            .slot(id)
+            .map(|s| (s.visible, s.enabled, s.bounds, s.children.clone()))
+        else {
             return;
         };
         if !visible {
@@ -1223,7 +1360,12 @@ impl ComponentTree {
     /// Deterministic event dispatch: hit-test → Capture → Target → Bubble → defaults.
     pub fn dispatch_event(&mut self, event: UiEvent) -> EventOutcome {
         // Tab / Shift+Tab / directional focus navigation & Escape modal cancel.
-        if let UiEvent::KeyDown { keycode: code, modifiers, .. } = &event {
+        if let UiEvent::KeyDown {
+            keycode: code,
+            modifiers,
+            ..
+        } = &event
+        {
             if *code == keycode::TAB {
                 if modifiers.shift {
                     self.focus_prev();
@@ -1277,7 +1419,11 @@ impl ComponentTree {
                     self.mark_dirty(target_id, DirtyFlags::PAINT);
                 }
             }
-            UiEvent::PointerDown { button: PointerButton::Primary, .. } | UiEvent::TouchDown { .. } => {
+            UiEvent::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { .. } => {
                 if self.pressed != Some(target_id) {
                     self.pressed = Some(target_id);
                     self.mark_dirty(target_id, DirtyFlags::PAINT);
@@ -1286,7 +1432,10 @@ impl ComponentTree {
                     self.set_focus(target_id);
                 }
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel | UiEvent::TouchCancel { .. } => {
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. } => {
                 if let Some(old) = self.pressed.take() {
                     self.mark_dirty(old, DirtyFlags::PAINT);
                 }
@@ -1358,7 +1507,9 @@ impl ComponentTree {
                         outcome = EventOutcome::Handled;
                     }
                 }
-            } else if matches!(event, UiEvent::Accessibility(A11yAction::Focus)) && self.can_focus_node(target_id) {
+            } else if matches!(event, UiEvent::Accessibility(A11yAction::Focus))
+                && self.can_focus_node(target_id)
+            {
                 self.set_focus(target_id);
                 outcome = EventOutcome::Handled;
             }
@@ -1369,16 +1520,35 @@ impl ComponentTree {
     }
 
     fn release_pointer_on_up(&mut self, event: &UiEvent) {
-        if matches!(event, UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+        if matches!(
+            event,
+            UiEvent::PointerUp { .. }
+                | UiEvent::TouchUp { .. }
+                | UiEvent::PointerCancel
+                | UiEvent::TouchCancel { .. }
+        ) {
             self.pointer_capture = None;
         }
     }
 
-    fn invoke_node_event(&mut self, id: NodeId, phase: EventPhase, event: &UiEvent) -> EventOutcome {
-        let Some((visible, enabled, bounds)) = self.slot(id).map(|s| (s.visible, s.enabled, s.bounds)) else {
+    fn invoke_node_event(
+        &mut self,
+        id: NodeId,
+        phase: EventPhase,
+        event: &UiEvent,
+    ) -> EventOutcome {
+        let Some((visible, enabled, bounds)) =
+            self.slot(id).map(|s| (s.visible, s.enabled, s.bounds))
+        else {
             return EventOutcome::Ignored;
         };
-        if !visible || (!enabled && !matches!(event, UiEvent::WindowResized(_) | UiEvent::WindowScaleChanged(_))) {
+        if !visible
+            || (!enabled
+                && !matches!(
+                    event,
+                    UiEvent::WindowResized(_) | UiEvent::WindowScaleChanged(_)
+                ))
+        {
             return EventOutcome::Ignored;
         }
         let interaction = NodeInteraction {
@@ -1455,7 +1625,10 @@ impl ComponentTree {
         }
         let comp = slot.component.as_ref()?;
         let off = comp.child_offset();
-        let child_pos = Point { x: pos.x - off.x, y: pos.y - off.y };
+        let child_pos = Point {
+            x: pos.x - off.x,
+            y: pos.y - off.y,
+        };
         // Reverse paint order so front-most siblings win hit testing.
         for &c in slot.children.iter().rev() {
             if let Some(hit) = self.hit_test_node(c, child_pos) {
@@ -1468,16 +1641,24 @@ impl ComponentTree {
     pub fn focus_next(&mut self) -> Option<NodeId> {
         let old = self.focused();
         let next = self.focus.focus_next().map(NodeId::from_raw);
-        if let Some(o) = old { self.mark_dirty(o, DirtyFlags::PAINT | DirtyFlags::SEMANTICS); }
-        if let Some(n) = next { self.mark_dirty(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS); }
+        if let Some(o) = old {
+            self.mark_dirty(o, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        if let Some(n) = next {
+            self.mark_dirty(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
         next
     }
 
     pub fn focus_prev(&mut self) -> Option<NodeId> {
         let old = self.focused();
         let prev = self.focus.focus_prev().map(NodeId::from_raw);
-        if let Some(o) = old { self.mark_dirty(o, DirtyFlags::PAINT | DirtyFlags::SEMANTICS); }
-        if let Some(p) = prev { self.mark_dirty(p, DirtyFlags::PAINT | DirtyFlags::SEMANTICS); }
+        if let Some(o) = old {
+            self.mark_dirty(o, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
+        if let Some(p) = prev {
+            self.mark_dirty(p, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+        }
         prev
     }
 
@@ -1488,7 +1669,9 @@ impl ComponentTree {
         let old = self.focused();
         let ok = self.focus.set_focus(id.raw());
         if ok {
-            if let Some(o) = old { self.mark_dirty(o, DirtyFlags::PAINT | DirtyFlags::SEMANTICS); }
+            if let Some(o) = old {
+                self.mark_dirty(o, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+            }
             self.mark_dirty(id, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
         }
         ok
@@ -1655,8 +1838,12 @@ impl ComponentTree {
 
     /// Walks live nodes and reports contradictory `LayoutStyle` constraints and
     /// visible nodes that collapsed to zero width or height after layout.
-    pub fn inspect_tree_diagnostics(&self) -> Vec<(NodeId, crate::runtime::layout_engine::LayoutDiagnostic)> {
-        use crate::runtime::layout_engine::{diagnose_style, LayoutDiagnostic, LayoutDiagnosticKind};
+    pub fn inspect_tree_diagnostics(
+        &self,
+    ) -> Vec<(NodeId, crate::runtime::layout_engine::LayoutDiagnostic)> {
+        use crate::runtime::layout_engine::{
+            diagnose_style, LayoutDiagnostic, LayoutDiagnosticKind,
+        };
         let mut out = Vec::new();
         let Some(root) = self.root else { return out };
         let mut stack = vec![root];
@@ -1670,7 +1857,10 @@ impl ComponentTree {
                     id,
                     LayoutDiagnostic {
                         kind: LayoutDiagnosticKind::ZeroSizeVisible,
-                        message: format!("visible node {id:?} laid out with bounds {:?}", slot.bounds),
+                        message: format!(
+                            "visible node {id:?} laid out with bounds {:?}",
+                            slot.bounds
+                        ),
                     },
                 ));
             }

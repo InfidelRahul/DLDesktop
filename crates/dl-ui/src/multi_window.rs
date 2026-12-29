@@ -13,8 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use dl_core::Rect;
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
-    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
-    wl_shm_pool, wl_surface, wl_touch,
+    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::fractional_scale::v1::client::{
@@ -36,10 +36,22 @@ pub struct OutgoingDrag {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DragDropEvent {
-    Enter { x: i32, y: i32, mime_types: Vec<String> },
-    Motion { x: i32, y: i32 },
+    Enter {
+        x: i32,
+        y: i32,
+        mime_types: Vec<String>,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+    },
     Leave,
-    Drop { x: i32, y: i32, mime_type: String, payload: Vec<u8> },
+    Drop {
+        x: i32,
+        y: i32,
+        mime_type: String,
+        payload: Vec<u8>,
+    },
 }
 
 pub struct WindowDescriptor {
@@ -65,7 +77,14 @@ pub trait MultiWindowApp {
     /// Delivered when the Wayland compositor publishes a new clipboard selection.
     fn on_clipboard_text(&mut self, _text: String) {}
     /// Delivered when `zwp_text_input_v3` finishes a preedit update for `window_id`.
-    fn on_ime_preedit(&mut self, _window_id: u64, _text: String, _cursor_begin: i32, _cursor_end: i32) {}
+    fn on_ime_preedit(
+        &mut self,
+        _window_id: u64,
+        _text: String,
+        _cursor_begin: i32,
+        _cursor_end: i32,
+    ) {
+    }
     /// Delivered when `zwp_text_input_v3` commits UTF-8 text for `window_id`.
     fn on_ime_commit(&mut self, _window_id: u64, _text: String) {}
     /// Delivered when `zwp_text_input_v3` deletes surrounding text for `window_id`.
@@ -109,23 +128,47 @@ impl NativePool {
             }
             let half = ((frame_bytes + frame_bytes / 4 + 4095) & !4095).max(512 * 1024);
             let cap = half * 2;
-            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-            let path = std::env::temp_dir().join(format!("dl_mw_shm_{}_{nanos}", std::process::id()));
-            let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path =
+                std::env::temp_dir().join(format!("dl_mw_shm_{}_{nanos}", std::process::id()));
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|e| e.to_string())?;
             let _ = std::fs::remove_file(&path);
             file.set_len(cap as u64).map_err(|e| e.to_string())?;
             let pool = shm.create_pool(file.as_fd(), cap as i32, qh, ());
-            *slot = Some(Self { file, pool, capacity: cap, toggle: false });
+            *slot = Some(Self {
+                file,
+                pool,
+                capacity: cap,
+                toggle: false,
+            });
         }
         Ok(slot.as_mut().unwrap())
     }
 
-    fn write_buffer(&mut self, bytes: &[u8], w: i32, h: i32, qh: &QueueHandle<MultiState>) -> Result<wl_buffer::WlBuffer, String> {
+    fn write_buffer(
+        &mut self,
+        bytes: &[u8],
+        w: i32,
+        h: i32,
+        qh: &QueueHandle<MultiState>,
+    ) -> Result<wl_buffer::WlBuffer, String> {
         let off = if self.toggle { self.capacity / 2 } else { 0 };
         self.toggle = !self.toggle;
-        self.file.seek(SeekFrom::Start(off as u64)).map_err(|e| e.to_string())?;
+        self.file
+            .seek(SeekFrom::Start(off as u64))
+            .map_err(|e| e.to_string())?;
         self.file.write_all(bytes).map_err(|e| e.to_string())?;
-        Ok(self.pool.create_buffer(off as i32, w, h, w * 4, wl_shm::Format::Argb8888, qh, ()))
+        Ok(self
+            .pool
+            .create_buffer(off as i32, w, h, w * 4, wl_shm::Format::Argb8888, qh, ()))
     }
 }
 
@@ -155,7 +198,9 @@ struct NativeWindow {
 
 impl Drop for NativeWindow {
     fn drop(&mut self) {
-        if let Some(vp) = self.viewport.take() { vp.destroy(); }
+        if let Some(vp) = self.viewport.take() {
+            vp.destroy();
+        }
         self.toplevel.destroy();
         self.xdg_surface.destroy();
         self.surface.destroy();
@@ -247,47 +292,124 @@ impl Default for MultiState {
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for MultiState {
-    fn event(st: &mut Self, reg: &wl_registry::WlRegistry, ev: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_registry::Event::Global { name, interface, version } = ev {
+    fn event(
+        st: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        ev: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = ev
+        {
             match interface.as_str() {
                 "wl_compositor" => st.compositor = Some(reg.bind(name, version.min(5), qh, ())),
                 "wl_shm" => st.shm = Some(reg.bind(name, version.min(1), qh, ())),
                 "xdg_wm_base" => st.wm_base = Some(reg.bind(name, version.min(3), qh, ())),
                 "wl_seat" => st.seat = Some(reg.bind(name, version.min(7), qh, ())),
-                "wl_output" => { let _: wl_output::WlOutput = reg.bind(name, version.min(4), qh, ()); }
-                "wp_fractional_scale_manager_v1" => st.fractional_mgr = Some(reg.bind(name, version.min(1), qh, ())),
+                "wl_output" => {
+                    let _: wl_output::WlOutput = reg.bind(name, version.min(4), qh, ());
+                }
+                "wp_fractional_scale_manager_v1" => {
+                    st.fractional_mgr = Some(reg.bind(name, version.min(1), qh, ()))
+                }
                 "wp_viewporter" => st.viewporter = Some(reg.bind(name, version.min(1), qh, ())),
-                "wl_data_device_manager" => st.data_device_mgr = Some(reg.bind(name, version.min(3), qh, ())),
-                "zwp_text_input_manager_v3" => st.text_input_mgr = Some(reg.bind(name, version.min(1), qh, ())),
+                "wl_data_device_manager" => {
+                    st.data_device_mgr = Some(reg.bind(name, version.min(3), qh, ()))
+                }
+                "zwp_text_input_manager_v3" => {
+                    st.text_input_mgr = Some(reg.bind(name, version.min(1), qh, ()))
+                }
                 _ => {}
             }
         }
     }
 }
 impl Dispatch<wl_output::WlOutput, ()> for MultiState {
-    fn event(st: &mut Self, _: &wl_output::WlOutput, ev: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_output::Event::Scale { factor } = ev { st.output_scale = factor.clamp(1, 4); }
+    fn event(
+        st: &mut Self,
+        _: &wl_output::WlOutput,
+        ev: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Scale { factor } = ev {
+            st.output_scale = factor.clamp(1, 4);
+        }
     }
 }
 impl Dispatch<wl_compositor::WlCompositor, ()> for MultiState {
-    fn event(_: &mut Self, _: &wl_compositor::WlCompositor, _: wl_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_surface::WlSurface, ()> for MultiState {
-    fn event(_: &mut Self, _: &wl_surface::WlSurface, _: wl_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_shm::WlShm, ()> for MultiState {
-    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_shm::WlShm,
+        _: wl_shm::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_shm_pool::WlShmPool, ()> for MultiState {
-    fn event(_: &mut Self, _: &wl_shm_pool::WlShmPool, _: wl_shm_pool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_buffer::WlBuffer, ()> for MultiState {
-    fn event(st: &mut Self, b: &wl_buffer::WlBuffer, ev: wl_buffer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if matches!(ev, wl_buffer::Event::Release) { st.released_buffers.push(b.clone()); }
+    fn event(
+        st: &mut Self,
+        b: &wl_buffer::WlBuffer,
+        ev: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(ev, wl_buffer::Event::Release) {
+            st.released_buffers.push(b.clone());
+        }
     }
 }
 impl Dispatch<wl_callback::WlCallback, u64> for MultiState {
-    fn event(st: &mut Self, _: &wl_callback::WlCallback, ev: wl_callback::Event, wid: &u64, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &wl_callback::WlCallback,
+        ev: wl_callback::Event,
+        wid: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if matches!(ev, wl_callback::Event::Done { .. }) {
             if let Some(w) = st.windows.get_mut(wid) {
                 w.frame_pending = false;
@@ -297,29 +419,78 @@ impl Dispatch<wl_callback::WlCallback, u64> for MultiState {
     }
 }
 impl Dispatch<wp_viewporter::WpViewporter, ()> for MultiState {
-    fn event(_: &mut Self, _: &wp_viewporter::WpViewporter, _: wp_viewporter::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wp_viewporter::WpViewporter,
+        _: wp_viewporter::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wp_viewport::WpViewport, ()> for MultiState {
-    fn event(_: &mut Self, _: &wp_viewport::WpViewport, _: wp_viewport::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wp_viewport::WpViewport,
+        _: wp_viewport::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> for MultiState {
-    fn event(_: &mut Self, _: &wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _: wp_fractional_scale_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        _: wp_fractional_scale_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, u64> for MultiState {
-    fn event(st: &mut Self, _: &wp_fractional_scale_v1::WpFractionalScaleV1, ev: wp_fractional_scale_v1::Event, wid: &u64, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        ev: wp_fractional_scale_v1::Event,
+        wid: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = ev {
-            let s = ((scale.clamp(60, 480) as f32) / 120.0).ceil().clamp(1.0, 4.0) as i32;
+            let s = ((scale.clamp(60, 480) as f32) / 120.0)
+                .ceil()
+                .clamp(1.0, 4.0) as i32;
             st.pending_scales.insert(*wid, s);
         }
     }
 }
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for MultiState {
-    fn event(_: &mut Self, wm: &xdg_wm_base::XdgWmBase, ev: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let xdg_wm_base::Event::Ping { serial } = ev { wm.pong(serial); }
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        ev: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = ev {
+            wm.pong(serial);
+        }
     }
 }
 impl Dispatch<xdg_surface::XdgSurface, u64> for MultiState {
-    fn event(st: &mut Self, xs: &xdg_surface::XdgSurface, ev: xdg_surface::Event, wid: &u64, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        xs: &xdg_surface::XdgSurface,
+        ev: xdg_surface::Event,
+        wid: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let xdg_surface::Event::Configure { serial } = ev {
             xs.ack_configure(serial);
             if let Some(w) = st.windows.get_mut(wid) {
@@ -327,13 +498,26 @@ impl Dispatch<xdg_surface::XdgSurface, u64> for MultiState {
                 let sz = st.pending_sizes.remove(wid).unwrap_or(w.size);
                 w.size = sz;
                 w.dirty = true;
-                st.events.push((*wid, AppEvent::Resize { width: sz.0, height: sz.1 }));
+                st.events.push((
+                    *wid,
+                    AppEvent::Resize {
+                        width: sz.0,
+                        height: sz.1,
+                    },
+                ));
             }
         }
     }
 }
 impl Dispatch<xdg_toplevel::XdgToplevel, u64> for MultiState {
-    fn event(st: &mut Self, _: &xdg_toplevel::XdgToplevel, ev: xdg_toplevel::Event, wid: &u64, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        ev: xdg_toplevel::Event,
+        wid: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
             xdg_toplevel::Event::Configure { width, height, .. } if width > 0 && height > 0 => {
                 st.pending_sizes.insert(*wid, (width as u32, height as u32));
@@ -346,19 +530,50 @@ impl Dispatch<xdg_toplevel::XdgToplevel, u64> for MultiState {
     }
 }
 impl Dispatch<wl_seat::WlSeat, ()> for MultiState {
-    fn event(st: &mut Self, seat: &wl_seat::WlSeat, ev: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = ev {
-            if caps.contains(wl_seat::Capability::Pointer) && st.pointer.is_none() { st.pointer = Some(seat.get_pointer(qh, ())); }
-            if caps.contains(wl_seat::Capability::Keyboard) && st.keyboard.is_none() { st.keyboard = Some(seat.get_keyboard(qh, ())); }
-            if caps.contains(wl_seat::Capability::Touch) && st.touch.is_none() { st.touch = Some(seat.get_touch(qh, ())); }
+    fn event(
+        st: &mut Self,
+        seat: &wl_seat::WlSeat,
+        ev: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(caps),
+        } = ev
+        {
+            if caps.contains(wl_seat::Capability::Pointer) && st.pointer.is_none() {
+                st.pointer = Some(seat.get_pointer(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Keyboard) && st.keyboard.is_none() {
+                st.keyboard = Some(seat.get_keyboard(qh, ()));
+            }
+            if caps.contains(wl_seat::Capability::Touch) && st.touch.is_none() {
+                st.touch = Some(seat.get_touch(qh, ()));
+            }
         }
     }
 }
 impl Dispatch<wl_data_device_manager::WlDataDeviceManager, ()> for MultiState {
-    fn event(_: &mut Self, _: &wl_data_device_manager::WlDataDeviceManager, _: wl_data_device_manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_data_device_manager::WlDataDeviceManager,
+        _: wl_data_device_manager::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<wl_data_source::WlDataSource, ()> for MultiState {
-    fn event(st: &mut Self, source: &wl_data_source::WlDataSource, ev: wl_data_source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        source: &wl_data_source::WlDataSource,
+        ev: wl_data_source::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
             wl_data_source::Event::Send { fd, .. } => {
                 let mut file = std::fs::File::from(fd);
@@ -375,10 +590,18 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for MultiState {
                 }
             }
             wl_data_source::Event::Cancelled | wl_data_source::Event::DndDropPerformed => {
-                if st.active_data_source.as_ref().is_some_and(|(s, _)| s == source) {
+                if st
+                    .active_data_source
+                    .as_ref()
+                    .is_some_and(|(s, _)| s == source)
+                {
                     st.active_data_source = None;
                     source.destroy();
-                } else if st.active_drag_source.as_ref().is_some_and(|(s, _)| s == source) {
+                } else if st
+                    .active_drag_source
+                    .as_ref()
+                    .is_some_and(|(s, _)| s == source)
+                {
                     st.active_drag_source = None;
                     source.destroy();
                 }
@@ -388,14 +611,31 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for MultiState {
     }
 }
 impl Dispatch<wl_data_offer::WlDataOffer, ()> for MultiState {
-    fn event(st: &mut Self, offer: &wl_data_offer::WlDataOffer, ev: wl_data_offer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        offer: &wl_data_offer::WlDataOffer,
+        ev: wl_data_offer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let wl_data_offer::Event::Offer { mime_type } = ev {
-            st.offer_mimes.entry(offer.id().protocol_id()).or_default().push(mime_type);
+            st.offer_mimes
+                .entry(offer.id().protocol_id())
+                .or_default()
+                .push(mime_type);
         }
     }
 }
 impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
-    fn event(st: &mut Self, _: &wl_data_device::WlDataDevice, ev: wl_data_device::Event, _: &(), conn: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &wl_data_device::WlDataDevice,
+        ev: wl_data_device::Event,
+        _: &(),
+        conn: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
             wl_data_device::Event::Selection { id } => {
                 let Some(offer) = id else {
@@ -432,29 +672,50 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
                 }
                 offer.destroy();
             }
-            wl_data_device::Event::Enter { serial, surface, x, y, id } => {
+            wl_data_device::Event::Enter {
+                serial,
+                surface,
+                x,
+                y,
+                id,
+            } => {
                 if let Some((old_offer, old_wid, _, _)) = st.drag_offer.take() {
                     st.drag_events.push((old_wid, DragDropEvent::Leave));
                     old_offer.destroy();
                 }
-                if let (Some(offer), Some(&wid)) = (id, st.surface_to_win.get(&surface.id().protocol_id())) {
+                if let (Some(offer), Some(&wid)) =
+                    (id, st.surface_to_win.get(&surface.id().protocol_id()))
+                {
                     let oid = offer.id().protocol_id();
                     let mimes = st.offer_mimes.remove(&oid).unwrap_or_default();
                     let accepted = mimes
                         .iter()
-                        .find(|m| matches!(m.as_str(), "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"))
+                        .find(|m| {
+                            matches!(
+                                m.as_str(),
+                                "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"
+                            )
+                        })
                         .or_else(|| mimes.first())
                         .cloned();
                     offer.accept(serial, accepted);
                     let pos = (x as i32, y as i32);
-                    st.drag_events.push((wid, DragDropEvent::Enter { x: pos.0, y: pos.1, mime_types: mimes.clone() }));
+                    st.drag_events.push((
+                        wid,
+                        DragDropEvent::Enter {
+                            x: pos.0,
+                            y: pos.1,
+                            mime_types: mimes.clone(),
+                        },
+                    ));
                     st.drag_offer = Some((offer, wid, pos, mimes));
                 }
             }
             wl_data_device::Event::Motion { x, y, .. } => {
                 if let Some((_, wid, ref mut pos, _)) = st.drag_offer {
                     *pos = (x as i32, y as i32);
-                    st.drag_events.push((wid, DragDropEvent::Motion { x: pos.0, y: pos.1 }));
+                    st.drag_events
+                        .push((wid, DragDropEvent::Motion { x: pos.0, y: pos.1 }));
                 }
             }
             wl_data_device::Event::Leave => {
@@ -467,7 +728,12 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
                 if let Some((offer, wid, (x, y), mimes)) = st.drag_offer.take() {
                     let mime = mimes
                         .iter()
-                        .find(|m| matches!(m.as_str(), "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"))
+                        .find(|m| {
+                            matches!(
+                                m.as_str(),
+                                "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"
+                            )
+                        })
                         .or_else(|| mimes.first())
                         .cloned();
                     if let Some(m) = mime {
@@ -494,18 +760,40 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
     }
 }
 impl Dispatch<zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for MultiState {
-    fn event(_: &mut Self, _: &zwp_text_input_manager_v3::ZwpTextInputManagerV3, _: zwp_text_input_manager_v3::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        _: zwp_text_input_manager_v3::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for MultiState {
-    fn event(st: &mut Self, _: &zwp_text_input_v3::ZwpTextInputV3, ev: zwp_text_input_v3::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &zwp_text_input_v3::ZwpTextInputV3,
+        ev: zwp_text_input_v3::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
-            zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
+            zwp_text_input_v3::Event::PreeditString {
+                text,
+                cursor_begin,
+                cursor_end,
+            } => {
                 st.ime_pending_preedit = Some((text.unwrap_or_default(), cursor_begin, cursor_end));
             }
             zwp_text_input_v3::Event::CommitString { text } => {
                 st.ime_pending_commit = text;
             }
-            zwp_text_input_v3::Event::DeleteSurroundingText { before_length, after_length } => {
+            zwp_text_input_v3::Event::DeleteSurroundingText {
+                before_length,
+                after_length,
+            } => {
                 st.ime_pending_delete = Some((before_length, after_length));
             }
             zwp_text_input_v3::Event::Done { .. } => {
@@ -524,44 +812,116 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for MultiState {
     }
 }
 impl Dispatch<wl_pointer::WlPointer, ()> for MultiState {
-    fn event(st: &mut Self, _: &wl_pointer::WlPointer, ev: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &wl_pointer::WlPointer,
+        ev: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
-            wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
+            wl_pointer::Event::Enter {
+                surface,
+                surface_x,
+                surface_y,
+                ..
+            } => {
                 st.pointer_focus = st.surface_to_win.get(&surface.id().protocol_id()).copied();
                 st.pointer_pos = (surface_x as i32, surface_y as i32);
-                if let Some(wid) = st.pointer_focus { st.events.push((wid, AppEvent::PointerMove { x: st.pointer_pos.0, y: st.pointer_pos.1 })); }
+                if let Some(wid) = st.pointer_focus {
+                    st.events.push((
+                        wid,
+                        AppEvent::PointerMove {
+                            x: st.pointer_pos.0,
+                            y: st.pointer_pos.1,
+                        },
+                    ));
+                }
             }
-            wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => {
                 st.pointer_pos = (surface_x as i32, surface_y as i32);
-                if let Some(wid) = st.pointer_focus { st.events.push((wid, AppEvent::PointerMove { x: st.pointer_pos.0, y: st.pointer_pos.1 })); }
+                if let Some(wid) = st.pointer_focus {
+                    st.events.push((
+                        wid,
+                        AppEvent::PointerMove {
+                            x: st.pointer_pos.0,
+                            y: st.pointer_pos.1,
+                        },
+                    ));
+                }
             }
-            wl_pointer::Event::Button { serial, button, state: WEnum::Value(bs), .. } => {
+            wl_pointer::Event::Button {
+                serial,
+                button,
+                state: WEnum::Value(bs),
+                ..
+            } => {
                 st.last_seat_serial = serial;
                 if let Some(wid) = st.pointer_focus {
                     let (x, y) = st.pointer_pos;
-                    st.events.push((wid, if bs == wl_pointer::ButtonState::Pressed { AppEvent::PointerDown { x, y, button } } else { AppEvent::PointerUp { x, y, button } }));
+                    st.events.push((
+                        wid,
+                        if bs == wl_pointer::ButtonState::Pressed {
+                            AppEvent::PointerDown { x, y, button }
+                        } else {
+                            AppEvent::PointerUp { x, y, button }
+                        },
+                    ));
                 }
             }
-            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
-                if let Some(wid) = st.pointer_focus { st.events.push((wid, AppEvent::Scroll { dy: value })); }
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } => {
+                if let Some(wid) = st.pointer_focus {
+                    st.events.push((wid, AppEvent::Scroll { dy: value }));
+                }
             }
             _ => {}
         }
     }
 }
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for MultiState {
-    fn event(st: &mut Self, _: &wl_keyboard::WlKeyboard, ev: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        ev: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
             wl_keyboard::Event::Enter { surface, .. } => {
                 st.keyboard_focus = st.surface_to_win.get(&surface.id().protocol_id()).copied();
             }
-            wl_keyboard::Event::Key { serial, key, state: WEnum::Value(ks), .. } => {
+            wl_keyboard::Event::Key {
+                serial,
+                key,
+                state: WEnum::Value(ks),
+                ..
+            } => {
                 st.last_seat_serial = serial;
                 if let Some(wid) = st.keyboard_focus {
-                    st.events.push((wid, AppEvent::Key { keycode: key, pressed: ks == wl_keyboard::KeyState::Pressed }));
+                    st.events.push((
+                        wid,
+                        AppEvent::Key {
+                            keycode: key,
+                            pressed: ks == wl_keyboard::KeyState::Pressed,
+                        },
+                    ));
                 }
             }
-            wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, .. } => {
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                ..
+            } => {
                 let m = mods_depressed | mods_latched;
                 st.pending_mods = Some(((m & 1) != 0, (m & 4) != 0, (m & 8) != 0, (m & 64) != 0));
             }
@@ -570,18 +930,52 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for MultiState {
     }
 }
 impl Dispatch<wl_touch::WlTouch, ()> for MultiState {
-    fn event(st: &mut Self, _: &wl_touch::WlTouch, ev: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &wl_touch::WlTouch,
+        ev: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match ev {
-            wl_touch::Event::Down { serial, surface, id, x, y, .. } => {
+            wl_touch::Event::Down {
+                serial,
+                surface,
+                id,
+                x,
+                y,
+                ..
+            } => {
                 st.last_seat_serial = serial;
                 st.touch_focus = st.surface_to_win.get(&surface.id().protocol_id()).copied();
-                if let Some(wid) = st.touch_focus { st.events.push((wid, AppEvent::TouchDown { slot: id, x: x as i32, y: y as i32 })); }
+                if let Some(wid) = st.touch_focus {
+                    st.events.push((
+                        wid,
+                        AppEvent::TouchDown {
+                            slot: id,
+                            x: x as i32,
+                            y: y as i32,
+                        },
+                    ));
+                }
             }
             wl_touch::Event::Motion { id, x, y, .. } => {
-                if let Some(wid) = st.touch_focus { st.events.push((wid, AppEvent::TouchMotion { slot: id, x: x as i32, y: y as i32 })); }
+                if let Some(wid) = st.touch_focus {
+                    st.events.push((
+                        wid,
+                        AppEvent::TouchMotion {
+                            slot: id,
+                            x: x as i32,
+                            y: y as i32,
+                        },
+                    ));
+                }
             }
             wl_touch::Event::Up { id, .. } => {
-                if let Some(wid) = st.touch_focus { st.events.push((wid, AppEvent::TouchUp { slot: id })); }
+                if let Some(wid) = st.touch_focus {
+                    st.events.push((wid, AppEvent::TouchUp { slot: id }));
+                }
             }
             _ => {}
         }
@@ -599,16 +993,27 @@ fn connect_wayland() -> Result<Connection, String> {
 }
 
 /// Hosts one or more live `xdg_toplevel` windows cooperatively until `app.should_quit()`.
-pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duration>) -> Result<(), String> {
+pub fn run_windows<A: MultiWindowApp>(
+    app: &mut A,
+    tick_interval: Option<Duration>,
+) -> Result<(), String> {
     let conn = connect_wayland()?;
     let mut queue = conn.new_event_queue::<MultiState>();
     let qh = queue.handle();
     let mut st = MultiState::default();
 
     let _reg = conn.display().get_registry(&qh, ());
-    queue.roundtrip(&mut st).map_err(|e| format!("roundtrip 1: {e}"))?;
-    queue.roundtrip(&mut st).map_err(|e| format!("roundtrip 2: {e}"))?;
-    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    queue
+        .roundtrip(&mut st)
+        .map_err(|e| format!("roundtrip 1: {e}"))?;
+    queue
+        .roundtrip(&mut st)
+        .map_err(|e| format!("roundtrip 2: {e}"))?;
+    let comp = st
+        .compositor
+        .as_ref()
+        .ok_or("missing wl_compositor")?
+        .clone();
     let wm_base = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
     let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
     if let (Some(seat), Some(ddm)) = (st.seat.as_ref(), st.data_device_mgr.as_ref()) {
@@ -620,12 +1025,19 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
     let mut last_tick = Instant::now();
 
     while !app.should_quit() {
-        for b in st.released_buffers.drain(..) { b.destroy(); }
+        for b in st.released_buffers.drain(..) {
+            b.destroy();
+        }
 
         // Synchronize native Wayland windows with live AppRuntime windows.
         let desired = app.sync_windows();
         let desired_ids: std::collections::HashSet<u64> = desired.iter().map(|d| d.id).collect();
-        let to_remove: Vec<u64> = st.windows.keys().copied().filter(|id| !desired_ids.contains(id)).collect();
+        let to_remove: Vec<u64> = st
+            .windows
+            .keys()
+            .copied()
+            .filter(|id| !desired_ids.contains(id))
+            .collect();
         for rid in to_remove {
             if let Some(nw) = st.windows.remove(&rid) {
                 st.surface_to_win.remove(&nw.surface.id().protocol_id());
@@ -635,8 +1047,14 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
             if !st.windows.contains_key(&desc.id) {
                 let surface = comp.create_surface(&qh, ());
                 let sid = surface.id().protocol_id();
-                let frac = st.fractional_mgr.as_ref().map(|m| m.get_fractional_scale(&surface, &qh, desc.id));
-                let viewport = st.viewporter.as_ref().map(|v| v.get_viewport(&surface, &qh, ()));
+                let frac = st
+                    .fractional_mgr
+                    .as_ref()
+                    .map(|m| m.get_fractional_scale(&surface, &qh, desc.id));
+                let viewport = st
+                    .viewporter
+                    .as_ref()
+                    .map(|v| v.get_viewport(&surface, &qh, ()));
                 let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, desc.id);
                 let toplevel = xdg_surface.get_toplevel(&qh, desc.id);
                 toplevel.set_app_id(desc.app_id);
@@ -645,23 +1063,30 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
                 let sz = (desc.initial_size.0.max(64), desc.initial_size.1.max(64));
                 let sc = st.output_scale;
                 st.surface_to_win.insert(sid, desc.id);
-                st.windows.insert(desc.id, NativeWindow {
-                    id: desc.id,
-                    surface,
-                    xdg_surface,
-                    toplevel,
-                    viewport,
-                    _frac: frac,
-                    pool: None,
-                    canvas: Canvas::new((sz.0 * sc as u32) as usize, (sz.1 * sc as u32) as usize, PixelFormat::Argb8888),
-                    size: sz,
-                    scale: sc,
-                    configured: false,
-                    frame_pending: false,
-                    frame_sent_at: None,
-                    last_title: desc.title,
-                    dirty: true,
-                });
+                st.windows.insert(
+                    desc.id,
+                    NativeWindow {
+                        id: desc.id,
+                        surface,
+                        xdg_surface,
+                        toplevel,
+                        viewport,
+                        _frac: frac,
+                        pool: None,
+                        canvas: Canvas::new(
+                            (sz.0 * sc as u32) as usize,
+                            (sz.1 * sc as u32) as usize,
+                            PixelFormat::Argb8888,
+                        ),
+                        size: sz,
+                        scale: sc,
+                        configured: false,
+                        frame_pending: false,
+                        frame_sent_at: None,
+                        last_title: desc.title,
+                        dirty: true,
+                    },
+                );
             }
         }
 
@@ -685,8 +1110,13 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
                     }
                 }
             }
-            let Some(w) = st.windows.get_mut(&wid) else { continue };
-            if w.frame_pending && w.frame_sent_at.is_some_and(|t| t.elapsed() > Duration::from_millis(250)) {
+            let Some(w) = st.windows.get_mut(&wid) else {
+                continue;
+            };
+            if w.frame_pending
+                && w.frame_sent_at
+                    .is_some_and(|t| t.elapsed() > Duration::from_millis(250))
+            {
                 w.frame_pending = false;
                 w.frame_sent_at = None;
             }
@@ -717,7 +1147,9 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
                         let dy = (r.y * w.scale).clamp(0, bh as i32);
                         let dw = (r.width as i32 * w.scale).min(bw as i32 - dx).max(0);
                         let dh = (r.height as i32 * w.scale).min(bh as i32 - dy).max(0);
-                        if dw > 0 && dh > 0 { w.surface.damage_buffer(dx, dy, dw, dh); }
+                        if dw > 0 && dh > 0 {
+                            w.surface.damage_buffer(dx, dy, dw, dh);
+                        }
                     }
                 }
                 let _cb = w.surface.frame(&qh, w.id);
@@ -784,20 +1216,34 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
             if let Some(text) = slot.take() {
                 drop(slot);
                 app.on_clipboard_text(text);
-                for w in st.windows.values_mut() { w.dirty = true; }
+                for w in st.windows.values_mut() {
+                    w.dirty = true;
+                }
             }
         }
 
         // Deliver incoming Wayland drag-and-drop events and completed drops.
         for (wid, dev) in st.drag_events.drain(..) {
             app.on_drag_drop(wid, dev);
-            if let Some(w) = st.windows.get_mut(&wid) { w.dirty = true; }
+            if let Some(w) = st.windows.get_mut(&wid) {
+                w.dirty = true;
+            }
         }
         if let Ok(mut slot) = st.drag_inbox.try_lock() {
             if let Some((wid, x, y, mime_type, payload)) = slot.take() {
                 drop(slot);
-                app.on_drag_drop(wid, DragDropEvent::Drop { x, y, mime_type, payload });
-                if let Some(w) = st.windows.get_mut(&wid) { w.dirty = true; }
+                app.on_drag_drop(
+                    wid,
+                    DragDropEvent::Drop {
+                        x,
+                        y,
+                        mime_type,
+                        payload,
+                    },
+                );
+                if let Some(w) = st.windows.get_mut(&wid) {
+                    w.dirty = true;
+                }
             }
         }
 
@@ -807,9 +1253,13 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
                 match ime {
                     PendingIme::Preedit(t, cb, ce) => app.on_ime_preedit(fwid, t, cb, ce),
                     PendingIme::Commit(t) => app.on_ime_commit(fwid, t),
-                    PendingIme::DeleteSurrounding(b, a) => app.on_ime_delete_surrounding(fwid, b, a),
+                    PendingIme::DeleteSurrounding(b, a) => {
+                        app.on_ime_delete_surrounding(fwid, b, a)
+                    }
                 }
-                if let Some(w) = st.windows.get_mut(&fwid) { w.dirty = true; }
+                if let Some(w) = st.windows.get_mut(&fwid) {
+                    w.dirty = true;
+                }
             }
         } else {
             st.ime_events.clear();
@@ -825,7 +1275,9 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
         }
         for (wid, ev) in st.events.drain(..) {
             if app.on_window_event(wid, ev) {
-                if let Some(w) = st.windows.get_mut(&wid) { w.dirty = true; }
+                if let Some(w) = st.windows.get_mut(&wid) {
+                    w.dirty = true;
+                }
             }
         }
         if let Some(interval) = tick_interval {
@@ -834,7 +1286,9 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
                 let ids: Vec<u64> = st.windows.keys().copied().collect();
                 for wid in ids {
                     if app.on_window_event(wid, AppEvent::Tick) {
-                        if let Some(w) = st.windows.get_mut(&wid) { w.dirty = true; }
+                        if let Some(w) = st.windows.get_mut(&wid) {
+                            w.dirty = true;
+                        }
                     }
                 }
             }

@@ -24,15 +24,29 @@ pub enum MenuNode {
 
 impl MenuNode {
     pub fn action(command: impl Into<CommandId>) -> Self {
-        Self::Action { command: command.into(), label_override: None, icon: None, checkable: false }
+        Self::Action {
+            command: command.into(),
+            label_override: None,
+            icon: None,
+            checkable: false,
+        }
     }
 
     pub fn action_labeled(command: impl Into<CommandId>, label: impl Into<String>) -> Self {
-        Self::Action { command: command.into(), label_override: Some(label.into()), icon: None, checkable: false }
+        Self::Action {
+            command: command.into(),
+            label_override: Some(label.into()),
+            icon: None,
+            checkable: false,
+        }
     }
 
     pub fn submenu(title: impl Into<String>, menu: MenuModel) -> Self {
-        Self::Submenu { title: title.into(), icon: None, menu }
+        Self::Submenu {
+            title: title.into(),
+            icon: None,
+            menu,
+        }
     }
 }
 
@@ -45,7 +59,10 @@ pub struct MenuModel {
 
 impl MenuModel {
     pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), items: Vec::new() }
+        Self {
+            title: title.into(),
+            items: Vec::new(),
+        }
     }
 
     pub fn push(mut self, node: MenuNode) -> Self {
@@ -68,7 +85,12 @@ impl MenuModel {
                     icon: *icon,
                     entries: menu.resolve(commands),
                 }),
-                MenuNode::Action { command, label_override, icon, checkable } => {
+                MenuNode::Action {
+                    command,
+                    label_override,
+                    icon,
+                    checkable,
+                } => {
                     if let Some(desc) = commands.descriptor(command) {
                         out.push(ResolvedMenuEntry::Action {
                             command: command.clone(),
@@ -76,7 +98,11 @@ impl MenuModel {
                             shortcut: desc.shortcut.map(|s| s.display),
                             icon: *icon,
                             enabled: desc.enabled,
-                            checked: if *checkable || desc.checkable { Some(desc.checked) } else { None },
+                            checked: if *checkable || desc.checkable {
+                                Some(desc.checked)
+                            } else {
+                                None
+                            },
                         });
                     } else {
                         out.push(ResolvedMenuEntry::Action {

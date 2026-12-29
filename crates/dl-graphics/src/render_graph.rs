@@ -8,9 +8,16 @@ use crate::materials::MaterialClass;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PassKind {
     Wallpaper,
-    BackdropBlur { downscale: u8 },
-    GlassSurface { class: MaterialClass },
-    ClientSurface { window_id: WindowId, zero_copy: bool },
+    BackdropBlur {
+        downscale: u8,
+    },
+    GlassSurface {
+        class: MaterialClass,
+    },
+    ClientSurface {
+        window_id: WindowId,
+        zero_copy: bool,
+    },
     Shadow,
     ChromeOverlay,
 }
@@ -35,7 +42,8 @@ impl RenderGraph {
     }
 
     pub fn push(&mut self, pass: RenderPass) {
-        if matches!(pass.kind, PassKind::GlassSurface { class } if class != MaterialClass::SolidFallback) {
+        if matches!(pass.kind, PassKind::GlassSurface { class } if class != MaterialClass::SolidFallback)
+        {
             self.has_glass = true;
         }
         self.passes.push(pass);
@@ -47,7 +55,11 @@ impl RenderGraph {
         if !self.has_glass {
             return;
         }
-        if self.passes.iter().any(|p| matches!(p.kind, PassKind::BackdropBlur { .. })) {
+        if self
+            .passes
+            .iter()
+            .any(|p| matches!(p.kind, PassKind::BackdropBlur { .. }))
+        {
             return;
         }
         let insert_idx = self

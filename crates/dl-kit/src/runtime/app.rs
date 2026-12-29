@@ -164,7 +164,12 @@ impl AppContext {
     }
 
     /// Routes a command through window-level registry first, then app-level registry.
-    pub fn execute_command(&mut self, window_id: Option<WindowId>, id: &CommandId, arg: &CommandArg) -> CommandDispatchResult {
+    pub fn execute_command(
+        &mut self,
+        window_id: Option<WindowId>,
+        id: &CommandId,
+        arg: &CommandArg,
+    ) -> CommandDispatchResult {
         if let Some(wid) = window_id.or(self.active_window) {
             if let Some(win) = self.windows.get_mut(&wid) {
                 let res = win.dispatch_command(id, arg);
@@ -177,10 +182,17 @@ impl AppContext {
     }
 
     pub fn session_snapshot(&self) -> Vec<WindowRestoration> {
-        self.windows.values().map(WindowContent::restoration_metadata).collect()
+        self.windows
+            .values()
+            .map(WindowContent::restoration_metadata)
+            .collect()
     }
 
-    pub fn send_notification(&self, title: impl Into<String>, body: impl Into<String>) -> Result<u64, crate::runtime::services::ServiceError> {
+    pub fn send_notification(
+        &self,
+        title: impl Into<String>,
+        body: impl Into<String>,
+    ) -> Result<u64, crate::runtime::services::ServiceError> {
         self.services.notifications.send(&NotificationRequest {
             app_id: self.config.app_id.clone(),
             title: title.into(),
@@ -198,9 +210,20 @@ pub trait Application: 'static {
     fn on_deactivate(&mut self, _ctx: &mut AppContext) {}
     fn on_suspend(&mut self, _ctx: &mut AppContext) {}
     fn on_resume(&mut self, _ctx: &mut AppContext) {}
-    fn on_tick(&mut self, _ctx: &mut AppContext, _dt_ms: f32) -> bool { false }
-    fn on_command(&mut self, _ctx: &mut AppContext, _window: WindowId, _command: &CommandId) -> bool { false }
-    fn on_window_close_requested(&mut self, _ctx: &mut AppContext, _window: WindowId) -> bool { true }
+    fn on_tick(&mut self, _ctx: &mut AppContext, _dt_ms: f32) -> bool {
+        false
+    }
+    fn on_command(
+        &mut self,
+        _ctx: &mut AppContext,
+        _window: WindowId,
+        _command: &CommandId,
+    ) -> bool {
+        false
+    }
+    fn on_window_close_requested(&mut self, _ctx: &mut AppContext, _window: WindowId) -> bool {
+        true
+    }
     fn on_shutdown(&mut self, _ctx: &mut AppContext) {}
 }
 
@@ -213,7 +236,10 @@ pub struct AppRuntime<A: Application> {
 
 impl<A: Application> AppRuntime<A> {
     pub fn new(app: A, config: AppConfig, env: Environment, services: ServiceRegistry) -> Self {
-        Self { app, ctx: AppContext::new(config, env, services) }
+        Self {
+            app,
+            ctx: AppContext::new(config, env, services),
+        }
     }
 
     pub fn startup(&mut self) {
@@ -282,9 +308,16 @@ impl<A: Application> AppRuntime<A> {
             return;
         }
         // Check app-level keyboard shortcuts before forwarding into the window tree.
-        if let UiEvent::KeyDown { keycode, modifiers, .. } = &event {
+        if let UiEvent::KeyDown {
+            keycode, modifiers, ..
+        } = &event
+        {
             if let Some(cmd) = self.ctx.commands.match_shortcut(*keycode, *modifiers) {
-                if self.ctx.execute_command(Some(window_id), &cmd, &CommandArg::None) == CommandDispatchResult::Executed {
+                if self
+                    .ctx
+                    .execute_command(Some(window_id), &cmd, &CommandArg::None)
+                    == CommandDispatchResult::Executed
+                {
                     return;
                 }
             }
@@ -314,7 +347,11 @@ impl<A: Application> AppRuntime<A> {
             }
         }
         for cmd in emitted {
-            if self.ctx.execute_command(Some(window_id), &cmd, &CommandArg::None) == CommandDispatchResult::NotFound {
+            if self
+                .ctx
+                .execute_command(Some(window_id), &cmd, &CommandArg::None)
+                == CommandDispatchResult::NotFound
+            {
                 self.app.on_command(&mut self.ctx, window_id, &cmd);
             }
         }
@@ -327,10 +364,19 @@ impl<A: Application> AppRuntime<A> {
         anim_updated || app_dirty
     }
 
-    pub fn render_window(&mut self, window_id: WindowId, canvas: &mut Canvas) -> Option<Vec<DamageRect>> {
+    pub fn render_window(
+        &mut self,
+        window_id: WindowId,
+        canvas: &mut Canvas,
+    ) -> Option<Vec<DamageRect>> {
         let win = self.ctx.windows.get_mut(&window_id)?;
         let dmg = win.render(canvas);
-        if let Err(err) = self.ctx.services.a11y.publish_tree(window_id.0, &win.tree.last_a11y_tree) {
+        if let Err(err) = self
+            .ctx
+            .services
+            .a11y
+            .publish_tree(window_id.0, &win.tree.last_a11y_tree)
+        {
             self.ctx.last_a11y_error = Some(err.to_string());
         } else {
             self.ctx.last_a11y_error = None;
@@ -360,7 +406,11 @@ impl<A: Application> TestHarness<A> {
             ServiceRegistry::unsupported().with_in_memory_clipboard(),
         );
         runtime.startup();
-        let canvas = Canvas::new(size.width.max(1) as usize, size.height.max(1) as usize, dl_ui::PixelFormat::Argb8888);
+        let canvas = Canvas::new(
+            size.width.max(1) as usize,
+            size.height.max(1) as usize,
+            dl_ui::PixelFormat::Argb8888,
+        );
         let mut h = Self { runtime, canvas };
         if let Some(wid) = h.runtime.ctx.active_window() {
             h.runtime.resize_window(wid, size);
@@ -377,7 +427,9 @@ impl<A: Application> TestHarness<A> {
 
     pub fn render(&mut self) -> Vec<DamageRect> {
         if let Some(wid) = self.runtime.ctx.active_window() {
-            self.runtime.render_window(wid, &mut self.canvas).unwrap_or_default()
+            self.runtime
+                .render_window(wid, &mut self.canvas)
+                .unwrap_or_default()
         } else {
             Vec::new()
         }

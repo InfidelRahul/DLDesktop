@@ -142,7 +142,10 @@ impl Supervisor {
         {
             self.daemons.push(("pipewire", child));
             if let Ok(rt) = env::var("XDG_RUNTIME_DIR") {
-                wait_for_socket(&PathBuf::from(rt).join("pipewire-0"), Duration::from_secs(1));
+                wait_for_socket(
+                    &PathBuf::from(rt).join("pipewire-0"),
+                    Duration::from_secs(1),
+                );
             }
             if let Some(wp_bin) = find_executable("wireplumber") {
                 if let Ok(wp) = Command::new(wp_bin)
@@ -168,7 +171,11 @@ impl Supervisor {
             return;
         };
         if let Ok(child) = Command::new(&bin).stdin(Stdio::null()).spawn() {
-            eprintln!("[session] started dl-shell ({}, pid={})", bin.display(), child.id());
+            eprintln!(
+                "[session] started dl-shell ({}, pid={})",
+                bin.display(),
+                child.id()
+            );
             self.daemons.push(("dl-shell", child));
         }
     }
@@ -186,7 +193,11 @@ impl Supervisor {
         self.apps.values().map(|a| a.entry.clone()).collect()
     }
 
-    pub fn launch_app(&mut self, desktop_id: &str, args: &[String]) -> Result<AppInstance, (u16, String)> {
+    pub fn launch_app(
+        &mut self,
+        desktop_id: &str,
+        args: &[String],
+    ) -> Result<AppInstance, (u16, String)> {
         if !crate::desktop_entry::is_valid_desktop_id(desktop_id) {
             return Err((400, "invalid desktop_id".into()));
         }
@@ -200,14 +211,18 @@ impl Supervisor {
             })
             .ok_or_else(|| (404, format!("unknown application: {desktop_id}")))?;
 
-        let (raw_prog, argv) =
-            build_exec_argv(&app, args).ok_or_else(|| (422, format!("invalid Exec in {desktop_id}")))?;
+        let (raw_prog, argv) = build_exec_argv(&app, args)
+            .ok_or_else(|| (422, format!("invalid Exec in {desktop_id}")))?;
         let prog = resolve_override_bin(&raw_prog)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or(raw_prog);
         let mut cmd = if app.entry.terminal {
-            let term = find_terminal()
-                .ok_or_else(|| (404, "no terminal emulator found for Terminal=true app".into()))?;
+            let term = find_terminal().ok_or_else(|| {
+                (
+                    404,
+                    "no terminal emulator found for Terminal=true app".into(),
+                )
+            })?;
             let mut c = Command::new(term.bin);
             c.args(term.exec_flag).arg(&prog).args(&argv);
             c
@@ -236,8 +251,8 @@ impl Supervisor {
         if path.is_empty() || path.contains('\0') {
             return Err((400, "invalid path".into()));
         }
-        let opener = find_executable("xdg-open")
-            .ok_or_else(|| (404, "xdg-open not available".into()))?;
+        let opener =
+            find_executable("xdg-open").ok_or_else(|| (404, "xdg-open not available".into()))?;
         let child = Command::new(opener)
             .arg(path)
             .stdin(Stdio::null())
@@ -507,8 +522,14 @@ mod tests {
         let bin = dir.join("dl-settings");
         fs::write(&bin, b"#!/bin/sh\n").unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-settings"), Some(bin.clone()));
-        assert_eq!(resolve_override_bin_in(&dir, "dl-settings"), Some(bin.clone()));
+        assert_eq!(
+            resolve_override_bin_in(&dir, "/usr/bin/dl-settings"),
+            Some(bin.clone())
+        );
+        assert_eq!(
+            resolve_override_bin_in(&dir, "dl-settings"),
+            Some(bin.clone())
+        );
         assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/missing"), None);
 
         // Non-executable rejected.
@@ -533,7 +554,10 @@ mod tests {
         assert_eq!(resolve_override_bin_in(&dir, "/usr/bin/dl-settings"), None);
 
         // Relative dir rejected.
-        assert_eq!(resolve_override_bin_in(Path::new("relative/dir"), "dl-settings"), None);
+        assert_eq!(
+            resolve_override_bin_in(Path::new("relative/dir"), "dl-settings"),
+            None
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -7,7 +7,10 @@ pub mod scene;
 pub mod state;
 
 pub use ipc_client::{AppearanceSnapshot, SessionClient};
-pub use kit_view::{build_shell_tree, dispatch_shell_kit_command, render_shell_kit_layers, render_shell_kit_overlay, shell_app_icon, ShellKitLayers};
+pub use kit_view::{
+    build_shell_tree, dispatch_shell_kit_command, render_shell_kit_layers,
+    render_shell_kit_overlay, shell_app_icon, ShellKitLayers,
+};
 pub use scene::{GlassSurface, IconGlyph, SceneBuilder, SceneCommand};
 pub use state::{
     DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,
@@ -83,7 +86,10 @@ mod tests {
 
         // Dragging way off-screen from the center titlebar clamps into work area.
         let down = shell.on_pointer_down(
-            Point { x: chrome.titlebar.x + 160, y: chrome.titlebar.y + 18 },
+            Point {
+                x: chrome.titlebar.x + 160,
+                y: chrome.titlebar.y + 18,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -104,7 +110,10 @@ mod tests {
 
         // Close button emits CloseWindow.
         let close_hit = shell.on_pointer_down(
-            Point { x: chrome.close_btn.x + 6, y: chrome.close_btn.y + 6 },
+            Point {
+                x: chrome.close_btn.x + 6,
+                y: chrome.close_btn.y + 6,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -115,20 +124,29 @@ mod tests {
         // Top bar strictly moves (never resizes).
         let orig = chrome.frame;
         let _ = shell.on_pointer_down(
-            Point { x: chrome.titlebar.x + chrome.titlebar.width as i32 / 2, y: chrome.titlebar.y + 8 },
+            Point {
+                x: chrome.titlebar.x + chrome.titlebar.width as i32 / 2,
+                y: chrome.titlebar.y + 8,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
             &[w1],
         );
         let moved = shell.on_pointer_move(
-            Point { x: chrome.titlebar.x + chrome.titlebar.width as i32 / 2 + 20, y: chrome.titlebar.y + 18 },
+            Point {
+                x: chrome.titlebar.x + chrome.titlebar.width as i32 / 2 + 20,
+                y: chrome.titlebar.y + 18,
+            },
             &all,
         );
         match moved[0] {
             ShellAction::MoveResizeWindow { rect, .. } => {
                 assert_eq!(rect.width, orig.width, "top bar drag must not change width");
-                assert_eq!(rect.height, orig.height, "top bar drag must not change height");
+                assert_eq!(
+                    rect.height, orig.height,
+                    "top bar drag must not change height"
+                );
             }
             ref other => panic!("expected move, got {other:?}"),
         }
@@ -139,19 +157,29 @@ mod tests {
 
         // Left edge resizes width while keeping right edge anchored.
         let _ = shell.on_pointer_down(
-            Point { x: chrome.resize_left.x + 12, y: chrome.resize_left.y + 12 },
+            Point {
+                x: chrome.resize_left.x + 12,
+                y: chrome.resize_left.y + 12,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
             &[w1],
         );
         let left_resized = shell.on_pointer_move(
-            Point { x: chrome.resize_left.x + 52, y: chrome.resize_left.y + 12 },
+            Point {
+                x: chrome.resize_left.x + 52,
+                y: chrome.resize_left.y + 12,
+            },
             &all,
         );
         match left_resized[0] {
             ShellAction::MoveResizeWindow { rect, .. } => {
-                assert_eq!(rect.right(), orig.right(), "left resize must anchor right edge");
+                assert_eq!(
+                    rect.right(),
+                    orig.right(),
+                    "left resize must anchor right edge"
+                );
                 assert!(rect.width <= orig.width);
             }
             ref other => panic!("expected left resize, got {other:?}"),
@@ -160,13 +188,22 @@ mod tests {
 
         // Bottom-right resize grip clamps to min_size (200x140).
         let _ = shell.on_pointer_down(
-            Point { x: chrome.resize_br.x + 6, y: chrome.resize_br.y + 6 },
+            Point {
+                x: chrome.resize_br.x + 6,
+                y: chrome.resize_br.y + 6,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
             &[w1],
         );
-        let resized = shell.on_pointer_move(Point { x: chrome.frame.x + 10, y: chrome.frame.y + 10 }, &all);
+        let resized = shell.on_pointer_move(
+            Point {
+                x: chrome.frame.x + 10,
+                y: chrome.frame.y + 10,
+            },
+            &all,
+        );
         match resized[0] {
             ShellAction::MoveResizeWindow { rect, .. } => {
                 assert_eq!(rect.width, 200);
@@ -178,7 +215,13 @@ mod tests {
         }
         let _ = shell.on_pointer_up();
         assert_eq!(
-            shell.on_pointer_move(Point { x: chrome.frame.right() + 50, y: chrome.frame.bottom() + 50 }, &all),
+            shell.on_pointer_move(
+                Point {
+                    x: chrome.frame.right() + 50,
+                    y: chrome.frame.bottom() + 50
+                },
+                &all
+            ),
             vec![ShellAction::ForwardToCompositor]
         );
     }
@@ -194,13 +237,18 @@ mod tests {
         let regions = shell.compute_regions(wm.workspaces(), &[], wm.active_workspace());
         let (files_rect, _) = regions.dock_slots[0].clone();
         let launch = shell.on_pointer_down(
-            Point { x: files_rect.x + 10, y: files_rect.y + 10 },
+            Point {
+                x: files_rect.x + 10,
+                y: files_rect.y + 10,
+            },
             wm.workspaces(),
             &[],
             wm.active_workspace(),
             &[],
         );
-        assert!(launch.contains(&ShellAction::LaunchApp { desktop_id: "org.dl.files.desktop".into() }));
+        assert!(launch.contains(&ShellAction::LaunchApp {
+            desktop_id: "org.dl.files.desktop".into()
+        }));
 
         let w1 = wm.create_window(
             WindowRole::Toplevel,
@@ -215,7 +263,10 @@ mod tests {
         let (files_rect2, item) = regions2.dock_slots[0].clone();
         assert_eq!(item.running_windows, vec![w1]);
         let restore = shell.on_pointer_down(
-            Point { x: files_rect2.x + 10, y: files_rect2.y + 10 },
+            Point {
+                x: files_rect2.x + 10,
+                y: files_rect2.y + 10,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -233,11 +284,16 @@ mod tests {
         shell.search_query = "term".into();
         shell.theme_mode = ThemeMode::Light;
         assert_eq!(shell.filtered_apps().len(), 1);
-        assert_eq!(shell.filtered_apps()[0].desktop_id, "org.dl.terminal.desktop");
+        assert_eq!(
+            shell.filtered_apps()[0].desktop_id,
+            "org.dl.terminal.desktop"
+        );
         assert!(shell.submit_run_in_terminal("   ").is_none());
         assert_eq!(
             shell.submit_run_in_terminal("ls -la"),
-            Some(ShellAction::RunInTerminal { command: "ls -la".into() })
+            Some(ShellAction::RunInTerminal {
+                command: "ls -la".into()
+            })
         );
 
         let landscape = OutputInfo::from_logical(
@@ -258,7 +314,12 @@ mod tests {
     #[test]
     fn overview_quick_settings_notifications_and_scene_slots() {
         let mut wm = WindowManager::new();
-        let w1 = wm.create_window(WindowRole::Toplevel, "org.dl.files.desktop", "Files", Rect::new(20, 90, 340, 400));
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.files.desktop",
+            "Files",
+            Rect::new(20, 90, 340, 400),
+        );
         wm.map_window(w1).unwrap();
         let all = vec![wm.window(w1).unwrap().clone()];
 
@@ -270,7 +331,10 @@ mod tests {
         let qr = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
         let (wifi_rect, _) = qr.quick_toggles[0];
         let _ = shell.on_pointer_down(
-            Point { x: wifi_rect.x + 10, y: wifi_rect.y + 10 },
+            Point {
+                x: wifi_rect.x + 10,
+                y: wifi_rect.y + 10,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -292,15 +356,25 @@ mod tests {
 
         // Overview emits real WindowSurfaceSlot and focuses tapped window.
         shell.mode = ShellMode::Overview;
-        let scene = SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
+        let scene =
+            SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
         assert!(scene.iter().any(|c| matches!(c, SceneCommand::WindowSurfaceSlot { window_id, in_overview: true, .. } if *window_id == w1)));
-        assert!(!scene.iter().any(|c| matches!(c, SceneCommand::RoundedRect { blur_hint: true, .. })));
+        assert!(!scene.iter().any(|c| matches!(
+            c,
+            SceneCommand::RoundedRect {
+                blur_hint: true,
+                ..
+            }
+        )));
 
         let ov = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
         let (card, _, cid) = ov.overview_cards[0];
         assert_eq!(cid, w1);
         let focus = shell.on_pointer_down(
-            Point { x: card.x + 10, y: card.y + 40 },
+            Point {
+                x: card.x + 10,
+                y: card.y + 40,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -341,11 +415,22 @@ mod tests {
         assert_eq!(first_id, "org.dl.files.desktop");
 
         // Dragging >= 10px scrolls without launching the touched app.
-        let start = Point { x: first_rect.x + 12, y: first_rect.y + 12 };
+        let start = Point {
+            x: first_rect.x + 12,
+            y: first_rect.y + 12,
+        };
         let _ = shell.on_pointer_down(start, wm.workspaces(), &all, wm.active_workspace(), &[]);
-        let _ = shell.on_pointer_move(Point { x: start.x, y: start.y - 120 }, &all);
+        let _ = shell.on_pointer_move(
+            Point {
+                x: start.x,
+                y: start.y - 120,
+            },
+            &all,
+        );
         let up = shell.on_pointer_up();
-        assert!(!up.iter().any(|a| matches!(a, ShellAction::LaunchApp { .. })));
+        assert!(!up
+            .iter()
+            .any(|a| matches!(a, ShellAction::LaunchApp { .. })));
         assert!(shell.mobile_scroll_y > 0);
 
         // Clean tap (< 10px) on a visible icon inside the work area launches the real app.
@@ -354,33 +439,47 @@ mod tests {
         let (tap_rect, tap_id) = r1
             .desktop_icons
             .iter()
-            .find(|(r, _)| work.contains(Point { x: r.x + 12, y: r.y + (r.height / 2) as i32 }))
+            .find(|(r, _)| {
+                work.contains(Point {
+                    x: r.x + 12,
+                    y: r.y + (r.height / 2) as i32,
+                })
+            })
             .cloned()
             .expect("visible icon after scroll");
-        let tp = Point { x: tap_rect.x + 12, y: tap_rect.y + (tap_rect.height / 2) as i32 };
+        let tp = Point {
+            x: tap_rect.x + 12,
+            y: tap_rect.y + (tap_rect.height / 2) as i32,
+        };
         let _ = shell.on_pointer_down(tp, wm.workspaces(), &all, wm.active_workspace(), &[]);
         let tap_up = shell.on_pointer_up();
         assert!(tap_up.contains(&ShellAction::LaunchApp { desktop_id: tap_id }));
 
         // Wheel scroll adjusts mobile_scroll_y cleanly.
         let prev = shell.mobile_scroll_y;
-        let _ = shell.on_scroll(Point { x: 100, y: 300 }, 80.0, &all, wm.active_workspace(), &[]);
+        let _ = shell.on_scroll(
+            Point { x: 100, y: 300 },
+            80.0,
+            &all,
+            wm.active_workspace(),
+            &[],
+        );
         assert!(shell.mobile_scroll_y > prev);
     }
 
     #[test]
     fn responsive_regions_never_overflow_across_all_ratios() {
         let outputs = [
-            (1584, 720, 240, Insets::new(0, 50, 0, 75)),  // 3168x1440 @ 2.0x w/ cutout
-            (1584, 720, 180, Insets::zero()),              // 2376x1080 @ 1.5x
-            (1584, 720, 120, Insets::zero()),              // 1584x720 @ 1.0x
-            (720, 1584, 240, Insets::new(48, 0, 24, 0)),   // 1440x3168 @ 2.0x portrait
-            (1280, 720, 180, Insets::zero()),              // 1920x1080 16:9
-            (1152, 720, 267, Insets::zero()),              // 2560x1600 16:10
-            (960, 720, 256, Insets::zero()),               // 2048x1536 4:3
-            (720, 720, 300, Insets::zero()),               // 1800x1800 1:1
-            (1720, 720, 240, Insets::zero()),              // 3440x1440 21.5:9
-            (480, 800, 120, Insets::zero()),               // narrow compact split
+            (1584, 720, 240, Insets::new(0, 50, 0, 75)), // 3168x1440 @ 2.0x w/ cutout
+            (1584, 720, 180, Insets::zero()),            // 2376x1080 @ 1.5x
+            (1584, 720, 120, Insets::zero()),            // 1584x720 @ 1.0x
+            (720, 1584, 240, Insets::new(48, 0, 24, 0)), // 1440x3168 @ 2.0x portrait
+            (1280, 720, 180, Insets::zero()),            // 1920x1080 16:9
+            (1152, 720, 267, Insets::zero()),            // 2560x1600 16:10
+            (960, 720, 256, Insets::zero()),             // 2048x1536 4:3
+            (720, 720, 300, Insets::zero()),             // 1800x1800 1:1
+            (1720, 720, 240, Insets::zero()),            // 3440x1440 21.5:9
+            (480, 800, 120, Insets::zero()),             // narrow compact split
         ];
         let mut apps = sample_apps();
         for i in 0..10 {
@@ -410,11 +509,20 @@ mod tests {
             }
             let safe = output.usable_bounds();
             let r = shell.compute_regions(wm.workspaces(), &[], wm.active_workspace());
-            assert!(r.top_bar.x >= safe.x && r.top_bar.right() <= safe.right(), "{lw}x{lh} top_bar");
-            assert!(r.dock.x >= safe.x && r.dock.right() <= safe.right(), "{lw}x{lh} dock overflow");
+            assert!(
+                r.top_bar.x >= safe.x && r.top_bar.right() <= safe.right(),
+                "{lw}x{lh} top_bar"
+            );
+            assert!(
+                r.dock.x >= safe.x && r.dock.right() <= safe.right(),
+                "{lw}x{lh} dock overflow"
+            );
             assert!(r.dock.bottom() <= safe.bottom(), "{lw}x{lh} dock bottom");
             for (slot, _) in &r.dock_slots {
-                assert!(slot.x >= r.dock.x && slot.right() <= r.dock.right(), "{lw}x{lh} slot overflow");
+                assert!(
+                    slot.x >= r.dock.x && slot.right() <= r.dock.right(),
+                    "{lw}x{lh} slot overflow"
+                );
             }
             assert!(
                 r.btn_system_menu.right() <= r.btn_notifications.x,
@@ -435,13 +543,26 @@ mod tests {
             } else if safe.width < 720 {
                 assert_eq!(r.top_bar.height, TOP_BAR_HEIGHT_COMPACT);
             }
-            let scene = SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
+            let scene =
+                SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
             assert!(
-                scene.iter().any(|c| matches!(c, SceneCommand::GlassBackdrop { surface: GlassSurface::Dock, .. })),
+                scene.iter().any(|c| matches!(
+                    c,
+                    SceneCommand::GlassBackdrop {
+                        surface: GlassSurface::Dock,
+                        ..
+                    }
+                )),
                 "{lw}x{lh} missing dock glass backdrop"
             );
             assert!(
-                scene.iter().any(|c| matches!(c, SceneCommand::GlassBackdrop { surface: GlassSurface::TopBar, .. })),
+                scene.iter().any(|c| matches!(
+                    c,
+                    SceneCommand::GlassBackdrop {
+                        surface: GlassSurface::TopBar,
+                        ..
+                    }
+                )),
                 "{lw}x{lh} missing topbar glass backdrop"
             );
         }
@@ -481,7 +602,10 @@ mod tests {
         let r = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
         let (files_rect, _) = r.dock_slots[0].clone();
         let act = shell.on_pointer_down(
-            Point { x: files_rect.x + 10, y: files_rect.y + 10 },
+            Point {
+                x: files_rect.x + 10,
+                y: files_rect.y + 10,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -491,7 +615,10 @@ mod tests {
 
         // Top-left logo opens System Menu; toggling clock widget updates state.
         let _ = shell.on_pointer_down(
-            Point { x: r.btn_system_menu.x + 8, y: r.btn_system_menu.y + 10 },
+            Point {
+                x: r.btn_system_menu.x + 8,
+                y: r.btn_system_menu.y + 10,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -502,7 +629,10 @@ mod tests {
         let sm = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
         let clock_row = sm.system_menu_items[3].0;
         let _ = shell.on_pointer_down(
-            Point { x: clock_row.x + 16, y: clock_row.y + 10 },
+            Point {
+                x: clock_row.x + 16,
+                y: clock_row.y + 10,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -522,7 +652,10 @@ mod tests {
         let qr = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
         let slider = qr.qs_brightness_slider.expect("brightness slider");
         let _ = shell.on_pointer_down(
-            Point { x: slider.x + 28, y: slider.y + 12 },
+            Point {
+                x: slider.x + 28,
+                y: slider.y + 12,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
@@ -530,7 +663,8 @@ mod tests {
         );
         assert!(shell.quick_settings.screen_brightness_pct <= 35);
         let _ = shell.on_pointer_up();
-        let dim_scene = SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
+        let dim_scene =
+            SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
         assert!(dim_scene.iter().any(|c| matches!(c, SceneCommand::RoundedRect { color, .. } if color.r == 0 && color.g == 0 && color.b == 0 && color.a > 100)));
 
         // Launcher on wide desktop (>=900px) exposes live Workspaces column + New Workspace.
@@ -540,13 +674,18 @@ mod tests {
         assert!(lr.launcher_ws_add.is_some());
         let add_btn = lr.launcher_ws_add.unwrap();
         let add_act = shell.on_pointer_down(
-            Point { x: add_btn.x + 12, y: add_btn.y + 12 },
+            Point {
+                x: add_btn.x + 12,
+                y: add_btn.y + 12,
+            },
             wm.workspaces(),
             &all,
             wm.active_workspace(),
             &[w1],
         );
-        assert!(add_act.iter().any(|a| matches!(a, ShellAction::AddWorkspace { .. })));
+        assert!(add_act
+            .iter()
+            .any(|a| matches!(a, ShellAction::AddWorkspace { .. })));
 
         // Unread notification badge clears upon opening Quick Settings without deleting history.
         shell.mode = ShellMode::Desktop;
@@ -576,35 +715,75 @@ mod tests {
         let wm = WindowManager::new();
         let w1 = {
             let mut m = WindowManager::new();
-            let id = m.create_window(WindowRole::Toplevel, "org.dl.settings.desktop", "Settings", Rect::new(40, 60, 900, 500));
+            let id = m.create_window(
+                WindowRole::Toplevel,
+                "org.dl.settings.desktop",
+                "Settings",
+                Rect::new(40, 60, 900, 500),
+            );
             m.map_window(id).unwrap();
             m.focus_window(id).unwrap();
             m.window(id).unwrap().clone()
         };
         let r = shell.compute_regions(wm.workspaces(), &[w1.clone()], wm.active_workspace());
-        assert!(r.top_bar.height >= 38, "top bar must enclose notch height: {}", r.top_bar.height);
-        assert!(r.btn_system_menu.right() <= notch.x, "left cluster must stay left of notch");
-        assert!(r.btn_quick_settings.x >= notch.right(), "right cluster must stay right of notch");
+        assert!(
+            r.top_bar.height >= 38,
+            "top bar must enclose notch height: {}",
+            r.top_bar.height
+        );
+        assert!(
+            r.btn_system_menu.right() <= notch.x,
+            "left cluster must stay left of notch"
+        );
+        assert!(
+            r.btn_quick_settings.x >= notch.right(),
+            "right cluster must stay right of notch"
+        );
         if let Some(lr) = r.btn_launcher_top {
-            assert!(lr.x >= notch.right(), "launcher icon must stay right of notch");
+            assert!(
+                lr.x >= notch.right(),
+                "launcher icon must stay right of notch"
+            );
         }
 
-        let scene = SceneBuilder::build(&shell, wm.workspaces(), &[w1.clone()], wm.active_workspace(), &[w1.id]);
+        let scene = SceneBuilder::build(
+            &shell,
+            wm.workspaces(),
+            &[w1.clone()],
+            wm.active_workspace(),
+            &[w1.id],
+        );
         // Focused app name in Top Bar and Window Titlebar must be bold; clock must be regular.
         let top_app_bold = scene.iter().find_map(|c| match c {
-            SceneCommand::Text { text, bold, rect, .. } if text == "Settings" && rect.y == r.top_bar.y => Some(*bold),
+            SceneCommand::Text {
+                text, bold, rect, ..
+            } if text == "Settings" && rect.y == r.top_bar.y => Some(*bold),
             _ => None,
         });
-        assert_eq!(top_app_bold, Some(true), "Top Bar active app name must be bold");
+        assert_eq!(
+            top_app_bold,
+            Some(true),
+            "Top Bar active app name must be bold"
+        );
         let win_title_bold = scene.iter().find_map(|c| match c {
-            SceneCommand::Text { text, bold, rect, .. } if text == "Settings" && rect.y > r.top_bar.bottom() => Some(*bold),
+            SceneCommand::Text {
+                text, bold, rect, ..
+            } if text == "Settings" && rect.y > r.top_bar.bottom() => Some(*bold),
             _ => None,
         });
-        assert_eq!(win_title_bold, Some(true), "Window titlebar title must be bold");
+        assert_eq!(
+            win_title_bold,
+            Some(true),
+            "Window titlebar title must be bold"
+        );
         let clock_bold = scene.iter().find_map(|c| match c {
             SceneCommand::Text { text, bold, .. } if text.contains("12:35") => Some(*bold),
             _ => None,
         });
-        assert_eq!(clock_bold, Some(false), "Top Bar clock must be regular weight");
+        assert_eq!(
+            clock_bold,
+            Some(false),
+            "Top Bar clock must be regular weight"
+        );
     }
 }

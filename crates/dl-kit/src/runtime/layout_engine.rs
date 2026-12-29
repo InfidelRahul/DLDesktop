@@ -19,14 +19,29 @@ pub struct LayoutConstraints {
 }
 
 impl LayoutConstraints {
-    pub const UNBOUNDED: Self = Self { min_w: 0, max_w: u32::MAX / 2, min_h: 0, max_h: u32::MAX / 2 };
+    pub const UNBOUNDED: Self = Self {
+        min_w: 0,
+        max_w: u32::MAX / 2,
+        min_h: 0,
+        max_h: u32::MAX / 2,
+    };
 
     pub fn tight(size: Size) -> Self {
-        Self { min_w: size.width, max_w: size.width, min_h: size.height, max_h: size.height }
+        Self {
+            min_w: size.width,
+            max_w: size.width,
+            min_h: size.height,
+            max_h: size.height,
+        }
     }
 
     pub fn loose(size: Size) -> Self {
-        Self { min_w: 0, max_w: size.width, min_h: 0, max_h: size.height }
+        Self {
+            min_w: 0,
+            max_w: size.width,
+            min_h: 0,
+            max_h: size.height,
+        }
     }
 
     pub fn clamp(self, w: u32, h: u32) -> Size {
@@ -57,11 +72,17 @@ pub struct MeasureResult {
 
 impl MeasureResult {
     pub const fn new(w: u32, h: u32) -> Self {
-        Self { size: Size::new(w, h), baseline: None }
+        Self {
+            size: Size::new(w, h),
+            baseline: None,
+        }
     }
 
     pub const fn with_baseline(w: u32, h: u32, baseline: u32) -> Self {
-        Self { size: Size::new(w, h), baseline: Some(baseline) }
+        Self {
+            size: Size::new(w, h),
+            baseline: Some(baseline),
+        }
     }
 }
 
@@ -72,7 +93,10 @@ pub enum LengthSpec {
     Hug,
     Fixed(u32),
     Grow(f32),
-    MinMax { min: u32, max: u32 },
+    MinMax {
+        min: u32,
+        max: u32,
+    },
 }
 
 /// Constraint priority (`0..=1000`, where `1000` is required).
@@ -170,7 +194,12 @@ impl LayoutStyle {
         }
         .min(base.max_h)
         .max(min_h);
-        LayoutConstraints { min_w, max_w, min_h, max_h }
+        LayoutConstraints {
+            min_w,
+            max_w,
+            min_h,
+            max_h,
+        }
     }
 }
 
@@ -190,8 +219,16 @@ pub struct StackChildSpec {
 /// Constraint conflict or layout anomaly detected during measure/arrange.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutDiagnosticKind {
-    MinExceedsMax { axis: Axis, min: u32, max: u32 },
-    CompressionOverflow { container_main: u32, required_main: u32, deficit: u32 },
+    MinExceedsMax {
+        axis: Axis,
+        min: u32,
+        max: u32,
+    },
+    CompressionOverflow {
+        container_main: u32,
+        required_main: u32,
+        deficit: u32,
+    },
     ZeroSizeVisible,
 }
 
@@ -206,20 +243,38 @@ pub fn diagnose_style(style: &LayoutStyle) -> Vec<LayoutDiagnostic> {
     let mut out = Vec::new();
     if style.min_w > style.max_w {
         out.push(LayoutDiagnostic {
-            kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Horizontal, min: style.min_w, max: style.max_w },
-            message: format!("horizontal min_w ({}) exceeds max_w ({})", style.min_w, style.max_w),
+            kind: LayoutDiagnosticKind::MinExceedsMax {
+                axis: Axis::Horizontal,
+                min: style.min_w,
+                max: style.max_w,
+            },
+            message: format!(
+                "horizontal min_w ({}) exceeds max_w ({})",
+                style.min_w, style.max_w
+            ),
         });
     }
     if style.min_h > style.max_h {
         out.push(LayoutDiagnostic {
-            kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Vertical, min: style.min_h, max: style.max_h },
-            message: format!("vertical min_h ({}) exceeds max_h ({})", style.min_h, style.max_h),
+            kind: LayoutDiagnosticKind::MinExceedsMax {
+                axis: Axis::Vertical,
+                min: style.min_h,
+                max: style.max_h,
+            },
+            message: format!(
+                "vertical min_h ({}) exceeds max_h ({})",
+                style.min_h, style.max_h
+            ),
         });
     }
     if let LengthSpec::MinMax { min, max } = style.width {
         if min > max {
             out.push(LayoutDiagnostic {
-                kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Horizontal, min, max },
+                kind: LayoutDiagnosticKind::MinExceedsMax {
+                    axis: Axis::Horizontal,
+                    min,
+                    max,
+                },
                 message: format!("width MinMax min ({min}) exceeds max ({max})"),
             });
         }
@@ -227,7 +282,11 @@ pub fn diagnose_style(style: &LayoutStyle) -> Vec<LayoutDiagnostic> {
     if let LengthSpec::MinMax { min, max } = style.height {
         if min > max {
             out.push(LayoutDiagnostic {
-                kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Vertical, min, max },
+                kind: LayoutDiagnosticKind::MinExceedsMax {
+                    axis: Axis::Vertical,
+                    min,
+                    max,
+                },
                 message: format!("height MinMax min ({min}) exceeds max ({max})"),
             });
         }
@@ -246,7 +305,15 @@ pub fn solve_stack_diagnosed(
     direction: TextDirection,
     children: &[StackChildSpec],
 ) -> (Vec<Rect>, Vec<LayoutDiagnostic>) {
-    let rects = solve_stack(bounds, axis, gap, main_align, cross_align, direction, children);
+    let rects = solve_stack(
+        bounds,
+        axis,
+        gap,
+        main_align,
+        cross_align,
+        direction,
+        children,
+    );
     let mut diags = Vec::new();
     if !children.is_empty() {
         let total_gap = gap.saturating_mul(children.len().saturating_sub(1) as u32);
@@ -338,7 +405,11 @@ pub fn solve_stack(
         .collect();
 
     let total_margins: u32 = margin_mains.iter().sum();
-    let used: u32 = main_sizes.iter().sum::<u32>().saturating_add(total_margins).saturating_add(total_gap);
+    let used: u32 = main_sizes
+        .iter()
+        .sum::<u32>()
+        .saturating_add(total_margins)
+        .saturating_add(total_gap);
 
     if used < container_main {
         let extra = container_main - used;
@@ -350,7 +421,9 @@ pub fn solve_stack(
             })
             .sum();
         if grow_weight > 0.0 {
-            let last_grow = children.iter().rposition(|c| matches!(c.main_spec, LengthSpec::Grow(w) if w > 0.0));
+            let last_grow = children
+                .iter()
+                .rposition(|c| matches!(c.main_spec, LengthSpec::Grow(w) if w > 0.0));
             let mut allocated = 0u32;
             for (i, c) in children.iter().enumerate() {
                 if let LengthSpec::Grow(w) = c.main_spec {
@@ -384,7 +457,11 @@ pub fn solve_stack(
         }
     }
 
-    let final_used: u32 = main_sizes.iter().sum::<u32>().saturating_add(total_margins).saturating_add(total_gap);
+    let final_used: u32 = main_sizes
+        .iter()
+        .sum::<u32>()
+        .saturating_add(total_margins)
+        .saturating_add(total_gap);
     let slack = container_main.saturating_sub(final_used);
 
     let (lead, between_extra) = match main_align {
@@ -417,7 +494,8 @@ pub fn solve_stack(
             Axis::Horizontal => (c.margin.left, c.margin.right, c.margin.top, c.margin.bottom),
             Axis::Vertical => (c.margin.top, c.margin.bottom, c.margin.left, c.margin.right),
         };
-        let avail_cross = container_cross.saturating_sub(m_cross_lead.saturating_add(m_cross_trail));
+        let avail_cross =
+            container_cross.saturating_sub(m_cross_lead.saturating_add(m_cross_trail));
         let intr_cross = match axis {
             Axis::Horizontal => c.measured.size.height,
             Axis::Vertical => c.measured.size.width,
@@ -430,8 +508,14 @@ pub fn solve_stack(
         };
         let cross_pos = match cross_align {
             CrossAlign::Start | CrossAlign::Stretch => m_cross_lead as i32,
-            CrossAlign::Center => m_cross_lead as i32 + ((avail_cross.saturating_sub(cross_len)) / 2) as i32,
-            CrossAlign::End => (container_cross.saturating_sub(m_cross_trail).saturating_sub(cross_len)) as i32,
+            CrossAlign::Center => {
+                m_cross_lead as i32 + ((avail_cross.saturating_sub(cross_len)) / 2) as i32
+            }
+            CrossAlign::End => {
+                (container_cross
+                    .saturating_sub(m_cross_trail)
+                    .saturating_sub(cross_len)) as i32
+            }
             CrossAlign::Baseline => {
                 if let Some(bl) = c.measured.baseline {
                     m_cross_lead as i32 + max_baseline.saturating_sub(bl) as i32
@@ -486,7 +570,11 @@ pub fn solve_grid(
     let mut out = Vec::with_capacity(count);
     for idx in 0..count {
         let raw_c = idx % resolved_cols;
-        let c = if direction.is_rtl() { resolved_cols - 1 - raw_c } else { raw_c } as u32;
+        let c = if direction.is_rtl() {
+            resolved_cols - 1 - raw_c
+        } else {
+            raw_c
+        } as u32;
         let r = (idx / resolved_cols) as u32;
         let x = bounds.x + (c * (cell_w + gap)) as i32;
         let y = bounds.y + (r * (item_h + gap)) as i32;
@@ -535,23 +623,63 @@ mod tests {
             },
         ];
         // Normal grow: 120 + 170 + 10 = 300
-        let r = solve_stack(bounds, Axis::Horizontal, 10, MainAlign::Start, CrossAlign::Baseline, TextDirection::Ltr, &children);
+        let r = solve_stack(
+            bounds,
+            Axis::Horizontal,
+            10,
+            MainAlign::Start,
+            CrossAlign::Baseline,
+            TextDirection::Ltr,
+            &children,
+        );
         assert_eq!(r[0].width, 120);
         assert_eq!(r[1].width, 170);
         assert_eq!(r[0].y + 18, r[1].y + 24); // baseline aligned
 
         // Overflow compression: low-priority child shrinks before required child.
         let tight = Rect::new(0, 0, 180, 60);
-        let rc = solve_stack(tight, Axis::Horizontal, 10, MainAlign::Start, CrossAlign::Start, TextDirection::Ltr, &children);
+        let rc = solve_stack(
+            tight,
+            Axis::Horizontal,
+            10,
+            MainAlign::Start,
+            CrossAlign::Start,
+            TextDirection::Ltr,
+            &children,
+        );
         assert_eq!(rc[0].width, 50);
         assert_eq!(rc[1].width, 120);
 
         // RTL flips horizontal order cleanly.
-        let rtl = solve_stack(bounds, Axis::Horizontal, 10, MainAlign::Start, CrossAlign::Start, TextDirection::Rtl, &children);
+        let rtl = solve_stack(
+            bounds,
+            Axis::Horizontal,
+            10,
+            MainAlign::Start,
+            CrossAlign::Start,
+            TextDirection::Rtl,
+            &children,
+        );
         assert!(rtl[0].x > rtl[1].x);
 
-        let g_ltr = solve_grid(Rect::new(0, 0, 400, 200), 2, 100, 40, 10, 2, TextDirection::Ltr);
-        let g_rtl = solve_grid(Rect::new(0, 0, 400, 200), 2, 100, 40, 10, 2, TextDirection::Rtl);
+        let g_ltr = solve_grid(
+            Rect::new(0, 0, 400, 200),
+            2,
+            100,
+            40,
+            10,
+            2,
+            TextDirection::Ltr,
+        );
+        let g_rtl = solve_grid(
+            Rect::new(0, 0, 400, 200),
+            2,
+            100,
+            40,
+            10,
+            2,
+            TextDirection::Rtl,
+        );
         assert!(g_ltr[0].x < g_ltr[1].x);
         assert!(g_rtl[0].x > g_rtl[1].x);
     }

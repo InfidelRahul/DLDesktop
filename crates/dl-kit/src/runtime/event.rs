@@ -13,7 +13,12 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
-    pub const NONE: Self = Self { ctrl: false, alt: false, shift: false, meta: false };
+    pub const NONE: Self = Self {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        meta: false,
+    };
 
     pub fn is_empty(self) -> bool {
         !self.ctrl && !self.alt && !self.shift && !self.meta
@@ -100,18 +105,34 @@ pub enum A11yAction {
 /// Input-method composition event payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImeEvent {
-    Preedit { text: String, cursor_start: usize, cursor_end: usize },
+    Preedit {
+        text: String,
+        cursor_start: usize,
+        cursor_end: usize,
+    },
     Commit(String),
-    DeleteSurrounding { before_chars: usize, after_chars: usize },
+    DeleteSurrounding {
+        before_chars: usize,
+        after_chars: usize,
+    },
     Cancel,
 }
 
 /// Drag-and-drop payload event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DragEvent {
-    Enter { pos: Point, mime_type: String },
-    Motion { pos: Point },
-    Drop { pos: Point, mime_type: String, payload: String },
+    Enter {
+        pos: Point,
+        mime_type: String,
+    },
+    Motion {
+        pos: Point,
+    },
+    Drop {
+        pos: Point,
+        mime_type: String,
+        payload: String,
+    },
     Leave,
 }
 
@@ -208,14 +229,21 @@ impl UiEvent {
             | Self::TouchUp { pos, .. }
             | Self::StylusInput { pos, .. }
             | Self::Scroll { pos, .. } => Some(*pos),
-            Self::Drag(DragEvent::Enter { pos, .. } | DragEvent::Motion { pos } | DragEvent::Drop { pos, .. }) => Some(*pos),
+            Self::Drag(
+                DragEvent::Enter { pos, .. }
+                | DragEvent::Motion { pos }
+                | DragEvent::Drop { pos, .. },
+            ) => Some(*pos),
             Self::Gesture(GesturePayload::Pinch { center, .. }) => Some(*center),
             _ => None,
         }
     }
 
     pub fn is_keyboard(&self) -> bool {
-        matches!(self, Self::KeyDown { .. } | Self::KeyUp { .. } | Self::Ime(_))
+        matches!(
+            self,
+            Self::KeyDown { .. } | Self::KeyUp { .. } | Self::Ime(_)
+        )
     }
 
     pub fn is_pointer_or_touch(&self) -> bool {
@@ -279,53 +307,230 @@ pub mod keycode {
     /// Fallback US-layout evdev-to-printable-char decoder when no XKB keymap is bound.
     pub fn evdev_to_char(code: u32, shift: bool) -> Option<char> {
         let ch = match (code, shift) {
-            (2, false) => '1', (2, true) => '!',
-            (3, false) => '2', (3, true) => '@',
-            (4, false) => '3', (4, true) => '#',
-            (5, false) => '4', (5, true) => '$',
-            (6, false) => '5', (6, true) => '%',
-            (7, false) => '6', (7, true) => '^',
-            (8, false) => '7', (8, true) => '&',
-            (9, false) => '8', (9, true) => '*',
-            (10, false) => '9', (10, true) => '(',
-            (11, false) => '0', (11, true) => ')',
-            (12, false) => '-', (12, true) => '_',
-            (13, false) => '=', (13, true) => '+',
-            (16, s) => if s { 'Q' } else { 'q' },
-            (17, s) => if s { 'W' } else { 'w' },
-            (18, s) => if s { 'E' } else { 'e' },
-            (19, s) => if s { 'R' } else { 'r' },
-            (20, s) => if s { 'T' } else { 't' },
-            (21, s) => if s { 'Y' } else { 'y' },
-            (22, s) => if s { 'U' } else { 'u' },
-            (23, s) => if s { 'I' } else { 'i' },
-            (24, s) => if s { 'O' } else { 'o' },
-            (25, s) => if s { 'P' } else { 'p' },
-            (26, false) => '[', (26, true) => '{',
-            (27, false) => ']', (27, true) => '}',
-            (30, s) => if s { 'A' } else { 'a' },
-            (31, s) => if s { 'S' } else { 's' },
-            (32, s) => if s { 'D' } else { 'd' },
-            (33, s) => if s { 'F' } else { 'f' },
-            (34, s) => if s { 'G' } else { 'g' },
-            (35, s) => if s { 'H' } else { 'h' },
-            (36, s) => if s { 'J' } else { 'j' },
-            (37, s) => if s { 'K' } else { 'k' },
-            (38, s) => if s { 'L' } else { 'l' },
-            (39, false) => ';', (39, true) => ':',
-            (40, false) => '\'', (40, true) => '"',
-            (41, false) => '`', (41, true) => '~',
-            (43, false) => '\\', (43, true) => '|',
-            (44, s) => if s { 'Z' } else { 'z' },
-            (45, s) => if s { 'X' } else { 'x' },
-            (46, s) => if s { 'C' } else { 'c' },
-            (47, s) => if s { 'V' } else { 'v' },
-            (48, s) => if s { 'B' } else { 'b' },
-            (49, s) => if s { 'N' } else { 'n' },
-            (50, s) => if s { 'M' } else { 'm' },
-            (51, false) => ',', (51, true) => '<',
-            (52, false) => '.', (52, true) => '>',
-            (53, false) => '/', (53, true) => '?',
+            (2, false) => '1',
+            (2, true) => '!',
+            (3, false) => '2',
+            (3, true) => '@',
+            (4, false) => '3',
+            (4, true) => '#',
+            (5, false) => '4',
+            (5, true) => '$',
+            (6, false) => '5',
+            (6, true) => '%',
+            (7, false) => '6',
+            (7, true) => '^',
+            (8, false) => '7',
+            (8, true) => '&',
+            (9, false) => '8',
+            (9, true) => '*',
+            (10, false) => '9',
+            (10, true) => '(',
+            (11, false) => '0',
+            (11, true) => ')',
+            (12, false) => '-',
+            (12, true) => '_',
+            (13, false) => '=',
+            (13, true) => '+',
+            (16, s) => {
+                if s {
+                    'Q'
+                } else {
+                    'q'
+                }
+            }
+            (17, s) => {
+                if s {
+                    'W'
+                } else {
+                    'w'
+                }
+            }
+            (18, s) => {
+                if s {
+                    'E'
+                } else {
+                    'e'
+                }
+            }
+            (19, s) => {
+                if s {
+                    'R'
+                } else {
+                    'r'
+                }
+            }
+            (20, s) => {
+                if s {
+                    'T'
+                } else {
+                    't'
+                }
+            }
+            (21, s) => {
+                if s {
+                    'Y'
+                } else {
+                    'y'
+                }
+            }
+            (22, s) => {
+                if s {
+                    'U'
+                } else {
+                    'u'
+                }
+            }
+            (23, s) => {
+                if s {
+                    'I'
+                } else {
+                    'i'
+                }
+            }
+            (24, s) => {
+                if s {
+                    'O'
+                } else {
+                    'o'
+                }
+            }
+            (25, s) => {
+                if s {
+                    'P'
+                } else {
+                    'p'
+                }
+            }
+            (26, false) => '[',
+            (26, true) => '{',
+            (27, false) => ']',
+            (27, true) => '}',
+            (30, s) => {
+                if s {
+                    'A'
+                } else {
+                    'a'
+                }
+            }
+            (31, s) => {
+                if s {
+                    'S'
+                } else {
+                    's'
+                }
+            }
+            (32, s) => {
+                if s {
+                    'D'
+                } else {
+                    'd'
+                }
+            }
+            (33, s) => {
+                if s {
+                    'F'
+                } else {
+                    'f'
+                }
+            }
+            (34, s) => {
+                if s {
+                    'G'
+                } else {
+                    'g'
+                }
+            }
+            (35, s) => {
+                if s {
+                    'H'
+                } else {
+                    'h'
+                }
+            }
+            (36, s) => {
+                if s {
+                    'J'
+                } else {
+                    'j'
+                }
+            }
+            (37, s) => {
+                if s {
+                    'K'
+                } else {
+                    'k'
+                }
+            }
+            (38, s) => {
+                if s {
+                    'L'
+                } else {
+                    'l'
+                }
+            }
+            (39, false) => ';',
+            (39, true) => ':',
+            (40, false) => '\'',
+            (40, true) => '"',
+            (41, false) => '`',
+            (41, true) => '~',
+            (43, false) => '\\',
+            (43, true) => '|',
+            (44, s) => {
+                if s {
+                    'Z'
+                } else {
+                    'z'
+                }
+            }
+            (45, s) => {
+                if s {
+                    'X'
+                } else {
+                    'x'
+                }
+            }
+            (46, s) => {
+                if s {
+                    'C'
+                } else {
+                    'c'
+                }
+            }
+            (47, s) => {
+                if s {
+                    'V'
+                } else {
+                    'v'
+                }
+            }
+            (48, s) => {
+                if s {
+                    'B'
+                } else {
+                    'b'
+                }
+            }
+            (49, s) => {
+                if s {
+                    'N'
+                } else {
+                    'n'
+                }
+            }
+            (50, s) => {
+                if s {
+                    'M'
+                } else {
+                    'm'
+                }
+            }
+            (51, false) => ',',
+            (51, true) => '<',
+            (52, false) => '.',
+            (52, true) => '>',
+            (53, false) => '/',
+            (53, true) => '?',
             (57, _) => ' ',
             _ => return None,
         };

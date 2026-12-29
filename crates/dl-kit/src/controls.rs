@@ -56,24 +56,48 @@ pub fn draw_button_variant(
             (b, b.on_color(), None)
         }
         ButtonVariant::Secondary => (
-            if state.pressed || state.hovered { theme.control_hover } else { theme.control_bg },
+            if state.pressed || state.hovered {
+                theme.control_hover
+            } else {
+                theme.control_bg
+            },
             theme.tokens.text_primary,
             Some(theme.divider),
         ),
         ButtonVariant::Tertiary => (
-            if state.pressed || state.hovered { theme.control_bg } else { ColorRgba::rgba(0, 0, 0, 0) },
+            if state.pressed || state.hovered {
+                theme.control_bg
+            } else {
+                ColorRgba::rgba(0, 0, 0, 0)
+            },
             theme.tokens.accent,
             None,
         ),
         ButtonVariant::Destructive => {
             let red = ColorRgba::rgb(220, 62, 62);
-            let b = if state.pressed { red.scale_brightness(0.84) } else { red };
+            let b = if state.pressed {
+                red.scale_brightness(0.84)
+            } else {
+                red
+            };
             (b, ColorRgba::rgb(255, 255, 255), None)
         }
     };
-    let bg = if state.disabled { bg.with_alpha(bg.a / 2) } else { bg };
-    let fg = if state.disabled { theme.tokens.text_tertiary } else { fg };
-    let border = if state.focused { Some(theme.tokens.accent) } else { border };
+    let bg = if state.disabled {
+        bg.with_alpha(bg.a / 2)
+    } else {
+        bg
+    };
+    let fg = if state.disabled {
+        theme.tokens.text_tertiary
+    } else {
+        fg
+    };
+    let border = if state.focused {
+        Some(theme.tokens.accent)
+    } else {
+        border
+    };
     if bg.a > 0 || border.is_some() {
         canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, bg, border);
     }
@@ -127,7 +151,11 @@ pub fn draw_icon_button(
     } else {
         theme.tokens.text_primary
     };
-    let border = if state.focused { Some(theme.tokens.accent) } else { Some(theme.divider) };
+    let border = if state.focused {
+        Some(theme.tokens.accent)
+    } else {
+        Some(theme.divider)
+    };
     canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, bg, border);
     let id = (rect.width.min(rect.height) * 52 / 100).clamp(12, 22);
     let ix = rect.x + ((rect.width.saturating_sub(id)) / 2) as i32;
@@ -144,10 +172,30 @@ pub fn draw_split_button(
     theme: &KitTheme,
 ) -> (Rect, Rect) {
     let drop_w = 28u32.min(rect.width / 3);
-    let main_r = Rect::new(rect.x, rect.y, rect.width.saturating_sub(drop_w + 1), rect.height);
+    let main_r = Rect::new(
+        rect.x,
+        rect.y,
+        rect.width.saturating_sub(drop_w + 1),
+        rect.height,
+    );
     let drop_r = Rect::new(main_r.right() + 1, rect.y, drop_w, rect.height);
-    draw_button_variant(canvas, main_r, label, None, variant, false, WidgetState::default(), theme);
-    draw_icon_button(canvas, drop_r, BootstrapIcon::ChevronRight, WidgetState::default(), theme);
+    draw_button_variant(
+        canvas,
+        main_r,
+        label,
+        None,
+        variant,
+        false,
+        WidgetState::default(),
+        theme,
+    );
+    draw_icon_button(
+        canvas,
+        drop_r,
+        BootstrapIcon::ChevronRight,
+        WidgetState::default(),
+        theme,
+    );
     (main_r, drop_r)
 }
 
@@ -175,7 +223,11 @@ pub fn draw_checkbox_tristate(
     let bx = rect.x + 2;
     let by = rect.y + ((rect.height.saturating_sub(box_d)) / 2) as i32;
     let active = !matches!(check_state, CheckState::Unchecked);
-    let fill = if active { theme.tokens.accent } else { theme.control_bg };
+    let fill = if active {
+        theme.tokens.accent
+    } else {
+        theme.control_bg
+    };
     let border = if state.focused {
         Some(theme.tokens.accent)
     } else if active {
@@ -183,14 +235,21 @@ pub fn draw_checkbox_tristate(
     } else {
         Some(theme.divider)
     };
-    canvas.fill_rounded_rect(sr(Rect::new(bx, by, box_d, box_d), s), 6.0 * sf, fill, border);
+    canvas.fill_rounded_rect(
+        sr(Rect::new(bx, by, box_d, box_d), s),
+        6.0 * sf,
+        fill,
+        border,
+    );
     match check_state {
-        CheckState::Checked => crate::icon_system::draw_bootstrap_compat(canvas, 
+        CheckState::Checked => crate::icon_system::draw_bootstrap_compat(
+            canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
             theme.tokens.accent.on_color(),
         ),
-        CheckState::Indeterminate => crate::icon_system::draw_bootstrap_compat(canvas, 
+        CheckState::Indeterminate => crate::icon_system::draw_bootstrap_compat(
+            canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Dash,
             theme.tokens.accent.on_color(),
@@ -203,7 +262,11 @@ pub fn draw_checkbox_tristate(
         (bx + box_d as i32 + 10) * s,
         ly,
         label,
-        if state.disabled { theme.tokens.text_tertiary } else { theme.tokens.text_primary },
+        if state.disabled {
+            theme.tokens.text_tertiary
+        } else {
+            theme.tokens.text_primary
+        },
         FontFace::Sans,
         12.5 * sf,
         Some(rect.width.saturating_sub(box_d + 16) * s as u32),
@@ -222,33 +285,78 @@ pub fn draw_switch_row(
     let sf = s as f32;
     let sw_w = 42u32;
     let sw_h = 24u32;
-    let sw_r = Rect::new(rect.right() - sw_w as i32, rect.y + ((rect.height.saturating_sub(sw_h)) / 2) as i32, sw_w, sw_h);
+    let sw_r = Rect::new(
+        rect.right() - sw_w as i32,
+        rect.y + ((rect.height.saturating_sub(sw_h)) / 2) as i32,
+        sw_w,
+        sw_h,
+    );
     let text_w = rect.width.saturating_sub(sw_w + 16);
     if let Some(desc) = description {
-        canvas.draw_text_ttf(rect.x * s, (rect.y + 5) * s, label, theme.tokens.text_primary, FontFace::SansBold, 12.5 * sf, Some(text_w * s as u32));
-        canvas.draw_text_ttf(rect.x * s, (rect.y + 23) * s, desc, theme.tokens.text_secondary, FontFace::Sans, 11.0 * sf, Some(text_w * s as u32));
+        canvas.draw_text_ttf(
+            rect.x * s,
+            (rect.y + 5) * s,
+            label,
+            theme.tokens.text_primary,
+            FontFace::SansBold,
+            12.5 * sf,
+            Some(text_w * s as u32),
+        );
+        canvas.draw_text_ttf(
+            rect.x * s,
+            (rect.y + 23) * s,
+            desc,
+            theme.tokens.text_secondary,
+            FontFace::Sans,
+            11.0 * sf,
+            Some(text_w * s as u32),
+        );
     } else {
         let atlas = FontAtlas::for_face(FontFace::SansBold);
         let ty = atlas.centered_text_y(rect.y * s, rect.height * s as u32, 12.5 * sf);
-        canvas.draw_text_ttf(rect.x * s, ty, label, theme.tokens.text_primary, FontFace::SansBold, 12.5 * sf, Some(text_w * s as u32));
+        canvas.draw_text_ttf(
+            rect.x * s,
+            ty,
+            label,
+            theme.tokens.text_primary,
+            FontFace::SansBold,
+            12.5 * sf,
+            Some(text_w * s as u32),
+        );
     }
     crate::widgets::draw_switch(canvas, sw_r, on, theme);
     sw_r
 }
 
 /// Range slider (`start..=end` normalized `0.0..=1.0`).
-pub fn draw_range_slider(canvas: &mut Canvas, track_area: Rect, start: f32, end: f32, theme: &KitTheme) {
+pub fn draw_range_slider(
+    canvas: &mut Canvas,
+    track_area: Rect,
+    start: f32,
+    end: f32,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
     let a = start.clamp(0.0, 1.0);
     let b = end.clamp(a, 1.0);
     let th = 4u32;
     let ty = track_area.y + ((track_area.height.saturating_sub(th)) / 2) as i32;
-    canvas.fill_rounded_rect(sr(Rect::new(track_area.x, ty, track_area.width, th), s), 2.0 * sf, theme.track_off, None);
+    canvas.fill_rounded_rect(
+        sr(Rect::new(track_area.x, ty, track_area.width, th), s),
+        2.0 * sf,
+        theme.track_off,
+        None,
+    );
     let x0 = track_area.x + (track_area.width as f32 * a).round() as i32;
     let x1 = track_area.x + (track_area.width as f32 * b).round() as i32;
     let w = (x1 - x0).max(2) as u32;
-    canvas.fill_rounded_rect(sr(Rect::new(x0, ty, w, th), s), 2.0 * sf, theme.tokens.accent, None);
+    canvas.fill_rounded_rect(
+        sr(Rect::new(x0, ty, w, th), s),
+        2.0 * sf,
+        theme.tokens.accent,
+        None,
+    );
     let kd = 14u32;
     let ky = track_area.y + ((track_area.height.saturating_sub(kd)) / 2) as i32;
     for kx in [x0 - (kd / 2) as i32, x1 - (kd / 2) as i32] {
@@ -286,10 +394,38 @@ impl StepperState {
         let btn_w = 32u32.min(rect.width / 3);
         let dec = Rect::new(rect.x, rect.y, btn_w, rect.height);
         let inc = Rect::new(rect.right() - btn_w as i32, rect.y, btn_w, rect.height);
-        let mid = Rect::new(dec.right(), rect.y, rect.width.saturating_sub(btn_w * 2), rect.height);
-        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(dec.x + 9, dec.y + (dec.height as i32 - 14) / 2, 14, 14), s), BootstrapIcon::Dash, theme.tokens.text_primary);
-        crate::icon_system::draw_bootstrap_compat(canvas, sr(Rect::new(inc.x + 9, inc.y + (inc.height as i32 - 14) / 2, 14, 14), s), BootstrapIcon::Plus, theme.tokens.text_primary);
-        canvas.draw_text_ttf_centered(sr(mid, s), &self.value.to_string(), theme.tokens.text_primary, FontFace::SansBold, 12.5 * sf, false);
+        let mid = Rect::new(
+            dec.right(),
+            rect.y,
+            rect.width.saturating_sub(btn_w * 2),
+            rect.height,
+        );
+        crate::icon_system::draw_bootstrap_compat(
+            canvas,
+            sr(
+                Rect::new(dec.x + 9, dec.y + (dec.height as i32 - 14) / 2, 14, 14),
+                s,
+            ),
+            BootstrapIcon::Dash,
+            theme.tokens.text_primary,
+        );
+        crate::icon_system::draw_bootstrap_compat(
+            canvas,
+            sr(
+                Rect::new(inc.x + 9, inc.y + (inc.height as i32 - 14) / 2, 14, 14),
+                s,
+            ),
+            BootstrapIcon::Plus,
+            theme.tokens.text_primary,
+        );
+        canvas.draw_text_ttf_centered(
+            sr(mid, s),
+            &self.value.to_string(),
+            theme.tokens.text_primary,
+            FontFace::SansBold,
+            12.5 * sf,
+            false,
+        );
         (dec, inc)
     }
 }
@@ -304,7 +440,11 @@ pub struct HoldToConfirm {
 
 impl HoldToConfirm {
     pub const fn new(required_ms: u32) -> Self {
-        Self { hold_ms: 0, required_ms: if required_ms == 0 { 600 } else { required_ms }, confirmed: false }
+        Self {
+            hold_ms: 0,
+            required_ms: if required_ms == 0 { 600 } else { required_ms },
+            confirmed: false,
+        }
     }
 
     pub fn advance(&mut self, delta_ms: u32, holding: bool) -> bool {
@@ -324,16 +464,43 @@ impl HoldToConfirm {
 }
 
 /// Select / dropdown closed pill renderer.
-pub fn draw_select(canvas: &mut Canvas, rect: Rect, selected_label: &str, open: bool, theme: &KitTheme) {
+pub fn draw_select(
+    canvas: &mut Canvas,
+    rect: Rect,
+    selected_label: &str,
+    open: bool,
+    theme: &KitTheme,
+) {
     let s = theme.scale;
     let sf = s as f32;
-    let border = if open { Some(theme.tokens.accent) } else { Some(theme.divider) };
+    let border = if open {
+        Some(theme.tokens.accent)
+    } else {
+        Some(theme.divider)
+    };
     canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg, border);
     let sans = FontAtlas::for_face(FontFace::Sans);
     let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, 12.5 * sf);
-    canvas.draw_text_ttf((rect.x + 12) * s, ty, selected_label, theme.tokens.text_primary, FontFace::Sans, 12.5 * sf, Some(rect.width.saturating_sub(36) * s as u32));
-    crate::icon_system::draw_bootstrap_compat(canvas, 
-        sr(Rect::new(rect.right() - 22, rect.y + (rect.height as i32 - 12) / 2, 12, 12), s),
+    canvas.draw_text_ttf(
+        (rect.x + 12) * s,
+        ty,
+        selected_label,
+        theme.tokens.text_primary,
+        FontFace::Sans,
+        12.5 * sf,
+        Some(rect.width.saturating_sub(36) * s as u32),
+    );
+    crate::icon_system::draw_bootstrap_compat(
+        canvas,
+        sr(
+            Rect::new(
+                rect.right() - 22,
+                rect.y + (rect.height as i32 - 12) / 2,
+                12,
+                12,
+            ),
+            s,
+        ),
         BootstrapIcon::ChevronRight,
         theme.tokens.text_secondary,
     );

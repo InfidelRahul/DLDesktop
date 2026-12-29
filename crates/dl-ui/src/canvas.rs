@@ -84,10 +84,18 @@ impl Canvas {
         let idx = (y as usize * self.width + x as usize) * 4;
         let dst = &mut self.pixels[idx..idx + 4];
         let src = encode_premul(color, self.format, cov);
-        dst[0] = (src[0] as f32 + dst[0] as f32 * inv_a).round().clamp(0.0, 255.0) as u8;
-        dst[1] = (src[1] as f32 + dst[1] as f32 * inv_a).round().clamp(0.0, 255.0) as u8;
-        dst[2] = (src[2] as f32 + dst[2] as f32 * inv_a).round().clamp(0.0, 255.0) as u8;
-        dst[3] = (src[3] as f32 + dst[3] as f32 * inv_a).round().clamp(0.0, 255.0) as u8;
+        dst[0] = (src[0] as f32 + dst[0] as f32 * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        dst[1] = (src[1] as f32 + dst[1] as f32 * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        dst[2] = (src[2] as f32 + dst[2] as f32 * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        dst[3] = (src[3] as f32 + dst[3] as f32 * inv_a)
+            .round()
+            .clamp(0.0, 255.0) as u8;
     }
 
     pub fn fill_rect(&mut self, rect: Rect, color: ColorRgba) {
@@ -129,7 +137,9 @@ impl Canvas {
         if rect.width == 0 || rect.height == 0 {
             return;
         }
-        let r = radius.max(0.0).min((rect.width.min(rect.height) as f32) * 0.5);
+        let r = radius
+            .max(0.0)
+            .min((rect.width.min(rect.height) as f32) * 0.5);
         if r <= 0.5 && border.is_none() {
             self.fill_rect(rect, fill);
             return;
@@ -142,7 +152,11 @@ impl Canvas {
             return;
         }
         let has_border = border.is_some_and(|b| b.a > 0);
-        let margin = if has_border { r.ceil() as i32 + 2 } else { r.ceil() as i32 };
+        let margin = if has_border {
+            r.ceil() as i32 + 2
+        } else {
+            r.ceil() as i32
+        };
         let half_w = rect.width as f32 * 0.5;
         let half_h = rect.height as f32 * 0.5;
         let cx = rect.x as f32 + half_w;
@@ -155,7 +169,10 @@ impl Canvas {
         let ix1 = (rect.right() - margin).min(x1);
         let use_fast = fill.a > 0 && ix0 < ix1 && iy0 < iy1;
         if use_fast {
-            self.fill_rect(Rect::new(ix0, iy0, (ix1 - ix0) as u32, (iy1 - iy0) as u32), fill);
+            self.fill_rect(
+                Rect::new(ix0, iy0, (ix1 - ix0) as u32, (iy1 - iy0) as u32),
+                fill,
+            );
         }
 
         for py in y0..y1 {
@@ -372,12 +389,19 @@ impl Canvas {
             (src_w as f32, ch, 0.0, (src_h as f32 - ch) * 0.5)
         };
         for py in y0..y1 {
-            let sy = (off_y + ((py - y0) as f32 + 0.5) / dh * crop_h).clamp(0.0, (src_h - 1) as f32) as usize;
+            let sy = (off_y + ((py - y0) as f32 + 0.5) / dh * crop_h).clamp(0.0, (src_h - 1) as f32)
+                as usize;
             for px in x0..x1 {
-                let sx = (off_x + ((px - x0) as f32 + 0.5) / dw * crop_w).clamp(0.0, (src_w - 1) as f32) as usize;
+                let sx = (off_x + ((px - x0) as f32 + 0.5) / dw * crop_w)
+                    .clamp(0.0, (src_w - 1) as f32) as usize;
                 let si = (sy * src_w + sx) * 4;
                 let di = (py as usize * self.width + px as usize) * 4;
-                let (r, g, b, a) = (src_rgba[si], src_rgba[si + 1], src_rgba[si + 2], src_rgba[si + 3]);
+                let (r, g, b, a) = (
+                    src_rgba[si],
+                    src_rgba[si + 1],
+                    src_rgba[si + 2],
+                    src_rgba[si + 3],
+                );
                 let dst = &mut self.pixels[di..di + 4];
                 match self.format {
                     PixelFormat::RgbaPremul => dst.copy_from_slice(&[r, g, b, a]),
@@ -422,34 +446,70 @@ impl Canvas {
                     1 => {
                         // Alpine Lake: crisp sky, sunlit peaks, reflective basin.
                         let sky = if dark {
-                            (lerp(14.0, 56.0, v), lerp(28.0, 96.0, v), lerp(68.0, 148.0, v))
+                            (
+                                lerp(14.0, 56.0, v),
+                                lerp(28.0, 96.0, v),
+                                lerp(68.0, 148.0, v),
+                            )
                         } else {
-                            (lerp(72.0, 184.0, v), lerp(146.0, 222.0, v), lerp(228.0, 248.0, v))
+                            (
+                                lerp(72.0, 184.0, v),
+                                lerp(146.0, 222.0, v),
+                                lerp(228.0, 248.0, v),
+                            )
                         };
-                        let peak = 0.56 - 0.14 * ((u * 4.0 - 0.5).sin().abs()) - 0.05 * (u * 13.0).cos();
+                        let peak =
+                            0.56 - 0.14 * ((u * 4.0 - 0.5).sin().abs()) - 0.05 * (u * 13.0).cos();
                         if v > 0.64 {
                             let wt = ((v - 0.64) / 0.36).clamp(0.0, 1.0);
                             let sh = 0.5 + 0.5 * (u * 18.0 + v * 46.0).sin();
-                            let wr = lerp(sky.0 * 0.62, if dark { 14.0 } else { 38.0 }, wt) + sh * 8.0;
-                            let wg = lerp(sky.1 * 0.72, if dark { 38.0 } else { 98.0 }, wt) + sh * 10.0;
-                            let wb = lerp(sky.2 * 0.86, if dark { 64.0 } else { 142.0 }, wt) + sh * 12.0;
+                            let wr =
+                                lerp(sky.0 * 0.62, if dark { 14.0 } else { 38.0 }, wt) + sh * 8.0;
+                            let wg =
+                                lerp(sky.1 * 0.72, if dark { 38.0 } else { 98.0 }, wt) + sh * 10.0;
+                            let wb =
+                                lerp(sky.2 * 0.86, if dark { 64.0 } else { 142.0 }, wt) + sh * 12.0;
                             (wr, wg, wb)
                         } else if v > peak {
                             let mt = ((v - peak) * 8.0).clamp(0.0, 1.0);
-                            let snow = if v < peak + 0.045 { if dark { 0.42 } else { 0.72 } } else { 0.0 };
+                            let snow = if v < peak + 0.045 {
+                                if dark {
+                                    0.42
+                                } else {
+                                    0.72
+                                }
+                            } else {
+                                0.0
+                            };
                             let mr = lerp(if dark { 28.0 } else { 78.0 }, 236.0, snow);
                             let mg = lerp(if dark { 42.0 } else { 108.0 }, 242.0, snow);
                             let mb = lerp(if dark { 74.0 } else { 152.0 }, 252.0, snow);
-                            (lerp(sky.0, mr, mt), lerp(sky.1, mg, mt), lerp(sky.2, mb, mt))
+                            (
+                                lerp(sky.0, mr, mt),
+                                lerp(sky.1, mg, mt),
+                                lerp(sky.2, mb, mt),
+                            )
                         } else {
                             sky
                         }
                     }
                     2 => {
                         // Violet Nebula: deep indigo base with luminous magenta/violet ribbon.
-                        let base_r = if dark { lerp(18.0, 42.0, v) } else { lerp(102.0, 178.0, v) };
-                        let base_g = if dark { lerp(12.0, 20.0, v) } else { lerp(78.0, 118.0, v) };
-                        let base_b = if dark { lerp(54.0, 108.0, v) } else { lerp(196.0, 238.0, v) };
+                        let base_r = if dark {
+                            lerp(18.0, 42.0, v)
+                        } else {
+                            lerp(102.0, 178.0, v)
+                        };
+                        let base_g = if dark {
+                            lerp(12.0, 20.0, v)
+                        } else {
+                            lerp(78.0, 118.0, v)
+                        };
+                        let base_b = if dark {
+                            lerp(54.0, 108.0, v)
+                        } else {
+                            lerp(196.0, 238.0, v)
+                        };
                         let wave = 0.48 + 0.16 * (u * 5.2 + 0.6).sin() + 0.06 * (u * 10.4).cos();
                         let band = (-(v - wave).powi(2) * 18.0).exp();
                         let ribbon = (-(v - (wave - 0.12)).powi(2) * 42.0).exp();
@@ -461,9 +521,21 @@ impl Canvas {
                     }
                     _ => {
                         // Ocean Azure: layered cobalt-to-cyan fluid waves.
-                        let base_r = if dark { lerp(8.0, 14.0, v) } else { lerp(32.0, 88.0, v) };
-                        let base_g = if dark { lerp(42.0, 108.0, v) } else { lerp(126.0, 204.0, v) };
-                        let base_b = if dark { lerp(112.0, 198.0, v) } else { lerp(224.0, 250.0, v) };
+                        let base_r = if dark {
+                            lerp(8.0, 14.0, v)
+                        } else {
+                            lerp(32.0, 88.0, v)
+                        };
+                        let base_g = if dark {
+                            lerp(42.0, 108.0, v)
+                        } else {
+                            lerp(126.0, 204.0, v)
+                        };
+                        let base_b = if dark {
+                            lerp(112.0, 198.0, v)
+                        } else {
+                            lerp(224.0, 250.0, v)
+                        };
                         let w1 = 0.44 + 0.09 * (u * 4.5 + 0.2).sin();
                         let w2 = 0.68 + 0.08 * (u * 3.8 + 1.8).cos();
                         let crest1 = (-(v - w1).powi(2) * 55.0).exp();
@@ -488,7 +560,9 @@ impl Canvas {
                 let dst = &mut self.pixels[idx..idx + 4];
                 match self.format {
                     PixelFormat::RgbaPremul => dst.copy_from_slice(&px_out),
-                    PixelFormat::Argb8888 => dst.copy_from_slice(&[px_out[2], px_out[1], px_out[0], 255]),
+                    PixelFormat::Argb8888 => {
+                        dst.copy_from_slice(&[px_out[2], px_out[1], px_out[0], 255])
+                    }
                 }
             }
         }
@@ -544,21 +618,33 @@ impl Canvas {
                 let r3 = 0.87 - 0.032 * (u * 3.4 + 4.0).sin() - 0.015 * (u * 8.1 + 0.5).cos();
                 if v > r1 {
                     let t = ((v - r1) * 14.0).clamp(0.0, 1.0);
-                    let (cr, cg, cb) = if dark { (28.0, 34.0, 58.0) } else { (112.0, 148.0, 192.0) };
+                    let (cr, cg, cb) = if dark {
+                        (28.0, 34.0, 58.0)
+                    } else {
+                        (112.0, 148.0, 192.0)
+                    };
                     r = lerp(r, cr, t * 0.78);
                     g = lerp(g, cg, t * 0.78);
                     b = lerp(b, cb, t * 0.78);
                 }
                 if v > r2 {
                     let t = ((v - r2) * 16.0).clamp(0.0, 1.0);
-                    let (cr, cg, cb) = if dark { (17.0, 24.0, 44.0) } else { (78.0, 114.0, 160.0) };
+                    let (cr, cg, cb) = if dark {
+                        (17.0, 24.0, 44.0)
+                    } else {
+                        (78.0, 114.0, 160.0)
+                    };
                     r = lerp(r, cr, t * 0.88);
                     g = lerp(g, cg, t * 0.88);
                     b = lerp(b, cb, t * 0.88);
                 }
                 if v > r3 {
                     let t = ((v - r3) * 18.0).clamp(0.0, 1.0);
-                    let (cr, cg, cb) = if dark { (10.0, 15.0, 29.0) } else { (52.0, 82.0, 126.0) };
+                    let (cr, cg, cb) = if dark {
+                        (10.0, 15.0, 29.0)
+                    } else {
+                        (52.0, 82.0, 126.0)
+                    };
                     r = lerp(r, cr, t * 0.94);
                     g = lerp(g, cg, t * 0.94);
                     b = lerp(b, cb, t * 0.94);
@@ -576,7 +662,9 @@ impl Canvas {
                 let dst = &mut self.pixels[idx..idx + 4];
                 match self.format {
                     PixelFormat::RgbaPremul => dst.copy_from_slice(&px_out),
-                    PixelFormat::Argb8888 => dst.copy_from_slice(&[px_out[2], px_out[1], px_out[0], 255]),
+                    PixelFormat::Argb8888 => {
+                        dst.copy_from_slice(&[px_out[2], px_out[1], px_out[0], 255])
+                    }
                 }
             }
         }
@@ -599,7 +687,9 @@ impl Canvas {
         let x0 = (rect.x - s).min(rect.x).max(0);
         let y0 = (rect.y + offset_y - s).min(rect.y - s).max(0);
         let x1 = (rect.right() + s).max(rect.right()).min(self.width as i32);
-        let y1 = (rect.bottom() + offset_y + s).max(rect.bottom() + s).min(self.height as i32);
+        let y1 = (rect.bottom() + offset_y + s)
+            .max(rect.bottom() + s)
+            .min(self.height as i32);
         if x0 >= x1 || y0 >= y1 {
             return;
         }
@@ -624,7 +714,8 @@ impl Canvas {
                     continue;
                 }
                 let qy_shadow = dy_shadow.max(0.0);
-                let dist_shadow = (qx * qx + qy_shadow * qy_shadow).sqrt() + dx.max(dy_shadow).min(0.0) - r;
+                let dist_shadow =
+                    (qx * qx + qy_shadow * qy_shadow).sqrt() + dx.max(dy_shadow).min(0.0) - r;
                 if dist_shadow >= spread {
                     continue;
                 }
@@ -726,7 +817,13 @@ impl Canvas {
     }
 
     /// Draws a glossy Horizon Glass pill toggle switch with white knob and soft drop shadow.
-    pub fn draw_toggle_switch(&mut self, rect: Rect, on: bool, accent: ColorRgba, off_bg: ColorRgba) {
+    pub fn draw_toggle_switch(
+        &mut self,
+        rect: Rect,
+        on: bool,
+        accent: ColorRgba,
+        off_bg: ColorRgba,
+    ) {
         let r = rect.height as f32 * 0.5;
         let track_top = if on {
             ColorRgba::rgba(
@@ -778,12 +875,24 @@ impl Canvas {
             ShellIcon::AppBadge(ch) => {
                 let s = rect.width.min(rect.height).max(8) as f32;
                 let txt = ch.to_ascii_uppercase().to_string();
-                self.draw_text_ttf_centered(rect, &txt, fg, FontFace::SansBold, (s * 0.62).max(12.0), true);
+                self.draw_text_ttf_centered(
+                    rect,
+                    &txt,
+                    fg,
+                    FontFace::SansBold,
+                    (s * 0.62).max(12.0),
+                    true,
+                );
                 return;
             }
         };
         // Subtle soft shadow behind icon glyph for extra depth over gradient squircles.
-        let shadow_rect = Rect::new(rect.x, rect.y + (rect.height as i32 / 24).max(1), rect.width, rect.height);
+        let shadow_rect = Rect::new(
+            rect.x,
+            rect.y + (rect.height as i32 / 24).max(1),
+            rect.width,
+            rect.height,
+        );
         self.draw_bootstrap_icon(shadow_rect, bi, ColorRgba::rgba(0, 0, 0, 72));
         self.draw_bootstrap_icon(rect, bi, fg);
     }
@@ -798,13 +907,25 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 fn sky_gradient_dark(v: f32) -> (f32, f32, f32) {
     if v < 0.36 {
         let t = v / 0.36;
-        (lerp(11.0, 24.0, t), lerp(18.0, 38.0, t), lerp(42.0, 78.0, t))
+        (
+            lerp(11.0, 24.0, t),
+            lerp(18.0, 38.0, t),
+            lerp(42.0, 78.0, t),
+        )
     } else if v < 0.64 {
         let t = (v - 0.36) / 0.28;
-        (lerp(24.0, 78.0, t), lerp(38.0, 56.0, t), lerp(78.0, 96.0, t))
+        (
+            lerp(24.0, 78.0, t),
+            lerp(38.0, 56.0, t),
+            lerp(78.0, 96.0, t),
+        )
     } else {
         let t = ((v - 0.64) / 0.36).clamp(0.0, 1.0);
-        (lerp(78.0, 18.0, t), lerp(56.0, 22.0, t), lerp(96.0, 42.0, t))
+        (
+            lerp(78.0, 18.0, t),
+            lerp(56.0, 22.0, t),
+            lerp(96.0, 42.0, t),
+        )
     }
 }
 
@@ -812,10 +933,18 @@ fn sky_gradient_dark(v: f32) -> (f32, f32, f32) {
 fn sky_gradient_light(v: f32) -> (f32, f32, f32) {
     if v < 0.50 {
         let t = v / 0.50;
-        (lerp(66.0, 140.0, t), lerp(128.0, 188.0, t), lerp(214.0, 238.0, t))
+        (
+            lerp(66.0, 140.0, t),
+            lerp(128.0, 188.0, t),
+            lerp(214.0, 238.0, t),
+        )
     } else {
         let t = ((v - 0.50) / 0.50).clamp(0.0, 1.0);
-        (lerp(140.0, 240.0, t), lerp(188.0, 206.0, t), lerp(238.0, 178.0, t))
+        (
+            lerp(140.0, 240.0, t),
+            lerp(188.0, 206.0, t),
+            lerp(238.0, 178.0, t),
+        )
     }
 }
 
@@ -846,7 +975,10 @@ mod tests {
             Some(ColorRgba::rgba(255, 255, 255, 128)),
         );
         // Corner pixel outside radius stays transparent.
-        assert_eq!(&rgba.as_bytes()[((4 * 120) + 4) * 4..((4 * 120) + 4) * 4 + 4], &[0, 0, 0, 0]);
+        assert_eq!(
+            &rgba.as_bytes()[((4 * 120) + 4) * 4..((4 * 120) + 4) * 4 + 4],
+            &[0, 0, 0, 0]
+        );
         // Interior center matches RGB order.
         let center = ((20 * 120) + 60) * 4;
         assert_eq!(&rgba.as_bytes()[center..center + 4], &[20, 100, 220, 255]);
@@ -854,9 +986,17 @@ mod tests {
         let mut argb = Canvas::new(120, 40, PixelFormat::Argb8888);
         argb.clear(ColorRgba::rgb(20, 100, 220));
         assert_eq!(&argb.as_bytes()[0..4], &[220, 100, 20, 255]);
-        argb.draw_text_centered(Rect::new(0, 0, 120, 40), "dl", ColorRgba::rgb(255, 255, 255), 2);
+        argb.draw_text_centered(
+            Rect::new(0, 0, 120, 40),
+            "dl",
+            ColorRgba::rgb(255, 255, 255),
+            2,
+        );
         #[allow(clippy::chunks_exact_to_as_chunks, clippy::manual_contains)]
-        let has_white = argb.as_bytes().chunks_exact(4).any(|p| p == [255, 255, 255, 255]);
+        let has_white = argb
+            .as_bytes()
+            .chunks_exact(4)
+            .any(|p| p == [255, 255, 255, 255]);
         assert!(has_white);
     }
 
@@ -871,6 +1011,9 @@ mod tests {
         assert_eq!(&canvas.as_bytes()[inner_top..inner_top + 4], &[0, 0, 0, 0]);
         // Exterior pixel directly below the rect must receive non-zero shadow alpha.
         let below = ((74 * 160) + 80) * 4;
-        assert!(canvas.as_bytes()[below + 3] > 0, "expected exterior shadow below rect");
+        assert!(
+            canvas.as_bytes()[below + 3] > 0,
+            "expected exterior shadow below rect"
+        );
     }
 }

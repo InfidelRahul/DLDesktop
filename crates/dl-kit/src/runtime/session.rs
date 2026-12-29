@@ -20,7 +20,11 @@ pub struct SessionSnapshot {
 
 impl SessionSnapshot {
     pub fn serialize_text(&self) -> String {
-        let mut out = format!("version={}\napp_id={}\n", self.version, sanitize(&self.app_id));
+        let mut out = format!(
+            "version={}\napp_id={}\n",
+            self.version,
+            sanitize(&self.app_id)
+        );
         for w in &self.windows {
             let key = w.restore_key.as_deref().unwrap_or("");
             let pres = match w.presentation {
@@ -98,12 +102,20 @@ impl SessionSnapshot {
         if version != Some(SESSION_SCHEMA_VERSION) || app_id.is_empty() {
             return None;
         }
-        Some(Self { version: SESSION_SCHEMA_VERSION, app_id, windows, documents })
+        Some(Self {
+            version: SESSION_SCHEMA_VERSION,
+            app_id,
+            windows,
+            documents,
+        })
     }
 }
 
 fn sanitize(input: &str) -> String {
-    input.chars().filter(|&c| c != '\n' && c != '\r' && c != '|').collect()
+    input
+        .chars()
+        .filter(|&c| c != '\n' && c != '\r' && c != '|')
+        .collect()
 }
 
 pub fn default_session_path(app_id: &str) -> PathBuf {
@@ -114,7 +126,13 @@ pub fn default_session_path(app_id: &str) -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
     let safe: String = app_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     base.join("dl/sessions").join(format!("{safe}.session"))
 }
@@ -149,7 +167,10 @@ mod tests {
         let encoded = snap.serialize_text();
         let parsed = SessionSnapshot::parse_text(&encoded).unwrap();
         assert_eq!(parsed.windows[0].last_size, Size::new(800, 600));
-        assert_eq!(parsed.windows[0].presentation, WindowPresentation::Maximized);
+        assert_eq!(
+            parsed.windows[0].presentation,
+            WindowPresentation::Maximized
+        );
         assert_eq!(parsed.documents.len(), 1);
 
         assert!(SessionSnapshot::parse_text("version=99\napp_id=x\n").is_none());

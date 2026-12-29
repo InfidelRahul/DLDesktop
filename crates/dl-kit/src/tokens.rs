@@ -90,11 +90,31 @@ pub struct ElevationToken {
 }
 
 impl ElevationToken {
-    pub const NONE: Self = Self { blur_px: 0.0, offset_y: 0, alpha: 0 };
-    pub const LOW: Self = Self { blur_px: 6.0, offset_y: 2, alpha: 52 };
-    pub const MEDIUM: Self = Self { blur_px: 14.0, offset_y: 5, alpha: 84 };
-    pub const HIGH: Self = Self { blur_px: 26.0, offset_y: 10, alpha: 116 };
-    pub const MODAL: Self = Self { blur_px: 38.0, offset_y: 14, alpha: 148 };
+    pub const NONE: Self = Self {
+        blur_px: 0.0,
+        offset_y: 0,
+        alpha: 0,
+    };
+    pub const LOW: Self = Self {
+        blur_px: 6.0,
+        offset_y: 2,
+        alpha: 52,
+    };
+    pub const MEDIUM: Self = Self {
+        blur_px: 14.0,
+        offset_y: 5,
+        alpha: 84,
+    };
+    pub const HIGH: Self = Self {
+        blur_px: 26.0,
+        offset_y: 10,
+        alpha: 116,
+    };
+    pub const MODAL: Self = Self {
+        blur_px: 38.0,
+        offset_y: 14,
+        alpha: 148,
+    };
 }
 
 /// Buoyant, quiet-until-touched motion grammar.
@@ -114,17 +134,39 @@ pub struct MotionSpec {
 }
 
 impl MotionSpec {
-    pub const WINDOW_OPEN: Self = Self { duration_ms: 240, curve: MotionCurve::SpringSettle };
-    pub const WINDOW_CLOSE: Self = Self { duration_ms: 170, curve: MotionCurve::EaseIn };
-    pub const PANEL_SHOW: Self = Self { duration_ms: 220, curve: MotionCurve::SpringSettle };
-    pub const TOGGLE: Self = Self { duration_ms: 200, curve: MotionCurve::ToggleSnap };
-    pub const HOVER: Self = Self { duration_ms: 130, curve: MotionCurve::EaseOut };
-    pub const TOAST_IN: Self = Self { duration_ms: 280, curve: MotionCurve::SpringSettle };
+    pub const WINDOW_OPEN: Self = Self {
+        duration_ms: 240,
+        curve: MotionCurve::SpringSettle,
+    };
+    pub const WINDOW_CLOSE: Self = Self {
+        duration_ms: 170,
+        curve: MotionCurve::EaseIn,
+    };
+    pub const PANEL_SHOW: Self = Self {
+        duration_ms: 220,
+        curve: MotionCurve::SpringSettle,
+    };
+    pub const TOGGLE: Self = Self {
+        duration_ms: 200,
+        curve: MotionCurve::ToggleSnap,
+    };
+    pub const HOVER: Self = Self {
+        duration_ms: 130,
+        curve: MotionCurve::EaseOut,
+    };
+    pub const TOAST_IN: Self = Self {
+        duration_ms: 280,
+        curve: MotionCurve::SpringSettle,
+    };
 
     /// Collapses duration to `<= 40ms` when reduced-motion accessibility is enabled.
     pub const fn effective_duration_ms(self, reduce_motion: bool) -> u32 {
         if reduce_motion {
-            if self.duration_ms > 40 { 40 } else { self.duration_ms }
+            if self.duration_ms > 40 {
+                40
+            } else {
+                self.duration_ms
+            }
         } else {
             self.duration_ms
         }
@@ -135,7 +177,11 @@ impl MotionSpec {
 pub fn relative_luminance(c: ColorRgba) -> f32 {
     fn lin(ch: u8) -> f32 {
         let s = ch as f32 / 255.0;
-        if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
     }
     0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
 }
@@ -174,8 +220,14 @@ mod tests {
         let white = ColorRgba::rgb(255, 255, 255);
         assert!(wcag_contrast_ratio(black, white) > 20.9);
         assert!(meets_wcag_aa(black, white, false));
-        assert_eq!(adaptive_ink(ColorRgba::rgb(240, 242, 246)), ColorRgba::rgb(24, 26, 32));
-        assert_eq!(adaptive_ink(ColorRgba::rgb(20, 22, 30)), ColorRgba::rgb(246, 248, 252));
+        assert_eq!(
+            adaptive_ink(ColorRgba::rgb(240, 242, 246)),
+            ColorRgba::rgb(24, 26, 32)
+        );
+        assert_eq!(
+            adaptive_ink(ColorRgba::rgb(20, 22, 30)),
+            ColorRgba::rgb(246, 248, 252)
+        );
         assert_eq!(MotionSpec::WINDOW_OPEN.effective_duration_ms(false), 240);
         assert_eq!(MotionSpec::WINDOW_OPEN.effective_duration_ms(true), 40);
         assert_eq!(TypeScale::scaled(14.0).body, 14.0);

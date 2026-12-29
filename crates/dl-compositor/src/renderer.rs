@@ -19,7 +19,9 @@ use smithay::backend::egl::ffi;
 use smithay::backend::egl::native::EGLNativeSurface;
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface};
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
+};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{AsRenderElements, Kind};
 use smithay::backend::renderer::gles::ffi as gles_ffi;
@@ -87,7 +89,12 @@ unsafe impl EGLNativeSurface for RawNativeWindow {
         display: &Arc<EGLDisplayHandle>,
         config_id: ffi::egl::types::EGLConfig,
     ) -> Result<*const c_void, EGLError> {
-        let surf = ffi::egl::CreateWindowSurface(***display, config_id, self.ptr as *const _, std::ptr::null());
+        let surf = ffi::egl::CreateWindowSurface(
+            ***display,
+            config_id,
+            self.ptr as *const _,
+            std::ptr::null(),
+        );
         if surf == ffi::egl::NO_SURFACE {
             Err(EGLError::BadSurface)
         } else {
@@ -118,7 +125,11 @@ pub(crate) struct HorizonBlurPipeline {
 }
 
 impl HorizonBlurPipeline {
-    unsafe fn compile_shader(gl: &gles_ffi::Gles2, ty: c_uint, src: &[u8]) -> Result<c_uint, String> {
+    unsafe fn compile_shader(
+        gl: &gles_ffi::Gles2,
+        ty: c_uint,
+        src: &[u8],
+    ) -> Result<c_uint, String> {
         let sh = gl.CreateShader(ty);
         let ptr = src.as_ptr() as *const c_char;
         let len = (src.len().saturating_sub(1)) as c_int;
@@ -129,7 +140,12 @@ impl HorizonBlurPipeline {
         if ok == 0 {
             let mut log = vec![0u8; 512];
             let mut out_len: c_int = 0;
-            gl.GetShaderInfoLog(sh, log.len() as c_int, &mut out_len, log.as_mut_ptr() as *mut c_char);
+            gl.GetShaderInfoLog(
+                sh,
+                log.len() as c_int,
+                &mut out_len,
+                log.as_mut_ptr() as *mut c_char,
+            );
             gl.DeleteShader(sh);
             let msg = String::from_utf8_lossy(&log[..out_len.max(0) as usize]).into_owned();
             return Err(format!("shader compile failed: {msg}"));
@@ -171,21 +187,43 @@ impl HorizonBlurPipeline {
             u_radius: gl.GetUniformLocation(prog, b"u_radius\0".as_ptr() as *const c_char),
             u_blur_dir: gl.GetUniformLocation(prog, b"u_blur_dir\0".as_ptr() as *const c_char),
             u_tint: gl.GetUniformLocation(prog, b"u_tint\0".as_ptr() as *const c_char),
-            u_adaptive_tint: gl.GetUniformLocation(prog, b"u_adaptive_tint\0".as_ptr() as *const c_char),
+            u_adaptive_tint: gl
+                .GetUniformLocation(prog, b"u_adaptive_tint\0".as_ptr() as *const c_char),
             u_sharp_uv: gl.GetUniformLocation(prog, b"u_sharp_uv\0".as_ptr() as *const c_char),
             u_blur_mix: gl.GetUniformLocation(prog, b"u_blur_mix\0".as_ptr() as *const c_char),
             u_top_hl: gl.GetUniformLocation(prog, b"u_top_hl\0".as_ptr() as *const c_char),
         })
     }
 
-    unsafe fn make_linear_texture(gl: &gles_ffi::Gles2, w: c_int, h: c_int, data: *const c_void) -> c_uint {
+    unsafe fn make_linear_texture(
+        gl: &gles_ffi::Gles2,
+        w: c_int,
+        h: c_int,
+        data: *const c_void,
+    ) -> c_uint {
         let mut tex: c_uint = 0;
         gl.GenTextures(1, &mut tex);
         gl.BindTexture(gles_ffi::TEXTURE_2D, tex);
-        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_MIN_FILTER, gles_ffi::LINEAR as c_int);
-        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_MAG_FILTER, gles_ffi::LINEAR as c_int);
-        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_WRAP_S, gles_ffi::CLAMP_TO_EDGE as c_int);
-        gl.TexParameteri(gles_ffi::TEXTURE_2D, gles_ffi::TEXTURE_WRAP_T, gles_ffi::CLAMP_TO_EDGE as c_int);
+        gl.TexParameteri(
+            gles_ffi::TEXTURE_2D,
+            gles_ffi::TEXTURE_MIN_FILTER,
+            gles_ffi::LINEAR as c_int,
+        );
+        gl.TexParameteri(
+            gles_ffi::TEXTURE_2D,
+            gles_ffi::TEXTURE_MAG_FILTER,
+            gles_ffi::LINEAR as c_int,
+        );
+        gl.TexParameteri(
+            gles_ffi::TEXTURE_2D,
+            gles_ffi::TEXTURE_WRAP_S,
+            gles_ffi::CLAMP_TO_EDGE as c_int,
+        );
+        gl.TexParameteri(
+            gles_ffi::TEXTURE_2D,
+            gles_ffi::TEXTURE_WRAP_T,
+            gles_ffi::CLAMP_TO_EDGE as c_int,
+        );
         gl.TexImage2D(
             gles_ffi::TEXTURE_2D,
             0,
@@ -229,12 +267,25 @@ impl HorizonBlurPipeline {
         gl.Uniform2f(self.u_viewport, 1.0, 1.0);
         gl.Uniform4f(self.u_rect, 0.0, 0.0, 1.0, 1.0);
         gl.EnableVertexAttribArray(self.a_pos as c_uint);
-        gl.VertexAttribPointer(self.a_pos as c_uint, 2, gles_ffi::FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
+        gl.VertexAttribPointer(
+            self.a_pos as c_uint,
+            2,
+            gles_ffi::FLOAT,
+            0,
+            0,
+            QUAD.as_ptr() as *const c_void,
+        );
         gl.Viewport(0, 0, bw, bh);
 
         // Pass 1: horizontal Gaussian blur into tex_a.
         gl.BindFramebuffer(gles_ffi::FRAMEBUFFER, fbo);
-        gl.FramebufferTexture2D(gles_ffi::FRAMEBUFFER, gles_ffi::COLOR_ATTACHMENT0, gles_ffi::TEXTURE_2D, tex_a, 0);
+        gl.FramebufferTexture2D(
+            gles_ffi::FRAMEBUFFER,
+            gles_ffi::COLOR_ATTACHMENT0,
+            gles_ffi::TEXTURE_2D,
+            tex_a,
+            0,
+        );
         if gl.CheckFramebufferStatus(gles_ffi::FRAMEBUFFER) != gles_ffi::FRAMEBUFFER_COMPLETE {
             gl.BindFramebuffer(gles_ffi::FRAMEBUFFER, prev_fbo as c_uint);
             gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
@@ -252,7 +303,13 @@ impl HorizonBlurPipeline {
         gl.DrawArrays(gles_ffi::TRIANGLE_STRIP, 0, 4);
 
         // Pass 2: vertical Gaussian blur from tex_a into tex_b.
-        gl.FramebufferTexture2D(gles_ffi::FRAMEBUFFER, gles_ffi::COLOR_ATTACHMENT0, gles_ffi::TEXTURE_2D, tex_b, 0);
+        gl.FramebufferTexture2D(
+            gles_ffi::FRAMEBUFFER,
+            gles_ffi::COLOR_ATTACHMENT0,
+            gles_ffi::TEXTURE_2D,
+            tex_b,
+            0,
+        );
         gl.BindTexture(gles_ffi::TEXTURE_2D, tex_a);
         gl.Uniform4f(self.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
         gl.Uniform2f(self.u_blur_dir, 0.0, 1.5 / bh as f32);
@@ -290,9 +347,21 @@ impl HorizonBlurPipeline {
         gl.Uniform4f(self.u_rect, rect.0, rect.1, rect.2, rect.3);
         gl.Uniform2f(self.u_rect_size, rect.2, rect.3);
         gl.Uniform4f(self.u_uv_rect, 0.0, 0.0, 1.0, 1.0);
-        gl.Uniform4f(self.u_sharp_uv, sharp_uv.0, sharp_uv.1, sharp_uv.2, sharp_uv.3);
+        gl.Uniform4f(
+            self.u_sharp_uv,
+            sharp_uv.0,
+            sharp_uv.1,
+            sharp_uv.2,
+            sharp_uv.3,
+        );
         gl.Uniform4f(self.u_tint, tint.0, tint.1, tint.2, tint.3);
-        gl.Uniform4f(self.u_adaptive_tint, adaptive_tint.0, adaptive_tint.1, adaptive_tint.2, adaptive_tint.3);
+        gl.Uniform4f(
+            self.u_adaptive_tint,
+            adaptive_tint.0,
+            adaptive_tint.1,
+            adaptive_tint.2,
+            adaptive_tint.3,
+        );
         gl.Uniform1f(self.u_radius, radius);
         gl.Uniform1f(self.u_blur_mix, blur_mix.clamp(0.0, 1.0));
         gl.Uniform1f(self.u_top_hl, top_hl);
@@ -305,7 +374,14 @@ impl HorizonBlurPipeline {
         gl.Uniform1i(self.u_sharp_tex, 1);
         gl.ActiveTexture(gles_ffi::TEXTURE0);
         gl.EnableVertexAttribArray(self.a_pos as c_uint);
-        gl.VertexAttribPointer(self.a_pos as c_uint, 2, gles_ffi::FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
+        gl.VertexAttribPointer(
+            self.a_pos as c_uint,
+            2,
+            gles_ffi::FLOAT,
+            0,
+            0,
+            QUAD.as_ptr() as *const c_void,
+        );
         gl.DrawArrays(gles_ffi::TRIANGLE_STRIP, 0, 4);
     }
 
@@ -341,7 +417,9 @@ impl EglPresenter {
 
             let dpy = ffi::egl::GetDisplay(ffi::egl::DEFAULT_DISPLAY);
             if dpy == ffi::egl::NO_DISPLAY {
-                return Err(String::from("eglGetDisplay(DEFAULT_DISPLAY) returned NO_DISPLAY"));
+                return Err(String::from(
+                    "eglGetDisplay(DEFAULT_DISPLAY) returned NO_DISPLAY",
+                ));
             }
             let mut major = 0;
             let mut minor = 0;
@@ -350,12 +428,18 @@ impl EglPresenter {
             }
 
             let attribs = [
-                EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-                EGL_RED_SIZE, 8,
-                EGL_GREEN_SIZE, 8,
-                EGL_BLUE_SIZE, 8,
-                EGL_ALPHA_SIZE, 8,
+                EGL_SURFACE_TYPE,
+                EGL_WINDOW_BIT,
+                EGL_RENDERABLE_TYPE,
+                EGL_OPENGL_ES2_BIT,
+                EGL_RED_SIZE,
+                8,
+                EGL_GREEN_SIZE,
+                8,
+                EGL_BLUE_SIZE,
+                8,
+                EGL_ALPHA_SIZE,
+                8,
                 EGL_NONE,
             ];
             let mut config: ffi::egl::types::EGLConfig = std::ptr::null();
@@ -365,14 +449,26 @@ impl EglPresenter {
                 || config.is_null()
             {
                 let _ = ffi::egl::Terminate(dpy);
-                return Err(String::from("eglChooseConfig found no RGBA8 GLES2 window config"));
+                return Err(String::from(
+                    "eglChooseConfig found no RGBA8 GLES2 window config",
+                ));
             }
 
             let ctx_attrs_gles3 = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
             let ctx_attrs_gles2 = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
-            let mut ctx = ffi::egl::CreateContext(dpy, config, ffi::egl::NO_CONTEXT, ctx_attrs_gles3.as_ptr());
+            let mut ctx = ffi::egl::CreateContext(
+                dpy,
+                config,
+                ffi::egl::NO_CONTEXT,
+                ctx_attrs_gles3.as_ptr(),
+            );
             if ctx == ffi::egl::NO_CONTEXT {
-                ctx = ffi::egl::CreateContext(dpy, config, ffi::egl::NO_CONTEXT, ctx_attrs_gles2.as_ptr());
+                ctx = ffi::egl::CreateContext(
+                    dpy,
+                    config,
+                    ffi::egl::NO_CONTEXT,
+                    ctx_attrs_gles2.as_ptr(),
+                );
             }
             if ctx == ffi::egl::NO_CONTEXT {
                 let _ = ffi::egl::Terminate(dpy);
@@ -383,8 +479,8 @@ impl EglPresenter {
                 .map_err(|e| format!("EGLDisplay::from_raw failed: {e}"))?;
             let egl_ctx = EGLContext::from_raw(dpy, config, ctx)
                 .map_err(|e| format!("EGLContext::from_raw failed: {e}"))?;
-            let mut renderer = GlesRenderer::new(egl_ctx)
-                .map_err(|e| format!("GlesRenderer::new failed: {e}"))?;
+            let mut renderer =
+                GlesRenderer::new(egl_ctx).map_err(|e| format!("GlesRenderer::new failed: {e}"))?;
             let blur_pipeline = renderer
                 .with_context(|gl| HorizonBlurPipeline::init(gl))
                 .ok()
@@ -420,7 +516,11 @@ impl EglPresenter {
     ///
     /// `native_window` must be non-null and remain valid until `detach_surface()`
     /// completes or this `EglPresenter` is dropped.
-    pub unsafe fn attach_native_window(&mut self, output: &Output, native_window: *mut c_void) -> Result<(), String> {
+    pub unsafe fn attach_native_window(
+        &mut self,
+        output: &Output,
+        native_window: *mut c_void,
+    ) -> Result<(), String> {
         if native_window.is_null() {
             return Err(String::from("null native window"));
         }
@@ -488,7 +588,8 @@ impl EglPresenter {
                     height as c_int,
                     rgba.as_ptr() as *const c_void,
                 );
-                let blur = pipe.build_blurred_backdrop(gl, sharp, (0.0, 0.0, 1.0, 1.0), width, height);
+                let blur =
+                    pipe.build_blurred_backdrop(gl, sharp, (0.0, 0.0, 1.0, 1.0), width, height);
                 (sharp, blur)
             })
             .map_err(|e| format!("GL blur context error: {e}"))?;
@@ -498,8 +599,17 @@ impl EglPresenter {
     }
 
     /// Renders a rounded Horizon Glass panel using the cached sharp + blurred backdrop textures.
-    pub fn draw_cached_glass_panel(&mut self, viewport: (f32, f32), rect: Rect, radius: f32, tint: ColorRgba, blur_mix: f32) -> Result<bool, String> {
-        let (Some(ref pipe), Some((_, sharp, Some(blur)))) = (&self.blur_pipeline, self.cached_wallpaper_tex) else {
+    pub fn draw_cached_glass_panel(
+        &mut self,
+        viewport: (f32, f32),
+        rect: Rect,
+        radius: f32,
+        tint: ColorRgba,
+        blur_mix: f32,
+    ) -> Result<bool, String> {
+        let (Some(ref pipe), Some((_, sharp, Some(blur)))) =
+            (&self.blur_pipeline, self.cached_wallpaper_tex)
+        else {
             return Ok(false);
         };
         let t = (
@@ -513,7 +623,12 @@ impl EglPresenter {
                 pipe.draw_horizon_glass_quad(
                     gl,
                     viewport,
-                    (rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32),
+                    (
+                        rect.x as f32,
+                        rect.y as f32,
+                        rect.width as f32,
+                        rect.height as f32,
+                    ),
                     radius,
                     sharp,
                     blur,
@@ -547,7 +662,12 @@ impl EglPresenter {
 
         for cmd in scene {
             match cmd {
-                SceneCommand::WindowSurfaceSlot { window_id, dest, in_overview, .. } => {
+                SceneCommand::WindowSurfaceSlot {
+                    window_id,
+                    dest,
+                    in_overview,
+                    ..
+                } => {
                     flush_pending(&mut pending, &mut layers);
                     layers.push(CachedLayer::WindowSlot {
                         window_id: *window_id,
@@ -578,10 +698,15 @@ impl EglPresenter {
         }
         self.clear_color = to_color32f(state.shell.tokens().background);
 
-        let mut back_to_front: Vec<ShellRenderElement> = Vec::with_capacity(self.cached_layers.len());
+        let mut back_to_front: Vec<ShellRenderElement> =
+            Vec::with_capacity(self.cached_layers.len());
         for layer in &self.cached_layers {
             match layer {
-                CachedLayer::Chrome { logical_pos, logical_size, buffer } => {
+                CachedLayer::Chrome {
+                    logical_pos,
+                    logical_size,
+                    buffer,
+                } => {
                     let loc = Point::<f64, Physical>::from((
                         logical_pos.0 as f64 * scale,
                         logical_pos.1 as f64 * scale,
@@ -598,12 +723,28 @@ impl EglPresenter {
                     .map_err(|e| format!("upload shell chrome buffer: {e}"))?;
                     back_to_front.push(ShellRenderElement::Layer(elem));
                 }
-                CachedLayer::WindowSlot { window_id, dest, in_overview } => {
+                CachedLayer::WindowSlot {
+                    window_id,
+                    dest,
+                    in_overview,
+                } => {
                     if let Some(win) = state.window_element(*window_id) {
                         let win_scale = if *in_overview {
-                            let base_w = state.wm.window(*window_id).map(|w| w.geometry.width).unwrap_or(dest.width).max(1) as f64;
-                            let base_h = state.wm.window(*window_id).map(|w| w.geometry.height).unwrap_or(dest.height).max(1) as f64;
-                            let fit = (dest.width as f64 / base_w).min(dest.height as f64 / base_h).clamp(0.1, 1.0);
+                            let base_w = state
+                                .wm
+                                .window(*window_id)
+                                .map(|w| w.geometry.width)
+                                .unwrap_or(dest.width)
+                                .max(1) as f64;
+                            let base_h = state
+                                .wm
+                                .window(*window_id)
+                                .map(|w| w.geometry.height)
+                                .unwrap_or(dest.height)
+                                .max(1) as f64;
+                            let fit = (dest.width as f64 / base_w)
+                                .min(dest.height as f64 / base_h)
+                                .clamp(0.1, 1.0);
                             scale * fit
                         } else {
                             scale
@@ -612,8 +753,8 @@ impl EglPresenter {
                             (dest.x as f64 * scale).round() as i32,
                             (dest.y as f64 * scale).round() as i32,
                         ));
-                        let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                            win.render_elements(&mut self.renderer, loc, Scale::from(win_scale), 1.0);
+                        let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = win
+                            .render_elements(&mut self.renderer, loc, Scale::from(win_scale), 1.0);
                         for elem in elems.into_iter().rev() {
                             back_to_front.push(ShellRenderElement::Surface(elem));
                         }
@@ -641,11 +782,17 @@ impl EglPresenter {
             );
             if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
                 &mut self.renderer,
-                Point::<f64, Physical>::from((layer_rect.x as f64 * scale, layer_rect.y as f64 * scale)),
+                Point::<f64, Physical>::from((
+                    layer_rect.x as f64 * scale,
+                    layer_rect.y as f64 * scale,
+                )),
                 &buf,
                 None,
                 None,
-                Some(SmSize::from((layer_rect.width as i32, layer_rect.height as i32))),
+                Some(SmSize::from((
+                    layer_rect.width as i32,
+                    layer_rect.height as i32,
+                ))),
                 Kind::Unspecified,
             ) {
                 back_to_front.push(ShellRenderElement::Layer(elem));
@@ -663,7 +810,13 @@ impl EglPresenter {
             .map_err(|e| format!("renderer.bind failed: {e}"))?;
         let result = self
             .damage_tracker
-            .render_output(&mut self.renderer, &mut fb, age, &back_to_front, self.clear_color)
+            .render_output(
+                &mut self.renderer,
+                &mut fb,
+                age,
+                &back_to_front,
+                self.clear_color,
+            )
             .map_err(|e| format!("render_output failed: {e}"))?;
         drop(fb);
         if result.damage.is_none() {
@@ -707,7 +860,9 @@ impl crate::presenter::PresenterBackend for EglPresenter {
     fn caps(&self) -> dl_graphics::PresenterCaps {
         let exts = self.display.extensions();
         let dmabuf_import = exts.iter().any(|e| e == "EGL_EXT_image_dma_buf_import");
-        let dmabuf_modifiers = exts.iter().any(|e| e == "EGL_EXT_image_dma_buf_import_modifiers");
+        let dmabuf_modifiers = exts
+            .iter()
+            .any(|e| e == "EGL_EXT_image_dma_buf_import_modifiers");
         let explicit_sync = exts.iter().any(|e| e == "EGL_KHR_fence_sync");
         let format_count = self.display.dmabuf_texture_formats().iter().count();
         dl_graphics::PresenterCaps {
@@ -720,10 +875,18 @@ impl crate::presenter::PresenterBackend for EglPresenter {
     }
 
     fn query_dmabuf_formats(&self) -> Vec<smithay::backend::allocator::Format> {
-        self.display.dmabuf_texture_formats().iter().copied().collect()
+        self.display
+            .dmabuf_texture_formats()
+            .iter()
+            .copied()
+            .collect()
     }
 
-    fn destroy_buffers(&mut self, _destroyed_ids: Vec<smithay::reexports::wayland_server::backend::ObjectId>) {}
+    fn destroy_buffers(
+        &mut self,
+        _destroyed_ids: Vec<smithay::reexports::wayland_server::backend::ObjectId>,
+    ) {
+    }
 
     fn render_scene(&mut self, state: &DlCompositorState) -> Result<bool, String> {
         Self::render_scene(self, state)

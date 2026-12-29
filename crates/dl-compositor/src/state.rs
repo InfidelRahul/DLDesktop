@@ -11,6 +11,8 @@ use dl_core::{
     WindowId, WindowManager, WindowRole,
 };
 use dl_shell::{SceneBuilder, SceneCommand, ShellAction, ShellState};
+use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::allocator::Format as DmabufFormat;
 use smithay::backend::input::ButtonState;
 use smithay::desktop::{
     layer_map_for_output, LayerSurface as DesktopLayerSurface, PopupKind, PopupManager, Space,
@@ -34,6 +36,9 @@ use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     with_states, CompositorClientState, CompositorHandler, CompositorState,
 };
+use smithay::wayland::dmabuf::{
+    DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
+};
 use smithay::wayland::fractional_scale::{
     with_fractional_scale, FractionalScaleHandler, FractionalScaleManagerState,
 };
@@ -50,11 +55,6 @@ use smithay::wayland::shell::xdg::decoration::{XdgDecorationHandler, XdgDecorati
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
     XdgToplevelSurfaceData,
-};
-use smithay::backend::allocator::Format as DmabufFormat;
-use smithay::backend::allocator::dmabuf::Dmabuf;
-use smithay::wayland::dmabuf::{
-    DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::text_input::TextInputManagerState;
@@ -205,7 +205,9 @@ impl DlCompositorState {
         }
         if capabilities.input.keyboard {
             seat.add_keyboard(XkbConfig::default(), 200, 25)
-                .map_err(|_| String::from("failed to initialize XKB keyboard (set XKB_CONFIG_ROOT)"))?;
+                .map_err(|_| {
+                    String::from("failed to initialize XKB keyboard (set XKB_CONFIG_ROOT)")
+                })?;
         }
         if capabilities.input.touch {
             seat.add_touch();
@@ -253,7 +255,10 @@ impl DlCompositorState {
             mod_alt: false,
             mod_meta: false,
             meta_chord_used: false,
-            gesture_arbiter: GestureArbiter::new(output_info.logical_size.width, output_info.logical_size.height),
+            gesture_arbiter: GestureArbiter::new(
+                output_info.logical_size.width,
+                output_info.logical_size.height,
+            ),
             last_resize_configure: HashMap::new(),
             pending_resize_configures: HashMap::new(),
             clients_connected: 0,
@@ -352,7 +357,9 @@ impl DlCompositorState {
             &running,
             active_ws_idx,
         );
-        let prev = self.shared_a11y_gen.load(std::sync::atomic::Ordering::Relaxed);
+        let prev = self
+            .shared_a11y_gen
+            .load(std::sync::atomic::Ordering::Relaxed);
         if layers.generation != prev {
             let snap = dl_shell::kit_view::build_shell_a11y_snapshot(
                 &self.shell,
@@ -363,7 +370,8 @@ impl DlCompositorState {
             if let Ok(mut guard) = self.shared_a11y.lock() {
                 *guard = snap;
             }
-            self.shared_a11y_gen.store(layers.generation, std::sync::atomic::Ordering::Relaxed);
+            self.shared_a11y_gen
+                .store(layers.generation, std::sync::atomic::Ordering::Relaxed);
         }
         layers
     }
@@ -405,14 +413,21 @@ impl DlCompositorState {
     /// Executes the real DLKit shell accessibility action associated with `node_id`.
     /// Action codes match Android `AccessibilityNodeInfo.ACTION_*`:
     /// `16`=CLICK, `32`=LONG_CLICK, `4096`=SCROLL_FORWARD, `8192`=SCROLL_BACKWARD, `2097152`=SET_TEXT.
-    pub fn perform_shell_a11y_action(&mut self, node_id: u64, action: i32, text: Option<String>) -> bool {
+    pub fn perform_shell_a11y_action(
+        &mut self,
+        node_id: u64,
+        action: i32,
+        text: Option<String>,
+    ) -> bool {
         let node = self
             .shared_a11y
             .lock()
             .ok()
             .and_then(|nodes| nodes.iter().find(|n| n.id == node_id).cloned());
         let Some(node) = node else {
-            self.emit(HostEvent::Error(format!("a11y action ignored: stale node_id={node_id}")));
+            self.emit(HostEvent::Error(format!(
+                "a11y action ignored: stale node_id={node_id}"
+            )));
             return false;
         };
         if node.disabled {
@@ -434,7 +449,13 @@ impl DlCompositorState {
                     x: node.bounds.x + (node.bounds.width as i32 / 2),
                     y: node.bounds.y + (node.bounds.height as i32 / 2),
                 };
-                let actions = self.shell.on_scroll(center, delta, &all, self.wm.active_workspace(), &top_first);
+                let actions = self.shell.on_scroll(
+                    center,
+                    delta,
+                    &all,
+                    self.wm.active_workspace(),
+                    &top_first,
+                );
                 let _ = self.apply_shell_actions(actions);
                 true
             }
@@ -450,7 +471,10 @@ impl DlCompositorState {
             }
             _ => {
                 let Some(cmd_str) = node.command else {
-                    self.emit(HostEvent::Error(format!("a11y node {node_id} ({}) has no command", node.label)));
+                    self.emit(HostEvent::Error(format!(
+                        "a11y node {node_id} ({}) has no command",
+                        node.label
+                    )));
                     return false;
                 };
                 let cmd_id = dl_kit::runtime::CommandId::new(cmd_str);
@@ -520,8 +544,13 @@ impl DlCompositorState {
                             inputs.layout_class(),
                             dl_core::LayoutClass::WideDesktop | dl_core::LayoutClass::Tablet
                         ) {
-                            let min = self.wm.window(id).map(|w| w.min_size).unwrap_or(dl_core::Size::new(200, 140));
-                            let target = LayoutEngine::initial_floating_rect_for_app(&inputs, aid, min, 0);
+                            let min = self
+                                .wm
+                                .window(id)
+                                .map(|w| w.min_size)
+                                .unwrap_or(dl_core::Size::new(200, 140));
+                            let target =
+                                LayoutEngine::initial_floating_rect_for_app(&inputs, aid, min, 0);
                             if self.wm.move_resize(id, target).is_ok() {
                                 self.configure_toplevel(id, target);
                             }
@@ -588,7 +617,9 @@ impl DlCompositorState {
                     self.shell.high_contrast = v;
                 }
                 ShellAction::ForwardToCompositor => forward = true,
-                ShellAction::OpenPath { .. } | ShellAction::RunInTerminal { .. } | ShellAction::Redraw => {}
+                ShellAction::OpenPath { .. }
+                | ShellAction::RunInTerminal { .. }
+                | ShellAction::Redraw => {}
             }
         }
         forward
@@ -672,7 +703,8 @@ impl DlCompositorState {
                 let _ = self.wm.issue_configure(id, rect);
                 let _ = serial;
             }
-            self.space.map_element(window.clone(), (content.x, content.y), false);
+            self.space
+                .map_element(window.clone(), (content.x, content.y), false);
         }
     }
 
@@ -770,7 +802,9 @@ impl DlCompositorState {
         }
     }
 
-    pub fn take_destroyed_buffers(&mut self) -> Vec<smithay::reexports::wayland_server::backend::ObjectId> {
+    pub fn take_destroyed_buffers(
+        &mut self,
+    ) -> Vec<smithay::reexports::wayland_server::backend::ObjectId> {
         core::mem::take(&mut self.destroyed_buffers)
     }
 
@@ -787,7 +821,8 @@ impl DlCompositorState {
             || prev.safe_area != next.safe_area;
 
         self.output_info = next;
-        self.gesture_arbiter.set_viewport(next.logical_size.width, next.logical_size.height);
+        self.gesture_arbiter
+            .set_viewport(next.logical_size.width, next.logical_size.height);
         self.shell.on_output_changed(self.output_info);
         let inputs = self.layout_inputs();
         self.top_bar_height = inputs.top_bar_height;
@@ -821,7 +856,9 @@ impl DlCompositorState {
             let work = inputs.work_area();
             let ids: Vec<WindowId> = self.window_map.keys().copied().collect();
             for (idx, id) in ids.into_iter().enumerate() {
-                let Some(rec) = self.wm.window(id).cloned() else { continue };
+                let Some(rec) = self.wm.window(id).cloned() else {
+                    continue;
+                };
                 let next_rect = match rec.state {
                     dl_core::WindowState::Maximized => work,
                     dl_core::WindowState::Fullscreen => {
@@ -854,7 +891,15 @@ impl DlCompositorState {
                 let next = OutputInfo {
                     id: self.output_info.id,
                     physical_size: if physical_size.is_empty() {
-                        OutputInfo::from_logical(self.output_info.id, size, scale_120, refresh_mhz, rotation, safe_area).physical_size
+                        OutputInfo::from_logical(
+                            self.output_info.id,
+                            size,
+                            scale_120,
+                            refresh_mhz,
+                            rotation,
+                            safe_area,
+                        )
+                        .physical_size
                     } else {
                         physical_size
                     },
@@ -869,7 +914,13 @@ impl DlCompositorState {
             HostCommand::PointerMotion { x, y, time_ms } => {
                 self.pointer_pos = (x, y).into();
                 let all = self.wm.all_windows();
-                let actions = self.shell.on_pointer_move(DlPoint { x: x as i32, y: y as i32 }, &all);
+                let actions = self.shell.on_pointer_move(
+                    DlPoint {
+                        x: x as i32,
+                        y: y as i32,
+                    },
+                    &all,
+                );
                 if !self.apply_shell_actions(actions) {
                     return;
                 }
@@ -879,20 +930,32 @@ impl DlCompositorState {
                     ptr.motion(
                         self,
                         under,
-                        &MotionEvent { location: self.pointer_pos, serial, time: time_ms },
+                        &MotionEvent {
+                            location: self.pointer_pos,
+                            serial,
+                            time: time_ms,
+                        },
                     );
                     ptr.frame(self);
                 }
             }
-            HostCommand::PointerButton { button, pressed, time_ms } => {
+            HostCommand::PointerButton {
+                button,
+                pressed,
+                time_ms,
+            } => {
                 let serial = SERIAL_COUNTER.next_serial();
                 if pressed {
-                    let dl_pt = DlPoint { x: self.pointer_pos.x as i32, y: self.pointer_pos.y as i32 };
+                    let dl_pt = DlPoint {
+                        x: self.pointer_pos.x as i32,
+                        y: self.pointer_pos.y as i32,
+                    };
                     if self.dispatch_shell_kit_tap(dl_pt) {
                         return;
                     }
                     let all = self.wm.all_windows();
-                    let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
+                    let top_first: Vec<WindowId> =
+                        self.wm.z_order().iter().rev().copied().collect();
                     let actions = self.shell.on_pointer_down(
                         dl_pt,
                         self.wm.workspaces(),
@@ -922,18 +985,35 @@ impl DlCompositorState {
                             serial,
                             time: time_ms,
                             button,
-                            state: if pressed { ButtonState::Pressed } else { ButtonState::Released },
+                            state: if pressed {
+                                ButtonState::Pressed
+                            } else {
+                                ButtonState::Released
+                            },
                         },
                     );
                     ptr.frame(self);
                 }
             }
-            HostCommand::PointerAxis { horizontal, vertical, discrete_h, discrete_v, time_ms } => {
+            HostCommand::PointerAxis {
+                horizontal,
+                vertical,
+                discrete_h,
+                discrete_v,
+                time_ms,
+            } => {
                 let all = self.wm.all_windows();
                 let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
-                let scroll_delta = if vertical.abs() > 0.01 { vertical } else { (discrete_v * 36) as f64 };
+                let scroll_delta = if vertical.abs() > 0.01 {
+                    vertical
+                } else {
+                    (discrete_v * 36) as f64
+                };
                 let actions = self.shell.on_scroll(
-                    DlPoint { x: self.pointer_pos.x as i32, y: self.pointer_pos.y as i32 },
+                    DlPoint {
+                        x: self.pointer_pos.x as i32,
+                        y: self.pointer_pos.y as i32,
+                    },
                     scroll_delta,
                     &all,
                     self.wm.active_workspace(),
@@ -947,16 +1027,22 @@ impl DlCompositorState {
                         .value(smithay::backend::input::Axis::Horizontal, horizontal)
                         .value(smithay::backend::input::Axis::Vertical, vertical);
                     if discrete_h != 0 {
-                        frame = frame.v120(smithay::backend::input::Axis::Horizontal, discrete_h * 120);
+                        frame =
+                            frame.v120(smithay::backend::input::Axis::Horizontal, discrete_h * 120);
                     }
                     if discrete_v != 0 {
-                        frame = frame.v120(smithay::backend::input::Axis::Vertical, discrete_v * 120);
+                        frame =
+                            frame.v120(smithay::backend::input::Axis::Vertical, discrete_v * 120);
                     }
                     ptr.axis(self, frame);
                     ptr.frame(self);
                 }
             }
-            HostCommand::PointerAxisStop { horizontal, vertical, time_ms } => {
+            HostCommand::PointerAxisStop {
+                horizontal,
+                vertical,
+                time_ms,
+            } => {
                 if let Some(ptr) = self.seat.get_pointer() {
                     let mut frame = AxisFrame::new(time_ms);
                     if horizontal {
@@ -969,9 +1055,17 @@ impl DlCompositorState {
                     ptr.frame(self);
                 }
             }
-            HostCommand::TouchDown { slot, x, y, time_ms } => {
+            HostCommand::TouchDown {
+                slot,
+                x,
+                y,
+                time_ms,
+            } => {
                 let loc: Point<f64, Logical> = (x, y).into();
-                let dl_pt = DlPoint { x: x as i32, y: y as i32 };
+                let dl_pt = DlPoint {
+                    x: x as i32,
+                    y: y as i32,
+                };
                 let _ = self.gesture_arbiter.touch_down(slot, dl_pt, time_ms);
                 if self.grabbed_touch_slot.is_none() {
                     if self.dispatch_shell_kit_tap(dl_pt) {
@@ -980,7 +1074,8 @@ impl DlCompositorState {
                         return;
                     }
                     let all = self.wm.all_windows();
-                    let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
+                    let top_first: Vec<WindowId> =
+                        self.wm.z_order().iter().rev().copied().collect();
                     let actions = self.shell.on_pointer_down(
                         dl_pt,
                         self.wm.workspaces(),
@@ -1018,9 +1113,25 @@ impl DlCompositorState {
                     touch.frame(self);
                 }
             }
-            HostCommand::TouchMotion { slot, x, y, time_ms } => {
-                let gesture = self.gesture_arbiter.touch_motion(slot, DlPoint { x: x as i32, y: y as i32 }, time_ms);
-                if let Some(GestureKind::EdgeSwipe { edge: ScreenEdge::Right, delta }) = gesture {
+            HostCommand::TouchMotion {
+                slot,
+                x,
+                y,
+                time_ms,
+            } => {
+                let gesture = self.gesture_arbiter.touch_motion(
+                    slot,
+                    DlPoint {
+                        x: x as i32,
+                        y: y as i32,
+                    },
+                    time_ms,
+                );
+                if let Some(GestureKind::EdgeSwipe {
+                    edge: ScreenEdge::Right,
+                    delta,
+                }) = gesture
+                {
                     if delta > 64.0 && self.grabbed_touch_slot.is_none() {
                         self.shell.mode = dl_shell::ShellMode::QuickSettings;
                         return;
@@ -1028,7 +1139,13 @@ impl DlCompositorState {
                 }
                 if self.grabbed_touch_slot == Some(slot) {
                     let all = self.wm.all_windows();
-                    let actions = self.shell.on_pointer_move(DlPoint { x: x as i32, y: y as i32 }, &all);
+                    let actions = self.shell.on_pointer_move(
+                        DlPoint {
+                            x: x as i32,
+                            y: y as i32,
+                        },
+                        &all,
+                    );
                     let _ = self.apply_shell_actions(actions);
                     return;
                 }
@@ -1081,7 +1198,11 @@ impl DlCompositorState {
                     touch.cancel(self);
                 }
             }
-            HostCommand::Key { evdev_keycode, pressed, time_ms } => {
+            HostCommand::Key {
+                evdev_keycode,
+                pressed,
+                time_ms,
+            } => {
                 match evdev_keycode {
                     56 | 100 => self.mod_alt = pressed,
                     125 | 126 => {
@@ -1104,7 +1225,8 @@ impl DlCompositorState {
                         }
                     }
                 }
-                if pressed && evdev_keycode == 1 && self.shell.mode != dl_shell::ShellMode::Desktop {
+                if pressed && evdev_keycode == 1 && self.shell.mode != dl_shell::ShellMode::Desktop
+                {
                     // Escape dismisses any active shell overlay before forwarding to clients.
                     self.shell.mode = dl_shell::ShellMode::Desktop;
                     return;
@@ -1235,16 +1357,23 @@ impl DlCompositorState {
             HostCommand::SetTargetShortEdge(edge) => {
                 self.target_short_edge = edge;
             }
-            HostCommand::SetDisplayProfile { preset, scale_override } => {
+            HostCommand::SetDisplayProfile {
+                preset,
+                scale_override,
+            } => {
                 self.display_preset = DisplayPreset::from_id(preset);
                 self.scale_override = DisplayScaleOverride::from_id(scale_override);
                 self.target_short_edge = self.display_preset.target_short_edge();
                 let phys = self.output_info.effective_physical_size();
                 let safe_phys = dl_core::Insets::new(
-                    (self.output_info.safe_area.top as f32 * self.output_info.scale_f32()).round() as u32,
-                    (self.output_info.safe_area.right as f32 * self.output_info.scale_f32()).round() as u32,
-                    (self.output_info.safe_area.bottom as f32 * self.output_info.scale_f32()).round() as u32,
-                    (self.output_info.safe_area.left as f32 * self.output_info.scale_f32()).round() as u32,
+                    (self.output_info.safe_area.top as f32 * self.output_info.scale_f32()).round()
+                        as u32,
+                    (self.output_info.safe_area.right as f32 * self.output_info.scale_f32()).round()
+                        as u32,
+                    (self.output_info.safe_area.bottom as f32 * self.output_info.scale_f32())
+                        .round() as u32,
+                    (self.output_info.safe_area.left as f32 * self.output_info.scale_f32()).round()
+                        as u32,
                 );
                 let next = self.display_preset.output_info(
                     self.output_info.id,
@@ -1257,7 +1386,12 @@ impl DlCompositorState {
                 );
                 self.apply_output_reconfig(next);
             }
-            HostCommand::SetWallpaper { dark, width, height, rgba } => {
+            HostCommand::SetWallpaper {
+                dark,
+                width,
+                height,
+                rgba,
+            } => {
                 let expected = (width as usize)
                     .checked_mul(height as usize)
                     .and_then(|p| p.checked_mul(4));
@@ -1271,22 +1405,30 @@ impl DlCompositorState {
                 }
             }
             HostCommand::FocusWindow(id) => self.focus_window(id),
-            HostCommand::PerformShellA11yAction { node_id, action, text } => {
+            HostCommand::PerformShellA11yAction {
+                node_id,
+                action,
+                text,
+            } => {
                 let _ = self.perform_shell_a11y_action(node_id, action, text);
             }
             HostCommand::MoveResizeWindow { id, rect } => {
                 let work = self.layout_inputs().work_area();
-                let min = self.wm.window(id).map(|w| w.min_size).unwrap_or(dl_core::Size::new(200, 140));
-                let clamped = LayoutEngine::clamp_into(rect, work, min);
-                let size_changed = self
+                let min = self
                     .wm
                     .window(id)
-                    .is_some_and(|w| w.geometry.width != clamped.width || w.geometry.height != clamped.height);
+                    .map(|w| w.min_size)
+                    .unwrap_or(dl_core::Size::new(200, 140));
+                let clamped = LayoutEngine::clamp_into(rect, work, min);
+                let size_changed = self.wm.window(id).is_some_and(|w| {
+                    w.geometry.width != clamped.width || w.geometry.height != clamped.height
+                });
                 if self.wm.move_resize(id, clamped).is_ok() {
                     if let Some(window) = self.window_map.get(&id).cloned() {
                         // Keep the frame element positioned immediately on both moves and edge resizes.
                         let content = self.client_content_rect(id, clamped);
-                        self.space.map_element(window, (content.x, content.y), false);
+                        self.space
+                            .map_element(window, (content.x, content.y), false);
                     }
                     if size_changed {
                         // Coalesce resize configures to ~60Hz so guest SHM apps track smoothly without backlog.
@@ -1397,7 +1539,9 @@ impl CompositorHandler for DlCompositorState {
                 window.on_commit();
                 self.space.refresh();
                 self.frames_committed += 1;
-                self.emit(HostEvent::FrameCommitted { count: self.frames_committed });
+                self.emit(HostEvent::FrameCommitted {
+                    count: self.frames_committed,
+                });
             }
         }
     }
@@ -1414,7 +1558,12 @@ impl DmabufHandler for DlCompositorState {
         &mut self.dmabuf_state
     }
 
-    fn dmabuf_imported(&mut self, _global: &DmabufGlobal, _dmabuf: Dmabuf, notifier: ImportNotifier) {
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        _dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
         if self.capabilities.graphics.dmabuf_import {
             let _ = notifier.successful::<Self>();
         } else {
@@ -1446,7 +1595,8 @@ impl XdgShellHandler for DlCompositorState {
         let id = self.wm.create_window(WindowRole::Toplevel, "", "", rect);
         let _ = self.wm.map_window(id);
         let window = Window::new_wayland_window(surface.clone());
-        self.space.map_element(window.clone(), (rect.x, rect.y), true);
+        self.space
+            .map_element(window.clone(), (rect.x, rect.y), true);
         self.window_map.insert(id, window);
         self.surface_to_window.insert(wl_surface.id(), id);
         self.sync_toplevel_metadata(id, &wl_surface);
@@ -1565,7 +1715,10 @@ impl WlrLayerShellHandler for DlCompositorState {
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let mut map = layer_map_for_output(&self.output);
-        let found = map.layers().find(|l| l.wl_surface() == surface.wl_surface()).cloned();
+        let found = map
+            .layers()
+            .find(|l| l.wl_surface() == surface.wl_surface())
+            .cloned();
         if let Some(layer) = found {
             map.unmap_layer(&layer);
         }
@@ -1684,53 +1837,100 @@ fn char_to_evdev(ch: char) -> Option<(u32, bool)> {
         '\t' => (15, false),
         '\x08' | '\x7f' => (14, false),
         ' ' => (57, false),
-        '1' => (2, false),  '!' => (2, true),
-        '2' => (3, false),  '@' => (3, true),
-        '3' => (4, false),  '#' => (4, true),
-        '4' => (5, false),  '$' => (5, true),
-        '5' => (6, false),  '%' => (6, true),
-        '6' => (7, false),  '^' => (7, true),
-        '7' => (8, false),  '&' => (8, true),
-        '8' => (9, false),  '*' => (9, true),
-        '9' => (10, false), '(' => (10, true),
-        '0' => (11, false), ')' => (11, true),
-        '-' => (12, false), '_' => (12, true),
-        '=' => (13, false), '+' => (13, true),
-        '[' => (26, false), '{' => (26, true),
-        ']' => (27, false), '}' => (27, true),
-        ';' => (39, false), ':' => (39, true),
-        '\'' => (40, false), '"' => (40, true),
-        '`' => (41, false), '~' => (41, true),
-        '\\' => (43, false), '|' => (43, true),
-        ',' => (51, false), '<' => (51, true),
-        '.' => (52, false), '>' => (52, true),
-        '/' => (53, false), '?' => (53, true),
-        'q' => (16, false), 'Q' => (16, true),
-        'w' => (17, false), 'W' => (17, true),
-        'e' => (18, false), 'E' => (18, true),
-        'r' => (19, false), 'R' => (19, true),
-        't' => (20, false), 'T' => (20, true),
-        'y' => (21, false), 'Y' => (21, true),
-        'u' => (22, false), 'U' => (22, true),
-        'i' => (23, false), 'I' => (23, true),
-        'o' => (24, false), 'O' => (24, true),
-        'p' => (25, false), 'P' => (25, true),
-        'a' => (30, false), 'A' => (30, true),
-        's' => (31, false), 'S' => (31, true),
-        'd' => (32, false), 'D' => (32, true),
-        'f' => (33, false), 'F' => (33, true),
-        'g' => (34, false), 'G' => (34, true),
-        'h' => (35, false), 'H' => (35, true),
-        'j' => (36, false), 'J' => (36, true),
-        'k' => (37, false), 'K' => (37, true),
-        'l' => (38, false), 'L' => (38, true),
-        'z' => (44, false), 'Z' => (44, true),
-        'x' => (45, false), 'X' => (45, true),
-        'c' => (46, false), 'C' => (46, true),
-        'v' => (47, false), 'V' => (47, true),
-        'b' => (48, false), 'B' => (48, true),
-        'n' => (49, false), 'N' => (49, true),
-        'm' => (50, false), 'M' => (50, true),
+        '1' => (2, false),
+        '!' => (2, true),
+        '2' => (3, false),
+        '@' => (3, true),
+        '3' => (4, false),
+        '#' => (4, true),
+        '4' => (5, false),
+        '$' => (5, true),
+        '5' => (6, false),
+        '%' => (6, true),
+        '6' => (7, false),
+        '^' => (7, true),
+        '7' => (8, false),
+        '&' => (8, true),
+        '8' => (9, false),
+        '*' => (9, true),
+        '9' => (10, false),
+        '(' => (10, true),
+        '0' => (11, false),
+        ')' => (11, true),
+        '-' => (12, false),
+        '_' => (12, true),
+        '=' => (13, false),
+        '+' => (13, true),
+        '[' => (26, false),
+        '{' => (26, true),
+        ']' => (27, false),
+        '}' => (27, true),
+        ';' => (39, false),
+        ':' => (39, true),
+        '\'' => (40, false),
+        '"' => (40, true),
+        '`' => (41, false),
+        '~' => (41, true),
+        '\\' => (43, false),
+        '|' => (43, true),
+        ',' => (51, false),
+        '<' => (51, true),
+        '.' => (52, false),
+        '>' => (52, true),
+        '/' => (53, false),
+        '?' => (53, true),
+        'q' => (16, false),
+        'Q' => (16, true),
+        'w' => (17, false),
+        'W' => (17, true),
+        'e' => (18, false),
+        'E' => (18, true),
+        'r' => (19, false),
+        'R' => (19, true),
+        't' => (20, false),
+        'T' => (20, true),
+        'y' => (21, false),
+        'Y' => (21, true),
+        'u' => (22, false),
+        'U' => (22, true),
+        'i' => (23, false),
+        'I' => (23, true),
+        'o' => (24, false),
+        'O' => (24, true),
+        'p' => (25, false),
+        'P' => (25, true),
+        'a' => (30, false),
+        'A' => (30, true),
+        's' => (31, false),
+        'S' => (31, true),
+        'd' => (32, false),
+        'D' => (32, true),
+        'f' => (33, false),
+        'F' => (33, true),
+        'g' => (34, false),
+        'G' => (34, true),
+        'h' => (35, false),
+        'H' => (35, true),
+        'j' => (36, false),
+        'J' => (36, true),
+        'k' => (37, false),
+        'K' => (37, true),
+        'l' => (38, false),
+        'L' => (38, true),
+        'z' => (44, false),
+        'Z' => (44, true),
+        'x' => (45, false),
+        'X' => (45, true),
+        'c' => (46, false),
+        'C' => (46, true),
+        'v' => (47, false),
+        'V' => (47, true),
+        'b' => (48, false),
+        'B' => (48, true),
+        'n' => (49, false),
+        'N' => (49, true),
+        'm' => (50, false),
+        'M' => (50, true),
         _ => return None,
     };
     Some(pair)
@@ -1754,9 +1954,18 @@ mod tests {
                 refresh_rate_control: true,
                 safe_area_insets: true,
             },
-            input: InputCapabilities { touch: true, pointer: true, keyboard: true, stylus: false },
+            input: InputCapabilities {
+                touch: true,
+                pointer: true,
+                keyboard: true,
+                stylus: false,
+            },
             system: SystemCapabilities::default(),
-            integration: IntegrationCapabilities { clipboard: true, ime: true, file_portal: false },
+            integration: IntegrationCapabilities {
+                clipboard: true,
+                ime: true,
+                file_portal: false,
+            },
         }
     }
 
@@ -1775,9 +1984,12 @@ mod tests {
     fn smithay_mode_is_physical_and_same_aspect_switch_preserves_windows() {
         static TEST_XKB_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         let xkb_root = TEST_XKB_DIR.get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("dl-comp-xkb-shared-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("dl-comp-xkb-shared-{}", std::process::id()));
             // Returns `None` on standard Linux installs where system `/usr/share/X11/xkb` exists.
-            crate::keymap::ensure_xkb_config_root(&dir).expect("ensure xkb").unwrap_or_default()
+            crate::keymap::ensure_xkb_config_root(&dir)
+                .expect("ensure xkb")
+                .unwrap_or_default()
         });
         if !xkb_root.as_os_str().is_empty() {
             std::env::set_var("XKB_CONFIG_ROOT", xkb_root);
@@ -1800,7 +2012,12 @@ mod tests {
         assert_eq!(st.output_info.logical_size, Size::new(1584, 720));
         assert_eq!(st.output_info.scale_120, 240);
 
-        let w1 = st.wm.create_window(WindowRole::Toplevel, "org.dl.terminal", "Terminal", Rect::new(40, 60, 800, 500));
+        let w1 = st.wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.terminal",
+            "Terminal",
+            Rect::new(40, 60, 800, 500),
+        );
         st.wm.map_window(w1).unwrap();
         st.wm.focus_window(w1).unwrap();
 
@@ -1828,7 +2045,10 @@ mod tests {
         assert_eq!(st.output_info.logical_size, Size::new(1584, 720));
         assert_eq!(st.output_info.scale_120, 180);
         assert_eq!(st.wm.focused_window(), Some(w1));
-        assert_eq!(st.wm.window(w1).unwrap().geometry, Rect::new(40, 60, 800, 500));
+        assert_eq!(
+            st.wm.window(w1).unwrap().geometry,
+            Rect::new(40, 60, 800, 500)
+        );
 
         // Live display profile override updates compositor immediately without restart.
         st.handle_command(HostCommand::SetDisplayProfile {

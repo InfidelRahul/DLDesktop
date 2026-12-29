@@ -109,7 +109,12 @@ pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &Kit
         rect.width.saturating_add((pad * 2) as u32),
         rect.height.saturating_add((pad * 2) as u32),
     );
-    let scaled = Rect::new(outer.x * s, outer.y * s, outer.width * s as u32, outer.height * s as u32);
+    let scaled = Rect::new(
+        outer.x * s,
+        outer.y * s,
+        outer.width * s as u32,
+        outer.height * s as u32,
+    );
     let c = theme.tokens.accent;
     canvas.fill_rounded_rect(
         scaled,

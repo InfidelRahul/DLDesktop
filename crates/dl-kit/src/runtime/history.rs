@@ -224,35 +224,47 @@ mod tests {
         let mut text = String::new();
         let mut hist = HistoryStack::<String>::new(4);
 
-        hist.execute(&mut text, Box::new(TextReplaceOp {
-            label: "Typing".into(),
-            coalesce: Some("typing".into()),
-            before: "".into(),
-            after: "a".into(),
-        }));
-        hist.execute(&mut text, Box::new(TextReplaceOp {
-            label: "Typing".into(),
-            coalesce: Some("typing".into()),
-            before: "a".into(),
-            after: "ab".into(),
-        }));
+        hist.execute(
+            &mut text,
+            Box::new(TextReplaceOp {
+                label: "Typing".into(),
+                coalesce: Some("typing".into()),
+                before: "".into(),
+                after: "a".into(),
+            }),
+        );
+        hist.execute(
+            &mut text,
+            Box::new(TextReplaceOp {
+                label: "Typing".into(),
+                coalesce: Some("typing".into()),
+                before: "a".into(),
+                after: "ab".into(),
+            }),
+        );
         assert_eq!(text, "ab");
         assert_eq!(hist.undo_len(), 1); // coalesced
         assert!(hist.is_dirty());
 
         hist.begin_group("Format");
-        hist.execute(&mut text, Box::new(TextReplaceOp {
-            label: "Step 1".into(),
-            coalesce: None,
-            before: "ab".into(),
-            after: "AB".into(),
-        }));
-        hist.execute(&mut text, Box::new(TextReplaceOp {
-            label: "Step 2".into(),
-            coalesce: None,
-            before: "AB".into(),
-            after: "[AB]".into(),
-        }));
+        hist.execute(
+            &mut text,
+            Box::new(TextReplaceOp {
+                label: "Step 1".into(),
+                coalesce: None,
+                before: "ab".into(),
+                after: "AB".into(),
+            }),
+        );
+        hist.execute(
+            &mut text,
+            Box::new(TextReplaceOp {
+                label: "Step 2".into(),
+                coalesce: None,
+                before: "AB".into(),
+                after: "[AB]".into(),
+            }),
+        );
         hist.end_group();
         assert_eq!(text, "[AB]");
         assert_eq!(hist.undo_label(), Some("Format"));

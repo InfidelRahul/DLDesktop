@@ -101,7 +101,9 @@ where
             }
             "--height" => {
                 let val = iter.next().ok_or("missing value for --height")?;
-                cfg.height = val.parse().map_err(|_| format!("invalid --height: {val}"))?;
+                cfg.height = val
+                    .parse()
+                    .map_err(|_| format!("invalid --height: {val}"))?;
             }
             "--refresh-hz" => {
                 let val = iter.next().ok_or("missing value for --refresh-hz")?;
@@ -115,7 +117,10 @@ where
 
     if !cfg.show_help && !cfg.print_caps {
         if cfg.width < 320 || cfg.height < 240 || cfg.width > 16384 || cfg.height > 16384 {
-            return Err(format!("unsupported dimensions: {}x{}", cfg.width, cfg.height));
+            return Err(format!(
+                "unsupported dimensions: {}x{}",
+                cfg.width, cfg.height
+            ));
         }
         if cfg.refresh_hz == 0 || cfg.refresh_hz > 1000 {
             return Err(format!("unsupported refresh rate: {} Hz", cfg.refresh_hz));
@@ -233,7 +238,8 @@ fn main() {
     if cfg.native_tty {
         #[cfg(feature = "native-linux")]
         {
-            if let Err(err) = dl_compositor::native_linux::run_native_tty(&cfg.run_dir, &cfg.socket) {
+            if let Err(err) = dl_compositor::native_linux::run_native_tty(&cfg.run_dir, &cfg.socket)
+            {
                 eprintln!("dl-compositor(native): {err}");
                 process::exit(1);
             }
@@ -241,7 +247,9 @@ fn main() {
         }
         #[cfg(not(feature = "native-linux"))]
         {
-            eprintln!("dl-compositor: --native-tty requires compiling with --features native-linux");
+            eprintln!(
+                "dl-compositor: --native-tty requires compiling with --features native-linux"
+            );
             process::exit(2);
         }
     }
@@ -317,9 +325,20 @@ mod tests {
     #[test]
     fn parses_valid_and_rejects_invalid_cli_args() {
         let cfg = parse_args(
-            ["--run-dir", "/tmp/test-dl", "--socket", "wl-1", "--width", "2376", "--height", "1080", "--refresh-hz", "120"]
-                .into_iter()
-                .map(String::from),
+            [
+                "--run-dir",
+                "/tmp/test-dl",
+                "--socket",
+                "wl-1",
+                "--width",
+                "2376",
+                "--height",
+                "1080",
+                "--refresh-hz",
+                "120",
+            ]
+            .into_iter()
+            .map(String::from),
         )
         .unwrap();
         assert_eq!(cfg.run_dir, PathBuf::from("/tmp/test-dl"));

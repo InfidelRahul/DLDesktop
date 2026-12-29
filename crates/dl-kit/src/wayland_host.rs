@@ -54,19 +54,31 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
     }
 
     fn on_modifiers(&mut self, shift: bool, ctrl: bool, alt: bool, meta: bool) {
-        self.modifiers = Modifiers { shift, ctrl, alt, meta };
+        self.modifiers = Modifiers {
+            shift,
+            ctrl,
+            alt,
+            meta,
+        };
     }
 
     fn on_window_scale(&mut self, window_id: u64, scale: i32) {
-        self.runtime.dispatch_event(WindowId(window_id), UiEvent::WindowScaleChanged(scale));
+        self.runtime
+            .dispatch_event(WindowId(window_id), UiEvent::WindowScaleChanged(scale));
     }
 
     fn window_title(&self, window_id: u64) -> Option<String> {
-        self.runtime.ctx.window(WindowId(window_id)).map(|w| w.options.title.clone())
+        self.runtime
+            .ctx
+            .window(WindowId(window_id))
+            .map(|w| w.options.title.clone())
     }
 
     fn is_window_dirty(&self, window_id: u64) -> bool {
-        self.runtime.ctx.window(WindowId(window_id)).is_some_and(|w| w.is_dirty())
+        self.runtime
+            .ctx
+            .window(WindowId(window_id))
+            .is_some_and(|w| w.is_dirty())
     }
 
     fn should_quit(&self) -> bool {
@@ -74,7 +86,14 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
     }
 
     fn take_clipboard_write(&mut self) -> Option<String> {
-        let cur = self.runtime.ctx.services.clipboard.read_text().ok().flatten();
+        let cur = self
+            .runtime
+            .ctx
+            .services
+            .clipboard
+            .read_text()
+            .ok()
+            .flatten();
         if cur != self.last_seen_clip {
             self.last_seen_clip = cur.clone();
             if cur.is_some() {
@@ -106,7 +125,8 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
     }
 
     fn on_ime_commit(&mut self, window_id: u64, text: String) {
-        self.runtime.dispatch_event(WindowId(window_id), UiEvent::Ime(ImeEvent::Commit(text)));
+        self.runtime
+            .dispatch_event(WindowId(window_id), UiEvent::Ime(ImeEvent::Commit(text)));
     }
 
     fn on_ime_delete_surrounding(&mut self, window_id: u64, before: u32, after: u32) {
@@ -140,7 +160,11 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
             AppEvent::Resize { width, height } => UiEvent::WindowResized(Size::new(width, height)),
             AppEvent::PointerMove { x, y } => {
                 self.pointer_pos = Point { x, y };
-                UiEvent::PointerMove { pos: self.pointer_pos, kind: PointerKind::Mouse, modifiers: self.modifiers }
+                UiEvent::PointerMove {
+                    pos: self.pointer_pos,
+                    kind: PointerKind::Mouse,
+                    modifiers: self.modifiers,
+                }
             }
             AppEvent::PointerDown { x, y, button } => {
                 self.pointer_pos = Point { x, y };
@@ -171,14 +195,26 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
             AppEvent::TouchDown { slot, x, y } => {
                 self.pointer_pos = Point { x, y };
                 self.runtime.ctx.set_active_window(wid);
-                UiEvent::TouchDown { slot, pos: self.pointer_pos }
+                UiEvent::TouchDown {
+                    slot,
+                    pos: self.pointer_pos,
+                }
             }
             AppEvent::TouchMotion { slot, x, y } => {
                 self.pointer_pos = Point { x, y };
-                UiEvent::TouchMotion { slot, pos: self.pointer_pos }
+                UiEvent::TouchMotion {
+                    slot,
+                    pos: self.pointer_pos,
+                }
             }
-            AppEvent::TouchUp { slot } => UiEvent::TouchUp { slot, pos: self.pointer_pos },
-            AppEvent::Key { keycode: code, pressed } => {
+            AppEvent::TouchUp { slot } => UiEvent::TouchUp {
+                slot,
+                pos: self.pointer_pos,
+            },
+            AppEvent::Key {
+                keycode: code,
+                pressed,
+            } => {
                 self.update_modifier(code, pressed);
                 if pressed {
                     let text = if !self.modifiers.ctrl && !self.modifiers.alt {
@@ -186,9 +222,17 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
                     } else {
                         None
                     };
-                    UiEvent::KeyDown { keycode: code, text, modifiers: self.modifiers, repeat: false }
+                    UiEvent::KeyDown {
+                        keycode: code,
+                        text,
+                        modifiers: self.modifiers,
+                        repeat: false,
+                    }
                 } else {
-                    UiEvent::KeyUp { keycode: code, modifiers: self.modifiers }
+                    UiEvent::KeyUp {
+                        keycode: code,
+                        modifiers: self.modifiers,
+                    }
                 }
             }
             AppEvent::Tick => {
