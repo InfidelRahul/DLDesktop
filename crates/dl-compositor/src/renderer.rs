@@ -176,22 +176,22 @@ impl HorizonBlurPipeline {
         }
         Ok(Self {
             program: prog,
-            a_pos: gl.GetAttribLocation(prog, b"a_pos\0".as_ptr() as *const c_char),
-            u_rect: gl.GetUniformLocation(prog, b"u_rect\0".as_ptr() as *const c_char),
-            u_viewport: gl.GetUniformLocation(prog, b"u_viewport\0".as_ptr() as *const c_char),
-            u_uv_rect: gl.GetUniformLocation(prog, b"u_uv_rect\0".as_ptr() as *const c_char),
-            u_tex: gl.GetUniformLocation(prog, b"u_tex\0".as_ptr() as *const c_char),
-            u_sharp_tex: gl.GetUniformLocation(prog, b"u_sharp_tex\0".as_ptr() as *const c_char),
-            u_swizzle: gl.GetUniformLocation(prog, b"u_swizzle\0".as_ptr() as *const c_char),
-            u_rect_size: gl.GetUniformLocation(prog, b"u_rect_size\0".as_ptr() as *const c_char),
-            u_radius: gl.GetUniformLocation(prog, b"u_radius\0".as_ptr() as *const c_char),
-            u_blur_dir: gl.GetUniformLocation(prog, b"u_blur_dir\0".as_ptr() as *const c_char),
-            u_tint: gl.GetUniformLocation(prog, b"u_tint\0".as_ptr() as *const c_char),
+            a_pos: gl.GetAttribLocation(prog, c"a_pos".as_ptr() as *const c_char),
+            u_rect: gl.GetUniformLocation(prog, c"u_rect".as_ptr() as *const c_char),
+            u_viewport: gl.GetUniformLocation(prog, c"u_viewport".as_ptr() as *const c_char),
+            u_uv_rect: gl.GetUniformLocation(prog, c"u_uv_rect".as_ptr() as *const c_char),
+            u_tex: gl.GetUniformLocation(prog, c"u_tex".as_ptr() as *const c_char),
+            u_sharp_tex: gl.GetUniformLocation(prog, c"u_sharp_tex".as_ptr() as *const c_char),
+            u_swizzle: gl.GetUniformLocation(prog, c"u_swizzle".as_ptr() as *const c_char),
+            u_rect_size: gl.GetUniformLocation(prog, c"u_rect_size".as_ptr() as *const c_char),
+            u_radius: gl.GetUniformLocation(prog, c"u_radius".as_ptr() as *const c_char),
+            u_blur_dir: gl.GetUniformLocation(prog, c"u_blur_dir".as_ptr() as *const c_char),
+            u_tint: gl.GetUniformLocation(prog, c"u_tint".as_ptr() as *const c_char),
             u_adaptive_tint: gl
-                .GetUniformLocation(prog, b"u_adaptive_tint\0".as_ptr() as *const c_char),
-            u_sharp_uv: gl.GetUniformLocation(prog, b"u_sharp_uv\0".as_ptr() as *const c_char),
-            u_blur_mix: gl.GetUniformLocation(prog, b"u_blur_mix\0".as_ptr() as *const c_char),
-            u_top_hl: gl.GetUniformLocation(prog, b"u_top_hl\0".as_ptr() as *const c_char),
+                .GetUniformLocation(prog, c"u_adaptive_tint".as_ptr() as *const c_char),
+            u_sharp_uv: gl.GetUniformLocation(prog, c"u_sharp_uv".as_ptr() as *const c_char),
+            u_blur_mix: gl.GetUniformLocation(prog, c"u_blur_mix".as_ptr() as *const c_char),
+            u_top_hl: gl.GetUniformLocation(prog, c"u_top_hl".as_ptr() as *const c_char),
         })
     }
 
