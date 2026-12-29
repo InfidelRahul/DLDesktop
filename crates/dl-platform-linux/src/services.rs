@@ -11,8 +11,9 @@ use std::process::Command;
 
 use dl_core::{AccentColor, ThemeMode};
 use dl_kit::runtime::services::{
-    AppearancePreference, NotificationRequest, NotificationService, ServiceError, ServiceRegistry,
-    ServiceResult, SettingsService, SystemInfoService, SystemInfoSnapshot, UrlOpener,
+    AppLauncher, AppearancePreference, FileDialogOptions, FileDialogService, NotificationRequest,
+    NotificationService, PrintService, ServiceError, ServiceRegistry, ServiceResult,
+    SettingsService, SystemInfoService, SystemInfoSnapshot, UrlOpener,
 };
 
 use crate::{find_in_path, xdg_config_dir};
@@ -130,6 +131,120 @@ impl SettingsService for LinuxSettingsService {
     }
 }
 
+pub struct LinuxAppLauncher;
+
+impl AppLauncher for LinuxAppLauncher {
+    fn launch_app(&self, desktop_id: &str, args: &[String]) -> ServiceResult<()> {
+        if let Some(bin) = find_in_path("gtk-launch") {
+            let mut cmd = Command::new(bin);
+            cmd.arg(desktop_id).args(args);
+            return cmd.spawn().map(|_| ()).map_err(|e| ServiceError::Io(e.to_string()));
+        }
+        if let Some(bin) = find_in_path(desktop_id) {
+            return Command::new(bin).args(args).spawn().map(|_| ()).map_err(|e| ServiceError::Io(e.to_string()));
+        }
+        Err(ServiceError::Unsupported("gtk-launch not installed and target binary not on PATH".into()))
+    }
+}
+
+pub struct LinuxFileDialogService;
+
+impl FileDialogService for LinuxFileDialogService {
+    fn open(&self, opts: &FileDialogOptions) -> ServiceResult<Vec<String>> {
+        if let Some(bin) = find_in_path("zenity") {
+            let mut cmd = Command::new(bin);
+            cmd.arg("--file-selection");
+            if !opts.title.is_empty() { cmd.args(["--title", &opts.title]); }
+            if opts.allow_multiple { cmd.args(["--multiple", "--separator=\n"]); }
+            if opts.pick_directory { cmd.arg("--directory"); }
+            let out = cmd.output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            if !out.status.success() {
+                return Err(ServiceError::Cancelled);
+            }
+            let txt = String::from_utf8_lossy(&out.stdout);
+            return Ok(txt.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
+        }
+        if let Some(bin) = find_in_path("kdialog") {
+            let flag = if opts.pick_directory { "--getexistingdirectory" } else { "--getopenfilename" };
+            let out = Command::new(bin).arg(flag).output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            if !out.status.success() {
+                return Err(ServiceError::Cancelled);
+            }
+            let txt = String::from_utf8_lossy(&out.stdout);
+            return Ok(txt.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect());
+        }
+        Err(ServiceError::Unsupported("neither zenity nor kdialog is installed".into()))
+    }
+
+    fn save(&self, opts: &FileDialogOptions) -> ServiceResult<Option<String>> {
+        if let Some(bin) = find_in_path("zenity") {
+            let mut cmd = Command::new(bin);
+            cmd.args(["--file-selection", "--save", "--confirm-overwrite"]);
+            if !opts.title.is_empty() { cmd.args(["--title", &opts.title]); }
+            if let Some(name) = &opts.default_name { cmd.args(["--filename", name]); }
+            let out = cmd.output().map_err(|e| ServiceError::Io(e.to_string()))?;
+            if !out.status.success() {
+                return Err(ServiceError::Cancelled);
+            }
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            return Ok((!s.is_empty()).then_some(s));
+        }
+        Err(ServiceError::Unsupported("zenity not installed for save dialog".into()))
+    }
+}
+
+pub struct LinuxPrintService;
+
+impl PrintService for LinuxPrintService {
+    fn print_text(&self, job_title: &str, text: &str) -> ServiceResult<()> {
+        use std::io::Write;
+        use std::process::Stdio;
+        let bin = find_in_path("lp")
+            .or_else(|| find_in_path("lpr"))
+            .ok_or_else(|| ServiceError::Unsupported("neither lp nor lpr is installed".into()))?;
+        let mut child = Command::new(bin)
+            .args(["-t", job_title])
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| ServiceError::Io(e.to_string()))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(text.as_bytes()).map_err(|e| ServiceError::Io(e.to_string()))?;
+        }
+        let status = child.wait().map_err(|e| ServiceError::Io(e.to_string()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(ServiceError::Io(format!("print spooler exited {status}")))
+        }
+    }
+}
+
+/// Queries MIME type using `xdg-mime` when installed, falling back honestly to
+/// standard extension mapping.
+pub fn query_mime_type(path: &std::path::Path) -> String {
+    if let Some(bin) = find_in_path("xdg-mime") {
+        if let Ok(out) = Command::new(bin).args(["query", "filetype"]).arg(path).output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+    }
+    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("md" | "markdown") => "text/markdown".into(),
+        Some("txt" | "log" | "ini" | "cfg" | "conf") => "text/plain".into(),
+        Some("json") => "application/json".into(),
+        Some("toml") => "application/toml".into(),
+        Some("yaml" | "yml") => "application/yaml".into(),
+        Some("xml" | "html" | "htm") => "text/xml".into(),
+        Some("png") => "image/png".into(),
+        Some("jpg" | "jpeg") => "image/jpeg".into(),
+        _ => "application/octet-stream".into(),
+    }
+}
+
 /// Returns `true` when an AT-SPI2 accessibility bus socket/address is detectable.
 /// Note: DBus `org.a11y.Bus` client registration is not yet bundled in `dl-platform-linux`.
 pub fn at_spi_bus_available() -> bool {
@@ -152,6 +267,9 @@ pub fn linux_service_registry() -> ServiceRegistry {
     let mut reg = ServiceRegistry::unsupported();
     reg.system_info = Box::new(LinuxSystemInfoService);
     reg.url_opener = Box::new(LinuxUrlOpener);
+    reg.app_launcher = Box::new(LinuxAppLauncher);
+    reg.file_dialog = Box::new(LinuxFileDialogService);
+    reg.print = Box::new(LinuxPrintService);
     reg.notifications = Box::new(LinuxNotificationService);
     reg.settings = Box::new(LinuxSettingsService::default());
     reg
