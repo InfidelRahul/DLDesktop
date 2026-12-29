@@ -621,6 +621,28 @@ impl EglPresenter {
                 }
             }
         }
+        // Composite live DLKit-backed Shell overlay (`QuickSettings`, `Launcher`, `Toasts`).
+        if let Some((ov_rect, ov_canvas)) = state.build_shell_kit_overlay() {
+            let ov_buf = MemoryRenderBuffer::from_slice(
+                ov_canvas.as_bytes(),
+                Fourcc::Abgr8888,
+                (ov_canvas.width() as i32, ov_canvas.height() as i32),
+                1,
+                Transform::Normal,
+                None,
+            );
+            if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
+                &mut self.renderer,
+                Point::<f64, Physical>::from((ov_rect.x as f64 * scale, ov_rect.y as f64 * scale)),
+                &ov_buf,
+                None,
+                None,
+                Some(SmSize::from((ov_rect.width as i32, ov_rect.height as i32))),
+                Kind::Unspecified,
+            ) {
+                back_to_front.push(ShellRenderElement::Layer(elem));
+            }
+        }
         back_to_front.reverse();
 
         let Some(ref mut egl_surface) = self.surface else {

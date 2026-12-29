@@ -233,6 +233,27 @@ impl NativeLoopState {
                     }
                 }
             }
+            if let Some((ov_rect, ov_canvas)) = self.compositor_state.build_shell_kit_overlay() {
+                let ov_buf = smithay::backend::renderer::element::memory::MemoryRenderBuffer::from_slice(
+                    ov_canvas.as_bytes(),
+                    smithay::backend::allocator::Fourcc::Abgr8888,
+                    (ov_canvas.width() as i32, ov_canvas.height() as i32),
+                    1,
+                    smithay::utils::Transform::Normal,
+                    None,
+                );
+                if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
+                    &mut gpu.renderer,
+                    Point::<f64, Physical>::from((ov_rect.x as f64 * scale, ov_rect.y as f64 * scale)),
+                    &ov_buf,
+                    None,
+                    None,
+                    Some(SmSize::from((ov_rect.width as i32, ov_rect.height as i32))),
+                    Kind::Unspecified,
+                ) {
+                    elements.push(ShellRenderElement::Layer(elem));
+                }
+            }
             elements.reverse();
 
             match out_surf

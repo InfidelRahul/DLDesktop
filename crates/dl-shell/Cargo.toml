@@ -9,3 +9,4 @@ description = "Portable pure-Rust desktop shell model, hit-testing, declarative 
 dl-core = { path = "../dl-core" }
 dl-ipc = { path = "../dl-ipc" }
 dl-kit = { path = "../dl-kit" }
+dl-ui = { path = "../dl-ui" }

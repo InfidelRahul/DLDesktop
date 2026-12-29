@@ -285,6 +285,38 @@ impl DlCompositorState {
         )
     }
 
+    /// Renders active DLKit-backed shell overlays (`QuickSettings`, `Launcher`,
+    /// or `Toasts`) directly from `dl_shell::kit_view` for live composition.
+    pub fn build_shell_kit_overlay(&self) -> Option<(dl_core::Rect, dl_ui::Canvas)> {
+        let running: Vec<(WindowId, String)> = self
+            .wm
+            .all_windows()
+            .into_iter()
+            .map(|w| (w.id, w.app_id.clone()))
+            .collect();
+        let active_ws_idx = self
+            .wm
+            .workspaces()
+            .iter()
+            .position(|ws| ws.id == self.wm.active_workspace())
+            .unwrap_or(0);
+        dl_shell::kit_view::render_shell_kit_overlay(
+            &self.shell,
+            self.wm.workspaces(),
+            &running,
+            active_ws_idx,
+        )
+    }
+
+    /// Routes DLKit Shell `CommandId` emissions directly to real compositor actions.
+    pub fn dispatch_shell_kit_command(&mut self, command: &dl_kit::runtime::CommandId) -> bool {
+        let actions = dl_shell::kit_view::dispatch_shell_kit_command(command, &mut self.shell);
+        if actions.is_empty() {
+            return false;
+        }
+        self.apply_shell_actions(actions)
+    }
+
     fn sync_toplevel_metadata(&mut self, id: WindowId, surface: &WlSurface) {
         let (title, app_id) = with_states(surface, |states| {
             states

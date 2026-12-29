@@ -4,14 +4,18 @@
 //! `UiNode` composition (preserving `dl-shell` state policy and `dl-compositor`
 //! surface ownership).
 
-use dl_core::{WindowId, Workspace};
+use dl_core::{Rect, Size, WindowId, Workspace};
 use dl_kit::components::*;
 use dl_kit::icon_system::{AppIconId, IconName};
 use dl_kit::layout::InsetsPx;
 use dl_kit::overlays::ToastItem;
-use dl_kit::runtime::{mount_root, CommandDescriptor, CommandId, ComponentTree, Environment, LayoutStyle, LengthSpec, MainAlign, CrossAlign, NodeId, UiNode};
+use dl_kit::runtime::{
+    mount_root, CommandDescriptor, CommandId, ComponentTree, CrossAlign, Environment,
+    LayoutStyle, LengthSpec, MainAlign, NodeId, Painter, UiNode,
+};
+use dl_ui::{Canvas, PixelFormat};
 
-use crate::state::{ShellMode, ShellState};
+use crate::state::{ShellAction, ShellMode, ShellState};
 
 /// Maps a desktop ID to an original Horizon Glass `AppIconId`.
 pub fn shell_app_icon(desktop_id: &str) -> AppIconId {
@@ -162,6 +166,78 @@ pub fn build_shell_tree(
     (tree, root)
 }
 
+/// Renders active DLKit-backed Shell chrome overlay (`QuickSettings`, `Launcher`,
+/// or `Notifications` toasts) directly onto a transparent RGBA `Canvas` so
+/// `dl-compositor` composites live DLKit components without occluding client windows.
+pub fn render_shell_kit_overlay(
+    shell: &ShellState,
+    workspaces: &[Workspace],
+    running_windows: &[(WindowId, String)],
+    active_workspace_idx: usize,
+) -> Option<(Rect, Canvas)> {
+    let active_overlay = matches!(shell.mode, ShellMode::QuickSettings | ShellMode::Launcher)
+        || !shell.notifications().is_empty();
+    if !active_overlay {
+        return None;
+    }
+    let logical = shell.output.logical_size;
+    let w = logical.width.max(1);
+    let h = logical.height.max(1);
+    let (mut tree, _root) = build_shell_tree(shell, workspaces, running_windows, active_workspace_idx);
+    tree.layout(Size::new(w, h));
+    let theme = tree.environment().to_kit_theme();
+    let mut canvas = Canvas::new(w as usize, h as usize, PixelFormat::Argb8888);
+    let target_key = match shell.mode {
+        ShellMode::QuickSettings => Some("shell-quick-settings"),
+        ShellMode::Launcher => Some("shell-launcher"),
+        _ => (!shell.notifications().is_empty()).then_some("shell-toasts"),
+    }?;
+    let bounds = tree.find_by_key(target_key).and_then(|id| tree.bounds(id))?;
+    if bounds.width == 0 || bounds.height == 0 {
+        return None;
+    }
+    {
+        let mut painter = Painter::new(&mut canvas, &theme, None, None);
+        painter.push_clip(bounds);
+        tree.paint(&mut painter);
+        painter.restore();
+    }
+    Some((Rect::new(0, 0, w, h), canvas))
+}
+
+/// Translates DLKit Shell component `CommandId` emissions directly into real
+/// `ShellAction`s / `ShellState` mutations so controls are never visual-only.
+pub fn dispatch_shell_kit_command(command: &CommandId, shell: &mut ShellState) -> Vec<ShellAction> {
+    let id = command.as_str();
+    if let Some(desktop_id) = id.strip_prefix("shell.launch.") {
+        shell.mode = ShellMode::Desktop;
+        return vec![ShellAction::LaunchApp { desktop_id: desktop_id.to_owned() }];
+    }
+    match id {
+        "shell.toggle_dnd" => {
+            shell.quick_settings.do_not_disturb = !shell.quick_settings.do_not_disturb;
+            Vec::new()
+        }
+        "shell.toggle_power_saver" => {
+            shell.quick_settings.power_saver = !shell.quick_settings.power_saver;
+            Vec::new()
+        }
+        "shell.dismiss_toasts" => {
+            shell.dismiss_all_notifications();
+            Vec::new()
+        }
+        "shell.open_overview" => {
+            shell.toggle_mode(ShellMode::Overview);
+            Vec::new()
+        }
+        "shell.open_launcher" => {
+            shell.toggle_mode(ShellMode::Launcher);
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +266,18 @@ mod tests {
         assert!(tree.find_by_key("shell-dock").is_some());
         assert!(tree.find_by_key("shell-quick-settings").is_some());
         assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Do Not Disturb"));
+
+        // Live overlay renders non-empty Canvas pixels for compositor handoff.
+        let (rect, canvas) = render_shell_kit_overlay(&shell, wm.workspaces(), &[], 0).unwrap();
+        assert_eq!(rect, Rect::new(0, 0, 1280, 720));
+        assert!(canvas.as_bytes().iter().any(|&b| b != 0));
+
+        // Real command dispatch maps back to ShellAction / ShellState mutations.
+        let actions = dispatch_shell_kit_command(&CommandId::new("shell.launch.org.dl.edit.desktop"), &mut shell);
+        assert_eq!(actions, vec![ShellAction::LaunchApp { desktop_id: "org.dl.edit.desktop".into() }]);
+        assert_eq!(shell.mode, ShellMode::Desktop);
+        let _ = dispatch_shell_kit_command(&CommandId::new("shell.toggle_dnd"), &mut shell);
+        assert!(shell.quick_settings.do_not_disturb);
 
         shell.mode = ShellMode::Launcher;
         let (mut ltree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
