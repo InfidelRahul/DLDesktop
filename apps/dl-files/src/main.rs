@@ -1030,95 +1030,6 @@ impl WaylandApp for FilesApp {
     }
 }
 
-struct FilesViewportComponent {
-    inner: std::cell::RefCell<FilesApp>,
-}
-
-impl dl_kit::runtime::Component for FilesViewportComponent {
-    fn as_any(&self) -> &dyn std::any::Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
-
-    fn measure(
-        &mut self,
-        constraints: dl_kit::runtime::LayoutConstraints,
-        _: &[dl_kit::runtime::MeasureResult],
-        _: &dl_kit::runtime::Environment,
-    ) -> dl_kit::runtime::MeasureResult {
-        dl_kit::runtime::MeasureResult::new(constraints.max_w, constraints.max_h)
-    }
-
-    fn paint(
-        &self,
-        painter: &mut dl_kit::runtime::Painter<'_>,
-        bounds: Rect,
-        _: dl_kit::runtime::NodeInteraction,
-        env: &dl_kit::runtime::Environment,
-    ) {
-        let mut inner = self.inner.borrow_mut();
-        inner.on_scale_changed(env.scale);
-        inner.logical_w = bounds.width.max(64);
-        inner.logical_h = bounds.height.max(64);
-        inner.render(painter.canvas_mut());
-    }
-
-    fn handle_event(
-        &mut self,
-        event: &dl_kit::runtime::UiEvent,
-        ctx: &mut dl_kit::runtime::EventContext<'_>,
-    ) -> dl_kit::runtime::EventOutcome {
-        let mut inner = self.inner.borrow_mut();
-        let dirty = match event {
-            dl_kit::runtime::UiEvent::PointerDown { pos, .. } => inner.on_event(AppEvent::PointerDown { x: pos.x, y: pos.y, button: 0 }),
-            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y }),
-            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
-            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
-            dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
-            dl_kit::runtime::UiEvent::KeyDown { keycode, .. } => inner.on_event(AppEvent::Key { keycode: *keycode, pressed: true }),
-            dl_kit::runtime::UiEvent::KeyUp { keycode, .. } => inner.on_event(AppEvent::Key { keycode: *keycode, pressed: false }),
-            dl_kit::runtime::UiEvent::Ime(dl_kit::runtime::ImeEvent::Commit(text)) => {
-                match inner.input_mode {
-                    InputMode::Search => {
-                        inner.search_query.push_str(text);
-                        inner.apply_filter();
-                        true
-                    }
-                    InputMode::Rename => {
-                        inner.rename_buf.push_str(text);
-                        true
-                    }
-                    InputMode::None => false,
-                }
-            }
-            dl_kit::runtime::UiEvent::WindowResized(sz) => inner.on_event(AppEvent::Resize { width: sz.width, height: sz.height }),
-            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
-            _ => false,
-        };
-        if dirty {
-            ctx.dirty.insert(dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS);
-            dl_kit::runtime::EventOutcome::StopPropagation
-        } else {
-            dl_kit::runtime::EventOutcome::Ignored
-        }
-    }
-
-    fn semantics(
-        &self,
-        id: dl_kit::runtime::NodeId,
-        bounds: Rect,
-        state: dl_kit::runtime::NodeInteraction,
-    ) -> Option<dl_kit::a11y::A11yNode> {
-        let inner = self.inner.borrow();
-        let role = match inner.input_mode {
-            InputMode::None => dl_kit::a11y::A11yRole::List,
-            InputMode::Search | InputMode::Rename => dl_kit::a11y::A11yRole::TextInput,
-        };
-        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), role, format!("Files: {}", inner.current_dir.display()), bounds);
-        n.focused = state.focused;
-        Some(n)
-    }
-}
-
 fn is_text_editable(path: &Path) -> bool {
     let m = mime_type_for(path);
     m.starts_with("text/")
@@ -1137,25 +1048,127 @@ fn is_text_editable(path: &Path) -> bool {
 }
 
 struct FilesRuntimeApp {
-    start_dir: PathBuf,
-    viewport_node: Option<dl_kit::runtime::NodeId>,
+    shared: std::rc::Rc<std::cell::RefCell<FilesApp>>,
     window_id: Option<dl_kit::runtime::WindowId>,
+    breadcrumb_node: Option<dl_kit::runtime::NodeId>,
+    list_node: Option<dl_kit::runtime::NodeId>,
+    preview_card: Option<dl_kit::runtime::NodeId>,
+    preview_label: Option<dl_kit::runtime::NodeId>,
+    status_node: Option<dl_kit::runtime::NodeId>,
+}
+
+impl FilesRuntimeApp {
+    fn new(start_dir: PathBuf) -> Self {
+        Self {
+            shared: std::rc::Rc::new(std::cell::RefCell::new(FilesApp::new(start_dir))),
+            window_id: None,
+            breadcrumb_node: None,
+            list_node: None,
+            preview_card: None,
+            preview_label: None,
+            status_node: None,
+        }
+    }
+
+    fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
+        use dl_kit::components::{BreadcrumbComponent, LabelComponent, ListViewComponent};
+        use dl_kit::runtime::DirtyFlags;
+        let Some(wid) = self.window_id else { return };
+        let (segments, rows, preview, status, title) = {
+            let app = self.shared.borrow();
+            let segments: Vec<String> = app
+                .current_dir
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let rows: Vec<(String, String)> = app
+                .entries
+                .iter()
+                .map(|e| {
+                    let meta = if e.is_dir {
+                        format!("Folder  {:03o}", e.mode)
+                    } else {
+                        format!("{}  {:03o}", format_size(e.size_bytes), e.mode)
+                    };
+                    (e.name.clone(), meta)
+                })
+                .collect();
+            let title = format!(
+                "Files — {}",
+                app.current_dir.file_name().and_then(|n| n.to_str()).unwrap_or("/")
+            );
+            (segments, rows, app.preview_text.clone(), app.status.clone(), title)
+        };
+        if let Some(win) = ctx.window_mut(wid) {
+            win.set_title(title);
+            if let Some(bc) = self.breadcrumb_node {
+                let _ = win.tree.update::<BreadcrumbComponent, _>(bc, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
+                    c.segments = segments;
+                });
+            }
+            if let Some(lv) = self.list_node {
+                let _ = win.tree.update::<ListViewComponent, _>(lv, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
+                    c.items = rows;
+                });
+            }
+            if let Some(pc) = self.preview_card {
+                win.tree.set_visible(pc, preview.is_some());
+            }
+            if let Some(pl) = self.preview_label {
+                let _ = win.tree.update::<LabelComponent, _>(pl, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| {
+                    l.text = preview.unwrap_or_default();
+                });
+            }
+            if let Some(sn) = self.status_node {
+                let _ = win.tree.update::<LabelComponent, _>(sn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| {
+                    l.text = status;
+                });
+            }
+            win.mark_dirty();
+        }
+    }
 }
 
 impl dl_kit::runtime::Application for FilesRuntimeApp {
     fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::runtime::{CommandDescriptor, MenuBarModel, MenuModel, MenuNode, Shortcut, WindowOptions, keycode};
-        ctx.commands.register_descriptor(CommandDescriptor::new("files.open_edit", "Open in DL-Edit").category("File"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("files.new_folder", "New Folder").category("File").shortcut(Shortcut::ctrl(keycode::KEY_N, "N")));
-        ctx.commands.register_descriptor(CommandDescriptor::new("files.refresh", "Refresh").category("View").shortcut(Shortcut::ctrl(keycode::KEY_R, "R")));
-        ctx.commands.register_descriptor(CommandDescriptor::new("files.toggle_hidden", "Toggle Hidden Files").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("files.sort_size", "Toggle Sort by Size").category("View"));
-        ctx.commands.register_descriptor(CommandDescriptor::new("files.parent", "Parent Directory").category("Go"));
+        use dl_kit::components::*;
+        use dl_kit::icon_system::IconName;
+        use dl_kit::layout::InsetsPx;
+        use dl_kit::runtime::{
+            mount_root, CommandDescriptor, CommandId, LayoutStyle, LengthSpec, MenuBarModel,
+            MenuModel, MenuNode, Shortcut, UiNode, WindowOptions, keycode,
+        };
+        for (id, title, cat, sc) in [
+            ("files.open_edit", "Open in DL-Edit", "File", None),
+            ("files.new_folder", "New Folder", "File", Some(Shortcut::ctrl(keycode::KEY_N, "N"))),
+            ("files.copy", "Copy", "Edit", None),
+            ("files.cut", "Cut", "Edit", None),
+            ("files.paste", "Paste", "Edit", None),
+            ("files.trash", "Move to Trash", "Edit", None),
+            ("files.delete", "Delete", "Edit", None),
+            ("files.refresh", "Refresh", "View", Some(Shortcut::ctrl(keycode::KEY_R, "R"))),
+            ("files.toggle_hidden", "Toggle Hidden Files", "View", None),
+            ("files.sort_size", "Toggle Sort by Size", "View", None),
+            ("files.parent", "Parent Directory", "Go", None),
+        ] {
+            let mut d = CommandDescriptor::new(id, title).category(cat);
+            if let Some(s) = sc { d = d.shortcut(s); }
+            ctx.commands.register_descriptor(d);
+        }
         ctx.menu_bar = MenuBarModel::new()
             .add_menu(
                 MenuModel::new("File")
                     .push(MenuNode::action("files.open_edit"))
                     .push(MenuNode::action("files.new_folder")),
+            )
+            .add_menu(
+                MenuModel::new("Edit")
+                    .push(MenuNode::action("files.copy"))
+                    .push(MenuNode::action("files.cut"))
+                    .push(MenuNode::action("files.paste"))
+                    .separator()
+                    .push(MenuNode::action("files.trash"))
+                    .push(MenuNode::action("files.delete")),
             )
             .add_menu(
                 MenuModel::new("View")
@@ -1166,68 +1179,134 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         let wid = ctx.create_window(WindowOptions {
             app_id: "org.dl.files".into(),
             title: "Files".into(),
-            initial_size: dl_core::Size::new(720, 520),
-            min_size: dl_core::Size::new(320, 260),
+            initial_size: dl_core::Size::new(760, 540),
+            min_size: dl_core::Size::new(340, 280),
             restore_key: Some("files-main".into()),
             ..WindowOptions::default()
         });
         self.window_id = Some(wid);
+
+        let sh_bc = std::rc::Rc::clone(&self.shared);
+        let sh_search = std::rc::Rc::clone(&self.shared);
+        let sh_list = std::rc::Rc::clone(&self.shared);
+        let toolbar = ToolbarComponent {
+            actions: vec![
+                ToolbarAction { command: CommandId::new("files.parent"), label: "Up".into(), icon: IconName::ArrowUp },
+                ToolbarAction { command: CommandId::new("files.new_folder"), label: "New".into(), icon: IconName::Plus },
+                ToolbarAction { command: CommandId::new("files.toggle_hidden"), label: "Hidden".into(), icon: IconName::Preview },
+                ToolbarAction { command: CommandId::new("files.sort_size"), label: "Sort".into(), icon: IconName::Sort },
+                ToolbarAction { command: CommandId::new("files.copy"), label: "Copy".into(), icon: IconName::Copy },
+                ToolbarAction { command: CommandId::new("files.cut"), label: "Cut".into(), icon: IconName::Cut },
+                ToolbarAction { command: CommandId::new("files.paste"), label: "Paste".into(), icon: IconName::Paste },
+                ToolbarAction { command: CommandId::new("files.trash"), label: "Trash".into(), icon: IconName::Trash },
+                ToolbarAction { command: CommandId::new("files.open_edit"), label: "Edit".into(), icon: IconName::Edit },
+                ToolbarAction { command: CommandId::new("files.refresh"), label: "Reload".into(), icon: IconName::Refresh },
+            ],
+        };
+        let mut breadcrumb = BreadcrumbComponent { segments: Vec::new(), on_click: None };
+        breadcrumb.on_click = Some(Box::new(move |idx| {
+            let mut app = sh_bc.borrow_mut();
+            let comps: Vec<PathBuf> = app.current_dir.components().map(|c| PathBuf::from(c.as_os_str())).collect();
+            if idx < comps.len() {
+                let mut rebuilt = PathBuf::new();
+                for p in &comps[..=idx] {
+                    rebuilt.push(p);
+                }
+                app.current_dir = rebuilt;
+                app.reload();
+            }
+        }));
+        let mut search = TextFieldComponent::search("Search files...");
+        search.on_change = Some(Box::new(move |q| {
+            sh_search.borrow_mut().set_search_query(q);
+        }));
+        let mut list = ListViewComponent::new(Vec::new(), 38);
+        list.on_activate = Some(Box::new(move |idx| {
+            let mut app = sh_list.borrow_mut();
+            if let Some(entry) = app.entries.get(idx).cloned() {
+                if app.selected.as_ref() == Some(&entry.path) && entry.is_dir {
+                    app.current_dir = entry.path;
+                    app.reload();
+                } else {
+                    app.selected = Some(entry.path.clone());
+                    app.preview_text = if entry.is_dir { None } else { read_text_preview(&entry.path) };
+                    app.status = entry.name;
+                }
+            }
+        }));
+
         if let Some(win) = ctx.window_mut(wid) {
-            let vp = win.tree.insert(FilesViewportComponent {
-                inner: std::cell::RefCell::new(FilesApp::new(self.start_dir.clone())),
-            });
-            win.set_root(vp);
-            win.tree.set_focus(vp);
-            self.viewport_node = Some(vp);
+            let _ = mount_root(
+                &mut win.tree,
+                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
+                    .key("files-root")
+                    .child(UiNode::new(toolbar).key("toolbar"))
+                    .child(
+                        UiNode::new(StackComponent::row(8))
+                            .child(UiNode::new(breadcrumb).key("breadcrumb").style(LayoutStyle { width: LengthSpec::Grow(1.0), ..LayoutStyle::default() }))
+                            .child(UiNode::new(search).key("search").style(LayoutStyle { width: LengthSpec::Fixed(200), ..LayoutStyle::default() })),
+                    )
+                    .child(
+                        UiNode::new(list)
+                            .key("file_list")
+                            .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                    )
+                    .child(
+                        UiNode::new(SurfaceComponent::card())
+                            .key("preview_card")
+                            .visible(false)
+                            .child(UiNode::new(LabelComponent::muted("")).key("preview_label")),
+                    )
+                    .child(UiNode::new(DividerComponent::horizontal()))
+                    .child(UiNode::new(LabelComponent::muted("Ready")).key("status")),
+            );
+            self.breadcrumb_node = win.tree.find_by_key("breadcrumb");
+            self.list_node = win.tree.find_by_key("file_list");
+            self.preview_card = win.tree.find_by_key("preview_card");
+            self.preview_label = win.tree.find_by_key("preview_label");
+            self.status_node = win.tree.find_by_key("status");
+            if let Some(lv) = self.list_node {
+                win.tree.set_focus(lv);
+            }
         }
+        self.sync_ui(ctx);
     }
 
     fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
-        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
-        if cmd.as_str() == "files.open_edit" {
-            let selected = ctx
-                .window_mut(wid)
-                .and_then(|w| {
-                    w.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::NONE, |c| {
-                        c.inner.borrow().selected.clone()
-                    })
-                })
-                .flatten();
-            let Some(path) = selected else {
-                return false;
-            };
-            if path.is_file() && is_text_editable(&path) {
-                let res = ctx
-                    .services
-                    .app_launcher
-                    .launch_app("dl-edit", &[path.to_string_lossy().into_owned()]);
-                if let Some(win) = ctx.window_mut(wid) {
-                    let _ = win.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT, |comp| {
-                        let mut app = comp.inner.borrow_mut();
-                        app.status = match res {
-                            Ok(()) => format!("Opened {} in DL-Edit", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")),
-                            Err(e) => format!("DL-Edit unavailable: {e}"),
-                        };
-                    });
-                    win.mark_dirty();
+        let handled = match cmd.as_str() {
+            "files.open_edit" => {
+                let selected = self.shared.borrow().selected.clone();
+                let Some(path) = selected else { return false };
+                if path.is_file() && is_text_editable(&path) {
+                    let res = ctx.services.app_launcher.launch_app("dl-edit", &[path.to_string_lossy().into_owned()]);
+                    self.shared.borrow_mut().status = match res {
+                        Ok(()) => format!("Opened {} in DL-Edit", path.file_name().and_then(|n| n.to_str()).unwrap_or("file")),
+                        Err(e) => format!("DL-Edit unavailable: {e}"),
+                    };
+                    true
+                } else {
+                    false
                 }
-                return true;
             }
-            return false;
+            "files.new_folder" => { let _ = self.shared.borrow_mut().create_new_folder(); true }
+            "files.refresh" => { self.shared.borrow_mut().reload(); true }
+            "files.toggle_hidden" => { self.shared.borrow_mut().toggle_hidden(); true }
+            "files.sort_size" => { self.shared.borrow_mut().toggle_sort(); true }
+            "files.parent" => { self.shared.borrow_mut().go_parent(); true }
+            "files.copy" => { self.shared.borrow_mut().set_clipboard(ClipboardOp::Copy) }
+            "files.cut" => { self.shared.borrow_mut().set_clipboard(ClipboardOp::Cut) }
+            "files.paste" => { let _ = self.shared.borrow_mut().paste_clipboard(); true }
+            "files.trash" => {
+                let trash = env::var_os("HOME").map(PathBuf::from).unwrap_or_else(env::temp_dir).join(".local/share/Trash");
+                let _ = self.shared.borrow_mut().trash_selected_in(&trash);
+                true
+            }
+            "files.delete" => { let _ = self.shared.borrow_mut().delete_selected(); true }
+            _ => false,
+        };
+        if handled {
+            self.sync_ui(ctx);
         }
-        let Some(win) = ctx.window_mut(wid) else { return false };
-        let handled = win.tree.update::<FilesViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS, |comp| {
-            let mut app = comp.inner.borrow_mut();
-            match cmd.as_str() {
-                "files.new_folder" => { let _ = app.create_new_folder(); true }
-                "files.refresh" => { app.reload(); true }
-                "files.toggle_hidden" => { app.toggle_hidden(); true }
-                "files.sort_size" => { app.toggle_sort(); true }
-                "files.parent" => { app.go_parent(); true }
-                _ => false,
-            }
-        }).unwrap_or(false);
-        if handled { win.mark_dirty(); }
         handled
     }
 }
@@ -1239,7 +1318,7 @@ fn main() {
         .or_else(|| env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/"));
     let runtime = dl_kit::runtime::AppRuntime::new(
-        FilesRuntimeApp { start_dir: start, viewport_node: None, window_id: None },
+        FilesRuntimeApp::new(start),
         dl_kit::runtime::AppConfig {
             app_id: "org.dl.files".into(),
             name: "Files".into(),
@@ -1381,10 +1460,18 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let mut h = dl_kit::runtime::TestHarness::new(
-            FilesRuntimeApp { start_dir: root.clone(), viewport_node: None, window_id: None },
-            dl_core::Size::new(640, 480),
+            FilesRuntimeApp::new(root.clone()),
+            dl_core::Size::new(760, 540),
         );
         let wid = h.runtime.ctx.active_window().unwrap();
+        {
+            let win = h.runtime.ctx.window(wid).unwrap();
+            assert!(win.tree.find_by_key("toolbar").is_some());
+            assert!(win.tree.find_by_key("breadcrumb").is_some());
+            assert!(win.tree.find_by_key("search").is_some());
+            assert!(win.tree.find_by_key("file_list").is_some());
+            assert!(win.tree.find_by_key("status").is_some());
+        }
         assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.new_folder")));
         assert!(root.join("New Folder").is_dir());
         assert!(!h.render().is_empty());

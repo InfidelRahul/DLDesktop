@@ -1139,13 +1139,17 @@ impl WaylandApp for TerminalApp {
     }
 }
 
-struct TerminalViewportComponent {
-    inner: std::cell::RefCell<TerminalApp>,
+/// Domain-specific monospace ANSI SGR 16-color PTY cell-grid component.
+/// Tab bar and toolbar chrome are composed separately via standard DLKit
+/// `TabBarComponent` and `ToolbarComponent` widgets.
+struct TerminalGridComponent {
+    inner: std::rc::Rc<std::cell::RefCell<TerminalApp>>,
 }
 
-impl dl_kit::runtime::Component for TerminalViewportComponent {
+impl dl_kit::runtime::Component for TerminalGridComponent {
     fn as_any(&self) -> &dyn std::any::Any { self }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    fn clips_children(&self) -> bool { true }
     fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
 
     fn measure(
@@ -1166,9 +1170,81 @@ impl dl_kit::runtime::Component for TerminalViewportComponent {
     ) {
         let mut inner = self.inner.borrow_mut();
         inner.on_scale_changed(env.scale);
-        inner.logical_w = bounds.width.max(64);
-        inner.logical_h = bounds.height.max(64);
-        inner.render(painter.canvas_mut());
+        let s = inner.scale.max(1);
+        let sf = s as f32;
+        let canvas = painter.canvas_mut();
+        let ox = bounds.x * s;
+        let oy = bounds.y * s;
+        let w = bounds.width.max(64) * s as u32;
+        let h = bounds.height.max(64) * s as u32;
+        canvas.fill_rect(Rect::new(ox, oy, w, h), TERM_BG);
+
+        let (font_px, cell_w, cell_h) = TerminalApp::cell_metrics(s);
+        let px0 = ox + PAD_X * s;
+        let py0 = oy + PAD_Y * s;
+        let avail_w = (w as i32 - PAD_X * s * 2).max(40) as f32;
+        let avail_h = (h as i32 - PAD_Y * s * 2).max(20) as f32;
+        let cols = (avail_w / cell_w).floor().max(10.0) as usize;
+        let rows = (avail_h / cell_h).floor().max(4.0) as usize;
+
+        let active_tab = inner.current_mut();
+        if (cols, rows) != active_tab.last_grid {
+            active_tab.last_grid = (cols, rows);
+            if let Ok(mut b) = active_tab.buf.lock() { b.resize(cols, rows); }
+            active_tab.pty.set_window_size(cols as u16, rows as u16);
+        }
+
+        if let Ok(buf) = active_tab.buf.lock() {
+            let sb_len = buf.scrollback.len();
+            let off = active_tab.scroll_offset.min(sb_len);
+            let total_lines = sb_len + buf.rows;
+            let start_line = total_lines.saturating_sub(buf.rows + off);
+            let mono = FontAtlas::for_face(FontFace::Mono);
+            for r in 0..buf.rows {
+                let global_idx = start_line + r;
+                let line = if global_idx < sb_len {
+                    &buf.scrollback[global_idx]
+                } else {
+                    match buf.lines.get(global_idx - sb_len) { Some(l) => l, None => continue }
+                };
+                let y = py0 + (r as f32 * cell_h).round() as i32;
+                let is_cursor_row = off == 0 && buf.cursor_visible && global_idx == sb_len + buf.cy;
+                if active_tab.selected_row == Some(r) {
+                    canvas.fill_rect(Rect::new(px0 - 2 * s, y, (cols as f32 * cell_w).ceil() as u32 + 4 * s as u32, cell_h.ceil() as u32), ColorRgba::rgba(10, 132, 255, 62));
+                }
+                for (c, cell) in line.iter().take(cols).enumerate() {
+                    let x = px0 + (c as f32 * cell_w).round() as i32;
+                    let is_cursor = is_cursor_row && c == buf.cx;
+                    if let Some(bg) = if is_cursor { Some(CURSOR_COLOR) } else { cell.bg } {
+                        canvas.fill_rect(Rect::new(x, y, cell_w.ceil() as u32, cell_h.ceil() as u32), bg);
+                    }
+                }
+                let mut run_start = 0usize;
+                let max_c = line.len().min(cols);
+                while run_start < max_c {
+                    if line[run_start].ch == ' ' { run_start += 1; continue; }
+                    let fg = line[run_start].fg;
+                    let mut run_end = run_start + 1;
+                    while run_end < max_c && line[run_end].fg == fg {
+                        if is_cursor_row && (run_end == buf.cx || run_start == buf.cx) { break; }
+                        run_end += 1;
+                    }
+                    let text: String = line[run_start..run_end].iter().map(|cl| cl.ch).collect();
+                    let trimmed = text.trim_end();
+                    if !trimmed.is_empty() {
+                        let rx = px0 + (run_start as f32 * cell_w).round() as i32;
+                        let draw_fg = if is_cursor_row && run_start == buf.cx { ColorRgba::rgb(255, 255, 255) } else { fg };
+                        let by = mono.centered_text_y(y, cell_h.round() as u32, font_px);
+                        canvas.draw_text_ttf(rx, by, trimmed, draw_fg, FontFace::Mono, font_px, None);
+                    }
+                    run_start = run_end;
+                }
+                if is_cursor_row && buf.cx < cols && line.get(buf.cx).map(|cl| cl.ch).unwrap_or(' ') == ' ' {
+                    let cx = px0 + (buf.cx as f32 * cell_w).round() as i32;
+                    canvas.fill_rect(Rect::new(cx, y + s, cell_w.ceil() as u32, (cell_h - 2.0 * sf).max(4.0).ceil() as u32), CURSOR_COLOR);
+                }
+            }
+        };
     }
 
     fn handle_event(
@@ -1178,8 +1254,11 @@ impl dl_kit::runtime::Component for TerminalViewportComponent {
     ) -> dl_kit::runtime::EventOutcome {
         let mut inner = self.inner.borrow_mut();
         let dirty = match event {
-            dl_kit::runtime::UiEvent::PointerDown { pos, .. } => inner.on_event(AppEvent::PointerDown { x: pos.x, y: pos.y, button: 0 }),
-            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y }),
+            dl_kit::runtime::UiEvent::PointerDown { .. } => { ctx.request_focus = Some(ctx.node); false }
+            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => {
+                ctx.request_focus = Some(ctx.node);
+                inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y })
+            }
             dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
             dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
             dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
@@ -1199,11 +1278,8 @@ impl dl_kit::runtime::Component for TerminalViewportComponent {
                     tab.scroll_offset = 0;
                     tab.pty.write_bytes(text.as_bytes());
                     true
-                } else {
-                    false
-                }
+                } else { false }
             }
-            dl_kit::runtime::UiEvent::WindowResized(sz) => inner.on_event(AppEvent::Resize { width: sz.width, height: sz.height }),
             dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
             _ => false,
         };
@@ -1221,28 +1297,72 @@ impl dl_kit::runtime::Component for TerminalViewportComponent {
         bounds: Rect,
         state: dl_kit::runtime::NodeInteraction,
     ) -> Option<dl_kit::a11y::A11yNode> {
-        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), dl_kit::a11y::A11yRole::TextArea, "Terminal", bounds);
+        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), dl_kit::a11y::A11yRole::TextArea, "Terminal Grid", bounds);
         n.focused = state.focused;
         Some(n)
     }
 }
 
 struct TerminalRuntimeApp {
-    initial: Option<TerminalApp>,
-    viewport_node: Option<dl_kit::runtime::NodeId>,
+    shared: std::rc::Rc<std::cell::RefCell<TerminalApp>>,
+    tabs_node: Option<dl_kit::runtime::NodeId>,
+    grid_node: Option<dl_kit::runtime::NodeId>,
     window_id: Option<dl_kit::runtime::WindowId>,
     last_synced_clip: String,
 }
 
+impl TerminalRuntimeApp {
+    fn new(app: TerminalApp) -> Self {
+        Self {
+            shared: std::rc::Rc::new(std::cell::RefCell::new(app)),
+            tabs_node: None,
+            grid_node: None,
+            window_id: None,
+            last_synced_clip: String::new(),
+        }
+    }
+
+    fn sync_tabs(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
+        use dl_kit::components::TabBarComponent;
+        use dl_kit::runtime::DirtyFlags;
+        let (Some(wid), Some(tn)) = (self.window_id, self.tabs_node) else { return };
+        let (labels, active) = {
+            let app = self.shared.borrow();
+            let labels: Vec<String> = app.tabs.iter().map(|t| format!("{} {}", t.id, t.shell_name)).collect();
+            (labels, app.active_tab.min(app.tabs.len().saturating_sub(1)))
+        };
+        if let Some(win) = ctx.window_mut(wid) {
+            let _ = win.tree.update::<TabBarComponent, _>(tn, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |tb| {
+                tb.tabs = labels;
+                tb.active = active;
+            });
+            if let Some(gn) = self.grid_node {
+                win.tree.mark_dirty(gn, DirtyFlags::PAINT);
+            }
+            win.mark_dirty();
+        }
+    }
+}
+
 impl dl_kit::runtime::Application for TerminalRuntimeApp {
     fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::runtime::{std_commands, CommandDescriptor, MenuBarModel, MenuModel, MenuNode, WindowOptions};
+        use dl_kit::components::{StackComponent, TabBarComponent, ToolbarAction, ToolbarComponent};
+        use dl_kit::icon_system::IconName;
+        use dl_kit::runtime::{
+            mount_root, std_commands, CommandDescriptor, CommandId, LayoutStyle, LengthSpec,
+            MenuBarModel, MenuModel, MenuNode, UiNode, WindowOptions,
+        };
         ctx.commands.register_descriptor(CommandDescriptor::new("terminal.new_tab", "New Tab").category("Shell"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.close_tab", "Close Tab").category("Shell"));
         ctx.commands.register_descriptor(CommandDescriptor::new("terminal.select_line", "Select Active Line").category("Edit"));
         ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_copy(), "Copy").category("Edit"));
         ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_paste(), "Paste").category("Edit"));
         ctx.menu_bar = MenuBarModel::new()
-            .add_menu(MenuModel::new("Shell").push(MenuNode::action("terminal.new_tab")))
+            .add_menu(
+                MenuModel::new("Shell")
+                    .push(MenuNode::action("terminal.new_tab"))
+                    .push(MenuNode::action("terminal.close_tab")),
+            )
             .add_menu(
                 MenuModel::new("Edit")
                     .push(MenuNode::action("terminal.select_line"))
@@ -1258,19 +1378,49 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
             ..WindowOptions::default()
         });
         self.window_id = Some(wid);
-        if let (Some(win), Some(term)) = (ctx.window_mut(wid), self.initial.take()) {
-            let vp = win.tree.insert(TerminalViewportComponent { inner: std::cell::RefCell::new(term) });
-            win.set_root(vp);
-            win.tree.set_focus(vp);
-            self.viewport_node = Some(vp);
+        let sh_tab = std::rc::Rc::clone(&self.shared);
+        let mut tab_bar = TabBarComponent::new(Vec::new(), 0);
+        tab_bar.on_select = Some(Box::new(move |idx| {
+            let mut app = sh_tab.borrow_mut();
+            if idx < app.tabs.len() { app.active_tab = idx; }
+        }));
+        let toolbar = ToolbarComponent {
+            actions: vec![
+                ToolbarAction { command: CommandId::new("terminal.new_tab"), label: "+".into(), icon: IconName::Plus },
+                ToolbarAction { command: CommandId::new("terminal.select_line"), label: "Sel".into(), icon: IconName::Search },
+                ToolbarAction { command: std_commands::edit_copy(), label: "Copy".into(), icon: IconName::Copy },
+                ToolbarAction { command: std_commands::edit_paste(), label: "Paste".into(), icon: IconName::Paste },
+                ToolbarAction { command: CommandId::new("terminal.close_tab"), label: "Close".into(), icon: IconName::WindowClose },
+            ],
+        };
+        let sh_grid = std::rc::Rc::clone(&self.shared);
+        if let Some(win) = ctx.window_mut(wid) {
+            let _ = mount_root(
+                &mut win.tree,
+                UiNode::new(StackComponent::column(2))
+                    .key("terminal-root")
+                    .child(
+                        UiNode::new(StackComponent::row(6))
+                            .child(UiNode::new(tab_bar).key("tabs").style(LayoutStyle { width: LengthSpec::Grow(1.0), ..LayoutStyle::default() }))
+                            .child(UiNode::new(toolbar).key("toolbar")),
+                    )
+                    .child(
+                        UiNode::new(TerminalGridComponent { inner: sh_grid })
+                            .key("term_grid")
+                            .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                    ),
+            );
+            self.tabs_node = win.tree.find_by_key("tabs");
+            self.grid_node = win.tree.find_by_key("term_grid");
+            if let Some(gn) = self.grid_node { win.tree.set_focus(gn); }
         }
+        self.sync_tabs(ctx);
     }
 
     fn on_tick(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: f32) -> bool {
-        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
-        let Some(win) = ctx.window_mut(wid) else { return false };
-        let (dirty, clip_opt) = win.tree.update::<TerminalViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::NONE, |comp| {
-            let mut app = comp.inner.borrow_mut();
+        let (Some(wid), Some(gn)) = (self.window_id, self.grid_node) else { return false };
+        let (dirty, clip_opt) = {
+            let mut app = self.shared.borrow_mut();
             let d = app.on_event(AppEvent::Tick);
             let clip = if app.internal_clipboard != self.last_synced_clip && !app.internal_clipboard.is_empty() {
                 self.last_synced_clip = app.internal_clipboard.clone();
@@ -1279,13 +1429,11 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
                 None
             };
             (d, clip)
-        }).unwrap_or((false, None));
-        if let Some(c) = clip_opt {
-            let _ = ctx.services.clipboard.write_text(&c);
-        }
+        };
+        if let Some(c) = clip_opt { let _ = ctx.services.clipboard.write_text(&c); }
         if dirty {
             if let Some(win) = ctx.window_mut(wid) {
-                win.tree.mark_dirty(vp, dl_kit::runtime::DirtyFlags::PAINT);
+                win.tree.mark_dirty(gn, dl_kit::runtime::DirtyFlags::PAINT);
                 win.mark_dirty();
             }
         }
@@ -1293,34 +1441,35 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
     }
 
     fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
-        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
         let incoming = ctx.services.clipboard.read_text().ok().flatten();
-        let Some(win) = ctx.window_mut(wid) else { return false };
-        let (handled, write_clip) = win.tree.update::<TerminalViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT, |comp| {
-            let mut app = comp.inner.borrow_mut();
+        let (handled, write_clip) = {
+            let mut app = self.shared.borrow_mut();
             match cmd.as_str() {
                 "terminal.new_tab" => { app.open_new_tab(); (true, None) }
+                "terminal.close_tab" => {
+                    let idx = app.active_tab;
+                    if app.tabs.len() > 1 { app.close_tab(idx); }
+                    (true, None)
+                }
                 "terminal.select_line" => { app.select_active_line(); (true, None) }
                 "edit.copy" => {
                     app.copy_selected_line();
                     (true, (!app.internal_clipboard.is_empty()).then(|| app.internal_clipboard.clone()))
                 }
                 "edit.paste" => {
-                    if let Some(text) = incoming {
-                        app.internal_clipboard = text;
-                    }
+                    if let Some(text) = incoming { app.internal_clipboard = text; }
                     app.paste_internal();
                     (true, None)
                 }
                 _ => (false, None),
             }
-        }).unwrap_or((false, None));
+        };
         if let Some(text) = write_clip {
             self.last_synced_clip = text.clone();
             let _ = ctx.services.clipboard.write_text(&text);
         }
         if handled {
-            if let Some(win) = ctx.window_mut(wid) { win.mark_dirty(); }
+            self.sync_tabs(ctx);
         }
         handled
     }
@@ -1335,7 +1484,7 @@ fn main() {
         }
     };
     let runtime = dl_kit::runtime::AppRuntime::new(
-        TerminalRuntimeApp { initial: Some(app), viewport_node: None, window_id: None, last_synced_clip: String::new() },
+        TerminalRuntimeApp::new(app),
         dl_kit::runtime::AppConfig {
             app_id: "org.dl.terminal".into(),
             name: "Terminal".into(),

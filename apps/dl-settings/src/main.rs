@@ -1686,100 +1686,135 @@ impl WaylandApp for SettingsApp {
     }
 }
 
-struct SettingsViewportComponent {
-    inner: std::cell::RefCell<SettingsApp>,
+struct SettingsRuntimeApp {
+    shared: std::rc::Rc<std::cell::RefCell<SettingsApp>>,
+    window_id: Option<dl_kit::runtime::WindowId>,
+    sidebar_node: Option<dl_kit::runtime::NodeId>,
+    heading_node: Option<dl_kit::runtime::NodeId>,
+    theme_node: Option<dl_kit::runtime::NodeId>,
+    ui_style_node: Option<dl_kit::runtime::NodeId>,
+    blur_node: Option<dl_kit::runtime::NodeId>,
+    dock_hide_node: Option<dl_kit::runtime::NodeId>,
+    motion_node: Option<dl_kit::runtime::NodeId>,
+    contrast_node: Option<dl_kit::runtime::NodeId>,
+    opacity_node: Option<dl_kit::runtime::NodeId>,
+    status_node: Option<dl_kit::runtime::NodeId>,
 }
 
-impl dl_kit::runtime::Component for SettingsViewportComponent {
-    fn as_any(&self) -> &dyn std::any::Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    fn focus_policy(&self) -> dl_kit::runtime::FocusPolicy { dl_kit::runtime::FocusPolicy::PointerAndKeyboard }
-
-    fn measure(
-        &mut self,
-        constraints: dl_kit::runtime::LayoutConstraints,
-        _: &[dl_kit::runtime::MeasureResult],
-        _: &dl_kit::runtime::Environment,
-    ) -> dl_kit::runtime::MeasureResult {
-        dl_kit::runtime::MeasureResult::new(constraints.max_w, constraints.max_h)
-    }
-
-    fn paint(
-        &self,
-        painter: &mut dl_kit::runtime::Painter<'_>,
-        bounds: Rect,
-        _: dl_kit::runtime::NodeInteraction,
-        env: &dl_kit::runtime::Environment,
-    ) {
-        let mut inner = self.inner.borrow_mut();
-        inner.on_scale_changed(env.scale);
-        inner.logical_w = bounds.width.max(64);
-        inner.logical_h = bounds.height.max(64);
-        inner.render(painter.canvas_mut());
-    }
-
-    fn handle_event(
-        &mut self,
-        event: &dl_kit::runtime::UiEvent,
-        ctx: &mut dl_kit::runtime::EventContext<'_>,
-    ) -> dl_kit::runtime::EventOutcome {
-        let mut inner = self.inner.borrow_mut();
-        let dirty = match event {
-            dl_kit::runtime::UiEvent::PointerDown { pos, .. } => inner.on_event(AppEvent::PointerDown { x: pos.x, y: pos.y, button: 0 }),
-            dl_kit::runtime::UiEvent::PointerMove { pos, .. } => inner.on_event(AppEvent::PointerMove { x: pos.x, y: pos.y }),
-            dl_kit::runtime::UiEvent::PointerUp { pos, .. } => inner.on_event(AppEvent::PointerUp { x: pos.x, y: pos.y, button: 0 }),
-            dl_kit::runtime::UiEvent::TouchDown { slot, pos } => inner.on_event(AppEvent::TouchDown { slot: *slot, x: pos.x, y: pos.y }),
-            dl_kit::runtime::UiEvent::TouchMotion { slot, pos } => inner.on_event(AppEvent::TouchMotion { slot: *slot, x: pos.x, y: pos.y }),
-            dl_kit::runtime::UiEvent::TouchUp { slot, .. } => inner.on_event(AppEvent::TouchUp { slot: *slot }),
-            dl_kit::runtime::UiEvent::Scroll { dy, .. } => inner.on_event(AppEvent::Scroll { dy: *dy as f64 }),
-            dl_kit::runtime::UiEvent::KeyDown { keycode, .. } => inner.on_event(AppEvent::Key { keycode: *keycode, pressed: true }),
-            dl_kit::runtime::UiEvent::Ime(dl_kit::runtime::ImeEvent::Commit(text)) => {
-                if inner.search_focused {
-                    for ch in text.chars() {
-                        if inner.search_query.len() < 32 {
-                            inner.search_query.push(ch);
-                        }
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
-            dl_kit::runtime::UiEvent::WindowResized(sz) => inner.on_event(AppEvent::Resize { width: sz.width, height: sz.height }),
-            dl_kit::runtime::UiEvent::WindowScaleChanged(sc) => { inner.on_scale_changed(*sc); true }
-            _ => false,
-        };
-        if dirty {
-            ctx.dirty.insert(dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS);
-            dl_kit::runtime::EventOutcome::StopPropagation
-        } else {
-            dl_kit::runtime::EventOutcome::Ignored
+impl SettingsRuntimeApp {
+    fn new(config_dir: PathBuf) -> Self {
+        Self {
+            shared: std::rc::Rc::new(std::cell::RefCell::new(SettingsApp::new(config_dir))),
+            window_id: None,
+            sidebar_node: None,
+            heading_node: None,
+            theme_node: None,
+            ui_style_node: None,
+            blur_node: None,
+            dock_hide_node: None,
+            motion_node: None,
+            contrast_node: None,
+            opacity_node: None,
+            status_node: None,
         }
     }
 
-    fn semantics(
-        &self,
-        id: dl_kit::runtime::NodeId,
-        bounds: Rect,
-        state: dl_kit::runtime::NodeInteraction,
-    ) -> Option<dl_kit::a11y::A11yNode> {
-        let inner = self.inner.borrow();
-        let role = if inner.search_focused { dl_kit::a11y::A11yRole::TextInput } else { dl_kit::a11y::A11yRole::Card };
-        let mut n = dl_kit::a11y::A11yNode::new(id.raw(), role, "Settings", bounds);
-        n.focused = state.focused;
-        Some(n)
+    fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
+        use dl_kit::components::*;
+        use dl_kit::icon_system::IconName;
+        use dl_kit::runtime::DirtyFlags;
+        let Some(wid) = self.window_id else { return };
+        let (nav_items, active_page, heading, theme_idx, style_idx, blur, dock_hide, motion, contrast, op_frac, status) = {
+            let app = self.shared.borrow();
+            let nav_items: Vec<NavEntry> = app
+                .filtered_pages()
+                .into_iter()
+                .map(|p| {
+                    let icon = match p {
+                        SettingsPage::Appearance => IconName::ColorProfile,
+                        SettingsPage::Display => IconName::Display,
+                        SettingsPage::UiStyle => IconName::Desktop,
+                        SettingsPage::Accessibility => IconName::SettingsSliders,
+                        SettingsPage::About => IconName::Information,
+                    };
+                    NavEntry { id: p as u32, label: p.label().into(), icon, badge: 0 }
+                })
+                .collect();
+            let active_page = app.page as u32;
+            let heading = format!("{} — {}", app.page.label(), app.page.subtitle());
+            let theme_idx = match app.settings.theme_pref {
+                ThemePref::Light => 0,
+                ThemePref::Dark => 1,
+                ThemePref::Auto => 2,
+            };
+            let style_idx = match app.settings.ui_style {
+                UiStyle::Desktop => 0,
+                UiStyle::Mobile => 1,
+            };
+            let op_frac = ((app.settings.glass_opacity_pct as f32 - OPACITY_MIN as f32)
+                / (OPACITY_MAX - OPACITY_MIN).max(1) as f32)
+                .clamp(0.0, 1.0);
+            (
+                nav_items,
+                active_page,
+                heading,
+                theme_idx,
+                style_idx,
+                app.settings.blur_enabled,
+                app.settings.dock_auto_hide,
+                app.settings.reduced_motion,
+                app.settings.high_contrast,
+                op_frac,
+                app.status.clone(),
+            )
+        };
+        if let Some(win) = ctx.window_mut(wid) {
+            if let Some(sb) = self.sidebar_node {
+                let _ = win.tree.update::<SidebarNavComponent, _>(sb, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
+                    c.items = nav_items;
+                    c.active_id = active_page;
+                });
+            }
+            if let Some(hd) = self.heading_node {
+                let _ = win.tree.update::<LabelComponent, _>(hd, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = heading; });
+            }
+            if let Some(th) = self.theme_node {
+                let _ = win.tree.update::<SegmentedControlComponent, _>(th, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.active = theme_idx; });
+            }
+            if let Some(us) = self.ui_style_node {
+                let _ = win.tree.update::<SegmentedControlComponent, _>(us, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.active = style_idx; });
+            }
+            if let Some(n) = self.blur_node {
+                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = blur; });
+            }
+            if let Some(n) = self.dock_hide_node {
+                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = dock_hide; });
+            }
+            if let Some(n) = self.motion_node {
+                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = motion; });
+            }
+            if let Some(n) = self.contrast_node {
+                let _ = win.tree.update::<SwitchComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.checked = contrast; });
+            }
+            if let Some(n) = self.opacity_node {
+                let _ = win.tree.update::<SliderComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.value = op_frac; });
+            }
+            if let Some(n) = self.status_node {
+                let _ = win.tree.update::<LabelComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = status; });
+            }
+            win.mark_dirty();
+        }
     }
-}
-
-struct SettingsRuntimeApp {
-    config_dir: PathBuf,
-    viewport_node: Option<dl_kit::runtime::NodeId>,
-    window_id: Option<dl_kit::runtime::WindowId>,
 }
 
 impl dl_kit::runtime::Application for SettingsRuntimeApp {
     fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::runtime::{CommandDescriptor, MenuBarModel, MenuModel, MenuNode, WindowOptions};
+        use dl_kit::components::*;
+        use dl_kit::layout::InsetsPx;
+        use dl_kit::runtime::{
+            mount_root, CommandDescriptor, LayoutStyle, LengthSpec, MenuBarModel, MenuModel,
+            MenuNode, UiNode, WindowOptions,
+        };
         ctx.commands.register_descriptor(CommandDescriptor::new("settings.apply", "Apply Changes").category("Settings"));
         ctx.commands.register_descriptor(CommandDescriptor::new("settings.reset", "Reset Defaults").category("Settings"));
         ctx.commands.register_descriptor(CommandDescriptor::new("settings.toggle_blur", "Toggle Glass Blur").category("View"));
@@ -1799,36 +1834,150 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
             ..WindowOptions::default()
         });
         self.window_id = Some(wid);
-        if let Some(win) = ctx.window_mut(wid) {
-            let vp = win.tree.insert(SettingsViewportComponent {
-                inner: std::cell::RefCell::new(SettingsApp::new(self.config_dir.clone())),
+
+        let sh_search = std::rc::Rc::clone(&self.shared);
+        let mut search = TextFieldComponent::search("Search settings...");
+        search.on_change = Some(Box::new(move |q| {
+            sh_search.borrow_mut().search_query = q.to_owned();
+        }));
+
+        let sh_nav = std::rc::Rc::clone(&self.shared);
+        let mut sidebar = SidebarNavComponent::new(Vec::new(), 0);
+        sidebar.on_select = Some(Box::new(move |id| {
+            if let Some(p) = SettingsPage::ALL.into_iter().find(|p| *p as u32 == id) {
+                sh_nav.borrow_mut().apply_hit(HitTarget::Nav(p));
+            }
+        }));
+
+        let sh_theme = std::rc::Rc::clone(&self.shared);
+        let theme_seg = SegmentedControlComponent::new(vec!["Light".into(), "Dark".into(), "Auto".into()], 1)
+            .on_change(move |idx| {
+                let pref = match idx {
+                    0 => ThemePref::Light,
+                    1 => ThemePref::Dark,
+                    _ => ThemePref::Auto,
+                };
+                sh_theme.borrow_mut().apply_hit(HitTarget::Theme(pref));
             });
-            win.set_root(vp);
-            win.tree.set_focus(vp);
-            self.viewport_node = Some(vp);
+
+        let sh_style = std::rc::Rc::clone(&self.shared);
+        let style_seg = SegmentedControlComponent::new(vec!["Desktop".into(), "Mobile".into()], 0)
+            .on_change(move |idx| {
+                let st = if idx == 0 { UiStyle::Desktop } else { UiStyle::Mobile };
+                sh_style.borrow_mut().apply_hit(HitTarget::UiStyle(st));
+            });
+
+        let sh_accent = std::rc::Rc::clone(&self.shared);
+        let accent_palette: Vec<ColorRgba> = AccentColor::ALL.into_iter().map(|a| a.color(ThemeMode::Dark)).collect();
+        let mut accent_well = ColorWellComponent::new("Accent Color", accent_palette);
+        accent_well.on_change = Some(Box::new(move |col| {
+            if let Some(ac) = AccentColor::ALL.into_iter().find(|a| a.color(ThemeMode::Dark) == col) {
+                sh_accent.borrow_mut().apply_hit(HitTarget::Accent(ac));
+            }
+        }));
+
+        let sh_blur = std::rc::Rc::clone(&self.shared);
+        let blur_sw = SwitchComponent::new("Blur Behind Windows", self.shared.borrow().settings.blur_enabled)
+            .on_change(move |_| sh_blur.borrow_mut().apply_hit(HitTarget::BlurToggle));
+        let sh_dock = std::rc::Rc::clone(&self.shared);
+        let dock_sw = SwitchComponent::new("Dock Auto-Hide", self.shared.borrow().settings.dock_auto_hide)
+            .on_change(move |_| sh_dock.borrow_mut().apply_hit(HitTarget::DockAutoHide));
+        let sh_mot = std::rc::Rc::clone(&self.shared);
+        let motion_sw = SwitchComponent::new("Reduce Motion", self.shared.borrow().settings.reduced_motion)
+            .on_change(move |_| sh_mot.borrow_mut().apply_hit(HitTarget::ReducedMotion));
+        let sh_hc = std::rc::Rc::clone(&self.shared);
+        let hc_sw = SwitchComponent::new("High Contrast", self.shared.borrow().settings.high_contrast)
+            .on_change(move |_| sh_hc.borrow_mut().apply_hit(HitTarget::HighContrast));
+
+        let sh_op = std::rc::Rc::clone(&self.shared);
+        let mut op_slider = SliderComponent::new("Glass Opacity", 0.5);
+        op_slider.on_change = Some(Box::new(move |frac| {
+            let pct = (OPACITY_MIN as f32 + frac.clamp(0.0, 1.0) * (OPACITY_MAX - OPACITY_MIN) as f32).round() as u8;
+            let mut app = sh_op.borrow_mut();
+            app.settings.glass_opacity_pct = pct;
+            app.save("Opacity updated");
+        }));
+
+        let modes = load_hardware_modes(self.shared.borrow().active_hw_mode);
+        let mode_labels: Vec<String> = modes
+            .iter()
+            .map(|m| format!("{}x{} @ {}Hz", m.width, m.height, m.refresh_hz))
+            .collect();
+        let sh_mode = std::rc::Rc::clone(&self.shared);
+        let mut mode_sel = SelectComponent::new("Display Mode", mode_labels, 0);
+        mode_sel.on_change = Some(Box::new(move |idx| {
+            if let Some(&m) = modes.get(idx) {
+                sh_mode.borrow_mut().apply_hit(HitTarget::HardwareMode(m));
+            }
+        }));
+
+        if let Some(win) = ctx.window_mut(wid) {
+            let _ = mount_root(
+                &mut win.tree,
+                UiNode::new(StackComponent::row(12).padding(InsetsPx::all(12)))
+                    .key("settings-root")
+                    .child(
+                        UiNode::new(StackComponent::column(8))
+                            .style(LayoutStyle { width: LengthSpec::Fixed(200), ..LayoutStyle::default() })
+                            .child(UiNode::new(search).key("search"))
+                            .child(UiNode::new(sidebar).key("sidebar").style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() })),
+                    )
+                    .child(
+                        UiNode::new(SurfaceComponent::card())
+                            .style(LayoutStyle { width: LengthSpec::Grow(1.0), height: LengthSpec::Grow(1.0), ..LayoutStyle::default() })
+                            .child(
+                                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(10)))
+                                    .child(UiNode::new(LabelComponent::heading("Appearance", 16.0)).key("heading"))
+                                    .child(UiNode::new(theme_seg).key("theme_seg"))
+                                    .child(UiNode::new(style_seg).key("style_seg"))
+                                    .child(UiNode::new(accent_well).key("accent_well"))
+                                    .child(UiNode::new(blur_sw).key("blur_switch"))
+                                    .child(UiNode::new(op_slider).key("opacity_slider"))
+                                    .child(UiNode::new(dock_sw).key("dock_switch"))
+                                    .child(UiNode::new(motion_sw).key("motion_switch"))
+                                    .child(UiNode::new(hc_sw).key("contrast_switch"))
+                                    .child(UiNode::new(mode_sel).key("mode_select"))
+                                    .child(UiNode::new(DividerComponent::horizontal()))
+                                    .child(
+                                        UiNode::new(StackComponent::row(8))
+                                            .child(UiNode::new(ButtonComponent::new("Reset Defaults").command("settings.reset")))
+                                            .child(UiNode::new(ButtonComponent::primary("Apply Changes").command("settings.apply"))),
+                                    )
+                                    .child(UiNode::new(LabelComponent::muted("Live sync ready")).key("status")),
+                            ),
+                    ),
+            );
+            self.sidebar_node = win.tree.find_by_key("sidebar");
+            self.heading_node = win.tree.find_by_key("heading");
+            self.theme_node = win.tree.find_by_key("theme_seg");
+            self.ui_style_node = win.tree.find_by_key("style_seg");
+            self.blur_node = win.tree.find_by_key("blur_switch");
+            self.dock_hide_node = win.tree.find_by_key("dock_switch");
+            self.motion_node = win.tree.find_by_key("motion_switch");
+            self.contrast_node = win.tree.find_by_key("contrast_switch");
+            self.opacity_node = win.tree.find_by_key("opacity_slider");
+            self.status_node = win.tree.find_by_key("status");
         }
+        self.sync_ui(ctx);
     }
 
     fn on_command(&mut self, ctx: &mut dl_kit::runtime::AppContext, _: dl_kit::runtime::WindowId, cmd: &dl_kit::runtime::CommandId) -> bool {
-        let (Some(wid), Some(vp)) = (self.window_id, self.viewport_node) else { return false };
-        let Some(win) = ctx.window_mut(wid) else { return false };
-        let handled = win.tree.update::<SettingsViewportComponent, _>(vp, dl_kit::runtime::DirtyFlags::PAINT | dl_kit::runtime::DirtyFlags::SEMANTICS, |comp| {
-            let mut app = comp.inner.borrow_mut();
-            match cmd.as_str() {
-                "settings.apply" => { app.apply_hit(HitTarget::ApplyChanges); true }
-                "settings.reset" => { app.apply_hit(HitTarget::ResetDefaults); true }
-                "settings.toggle_blur" => { app.apply_hit(HitTarget::BlurToggle); true }
-                _ => false,
-            }
-        }).unwrap_or(false);
-        if handled { win.mark_dirty(); }
+        let handled = match cmd.as_str() {
+            "settings.apply" => { self.shared.borrow_mut().apply_hit(HitTarget::ApplyChanges); true }
+            "settings.reset" => { self.shared.borrow_mut().apply_hit(HitTarget::ResetDefaults); true }
+            "settings.toggle_blur" => { self.shared.borrow_mut().apply_hit(HitTarget::BlurToggle); true }
+            _ => false,
+        };
+        if handled {
+            self.sync_ui(ctx);
+        }
         handled
     }
 }
 
 fn main() {
     let runtime = dl_kit::runtime::AppRuntime::new(
-        SettingsRuntimeApp { config_dir: default_config_dir(), viewport_node: None, window_id: None },
+        SettingsRuntimeApp::new(default_config_dir()),
         dl_kit::runtime::AppConfig {
             app_id: "org.dl.settings".into(),
             name: "Settings".into(),
@@ -2006,10 +2155,18 @@ mod tests {
         let dir = env::temp_dir().join(format!("dl_settings_rt_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut h = dl_kit::runtime::TestHarness::new(
-            SettingsRuntimeApp { config_dir: dir.clone(), viewport_node: None, window_id: None },
+            SettingsRuntimeApp::new(dir.clone()),
             dl_core::Size::new(760, 560),
         );
         let wid = h.runtime.ctx.active_window().unwrap();
+        {
+            let win = h.runtime.ctx.window(wid).unwrap();
+            assert!(win.tree.find_by_key("sidebar").is_some());
+            assert!(win.tree.find_by_key("search").is_some());
+            assert!(win.tree.find_by_key("blur_switch").is_some());
+            assert!(win.tree.find_by_key("theme_seg").is_some());
+            assert!(win.tree.find_by_key("status").is_some());
+        }
         let before = load_settings(&dir).blur_enabled;
         assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("settings.toggle_blur")));
         assert_ne!(load_settings(&dir).blur_enabled, before);
