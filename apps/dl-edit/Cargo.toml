@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dl-edit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "First-party DLDesktop plain-text and Markdown document editor built on DLKit"
+
+[dependencies]
+dl-core = { path = "../../crates/dl-core" }
+dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
+dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }
+dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }

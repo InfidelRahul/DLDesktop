@@ -17,6 +17,8 @@
 #         - target/deb/dl-terminal_<ver>_<arch>.deb
 #         - target/deb/dl-settings_<ver>_<arch>.deb
 #         - target/deb/dl-monitor_<ver>_<arch>.deb
+#         - target/deb/dl-about_<ver>_<arch>.deb
+#         - target/deb/dl-edit_<ver>_<arch>.deb
 #         - target/deb/dl-desktop_<ver>_all.deb   (metapackage; hard Depends on all above)
 
 set -euo pipefail
@@ -214,4 +216,7 @@ build_app_pkg dl-monitor "$APPS_DIR/dl-monitor" org.dl.monitor.desktop \
 build_app_pkg dl-about "$APPS_DIR/dl-about" org.dl.about.desktop \
     "DLDesktop (dl) about and licensing dialog" \
     "Standalone Wayland-native system info and license summary built on DLKit."
+build_app_pkg dl-edit "$APPS_DIR/dl-edit" org.dl.edit.desktop \
+    "DLDesktop (dl) plain-text and Markdown editor" \
+    "Standalone Wayland-native tabbed text and Markdown editor built on DLKit."
 build_meta_pkg

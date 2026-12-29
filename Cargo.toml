@@ -15,6 +15,7 @@ members = [
     "apps/dl-settings",
     "apps/dl-monitor",
     "apps/dl-about",
+    "apps/dl-edit",
 ]
 
 [workspace.package]

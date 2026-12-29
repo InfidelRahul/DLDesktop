@@ -4,7 +4,7 @@ Section: metapackages
 Priority: optional
 Architecture: all
 Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
-Depends: dl-session (>= @VERSION@), dl-fonts (>= @VERSION@), dl-icons, dl-files (>= @VERSION@), dl-terminal (>= @VERSION@), dl-settings (>= @VERSION@), dl-monitor (>= @VERSION@), dl-about (>= @VERSION@), fonts-inter, fonts-jetbrains-mono
+Depends: dl-session (>= @VERSION@), dl-fonts (>= @VERSION@), dl-icons, dl-files (>= @VERSION@), dl-terminal (>= @VERSION@), dl-settings (>= @VERSION@), dl-monitor (>= @VERSION@), dl-about (>= @VERSION@), dl-edit (>= @VERSION@), fonts-inter, fonts-jetbrains-mono
 Recommends: libvulkan1, libgl1-mesa-dri, libdrm2, libxcb-dri3-0, libxcb-present0, libxcb-xfixes0, libxcb-sync1 | libxcb-sync0, libxcb-randr0, libxcb-shm0, libx11-xcb1, libxshmfence1, libexpat1, libzstd1, xwayland
 Conflicts: dl-desktop-deps
 Replaces: dl-desktop-deps
@@ -12,4 +12,4 @@ Description: DLDesktop (dl) metapackage
  Meta-package providing the full DLDesktop (dl) experience by pulling
  in the session daemon (dl-session), shared typography (dl-fonts, fonts-inter,
  fonts-jetbrains-mono), icons (dl-icons), and all required standalone built-in
- Wayland apps (dl-files, dl-terminal, dl-settings, dl-monitor, dl-about).
+ Wayland apps (dl-files, dl-terminal, dl-settings, dl-monitor, dl-about, dl-edit).

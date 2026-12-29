@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Edit
+Comment=Plain-text and Markdown document editor for DLDesktop
+Exec=/usr/bin/dl-edit %f
+Icon=text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;application/json;application/toml;application/yaml;text/xml;
