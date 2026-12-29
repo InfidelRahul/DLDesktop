@@ -84,10 +84,9 @@ fn draw_scene_icon(canvas: &mut Canvas, rect: Rect, glyph: IconGlyph, color: Col
     draw_glyph_cached(canvas, rect, name, IconVariant::Outline, color, color);
 }
 
-pub fn span_bounds_and_key(
-    cmds: &[&SceneCommand],
-    buf_scale: i32,
-) -> Option<((i32, i32), (i32, i32), u64)> {
+pub type SpanBoundsKey = ((i32, i32), (i32, i32), u64);
+
+pub fn span_bounds_and_key(cmds: &[&SceneCommand], buf_scale: i32) -> Option<SpanBoundsKey> {
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;

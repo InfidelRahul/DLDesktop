@@ -617,7 +617,9 @@ mod tests {
         );
         let non_zero = canvas
             .as_bytes()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[0] | p[1] | p[2] | p[3] != 0)
             .count();
         assert!(non_zero > 2000);

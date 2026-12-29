@@ -190,12 +190,12 @@ pub fn read_disk_stats(path: &str) -> Option<DiskStats> {
     }
     let st = unsafe { buf.assume_init() };
     let block = if st.f_frsize > 0 {
-        st.f_frsize as u64
+        st.f_frsize
     } else {
-        st.f_bsize as u64
+        st.f_bsize
     };
-    let total_bytes = (st.f_blocks as u64).saturating_mul(block);
-    let free_bytes = (st.f_bavail as u64).saturating_mul(block);
+    let total_bytes = st.f_blocks.saturating_mul(block);
+    let free_bytes = st.f_bavail.saturating_mul(block);
     (total_bytes > 0).then_some(DiskStats {
         total_bytes,
         free_bytes,

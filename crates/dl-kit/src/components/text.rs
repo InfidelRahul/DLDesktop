@@ -316,7 +316,7 @@ impl Component for TextFieldComponent {
             } else {
                 18
             };
-        let sz = constraints.clamp(constraints.max_w.min(320).max(120), h);
+        let sz = constraints.clamp(constraints.max_w.clamp(120, 320), h);
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -641,8 +641,8 @@ impl Component for TextAreaComponent {
         _: &Environment,
     ) -> MeasureResult {
         let sz = constraints.clamp(
-            constraints.max_w.min(480).max(160),
-            constraints.max_h.min(200).max(96),
+            constraints.max_w.clamp(160, 480),
+            constraints.max_h.clamp(96, 200),
         );
         MeasureResult::new(sz.width, sz.height)
     }
@@ -866,7 +866,7 @@ impl Component for TokenInputComponent {
         env: &Environment,
     ) -> MeasureResult {
         let sz = constraints.clamp(
-            constraints.max_w.min(360).max(160),
+            constraints.max_w.clamp(160, 360),
             env.min_hit_target().max(42),
         );
         MeasureResult::new(sz.width, sz.height)
@@ -1019,7 +1019,7 @@ impl Component for AutocompleteComponent {
     ) -> MeasureResult {
         let sugs = self.suggestions().len() as u32;
         let sz = constraints.clamp(
-            constraints.max_w.min(320).max(140),
+            constraints.max_w.clamp(140, 320),
             env.min_hit_target().max(40) + sugs * 30,
         );
         MeasureResult::new(sz.width, sz.height)
@@ -1150,7 +1150,7 @@ impl Component for ComboBoxComponent {
         } else {
             0
         };
-        let sz = constraints.clamp(constraints.max_w.min(280).max(140), ih + pop_h);
+        let sz = constraints.clamp(constraints.max_w.clamp(140, 280), ih + pop_h);
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -1350,7 +1350,7 @@ impl Component for FontPickerComponent {
         env: &Environment,
     ) -> MeasureResult {
         MeasureResult::new(
-            constraints.max_w.min(340).max(200),
+            constraints.max_w.clamp(200, 340),
             env.min_hit_target().max(76),
         )
     }

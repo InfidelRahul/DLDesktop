@@ -231,11 +231,9 @@ impl Dispatch<wl_output::WlOutput, ()> for State {
                 width,
                 height,
                 refresh,
-            } => {
-                if flags.contains(wl_output::Mode::Current) && width > 0 && height > 0 {
-                    let hz = (refresh.max(0) / 1000) as u32;
-                    state.output_mode = (width as u32, height as u32, hz.max(30));
-                }
+            } if flags.contains(wl_output::Mode::Current) && width > 0 && height > 0 => {
+                let hz = (refresh.max(0) / 1000) as u32;
+                state.output_mode = (width as u32, height as u32, hz.max(30));
             }
             _ => {}
         }

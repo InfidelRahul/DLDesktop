@@ -889,9 +889,7 @@ fn rasterize_glyph_layers(
                         fg_a = fg_a.max(cov);
                     }
                     IconVariant::Filled => {
-                        if filled {
-                            fg_a = fg_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0));
-                        } else if closed && tier == 1 {
+                        if filled || (closed && tier == 1) {
                             fg_a = fg_a.max((0.5 - op_fill_sdf(gx, gy, op) / aa).clamp(0.0, 1.0));
                         } else if closed {
                             fg_a = fg_a

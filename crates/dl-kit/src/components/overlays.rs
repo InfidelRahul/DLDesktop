@@ -1072,7 +1072,7 @@ impl Component for PrintPanelComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(360).max(260), 178)
+        MeasureResult::new(constraints.max_w.clamp(260, 360), 178)
     }
 
     fn paint(
@@ -1294,7 +1294,7 @@ impl Component for ColorPanelComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(280).max(200), 156)
+        MeasureResult::new(constraints.max_w.clamp(200, 280), 156)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {

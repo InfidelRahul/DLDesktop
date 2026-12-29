@@ -1668,8 +1668,10 @@ mod tests {
         // Crash-recovery draft restoration + multilingual UTF-8 safety (Hindi, Arabic, CJK, emoji).
         let rec_dir = dir.join("recovery");
         write_recovery_snapshot(&rec_dir, "draft1", "recovered नमस्ते مرحبا 🚀".as_bytes()).unwrap();
-        let mut fresh = EditorSharedState::default();
-        fresh.recovery_dir = rec_dir;
+        let mut fresh = EditorSharedState {
+            recovery_dir: rec_dir,
+            ..EditorSharedState::default()
+        };
         assert_eq!(fresh.restore_recovery_drafts(), 1);
         assert_eq!(
             fresh.current().buffer.to_string_raw(),

@@ -776,9 +776,11 @@ pub struct PreviewResult {
 }
 
 pub fn run_preview<V: View>(view: V, cfg: PreviewConfig) -> Result<PreviewResult, TreeError> {
-    let mut env = Environment::default();
-    env.theme_mode = cfg.theme_mode;
-    env.touch_first = cfg.touch_first;
+    let env = Environment {
+        theme_mode: cfg.theme_mode,
+        touch_first: cfg.touch_first,
+        ..Environment::default()
+    };
     let mut tree = ComponentTree::new(env);
     let mut host = ViewHost::new(view, EnvironmentValues::from_env(&env));
     host.mount(&mut tree)?;

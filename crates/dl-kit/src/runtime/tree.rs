@@ -1502,10 +1502,10 @@ impl ComponentTree {
                     if self.move_focus_directional(code).is_some() {
                         outcome = EventOutcome::Handled;
                     }
-                } else if matches!(code, keycode::LEFT | keycode::UP) {
-                    if self.move_focus_directional(code).is_some() {
-                        outcome = EventOutcome::Handled;
-                    }
+                } else if matches!(code, keycode::LEFT | keycode::UP)
+                    && self.move_focus_directional(code).is_some()
+                {
+                    outcome = EventOutcome::Handled;
                 }
             } else if matches!(event, UiEvent::Accessibility(A11yAction::Focus))
                 && self.can_focus_node(target_id)

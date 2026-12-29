@@ -207,6 +207,9 @@ impl Drop for NativeWindow {
     }
 }
 
+type DragOfferState = (wl_data_offer::WlDataOffer, u64, (i32, i32), Vec<String>);
+type DragDropPayload = (u64, i32, i32, String, Vec<u8>);
+
 struct MultiState {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
@@ -233,9 +236,9 @@ struct MultiState {
     data_device: Option<wl_data_device::WlDataDevice>,
     active_data_source: Option<(wl_data_source::WlDataSource, String)>,
     active_drag_source: Option<(wl_data_source::WlDataSource, Vec<u8>)>,
-    drag_offer: Option<(wl_data_offer::WlDataOffer, u64, (i32, i32), Vec<String>)>,
+    drag_offer: Option<DragOfferState>,
     drag_events: Vec<(u64, DragDropEvent)>,
-    drag_inbox: Arc<Mutex<Option<(u64, i32, i32, String, Vec<u8>)>>>,
+    drag_inbox: Arc<Mutex<Option<DragDropPayload>>>,
     offer_mimes: HashMap<u32, Vec<String>>,
     clipboard_inbox: Arc<Mutex<Option<String>>>,
     last_seat_serial: u32,

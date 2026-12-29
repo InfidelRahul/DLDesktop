@@ -223,6 +223,7 @@ impl Canvas {
         self.draw_text_ttf(x, y, text, color, FontFace::Sans, target_px, max_width);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_text_ttf(
         &mut self,
         x: i32,
@@ -291,6 +292,7 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_text_ttf_shadow(
         &mut self,
         x: i32,

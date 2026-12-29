@@ -725,7 +725,11 @@ mod tests {
             m.focus_window(id).unwrap();
             m.window(id).unwrap().clone()
         };
-        let r = shell.compute_regions(wm.workspaces(), &[w1.clone()], wm.active_workspace());
+        let r = shell.compute_regions(
+            wm.workspaces(),
+            std::slice::from_ref(&w1),
+            wm.active_workspace(),
+        );
         assert!(
             r.top_bar.height >= 38,
             "top bar must enclose notch height: {}",
@@ -749,7 +753,7 @@ mod tests {
         let scene = SceneBuilder::build(
             &shell,
             wm.workspaces(),
-            &[w1.clone()],
+            std::slice::from_ref(&w1),
             wm.active_workspace(),
             &[w1.id],
         );

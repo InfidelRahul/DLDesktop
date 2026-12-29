@@ -356,7 +356,7 @@ impl ScrollState {
             return 0..0;
         }
         let first = (self.offset_px / item_h) as usize;
-        let vis = ((self.viewport_len_px + item_h - 1) / item_h) as usize + 1;
+        let vis = self.viewport_len_px.div_ceil(item_h) as usize + 1;
         let start = first.saturating_sub(overscan);
         let end = (first + vis + overscan).min(item_count);
         start..end

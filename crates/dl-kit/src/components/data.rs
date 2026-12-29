@@ -1059,7 +1059,7 @@ impl Component for CalendarGridComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(280).max(210), 236)
+        MeasureResult::new(constraints.max_w.clamp(210, 280), 236)
     }
 
     fn paint(

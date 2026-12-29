@@ -226,6 +226,7 @@ impl DisplayPreset {
     }
 
     /// Computes full authoritative `OutputInfo` separating physical pixels from logical geometry.
+    #[allow(clippy::too_many_arguments)]
     pub fn output_info(
         self,
         id: u32,

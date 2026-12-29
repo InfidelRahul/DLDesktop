@@ -637,7 +637,7 @@ pub fn next_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     let mut prev = first;
     let mut ri_count = usize::from(is_regional_indicator(first));
 
-    while let Some((_, ch)) = iter.next() {
+    for (_, ch) in iter {
         if prev == '\r' && ch == '\n' {
             end += ch.len_utf8();
             break;

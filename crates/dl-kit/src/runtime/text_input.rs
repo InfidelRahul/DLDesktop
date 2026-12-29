@@ -480,10 +480,10 @@ pub fn is_strong_ltr_char(ch: char) -> bool {
 pub fn detect_paragraph_direction(text: &str) -> TextDirection {
     #[cfg(feature = "shaping")]
     {
-        return match dl_ui::text_engine::detect_paragraph_direction(text) {
+        match dl_ui::text_engine::detect_paragraph_direction(text) {
             dl_ui::text_engine::ScriptDirection::Rtl => TextDirection::Rtl,
             dl_ui::text_engine::ScriptDirection::Ltr => TextDirection::Ltr,
-        };
+        }
     }
     #[cfg(not(feature = "shaping"))]
     {
@@ -509,7 +509,7 @@ pub fn reorder_bidi_runs(text: &str, base: TextDirection) -> String {
         } else {
             dl_ui::text_engine::ScriptDirection::Ltr
         };
-        return dl_ui::text_engine::reorder_bidi_runs(text, dir);
+        dl_ui::text_engine::reorder_bidi_runs(text, dir)
     }
     #[cfg(not(feature = "shaping"))]
     {

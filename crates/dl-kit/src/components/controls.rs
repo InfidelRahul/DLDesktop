@@ -460,7 +460,7 @@ impl Component for SwitchComponent {
         } else {
             env.min_hit_target().max(40)
         };
-        let w = constraints.max_w.min(480).max(160);
+        let w = constraints.max_w.clamp(160, 480);
         let sz = constraints.clamp(w, h);
         MeasureResult::new(sz.width, sz.height)
     }
@@ -779,7 +779,7 @@ impl Component for RadioGroupComponent {
     ) -> MeasureResult {
         let row_h = env.min_hit_target().max(32);
         let h = row_h * self.options.len().max(1) as u32;
-        let sz = constraints.clamp(constraints.max_w.min(320).max(120), h);
+        let sz = constraints.clamp(constraints.max_w.clamp(120, 320), h);
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -940,7 +940,7 @@ impl Component for SliderComponent {
         env: &Environment,
     ) -> MeasureResult {
         let sz = constraints.clamp(
-            constraints.max_w.min(260).max(120),
+            constraints.max_w.clamp(120, 260),
             env.min_hit_target().max(28),
         );
         MeasureResult::new(sz.width, sz.height)
@@ -1095,7 +1095,7 @@ impl Component for RangeSliderComponent {
         env: &Environment,
     ) -> MeasureResult {
         let sz = constraints.clamp(
-            constraints.max_w.min(260).max(120),
+            constraints.max_w.clamp(120, 260),
             env.min_hit_target().max(28),
         );
         MeasureResult::new(sz.width, sz.height)
@@ -1533,7 +1533,7 @@ impl Component for SelectComponent {
         } else {
             base_h
         };
-        let sz = constraints.clamp(constraints.max_w.min(240).max(120), h);
+        let sz = constraints.clamp(constraints.max_w.clamp(120, 240), h);
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -2053,7 +2053,7 @@ impl Component for ColorWellComponent {
         env: &Environment,
     ) -> MeasureResult {
         MeasureResult::new(
-            constraints.max_w.min(160).max(48),
+            constraints.max_w.clamp(48, 160),
             env.min_hit_target().max(34),
         )
     }
@@ -2086,19 +2086,15 @@ impl Component for ColorWellComponent {
         if ctx.phase != EventPhase::Target || self.palette.is_empty() {
             return EventOutcome::Ignored;
         }
-        let step = match event {
+        let step = matches!(
+            event,
             UiEvent::PointerDown { .. }
-            | UiEvent::TouchDown { .. }
-            | UiEvent::KeyDown {
-                keycode: keycode::ENTER,
-                ..
-            }
-            | UiEvent::KeyDown {
-                keycode: keycode::SPACE,
-                ..
-            } => true,
-            _ => false,
-        };
+                | UiEvent::TouchDown { .. }
+                | UiEvent::KeyDown {
+                    keycode: keycode::ENTER | keycode::SPACE,
+                    ..
+                }
+        );
         if step {
             self.selected = (self.selected + 1) % self.palette.len();
             let c = self.current();
@@ -2143,7 +2139,7 @@ impl Component for DatePickerComponent {
         env: &Environment,
     ) -> MeasureResult {
         MeasureResult::new(
-            constraints.max_w.min(180).max(120),
+            constraints.max_w.clamp(120, 180),
             env.min_hit_target().max(36),
         )
     }
@@ -2238,7 +2234,7 @@ impl Component for TimePickerComponent {
         env: &Environment,
     ) -> MeasureResult {
         MeasureResult::new(
-            constraints.max_w.min(130).max(90),
+            constraints.max_w.clamp(90, 130),
             env.min_hit_target().max(36),
         )
     }
@@ -2349,7 +2345,7 @@ impl Component for MediaControlsComponent {
         env: &Environment,
     ) -> MeasureResult {
         MeasureResult::new(
-            constraints.max_w.min(340).max(200),
+            constraints.max_w.clamp(200, 340),
             env.min_hit_target().max(76),
         )
     }

@@ -7,9 +7,7 @@ use dl_kit::components::*;
 use dl_kit::icon_system::IconName;
 use dl_kit::layout::InsetsPx;
 use dl_kit::runtime::*;
-use dl_platform_linux::services::{
-    linux_service_registry, parse_cpu_model, parse_mem_total_mib, parse_os_release,
-};
+use dl_platform_linux::services::linux_service_registry;
 
 const CMD_TOGGLE_VIEW: &str = "about.toggle_licenses";
 
@@ -211,6 +209,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dl_platform_linux::services::{parse_cpu_model, parse_mem_total_mib, parse_os_release};
 
     #[test]
     fn parses_linux_proc_and_os_release_cleanly() {

@@ -2202,8 +2202,8 @@ mod tests {
         assert_eq!(f1.file_name().unwrap(), "New Folder");
         assert_eq!(f2.file_name().unwrap(), "New Folder 2");
         app.selected = Some(f2.clone());
-        assert_eq!(app.delete_selected().unwrap(), false);
-        assert_eq!(app.delete_selected().unwrap(), true);
+        assert!(!app.delete_selected().unwrap());
+        assert!(app.delete_selected().unwrap());
         assert!(!f2.exists());
 
         let nonempty = root.join("nonempty");
@@ -2211,7 +2211,7 @@ mod tests {
         fs::write(nonempty.join("keep.txt"), b"keep").unwrap();
         app.reload();
         app.selected = Some(nonempty.clone());
-        assert_eq!(app.delete_selected().unwrap(), false);
+        assert!(!app.delete_selected().unwrap());
         assert!(app.delete_selected().is_err());
         let _ = fs::remove_dir_all(&root);
     }
@@ -2263,8 +2263,8 @@ mod tests {
         assert!(moved.exists() && !pasted.exists());
 
         // Trash requires two taps and writes .trashinfo
-        assert_eq!(app.trash_selected_in(&trash).unwrap(), false);
-        assert_eq!(app.trash_selected_in(&trash).unwrap(), true);
+        assert!(!app.trash_selected_in(&trash).unwrap());
+        assert!(app.trash_selected_in(&trash).unwrap());
         assert!(!moved.exists());
         assert!(trash.join("files/memo (2).txt").exists());
         assert!(trash.join("info/memo (2).txt.trashinfo").exists());

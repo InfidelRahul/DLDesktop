@@ -364,7 +364,7 @@ impl Component for GridContainerComponent {
         } else {
             ((avail_w + self.gap) / (self.min_cell_w.max(60) + self.gap)).max(1) as usize
         };
-        let rows = (children.len() + c - 1) / c;
+        let rows = children.len().div_ceil(c);
         let h = rows as u32 * self.item_h + (rows.saturating_sub(1) as u32) * self.gap;
         let sz = constraints.clamp(
             constraints.max_w,

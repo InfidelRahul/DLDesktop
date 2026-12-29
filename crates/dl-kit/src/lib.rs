@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `dl-kit`: independent, touch-first Rust application toolkit for DLDesktop.
 //!

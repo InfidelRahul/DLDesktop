@@ -57,7 +57,7 @@ struct HardwareMode {
 fn parse_hardware_modes_text(text: &str) -> Vec<HardwareMode> {
     let mut modes: Vec<HardwareMode> = Vec::new();
     for raw in text.lines() {
-        let token = raw.trim().split_whitespace().next().unwrap_or("");
+        let token = raw.split_whitespace().next().unwrap_or("");
         let (res_part, hz_part) = token.split_once('@').unwrap_or((token, "60"));
         let Some((ws, hs)) = res_part.split_once('x') else {
             continue;
