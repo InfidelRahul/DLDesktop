@@ -555,3 +555,29 @@ impl Component for AspectRatioComponent {
         vec![fitted; children.len()]
     }
 }
+
+/// Crisp horizontal or vertical hairline divider component.
+pub struct DividerComponent {
+    pub axis: Axis,
+}
+
+impl DividerComponent {
+    pub const fn horizontal() -> Self { Self { axis: Axis::Horizontal } }
+    pub const fn vertical() -> Self { Self { axis: Axis::Vertical } }
+}
+
+impl Component for DividerComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        match self.axis {
+            Axis::Horizontal => MeasureResult::new(constraints.max_w, 1),
+            Axis::Vertical => MeasureResult::new(1, constraints.max_h),
+        }
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        painter.fill_rect(bounds, painter.theme().divider);
+    }
+}

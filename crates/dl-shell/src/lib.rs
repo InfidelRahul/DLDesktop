@@ -2,10 +2,12 @@
 //! and `dl-ipc` client for DroidLinux Desktop.
 
 pub mod ipc_client;
+pub mod kit_view;
 pub mod scene;
 pub mod state;
 
 pub use ipc_client::{AppearanceSnapshot, SessionClient};
+pub use kit_view::{build_shell_tree, shell_app_icon};
 pub use scene::{GlassSurface, IconGlyph, SceneBuilder, SceneCommand};
 pub use state::{
     DockItem, DragKind, Notification, QuickSettingsState, ShellAction, ShellMode, ShellState,

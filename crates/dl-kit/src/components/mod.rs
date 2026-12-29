@@ -10,9 +10,9 @@ pub mod text;
 pub mod window_chrome;
 
 pub use containers::{
-    AccordionComponent, AspectRatioComponent, GridContainerComponent, OverlayContainerComponent,
-    ResizableRegionComponent, ScrollContainerComponent, SplitContainerComponent, StackComponent,
-    SurfaceComponent,
+    AccordionComponent, AspectRatioComponent, DividerComponent, GridContainerComponent,
+    OverlayContainerComponent, ResizableRegionComponent, ScrollContainerComponent,
+    SplitContainerComponent, StackComponent, SurfaceComponent,
 };
 pub use controls::{
     ButtonComponent, CheckboxComponent, HoldToConfirmComponent, RadioGroupComponent,
