@@ -3,10 +3,9 @@ name = "dl-terminal"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native Wayland PTY developer terminal emulator for DLDesktop"
+description = "Original native Wayland PTY developer terminal emulator for DLDesktop"
 
 [dependencies]
-alacritty_terminal = { version = "0.26", default-features = false }
 dl-core = { path = "../../crates/dl-core" }
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
 dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }

@@ -4,7 +4,7 @@
 //! Architecture:
 //! - `config`: validated TOML configuration, VS Code Dark+ theme, Zsh profile, keybindings
 //! - `pty`: `portable-pty` native PTY lifecycle with clean process teardown
-//! - `emulator`: `alacritty_terminal` (`vte::ansi`) VT/xterm/true-color/Unicode engine
+//! - `emulator`: original DLDesktop VT/ANSI/xterm/true-color/Unicode engine
 //! - `pane`: recursive horizontal/vertical split-pane layout tree
 //! - `keys`: VT keyboard encoding & configurable developer shortcut table
 //! - `render`: VS Code Dark+ cell-grid renderer with `FontAtlas` + `TextShaper` fallback
@@ -27,7 +27,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alacritty_terminal::selection::SelectionType;
 use dl_core::{ColorRgba, Point, Rect, Size};
 use dl_kit::a11y::{A11yNode, A11yRole};
 use dl_kit::runtime::{
@@ -39,7 +38,7 @@ use dl_kit::runtime::{
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 use crate::config::{LoadedSettings, ResolvedTheme};
-use crate::emulator::TermEngine;
+use crate::emulator::{SelectionMode, TermEngine};
 use crate::keys::{encode_paste, evdev_to_bytes, ShortcutTable, TerminalAction};
 use crate::pane::{DividerLayout, PaneId, PaneLayout, SplitDir, SplitId, SplitNode};
 use crate::pty::{PtySession, SessionState};
@@ -1287,7 +1286,7 @@ impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
                         tab.active_pane = pl.pane_id;
                         if let Some(pane) = tab.panes.get_mut(&pl.pane_id) {
                             if let Ok(mut eng) = pane.engine.lock() {
-                                eng.start_selection(col, row, SelectionType::Simple);
+                                eng.start_selection(col, row, SelectionMode::Simple);
                             }
                             pane.dirty.store(true, Ordering::Release);
                         }

@@ -4,9 +4,19 @@ DLDesktop builds strictly as a native Linux desktop with **no Android SDK or NDK
 
 ## Prerequisites (Debian 13 Trixie)
 
+Install official upstream **Rustup** (`stable`, `aarch64-unknown-linux-gnu` / `x86_64-unknown-linux-gnu`) instead of Debian's older packaged `rustc`/`cargo`:
+
 ```sh
-sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev \
-    libegl-dev libgles-dev libdrm-dev libgbm-dev libinput-dev libseat-dev libudev-dev \
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+rustup component add rustfmt clippy rust-analyzer
+```
+
+Install native development libraries:
+
+```sh
+sudo apt-get install -y build-essential pkg-config libssl-dev libxkbcommon-dev libwayland-dev \
+    libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libinput-dev libseat-dev \
+    libudev-dev libsystemd-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev \
     dpkg-dev python3
 ```
 
@@ -16,7 +26,6 @@ sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-d
 cargo check --workspace
 cargo build --release --workspace
 # Full bare-metal native Linux TTY backend (DRM/KMS + GBM + libinput + libseat + udev + XWayland)
-# On Debian Trixie's apt-packaged Rust 1.85, run `cargo update -p encoding_rs --precise 0.8.35` first (or use rustup stable 1.88+):
 cargo build --release -p dl-compositor --features native-linux
 ```
 

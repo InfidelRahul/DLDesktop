@@ -8,14 +8,12 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::vte::ansi::CursorShape;
 use dl_core::{ColorRgba, Rect};
 use dl_ui::text_engine::TextShaper;
 use dl_ui::{Canvas, FontAtlas, FontFace};
 
 use crate::config::ResolvedTheme;
-use crate::emulator::{DrawCell, TermEngine};
+use crate::emulator::{CursorKind, DrawCell, TermEngine};
 
 pub const PANE_PAD_X: i32 = 10;
 pub const PANE_PAD_Y: i32 = 8;
@@ -108,35 +106,12 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
     let rows = engine.rows;
     let mono = FontAtlas::for_face(FontFace::Mono);
 
-    let content = engine.term.renderable_content();
-    let disp_off = content.display_offset;
-    let sel_range = content.selection;
-    let cursor = content.cursor;
-    let cursor_vp = alacritty_terminal::term::point_to_viewport(disp_off, cursor.point);
-    let show_cursor = engine.show_cursor() && disp_off == 0;
-    let cursor_shape = engine.resolve_cursor_shape();
-
-    // Collect visible rows once to allow contiguous style-run text batching.
-    let mut grid: Vec<Vec<Option<DrawCell>>> = vec![vec![None; cols]; rows];
-    for indexed in content.display_iter {
-        if indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-            continue;
-        }
-        let Some(vp) = alacritty_terminal::term::point_to_viewport(disp_off, indexed.point) else {
-            continue;
-        };
-        if vp.line >= rows || vp.column.0 >= cols {
-            continue;
-        }
-        let selected = sel_range.is_some_and(|r| r.contains(indexed.point));
-        let hit = engine.point_match_state(indexed.point);
-        grid[vp.line][vp.column.0] = Some(TermEngine::draw_cell_from_alacritty(
-            indexed.cell,
-            theme,
-            selected,
-            hit,
-        ));
-    }
+    let cursor = engine.cursor_snapshot();
+    let grid = engine.snapshot_viewport(theme);
+    let disp_off = engine.display_offset();
+    let show_cursor = cursor.visible;
+    let cursor_shape = cursor.shape;
+    let cursor_vp = (cursor.row, cursor.col);
 
     for (r, row_cells) in grid.iter().enumerate() {
         let y = py0 + (r as f32 * metrics.cell_h).round() as i32;
@@ -178,10 +153,8 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
                 continue;
             }
             let x = px0 + (c as f32 * metrics.cell_w).round() as i32;
-            let is_cursor_cell = show_cursor
-                && focused
-                && cursor_shape == CursorShape::Block
-                && cursor_vp.is_some_and(|vp| vp.line == r && vp.column.0 == c);
+            let is_cursor_cell =
+                show_cursor && focused && cursor_shape == CursorKind::Block && cursor_vp == (r, c);
             let fg = if is_cursor_cell {
                 theme.cursor_text
             } else if cell.bold {
@@ -221,8 +194,8 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
                     };
                     let next_cursor = show_cursor
                         && focused
-                        && cursor_shape == CursorShape::Block
-                        && cursor_vp.is_some_and(|vp| vp.line == r && vp.column.0 == end);
+                        && cursor_shape == CursorKind::Block
+                        && cursor_vp == (r, end);
                     if next_cursor
                         || next.wide
                         || !next.ch.is_ascii()
@@ -276,69 +249,52 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
     }
 
     // Draw cursor when on blank cell, unfocused (hollow outline), or beam/underline mode.
-    if show_cursor {
-        if let Some(vp) = cursor_vp {
-            if vp.line < rows && vp.column.0 < cols {
-                let cx = px0 + (vp.column.0 as f32 * metrics.cell_w).round() as i32;
-                let cy = py0 + (vp.line as f32 * metrics.cell_h).round() as i32;
-                let cw = metrics.cell_w.ceil() as u32;
-                let ch = metrics.cell_h.ceil() as u32;
-                if !focused {
-                    // Hollow cursor outline when pane/window is unfocused.
-                    let t = (1.0 * sf).round().max(1.0) as u32;
-                    canvas.fill_rect(Rect::new(cx, cy, cw, t), theme.cursor);
+    if show_cursor && cursor_vp.0 < rows && cursor_vp.1 < cols {
+        let cx = px0 + (cursor_vp.1 as f32 * metrics.cell_w).round() as i32;
+        let cy = py0 + (cursor_vp.0 as f32 * metrics.cell_h).round() as i32;
+        let cw = metrics.cell_w.ceil() as u32;
+        let ch = metrics.cell_h.ceil() as u32;
+        if !focused {
+            // Hollow cursor outline when pane/window is unfocused.
+            let t = (1.0 * sf).round().max(1.0) as u32;
+            canvas.fill_rect(Rect::new(cx, cy, cw, t), theme.cursor);
+            canvas.fill_rect(
+                Rect::new(cx, cy + ch as i32 - t as i32, cw, t),
+                theme.cursor,
+            );
+            canvas.fill_rect(Rect::new(cx, cy, t, ch), theme.cursor);
+            canvas.fill_rect(
+                Rect::new(cx + cw as i32 - t as i32, cy, t, ch),
+                theme.cursor,
+            );
+        } else {
+            match cursor_shape {
+                CursorKind::Beam => {
+                    let bw = (2.0 * sf).round().max(2.0) as u32;
                     canvas.fill_rect(
-                        Rect::new(cx, cy + ch as i32 - t as i32, cw, t),
+                        Rect::new(cx, cy + s, bw, ch.saturating_sub(2 * s as u32)),
+                        theme.accent,
+                    );
+                }
+                CursorKind::Underline => {
+                    let uh = (2.0 * sf).round().max(2.0) as u32;
+                    canvas.fill_rect(
+                        Rect::new(cx, cy + ch as i32 - uh as i32 - s, cw, uh),
                         theme.cursor,
                     );
-                    canvas.fill_rect(Rect::new(cx, cy, t, ch), theme.cursor);
-                    canvas.fill_rect(
-                        Rect::new(cx + cw as i32 - t as i32, cy, t, ch),
-                        theme.cursor,
-                    );
-                } else {
-                    match cursor_shape {
-                        CursorShape::Beam => {
-                            let bw = (2.0 * sf).round().max(2.0) as u32;
-                            canvas.fill_rect(
-                                Rect::new(cx, cy + s, bw, ch.saturating_sub(2 * s as u32)),
-                                theme.accent,
-                            );
-                        }
-                        CursorShape::Underline => {
-                            let uh = (2.0 * sf).round().max(2.0) as u32;
-                            canvas.fill_rect(
-                                Rect::new(cx, cy + ch as i32 - uh as i32 - s, cw, uh),
-                                theme.cursor,
-                            );
-                        }
-                        CursorShape::Block => {
-                            let occupied = grid[vp.line][vp.column.0]
-                                .as_ref()
-                                .is_some_and(|cl| cl.ch != ' ');
-                            if !occupied {
-                                canvas.fill_rect(
-                                    Rect::new(cx, cy + s, cw, ch.saturating_sub(2 * s as u32)),
-                                    theme.cursor,
-                                );
-                            }
-                        }
-                        CursorShape::HollowBlock => {
-                            let t = (1.0 * sf).round().max(1.0) as u32;
-                            canvas.fill_rect(Rect::new(cx, cy, cw, t), theme.cursor);
-                            canvas.fill_rect(
-                                Rect::new(cx, cy + ch as i32 - t as i32, cw, t),
-                                theme.cursor,
-                            );
-                            canvas.fill_rect(Rect::new(cx, cy, t, ch), theme.cursor);
-                            canvas.fill_rect(
-                                Rect::new(cx + cw as i32 - t as i32, cy, t, ch),
-                                theme.cursor,
-                            );
-                        }
-                        CursorShape::Hidden => {}
+                }
+                CursorKind::Block => {
+                    let occupied = grid[cursor_vp.0][cursor_vp.1]
+                        .as_ref()
+                        .is_some_and(|cl| cl.ch != ' ');
+                    if !occupied {
+                        canvas.fill_rect(
+                            Rect::new(cx, cy + s, cw, ch.saturating_sub(2 * s as u32)),
+                            theme.cursor,
+                        );
                     }
                 }
+                CursorKind::Hidden => {}
             }
         }
     }
