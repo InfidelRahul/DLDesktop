@@ -231,22 +231,28 @@ impl TextShaper {
                     continue;
                 }
                 let is_rtl = levels[range.start].is_rtl();
-                // Sub-split each BiDi visual run by resolved fallback font so mixed
-                // scripts (e.g. Latin + Devanagari + Arabic + CJK) shape in their own font.
-                let mut seg_font = self.pick_font_for(slice.chars().next().unwrap_or(' ')).unwrap_or(0);
-                let mut seg_buf = String::new();
+                // Sub-split each BiDi visual run by UAX #29 extended grapheme cluster
+                // so combining marks, halants, and diacritics stay in their base glyph's font.
+                let mut clusters = slice.graphemes(true);
+                let first_cluster = clusters.next().unwrap_or(" ");
+                let mut seg_font = first_cluster
+                    .chars()
+                    .find(|c| !c.is_whitespace())
+                    .and_then(|c| self.pick_font_for(c))
+                    .unwrap_or(0);
+                let mut seg_buf = String::from(first_cluster);
                 let mut flush_list: Vec<(usize, String)> = Vec::new();
-                for ch in slice.chars() {
-                    let fidx = if ch.is_whitespace() {
-                        seg_font
-                    } else {
-                        self.pick_font_for(ch).unwrap_or(seg_font)
-                    };
+                for cluster in clusters {
+                    let fidx = cluster
+                        .chars()
+                        .find(|c| !c.is_whitespace())
+                        .and_then(|c| self.pick_font_for(c))
+                        .unwrap_or(seg_font);
                     if fidx != seg_font && !seg_buf.is_empty() {
                         flush_list.push((seg_font, std::mem::take(&mut seg_buf)));
                         seg_font = fidx;
                     }
-                    seg_buf.push(ch);
+                    seg_buf.push_str(cluster);
                 }
                 if !seg_buf.is_empty() {
                     flush_list.push((seg_font, seg_buf));
@@ -390,5 +396,9 @@ mod tests {
         // Mixed RTL + LTR paragraph preserves both runs cleanly.
         let mixed = shaper.shape_line("مرحبا DLDesktop", 18.0, Some(ScriptDirection::Rtl), &[]);
         assert!(mixed.total_advance_px > 15.0);
+
+        // Combining mark stays inside the same cluster/font run as its base letter.
+        let comb = shaper.shape_line("cafe\u{0301} ok", 18.0, None, &[]);
+        assert_eq!(comb.runs.len(), 1, "combining mark must not split cluster across fallback fonts");
     }
 }
