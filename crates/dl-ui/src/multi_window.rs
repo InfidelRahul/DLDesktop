@@ -29,6 +29,19 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use crate::canvas::{Canvas, PixelFormat};
 use crate::wayland_app::AppEvent;
 
+pub struct OutgoingDrag {
+    pub mime_type: String,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DragDropEvent {
+    Enter { x: i32, y: i32, mime_types: Vec<String> },
+    Motion { x: i32, y: i32 },
+    Leave,
+    Drop { x: i32, y: i32, mime_type: String, payload: Vec<u8> },
+}
+
 pub struct WindowDescriptor {
     pub id: u64,
     pub app_id: String,
@@ -61,6 +74,12 @@ pub trait MultiWindowApp {
     fn ime_request(&mut self, _window_id: u64) -> Option<(bool, Option<Rect>)> {
         None
     }
+    /// Optional outgoing cross-app drag-and-drop initiation via `wl_data_device.start_drag`.
+    fn take_drag_start(&mut self) -> Option<OutgoingDrag> {
+        None
+    }
+    /// Delivered for incoming Wayland drag-and-drop offers targeting `window_id`.
+    fn on_drag_drop(&mut self, _window_id: u64, _event: DragDropEvent) {}
 }
 
 enum PendingIme {
@@ -168,6 +187,10 @@ struct MultiState {
     data_device_mgr: Option<wl_data_device_manager::WlDataDeviceManager>,
     data_device: Option<wl_data_device::WlDataDevice>,
     active_data_source: Option<(wl_data_source::WlDataSource, String)>,
+    active_drag_source: Option<(wl_data_source::WlDataSource, Vec<u8>)>,
+    drag_offer: Option<(wl_data_offer::WlDataOffer, u64, (i32, i32), Vec<String>)>,
+    drag_events: Vec<(u64, DragDropEvent)>,
+    drag_inbox: Arc<Mutex<Option<(u64, i32, i32, String, Vec<u8>)>>>,
     offer_mimes: HashMap<u32, Vec<String>>,
     clipboard_inbox: Arc<Mutex<Option<String>>>,
     last_seat_serial: u32,
@@ -206,6 +229,10 @@ impl Default for MultiState {
             data_device_mgr: None,
             data_device: None,
             active_data_source: None,
+            active_drag_source: None,
+            drag_offer: None,
+            drag_events: Vec::new(),
+            drag_inbox: Arc::new(Mutex::new(None)),
             offer_mimes: HashMap::new(),
             clipboard_inbox: Arc::new(Mutex::new(None)),
             last_seat_serial: 0,
@@ -334,17 +361,26 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for MultiState {
     fn event(st: &mut Self, source: &wl_data_source::WlDataSource, ev: wl_data_source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match ev {
             wl_data_source::Event::Send { fd, .. } => {
+                let mut file = std::fs::File::from(fd);
                 if let Some((ref cur, ref text)) = st.active_data_source {
                     if cur == source {
-                        let mut file = std::fs::File::from(fd);
                         let _ = file.write_all(text.as_bytes());
+                        return;
+                    }
+                }
+                if let Some((ref cur, ref bytes)) = st.active_drag_source {
+                    if cur == source {
+                        let _ = file.write_all(bytes);
                     }
                 }
             }
-            wl_data_source::Event::Cancelled => {
-                source.destroy();
+            wl_data_source::Event::Cancelled | wl_data_source::Event::DndDropPerformed => {
                 if st.active_data_source.as_ref().is_some_and(|(s, _)| s == source) {
                     st.active_data_source = None;
+                    source.destroy();
+                } else if st.active_drag_source.as_ref().is_some_and(|(s, _)| s == source) {
+                    st.active_drag_source = None;
+                    source.destroy();
                 }
             }
             _ => {}
@@ -360,40 +396,100 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for MultiState {
 }
 impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
     fn event(st: &mut Self, _: &wl_data_device::WlDataDevice, ev: wl_data_device::Event, _: &(), conn: &Connection, _: &QueueHandle<Self>) {
-        if let wl_data_device::Event::Selection { id } = ev {
-            let Some(offer) = id else {
+        match ev {
+            wl_data_device::Event::Selection { id } => {
+                let Some(offer) = id else {
+                    st.offer_mimes.clear();
+                    return;
+                };
+                let oid = offer.id().protocol_id();
+                let chosen = st.offer_mimes.remove(&oid).and_then(|mimes| {
+                    mimes
+                        .iter()
+                        .find(|m| m.as_str() == "text/plain;charset=utf-8")
+                        .or_else(|| mimes.iter().find(|m| m.as_str() == "text/plain"))
+                        .cloned()
+                });
                 st.offer_mimes.clear();
-                return;
-            };
-            let oid = offer.id().protocol_id();
-            let chosen = st.offer_mimes.remove(&oid).and_then(|mimes| {
-                mimes
-                    .iter()
-                    .find(|m| m.as_str() == "text/plain;charset=utf-8")
-                    .or_else(|| mimes.iter().find(|m| m.as_str() == "text/plain"))
-                    .cloned()
-            });
-            st.offer_mimes.clear();
-            let Some(mime) = chosen else {
+                let Some(mime) = chosen else {
+                    offer.destroy();
+                    return;
+                };
+                if let Ok((reader, writer)) = UnixStream::pair() {
+                    offer.receive(mime, writer.as_fd());
+                    let _ = conn.flush();
+                    drop(writer);
+                    let inbox = Arc::clone(&st.clipboard_inbox);
+                    let _ = std::thread::spawn(move || {
+                        let mut buf = Vec::new();
+                        let _ = reader.take(1024 * 1024).read_to_end(&mut buf);
+                        if let Ok(text) = String::from_utf8(buf) {
+                            if let Ok(mut slot) = inbox.lock() {
+                                *slot = Some(text);
+                            }
+                        }
+                    });
+                }
                 offer.destroy();
-                return;
-            };
-            if let Ok((reader, writer)) = UnixStream::pair() {
-                offer.receive(mime, writer.as_fd());
-                let _ = conn.flush();
-                drop(writer);
-                let inbox = Arc::clone(&st.clipboard_inbox);
-                let _ = std::thread::spawn(move || {
-                    let mut buf = Vec::new();
-                    let _ = reader.take(1024 * 1024).read_to_end(&mut buf);
-                    if let Ok(text) = String::from_utf8(buf) {
-                        if let Ok(mut slot) = inbox.lock() {
-                            *slot = Some(text);
+            }
+            wl_data_device::Event::Enter { serial, surface, x, y, id } => {
+                if let Some((old_offer, old_wid, _, _)) = st.drag_offer.take() {
+                    st.drag_events.push((old_wid, DragDropEvent::Leave));
+                    old_offer.destroy();
+                }
+                if let (Some(offer), Some(&wid)) = (id, st.surface_to_win.get(&surface.id().protocol_id())) {
+                    let oid = offer.id().protocol_id();
+                    let mimes = st.offer_mimes.remove(&oid).unwrap_or_default();
+                    let accepted = mimes
+                        .iter()
+                        .find(|m| matches!(m.as_str(), "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"))
+                        .or_else(|| mimes.first())
+                        .cloned();
+                    offer.accept(serial, accepted);
+                    let pos = (x as i32, y as i32);
+                    st.drag_events.push((wid, DragDropEvent::Enter { x: pos.0, y: pos.1, mime_types: mimes.clone() }));
+                    st.drag_offer = Some((offer, wid, pos, mimes));
+                }
+            }
+            wl_data_device::Event::Motion { x, y, .. } => {
+                if let Some((_, wid, ref mut pos, _)) = st.drag_offer {
+                    *pos = (x as i32, y as i32);
+                    st.drag_events.push((wid, DragDropEvent::Motion { x: pos.0, y: pos.1 }));
+                }
+            }
+            wl_data_device::Event::Leave => {
+                if let Some((offer, wid, _, _)) = st.drag_offer.take() {
+                    st.drag_events.push((wid, DragDropEvent::Leave));
+                    offer.destroy();
+                }
+            }
+            wl_data_device::Event::Drop => {
+                if let Some((offer, wid, (x, y), mimes)) = st.drag_offer.take() {
+                    let mime = mimes
+                        .iter()
+                        .find(|m| matches!(m.as_str(), "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"))
+                        .or_else(|| mimes.first())
+                        .cloned();
+                    if let Some(m) = mime {
+                        if let Ok((reader, writer)) = UnixStream::pair() {
+                            offer.receive(m.clone(), writer.as_fd());
+                            let _ = conn.flush();
+                            drop(writer);
+                            let inbox = Arc::clone(&st.drag_inbox);
+                            let _ = std::thread::spawn(move || {
+                                let mut buf = Vec::new();
+                                let _ = reader.take(2 * 1024 * 1024).read_to_end(&mut buf);
+                                if let Ok(mut slot) = inbox.lock() {
+                                    *slot = Some((wid, x, y, m, buf));
+                                }
+                            });
                         }
                     }
-                });
+                    offer.finish();
+                    offer.destroy();
+                }
             }
-            offer.destroy();
+            _ => {}
         }
     }
 }
@@ -645,6 +741,25 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
             }
         }
 
+        // Flush outgoing drag-and-drop initiation via `wl_data_device.start_drag`.
+        if let Some(drag) = app.take_drag_start() {
+            if let (Some(ddm), Some(dd), Some(origin_wid)) = (
+                st.data_device_mgr.as_ref(),
+                st.data_device.as_ref(),
+                st.pointer_focus.or(st.touch_focus).or(st.keyboard_focus),
+            ) {
+                if let Some(origin_win) = st.windows.get(&origin_wid) {
+                    if let Some((old_src, _)) = st.active_drag_source.take() {
+                        old_src.destroy();
+                    }
+                    let src = ddm.create_data_source(&qh, ());
+                    src.offer(drag.mime_type);
+                    dd.start_drag(Some(&src), &origin_win.surface, None, st.last_seat_serial);
+                    st.active_drag_source = Some((src, drag.payload));
+                }
+            }
+        }
+
         // Sync `zwp_text_input_v3` enable/disable and caret rect for focused window.
         if let Some(fwid) = st.keyboard_focus {
             if let Some((enabled, cursor_rect)) = app.ime_request(fwid) {
@@ -670,6 +785,19 @@ pub fn run_windows<A: MultiWindowApp>(app: &mut A, tick_interval: Option<Duratio
                 drop(slot);
                 app.on_clipboard_text(text);
                 for w in st.windows.values_mut() { w.dirty = true; }
+            }
+        }
+
+        // Deliver incoming Wayland drag-and-drop events and completed drops.
+        for (wid, dev) in st.drag_events.drain(..) {
+            app.on_drag_drop(wid, dev);
+            if let Some(w) = st.windows.get_mut(&wid) { w.dirty = true; }
+        }
+        if let Ok(mut slot) = st.drag_inbox.try_lock() {
+            if let Some((wid, x, y, mime_type, payload)) = slot.take() {
+                drop(slot);
+                app.on_drag_drop(wid, DragDropEvent::Drop { x, y, mime_type, payload });
+                if let Some(w) = st.windows.get_mut(&wid) { w.dirty = true; }
             }
         }
 
