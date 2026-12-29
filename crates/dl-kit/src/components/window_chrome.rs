@@ -94,6 +94,19 @@ pub struct WorkspaceSelectorComponent {
     pub count: usize,
     pub active: usize,
     pub on_select: Option<Box<dyn FnMut(usize)>>,
+    /// Optional command prefix (e.g. `"shell.workspace."`) emitted on selection.
+    pub command_prefix: Option<String>,
+}
+
+impl WorkspaceSelectorComponent {
+    pub fn new(count: usize, active: usize) -> Self {
+        Self { count, active, on_select: None, command_prefix: None }
+    }
+
+    pub fn command_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.command_prefix = Some(prefix.into());
+        self
+    }
 }
 
 impl Component for WorkspaceSelectorComponent {
@@ -121,6 +134,9 @@ impl Component for WorkspaceSelectorComponent {
             if idx < self.count {
                 self.active = idx;
                 if let Some(cb) = &mut self.on_select { cb(idx); }
+                if let Some(ref prefix) = self.command_prefix {
+                    ctx.emit_command(CommandId::new(format!("{prefix}{idx}")));
+                }
                 ctx.request_repaint();
                 return EventOutcome::StopPropagation;
             }

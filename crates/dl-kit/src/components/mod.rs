@@ -24,7 +24,7 @@ pub use controls::{
 pub use data::{
     CalendarGridComponent, DataTableComponent, EmptyStateComponent, ErrorStateComponent,
     ListItemComponent, ListViewComponent, LoadingStateComponent, ProgressBarComponent,
-    SkeletonComponent, SpinnerComponent, TimelineComponent, TreeViewComponent,
+    SkeletonComponent, SparklineComponent, SpinnerComponent, TimelineComponent, TreeViewComponent,
 };
 pub use navigation::{
     BreadcrumbComponent, HistoryControlsComponent, NavDrawerComponent, NavEntry,
@@ -32,8 +32,9 @@ pub use navigation::{
 };
 pub use overlays::{
     BannerComponent, ColorPanelComponent, CommandPaletteComponent, DialogComponent,
-    InlineErrorComponent, MenuViewComponent, PopoverComponent, PrintPanelComponent, SheetComponent,
-    SheetPlacement, ToastHostComponent, TooltipComponent,
+    InlineErrorComponent, MenuViewComponent, PopoverComponent, PrintPanelComponent,
+    RadialMenuComponent, RadialMenuItem, SheetComponent, SheetPlacement, ToastHostComponent,
+    TooltipComponent,
 };
 pub use text::{
     AutocompleteComponent, ComboBoxComponent, FontPickerComponent, LabelComponent, RichSpan,

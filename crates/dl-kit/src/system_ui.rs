@@ -53,7 +53,7 @@ impl ClipboardHistory {
 
     pub fn push(&mut self, text: impl Into<String>) {
         let t = text.into();
-        if t.is_empty() {
+        if t.is_empty() || t.len() > 64 * 1024 {
             return;
         }
         self.entries.retain(|existing| existing != &t);
@@ -61,6 +61,24 @@ impl ClipboardHistory {
         while self.entries.len() > self.max_entries {
             self.entries.pop_back();
         }
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<String> {
+        self.entries.remove(index)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn search(&self, query: &str) -> Vec<(usize, &str)> {
+        let q = query.trim().to_ascii_lowercase();
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| q.is_empty() || s.to_ascii_lowercase().contains(&q))
+            .map(|(i, s)| (i, s.as_str()))
+            .collect()
     }
 
     pub fn entries(&self) -> &VecDeque<String> {

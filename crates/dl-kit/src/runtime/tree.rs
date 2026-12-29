@@ -1647,6 +1647,34 @@ impl ComponentTree {
     pub fn a11y_roles(&self) -> Vec<A11yRole> {
         self.last_a11y_tree.nodes.iter().map(|n| n.role).collect()
     }
+
+    /// Walks live nodes and reports contradictory `LayoutStyle` constraints and
+    /// visible nodes that collapsed to zero width or height after layout.
+    pub fn inspect_tree_diagnostics(&self) -> Vec<(NodeId, crate::runtime::layout_engine::LayoutDiagnostic)> {
+        use crate::runtime::layout_engine::{diagnose_style, LayoutDiagnostic, LayoutDiagnosticKind};
+        let mut out = Vec::new();
+        let Some(root) = self.root else { return out };
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            let Some(slot) = self.slot(id) else { continue };
+            for d in diagnose_style(&slot.style) {
+                out.push((id, d));
+            }
+            if slot.visible && (slot.bounds.width == 0 || slot.bounds.height == 0) {
+                out.push((
+                    id,
+                    LayoutDiagnostic {
+                        kind: LayoutDiagnosticKind::ZeroSizeVisible,
+                        message: format!("visible node {id:?} laid out with bounds {:?}", slot.bounds),
+                    },
+                ));
+            }
+            for &c in slot.children.iter().rev() {
+                stack.push(c);
+            }
+        }
+        out
+    }
 }
 
 fn rects_overlap(a: Rect, b: Rect) -> bool {

@@ -698,6 +698,163 @@ impl Component for ColorPanelComponent {
     }
 }
 
+/// Item descriptor for optional radial contextual menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RadialMenuItem {
+    pub label: String,
+    pub icon: Option<IconName>,
+    pub command: CommandId,
+}
+
+/// Optional radial contextual menu centered around a pointer/touch origin.
+/// Complements (never replaces) standard `MenuViewComponent` popups.
+pub struct RadialMenuComponent {
+    pub items: Vec<RadialMenuItem>,
+    pub selected: Option<usize>,
+    pub open: bool,
+    pub cancel_command: Option<CommandId>,
+}
+
+impl RadialMenuComponent {
+    pub fn new(items: Vec<RadialMenuItem>) -> Self {
+        Self { items, selected: None, open: true, cancel_command: None }
+    }
+
+    pub fn hit_sector(&self, bounds: Rect, pos: dl_core::Point) -> Option<usize> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let cx = bounds.x + bounds.width as i32 / 2;
+        let cy = bounds.y + bounds.height as i32 / 2;
+        let dx = (pos.x - cx) as f32;
+        let dy = (pos.y - cy) as f32;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist < 24.0 || dist > (bounds.width.min(bounds.height) as f32 * 0.52) {
+            return None;
+        }
+        let mut angle = dy.atan2(dx) + std::f32::consts::FRAC_PI_2;
+        if angle < 0.0 {
+            angle += std::f32::consts::TAU;
+        }
+        let step = std::f32::consts::TAU / self.items.len() as f32;
+        Some(((angle / step).floor() as usize).min(self.items.len() - 1))
+    }
+}
+
+impl Component for RadialMenuComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn is_modal_scope(&self) -> bool { self.open }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        if !self.open {
+            return MeasureResult::new(0, 0);
+        }
+        let d = 220u32.min(constraints.max_w).min(constraints.max_h);
+        MeasureResult::new(d, d)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        if !self.open || self.items.is_empty() {
+            return;
+        }
+        let theme = *painter.theme();
+        let cx = bounds.x + bounds.width as i32 / 2;
+        let cy = bounds.y + bounds.height as i32 / 2;
+        let radius = (bounds.width.min(bounds.height) as f32 * 0.34).max(40.0);
+        painter.draw_material(bounds, bounds.width.min(bounds.height) as f32 / 2.0, MaterialClass::Floating, ElevationToken::HIGH);
+        let count = self.items.len();
+        for (i, item) in self.items.iter().enumerate() {
+            let theta = -std::f32::consts::FRAC_PI_2 + (i as f32 + 0.5) * (std::f32::consts::TAU / count as f32);
+            let px = cx + (radius * theta.cos()).round() as i32 - 34;
+            let py = cy + (radius * theta.sin()).round() as i32 - 16;
+            let pill = Rect::new(px, py, 68, 32);
+            let active = self.selected == Some(i);
+            let bg = if active { theme.tokens.accent } else { theme.control_bg };
+            let fg = if active { theme.tokens.accent.on_color() } else { theme.tokens.text_primary };
+            painter.fill_rounded_rect(pill, 16.0, bg, Some(theme.divider));
+            painter.draw_text_centered(pill, &item.label, fg, FontFace::SansBold, (env.text_base_px - 1.5).max(10.0));
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if !self.open || ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerMove { pos, .. } => {
+                let next = self.hit_sector(ctx.bounds, *pos);
+                if next != self.selected {
+                    self.selected = next;
+                    ctx.request_repaint();
+                }
+                EventOutcome::Handled
+            }
+            UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } => {
+                if let Some(idx) = self.hit_sector(ctx.bounds, *pos) {
+                    if let Some(item) = self.items.get(idx) {
+                        self.open = false;
+                        ctx.emit_command(item.command.clone());
+                        ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                        return EventOutcome::StopPropagation;
+                    }
+                }
+                self.open = false;
+                if let Some(ref c) = self.cancel_command {
+                    ctx.emit_command(c.clone());
+                }
+                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: code, .. } => match *code {
+                keycode::RIGHT | keycode::DOWN if !self.items.is_empty() => {
+                    self.selected = Some(self.selected.map(|i| (i + 1) % self.items.len()).unwrap_or(0));
+                    ctx.request_repaint();
+                    EventOutcome::StopPropagation
+                }
+                keycode::LEFT | keycode::UP if !self.items.is_empty() => {
+                    let n = self.items.len();
+                    self.selected = Some(self.selected.map(|i| (i + n - 1) % n).unwrap_or(n - 1));
+                    ctx.request_repaint();
+                    EventOutcome::StopPropagation
+                }
+                keycode::ENTER => {
+                    if let Some(idx) = self.selected {
+                        if let Some(item) = self.items.get(idx) {
+                            self.open = false;
+                            ctx.emit_command(item.command.clone());
+                            ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                            return EventOutcome::StopPropagation;
+                        }
+                    }
+                    EventOutcome::Ignored
+                }
+                keycode::ESC => {
+                    self.open = false;
+                    if let Some(ref c) = self.cancel_command {
+                        ctx.emit_command(c.clone());
+                    }
+                    ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    EventOutcome::StopPropagation
+                }
+                _ => EventOutcome::Ignored,
+            },
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        if !self.open {
+            return None;
+        }
+        let mut n = A11yNode::new(id.raw(), A11yRole::Menu, "Radial Menu", bounds);
+        n.focused = state.focused;
+        n.value_text = self.selected.and_then(|i| self.items.get(i)).map(|it| it.label.clone());
+        Some(n)
+    }
+}
+
 #[cfg(test)]
 mod specialized_tests {
     use super::*;
@@ -750,5 +907,41 @@ mod specialized_tests {
         tree.layout(Size::new(360, 200));
         assert!(tree.last_a11y_tree.nodes.iter().any(|n| n.label == "Print Panel"));
         let _ = (PointerKind::Mouse, Point { x: 0, y: 0 });
+    }
+
+    #[test]
+    fn sparkline_radial_menu_clipboard_history_and_dnd_work() {
+        let mut tree = ComponentTree::new(Environment::default());
+        let spark = tree.insert(crate::components::SparklineComponent::new("CPU", vec![0.1, 0.5, 0.92]));
+        assert_eq!(tree.get::<crate::components::SparklineComponent>(spark).unwrap().latest_pct(), Some(92));
+        let radial = tree.insert(RadialMenuComponent::new(vec![
+            RadialMenuItem { label: "Copy".into(), icon: None, command: CommandId::new("edit.copy") },
+            RadialMenuItem { label: "Paste".into(), icon: None, command: CommandId::new("edit.paste") },
+            RadialMenuItem { label: "Cut".into(), icon: None, command: CommandId::new("edit.cut") },
+        ]));
+        tree.set_root(radial);
+        tree.layout(Size::new(240, 240));
+        tree.set_focus(radial);
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::RIGHT, text: None, modifiers: Modifiers::NONE, repeat: false });
+        tree.dispatch_event(UiEvent::KeyDown { keycode: keycode::ENTER, text: None, modifiers: Modifiers::NONE, repeat: false });
+        let cmds = tree.take_commands();
+        assert_eq!(cmds, vec![CommandId::new("edit.copy")]);
+        assert!(!tree.get::<RadialMenuComponent>(radial).unwrap().open);
+
+        let mut clip = crate::system_ui::ClipboardHistory::new(4);
+        clip.push("alpha");
+        clip.push("beta");
+        clip.push("alpha");
+        assert_eq!(clip.entries().len(), 2);
+        assert_eq!(clip.search("bet").len(), 1);
+        clip.remove(1);
+        assert_eq!(clip.entries().len(), 1);
+        clip.clear();
+        assert!(clip.entries().is_empty());
+
+        let mut dnd = crate::gestures::DragDropSession::begin("file:///a.txt", "text/uri-list", (10, 10), true);
+        assert!(!dnd.offer_target(1, &["image/png"]));
+        assert!(dnd.offer_target(2, &["text/uri-list"]));
+        assert_eq!(dnd.finish(), Some((2, "text/uri-list".into(), "file:///a.txt".into())));
     }
 }

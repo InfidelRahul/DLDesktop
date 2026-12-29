@@ -39,9 +39,63 @@ pub struct StylusSample {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DragDropSession {
     pub payload_id: String,
+    pub mime_type: String,
     pub origin: (i32, i32),
     pub current: (i32, i32),
     pub accepted_drop_zone: Option<u64>,
+    pub touch_driven: bool,
+    pub cancelled: bool,
+}
+
+impl DragDropSession {
+    pub fn begin(
+        payload_id: impl Into<String>,
+        mime_type: impl Into<String>,
+        origin: (i32, i32),
+        touch_driven: bool,
+    ) -> Self {
+        Self {
+            payload_id: payload_id.into(),
+            mime_type: mime_type.into(),
+            origin,
+            current: origin,
+            accepted_drop_zone: None,
+            touch_driven,
+            cancelled: false,
+        }
+    }
+
+    pub fn update_position(&mut self, pos: (i32, i32)) {
+        if !self.cancelled {
+            self.current = pos;
+        }
+    }
+
+    pub fn accepts_mime(&self, accepted_mimes: &[&str]) -> bool {
+        !self.cancelled && accepted_mimes.iter().any(|m| *m == self.mime_type || *m == "*/*")
+    }
+
+    pub fn offer_target(&mut self, target_id: u64, accepted_mimes: &[&str]) -> bool {
+        if self.accepts_mime(accepted_mimes) {
+            self.accepted_drop_zone = Some(target_id);
+            true
+        } else {
+            self.accepted_drop_zone = None;
+            false
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+        self.accepted_drop_zone = None;
+    }
+
+    pub fn finish(self) -> Option<(u64, String, String)> {
+        if self.cancelled {
+            return None;
+        }
+        self.accepted_drop_zone.map(|id| (id, self.mime_type, self.payload_id))
+    }
 }
 
 /// Pull-to-refresh threshold state machine.

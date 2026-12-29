@@ -187,6 +187,106 @@ pub struct StackChildSpec {
     pub hugging: LayoutPriority,
 }
 
+/// Constraint conflict or layout anomaly detected during measure/arrange.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutDiagnosticKind {
+    MinExceedsMax { axis: Axis, min: u32, max: u32 },
+    CompressionOverflow { container_main: u32, required_main: u32, deficit: u32 },
+    ZeroSizeVisible,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutDiagnostic {
+    pub kind: LayoutDiagnosticKind,
+    pub message: String,
+}
+
+/// Checks a `LayoutStyle` for contradictory `min > max` bounds before clamping.
+pub fn diagnose_style(style: &LayoutStyle) -> Vec<LayoutDiagnostic> {
+    let mut out = Vec::new();
+    if style.min_w > style.max_w {
+        out.push(LayoutDiagnostic {
+            kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Horizontal, min: style.min_w, max: style.max_w },
+            message: format!("horizontal min_w ({}) exceeds max_w ({})", style.min_w, style.max_w),
+        });
+    }
+    if style.min_h > style.max_h {
+        out.push(LayoutDiagnostic {
+            kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Vertical, min: style.min_h, max: style.max_h },
+            message: format!("vertical min_h ({}) exceeds max_h ({})", style.min_h, style.max_h),
+        });
+    }
+    if let LengthSpec::MinMax { min, max } = style.width {
+        if min > max {
+            out.push(LayoutDiagnostic {
+                kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Horizontal, min, max },
+                message: format!("width MinMax min ({min}) exceeds max ({max})"),
+            });
+        }
+    }
+    if let LengthSpec::MinMax { min, max } = style.height {
+        if min > max {
+            out.push(LayoutDiagnostic {
+                kind: LayoutDiagnosticKind::MinExceedsMax { axis: Axis::Vertical, min, max },
+                message: format!("height MinMax min ({min}) exceeds max ({max})"),
+            });
+        }
+    }
+    out
+}
+
+/// Solves a 1D stack layout and returns any overflow diagnostics where even
+/// compressing children down to `min_main` cannot fit inside `bounds`.
+pub fn solve_stack_diagnosed(
+    bounds: Rect,
+    axis: Axis,
+    gap: u32,
+    main_align: MainAlign,
+    cross_align: CrossAlign,
+    direction: TextDirection,
+    children: &[StackChildSpec],
+) -> (Vec<Rect>, Vec<LayoutDiagnostic>) {
+    let rects = solve_stack(bounds, axis, gap, main_align, cross_align, direction, children);
+    let mut diags = Vec::new();
+    if !children.is_empty() {
+        let total_gap = gap.saturating_mul(children.len().saturating_sub(1) as u32);
+        let container_main = match axis {
+            Axis::Horizontal => bounds.width,
+            Axis::Vertical => bounds.height,
+        };
+        let min_sum: u32 = children
+            .iter()
+            .map(|c| {
+                let m = match axis {
+                    Axis::Horizontal => c.margin.left.saturating_add(c.margin.right),
+                    Axis::Vertical => c.margin.top.saturating_add(c.margin.bottom),
+                };
+                let floor = match c.main_spec {
+                    LengthSpec::Fixed(v) => v,
+                    LengthSpec::MinMax { min, .. } => min,
+                    _ => c.min_main,
+                };
+                floor.saturating_add(m)
+            })
+            .sum::<u32>()
+            .saturating_add(total_gap);
+        if min_sum > container_main {
+            let deficit = min_sum - container_main;
+            diags.push(LayoutDiagnostic {
+                kind: LayoutDiagnosticKind::CompressionOverflow {
+                    container_main,
+                    required_main: min_sum,
+                    deficit,
+                },
+                message: format!(
+                    "stack minimum main size ({min_sum}px) overflows container ({container_main}px) by {deficit}px"
+                ),
+            });
+        }
+    }
+    (rects, diags)
+}
+
 /// Solves a 1D stack layout (Row/Column) honoring `Fixed`, `Hug`, `Grow(weight)`,
 /// compression-resistance priorities (when space overflows), baseline alignment,
 /// distribution (`SpaceBetween`/`SpaceEvenly`/`Center`/`End`), and RTL reversal.

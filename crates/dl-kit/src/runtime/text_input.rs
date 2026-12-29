@@ -424,6 +424,100 @@ fn char_to_byte(s: &str, char_idx: usize) -> usize {
     s.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(s.len())
 }
 
+/// Returns `true` for strong right-to-left characters (Hebrew, Arabic, Syriac,
+/// Thaana, and Arabic presentation forms) using Unicode codepoint blocks.
+pub fn is_rtl_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0590..=0x05FF // Hebrew
+            | 0x0600..=0x06FF // Arabic
+            | 0x0700..=0x074F // Syriac
+            | 0x0750..=0x077F // Arabic Supplement
+            | 0x0780..=0x07BF // Thaana
+            | 0x08A0..=0x08FF // Arabic Extended-A
+            | 0xFB1D..=0xFB4F // Hebrew Presentation Forms
+            | 0xFB50..=0xFDFF // Arabic Presentation Forms-A
+            | 0xFE70..=0xFEFF // Arabic Presentation Forms-B
+    )
+}
+
+/// Returns `true` for strong left-to-right alphabetic scripts (Latin, Greek,
+/// Cyrillic, Indic Devanagari–Malayalam, Thai, Hangul, Han, Hiragana, Katakana).
+pub fn is_strong_ltr_char(ch: char) -> bool {
+    ch.is_ascii_alphabetic()
+        || matches!(
+            ch as u32,
+            0x00C0..=0x02AF // Latin Extended
+                | 0x0370..=0x052F // Greek & Cyrillic
+                | 0x0900..=0x0DFF // Indic (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala)
+                | 0x0E00..=0x0E7F // Thai
+                | 0x3040..=0x30FF // Hiragana & Katakana
+                | 0x4E00..=0x9FFF // CJK Unified Ideographs
+                | 0xAC00..=0xD7AF // Hangul Syllables
+        )
+}
+
+/// Implements UAX #9 P2/P3 first-strong paragraph direction detection.
+pub fn detect_paragraph_direction(text: &str) -> TextDirection {
+    for ch in text.chars() {
+        if is_rtl_char(ch) {
+            return TextDirection::Rtl;
+        }
+        if is_strong_ltr_char(ch) {
+            return TextDirection::Ltr;
+        }
+    }
+    TextDirection::Ltr
+}
+
+/// Pure-Rust heuristic BiDi run reordering (UAX #9 L2 subset for single-line
+/// mixed LTR/RTL display ordering when `harfbuzz`/`unicode-bidi` are absent).
+/// Segments runs by strong direction and reverses odd-level runs cleanly.
+pub fn reorder_bidi_runs(text: &str, base: TextDirection) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let has_rtl = text.chars().any(is_rtl_char);
+    if !has_rtl && !base.is_rtl() {
+        return text.to_owned();
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RunDir { Ltr, Rtl }
+    let mut runs: Vec<(RunDir, String)> = Vec::new();
+    let default_dir = if base.is_rtl() { RunDir::Rtl } else { RunDir::Ltr };
+    for ch in text.chars() {
+        let dir = if is_rtl_char(ch) {
+            RunDir::Rtl
+        } else if is_strong_ltr_char(ch) {
+            RunDir::Ltr
+        } else {
+            runs.last().map(|(d, _)| *d).unwrap_or(default_dir)
+        };
+        if let Some((last_d, buf)) = runs.last_mut() {
+            if *last_d == dir {
+                buf.push(ch);
+                continue;
+            }
+        }
+        let mut s = String::new();
+        s.push(ch);
+        runs.push((dir, s));
+    }
+    if base.is_rtl() {
+        runs.reverse();
+    }
+    let mut out = String::with_capacity(text.len());
+    for (dir, seg) in runs {
+        if dir == RunDir::Rtl {
+            out.extend(seg.chars().rev());
+        } else {
+            out.push_str(&seg);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,5 +550,32 @@ mod tests {
         assert_eq!(buf.cursor_line_col().0, 1);
         buf.ensure_cursor_visible(1);
         assert_eq!(buf.scroll_y_lines, 1);
+    }
+
+    #[test]
+    fn bidi_detection_and_multilingual_scripts_preserve_integrity() {
+        assert_eq!(detect_paragraph_direction("Hello world"), TextDirection::Ltr);
+        assert_eq!(detect_paragraph_direction("नमस्ते दुनिया"), TextDirection::Ltr);
+        assert_eq!(detect_paragraph_direction("مرحبا بالعالم"), TextDirection::Rtl);
+        assert_eq!(detect_paragraph_direction("שלום עולם"), TextDirection::Rtl);
+        assert_eq!(detect_paragraph_direction("  123 مرحبا"), TextDirection::Rtl);
+        assert_eq!(detect_paragraph_direction("日本語テスト"), TextDirection::Ltr);
+
+        // Mixed RTL base sentence keeps embedded LTR run intact while reversing RTL order.
+        let mixed = reorder_bidi_runs("مرحبا DLDesktop", TextDirection::Rtl);
+        assert!(mixed.contains("DLDesktop"));
+        assert_ne!(mixed, "مرحبا DLDesktop");
+
+        // Indic (Devanagari), Arabic, CJK, and emoji edits keep UTF-8 boundaries intact.
+        let mut multi = TextBuffer::new("नमस्ते مرحبا 🚀", true);
+        multi.select_all();
+        assert_eq!(multi.selected_text().as_deref(), Some("नमस्ते مرحبا 🚀"));
+        multi.set_cursor(0, false);
+        multi.move_right(true);
+        assert_eq!(multi.selected_text().as_deref(), Some("न"));
+        multi.insert_text("हिंदी ", None);
+        assert!(multi.text().starts_with("हिंदी मस्ते"));
+        assert!(multi.undo());
+        assert_eq!(multi.text(), "नमस्ते مرحبا 🚀");
     }
 }

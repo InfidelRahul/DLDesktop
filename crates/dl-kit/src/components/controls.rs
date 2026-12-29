@@ -247,16 +247,22 @@ pub struct SwitchComponent {
     pub label: String,
     pub description: Option<String>,
     pub checked: bool,
+    pub command: Option<CommandId>,
     pub on_change: Option<Box<dyn FnMut(bool)>>,
 }
 
 impl SwitchComponent {
     pub fn new(label: impl Into<String>, checked: bool) -> Self {
-        Self { label: label.into(), description: None, checked, on_change: None }
+        Self { label: label.into(), description: None, checked, command: None, on_change: None }
     }
 
     pub fn description(mut self, desc: impl Into<String>) -> Self {
         self.description = Some(desc.into());
+        self
+    }
+
+    pub fn command(mut self, cmd: impl Into<CommandId>) -> Self {
+        self.command = Some(cmd.into());
         self
     }
 
@@ -269,6 +275,9 @@ impl SwitchComponent {
         self.checked = !self.checked;
         if let Some(cb) = &mut self.on_change {
             cb(self.checked);
+        }
+        if let Some(cmd) = &self.command {
+            ctx.emit_command(cmd.clone());
         }
         ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
         ctx.announce(format!("{} {}", self.label, if self.checked { "on" } else { "off" }), false);
@@ -508,17 +517,30 @@ pub struct SliderComponent {
     pub label: String,
     pub value: f32,
     pub dragging: bool,
+    pub command_prefix: Option<String>,
     pub on_change: Option<Box<dyn FnMut(f32)>>,
 }
 
 impl SliderComponent {
     pub fn new(label: impl Into<String>, value: f32) -> Self {
-        Self { label: label.into(), value: value.clamp(0.0, 1.0), dragging: false, on_change: None }
+        Self { label: label.into(), value: value.clamp(0.0, 1.0), dragging: false, command_prefix: None, on_change: None }
+    }
+
+    pub fn command_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.command_prefix = Some(prefix.into());
+        self
     }
 
     pub fn on_change(mut self, cb: impl FnMut(f32) + 'static) -> Self {
         self.on_change = Some(Box::new(cb));
         self
+    }
+
+    fn emit_change(&self, ctx: &mut EventContext<'_>) {
+        if let Some(ref prefix) = self.command_prefix {
+            let pct = (self.value * 100.0).round() as u32;
+            ctx.emit_command(CommandId::new(format!("{prefix}{pct}")));
+        }
     }
 
     fn set_from_x(&mut self, x: i32, bounds: Rect, ctx: &mut EventContext<'_>) {
@@ -528,6 +550,7 @@ impl SliderComponent {
             if let Some(cb) = &mut self.on_change {
                 cb(self.value);
             }
+            self.emit_change(ctx);
             ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
         }
     }
@@ -582,12 +605,14 @@ impl Component for SliderComponent {
             UiEvent::KeyDown { keycode: keycode::RIGHT, .. } | UiEvent::Accessibility(A11yAction::Increment) => {
                 self.value = (self.value + 0.05).min(1.0);
                 if let Some(cb) = &mut self.on_change { cb(self.value); }
+                self.emit_change(ctx);
                 ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
             UiEvent::KeyDown { keycode: keycode::LEFT, .. } | UiEvent::Accessibility(A11yAction::Decrement) => {
                 self.value = (self.value - 0.05).max(0.0);
                 if let Some(cb) = &mut self.on_change { cb(self.value); }
+                self.emit_change(ctx);
                 ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }

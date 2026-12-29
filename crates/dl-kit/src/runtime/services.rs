@@ -134,6 +134,95 @@ pub trait TextInputBridge {
     fn poll_events(&mut self) -> Vec<ImeEvent>;
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServiceCapabilities {
+    pub clipboard: bool,
+    pub file_dialog: bool,
+    pub notifications: bool,
+    pub print: bool,
+    pub url_opener: bool,
+    pub app_launcher: bool,
+    pub network: bool,
+    pub bluetooth: bool,
+    pub power: bool,
+    pub audio: bool,
+    pub autostart: bool,
+    pub recent_docs: bool,
+    pub at_spi_bus: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetworkStatus {
+    pub connected: bool,
+    pub wifi_enabled: bool,
+    pub active_connection: Option<String>,
+    pub device_count: usize,
+}
+
+pub trait NetworkService {
+    fn status(&self) -> ServiceResult<NetworkStatus>;
+    fn set_wifi_enabled(&mut self, enabled: bool) -> ServiceResult<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothStatus {
+    pub powered: bool,
+    pub discovering: bool,
+    pub paired_devices: Vec<String>,
+}
+
+pub trait BluetoothService {
+    fn status(&self) -> ServiceResult<BluetoothStatus>;
+    fn set_powered(&mut self, powered: bool) -> ServiceResult<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PowerStatus {
+    pub on_battery: bool,
+    pub percent: Option<u8>,
+    pub charging: bool,
+    pub supply_name: String,
+}
+
+pub trait PowerService {
+    fn status(&self) -> ServiceResult<PowerStatus>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioStatus {
+    pub volume_pct: u8,
+    pub muted: bool,
+    pub default_sink: Option<String>,
+}
+
+pub trait AudioService {
+    fn status(&self) -> ServiceResult<AudioStatus>;
+    fn set_volume_pct(&mut self, pct: u8) -> ServiceResult<()>;
+    fn set_muted(&mut self, muted: bool) -> ServiceResult<()>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutostartEntry {
+    pub name: String,
+    pub exec: String,
+    pub desktop_file: String,
+    pub enabled: bool,
+}
+
+pub trait AutostartService {
+    fn list(&self) -> ServiceResult<Vec<AutostartEntry>>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentDocEntry {
+    pub uri: String,
+    pub mime_type: Option<String>,
+}
+
+pub trait RecentDocsService {
+    fn list(&self, limit: usize) -> ServiceResult<Vec<RecentDocEntry>>;
+}
+
 /// Default in-memory clipboard for headless testing or single-app fallback.
 #[derive(Clone, Debug, Default)]
 pub struct InMemoryClipboard {
@@ -196,6 +285,28 @@ impl TextInputBridge for UnsupportedServices {
     fn set_cursor_rect(&mut self, _: i32, _: i32, _: u32, _: u32) {}
     fn poll_events(&mut self) -> Vec<ImeEvent> { Vec::new() }
 }
+impl NetworkService for UnsupportedServices {
+    fn status(&self) -> ServiceResult<NetworkStatus> { Err(ServiceError::Unsupported("network".into())) }
+    fn set_wifi_enabled(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("network".into())) }
+}
+impl BluetoothService for UnsupportedServices {
+    fn status(&self) -> ServiceResult<BluetoothStatus> { Err(ServiceError::Unsupported("bluetooth".into())) }
+    fn set_powered(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("bluetooth".into())) }
+}
+impl PowerService for UnsupportedServices {
+    fn status(&self) -> ServiceResult<PowerStatus> { Err(ServiceError::Unsupported("power".into())) }
+}
+impl AudioService for UnsupportedServices {
+    fn status(&self) -> ServiceResult<AudioStatus> { Err(ServiceError::Unsupported("audio".into())) }
+    fn set_volume_pct(&mut self, _: u8) -> ServiceResult<()> { Err(ServiceError::Unsupported("audio".into())) }
+    fn set_muted(&mut self, _: bool) -> ServiceResult<()> { Err(ServiceError::Unsupported("audio".into())) }
+}
+impl AutostartService for UnsupportedServices {
+    fn list(&self) -> ServiceResult<Vec<AutostartEntry>> { Err(ServiceError::Unsupported("autostart".into())) }
+}
+impl RecentDocsService for UnsupportedServices {
+    fn list(&self, _: usize) -> ServiceResult<Vec<RecentDocEntry>> { Err(ServiceError::Unsupported("recent docs".into())) }
+}
 
 /// Service locator owned by `AppContext`, populated by platform adapters or tests.
 pub struct ServiceRegistry {
@@ -210,6 +321,13 @@ pub struct ServiceRegistry {
     pub system_info: Box<dyn SystemInfoService>,
     pub a11y: Box<dyn A11yBridge>,
     pub text_input: Box<dyn TextInputBridge>,
+    pub network: Box<dyn NetworkService>,
+    pub bluetooth: Box<dyn BluetoothService>,
+    pub power: Box<dyn PowerService>,
+    pub audio: Box<dyn AudioService>,
+    pub autostart: Box<dyn AutostartService>,
+    pub recent_docs: Box<dyn RecentDocsService>,
+    pub capabilities: ServiceCapabilities,
 }
 
 impl Default for ServiceRegistry {
@@ -232,11 +350,19 @@ impl ServiceRegistry {
             system_info: Box::new(UnsupportedServices),
             a11y: Box::new(UnsupportedServices),
             text_input: Box::new(UnsupportedServices),
+            network: Box::new(UnsupportedServices),
+            bluetooth: Box::new(UnsupportedServices),
+            power: Box::new(UnsupportedServices),
+            audio: Box::new(UnsupportedServices),
+            autostart: Box::new(UnsupportedServices),
+            recent_docs: Box::new(UnsupportedServices),
+            capabilities: ServiceCapabilities::default(),
         }
     }
 
     pub fn with_in_memory_clipboard(mut self) -> Self {
         self.clipboard = Box::new(InMemoryClipboard::default());
+        self.capabilities.clipboard = true;
         self
     }
 }

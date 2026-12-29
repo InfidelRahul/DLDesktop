@@ -33,24 +33,30 @@ pub use event::{
 };
 pub use history::{EditOperation, HistoryStack, TextReplaceOp};
 pub use layout_engine::{
-    responsive_columns, solve_grid, solve_stack, CrossAlign, LayoutConstraints, LayoutPriority,
+    diagnose_style, responsive_columns, solve_grid, solve_stack, solve_stack_diagnosed,
+    CrossAlign, LayoutConstraints, LayoutDiagnostic, LayoutDiagnosticKind, LayoutPriority,
     LayoutStyle, LengthSpec, MainAlign, MeasureResult, StackChildSpec,
 };
 pub use menu::{MenuBarModel, MenuModel, MenuNode, ResolvedMenuEntry};
 pub use navigation::{parse_deep_link, DeepLink, NavigationStackState};
 pub use painter::{Painter, TextLayoutCache};
 pub use services::{
-    A11yBridge, AppLauncher, AppearancePreference, ClipboardService, DragDropService,
-    FileDialogOptions, FileDialogService, InMemoryClipboard, NotificationRequest,
-    NotificationService, PrintService, ServiceError, ServiceRegistry, ServiceResult,
-    SettingsService, SystemInfoService, SystemInfoSnapshot, TextInputBridge, UnsupportedServices,
-    UrlOpener,
+    A11yBridge, AppLauncher, AppearancePreference, AudioService, AudioStatus, AutostartEntry,
+    AutostartService, BluetoothService, BluetoothStatus, ClipboardService, DragDropService,
+    FileDialogOptions, FileDialogService, InMemoryClipboard, NetworkService, NetworkStatus,
+    NotificationRequest, NotificationService, PowerService, PowerStatus, PrintService,
+    RecentDocEntry, RecentDocsService, ServiceCapabilities, ServiceError, ServiceRegistry,
+    ServiceResult, SettingsService, SystemInfoService, SystemInfoSnapshot, TextInputBridge,
+    UnsupportedServices, UrlOpener,
 };
 pub use session::{default_session_path, load_session, save_session_atomic, SessionSnapshot, SESSION_SCHEMA_VERSION};
 pub use state::{
     batch, track_reads, BatchGuard, Binding, Computed, DepRegistrar, Observable, ReadOnlyState,
     State, StateScope, SubscriptionGuard, SubscriptionId, UiDispatcher,
 };
-pub use text_input::{PreeditState, TextBuffer, TextDirection};
+pub use text_input::{
+    detect_paragraph_direction, is_rtl_char, is_strong_ltr_char, reorder_bidi_runs, PreeditState,
+    TextBuffer, TextDirection,
+};
 pub use tree::{Component, ComponentTree, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction, NodeKey, TreeError};
 pub use window::{WindowContent, WindowId, WindowOptions, WindowPresentation, WindowRestoration};

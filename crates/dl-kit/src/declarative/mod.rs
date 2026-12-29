@@ -98,13 +98,6 @@ where
     }
 }
 
-impl View for UiNode {
-    fn build(&self, _ctx: &ViewContext<'_>) -> UiNode {
-        // Cloning arbitrary boxed closures isn't possible; use `HybridView` or closure builders.
-        panic!("Use HybridView(factory) or a View struct/closure for reusable composition")
-    }
-}
-
 /// Type-erased reusable declarative view.
 pub struct AnyView(Box<dyn Fn(&ViewContext<'_>) -> UiNode>);
 
@@ -130,9 +123,71 @@ impl<F: Fn() -> C, C: Component> View for HybridView<F, C> {
     }
 }
 
+/// Explicit animation transaction wrapping state mutations with an optional
+/// duration/easing/spring spec (collapsed immediately when `reduce_motion` is true).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transaction {
+    pub tag: String,
+    pub duration_ms: u32,
+    pub spring: Option<crate::runtime::SpringSpec>,
+    pub curve: crate::tokens::MotionCurve,
+}
+
+impl Transaction {
+    pub fn tween(tag: impl Into<String>, duration_ms: u32, curve: crate::tokens::MotionCurve) -> Self {
+        Self { tag: tag.into(), duration_ms, spring: None, curve }
+    }
+
+    pub fn spring(tag: impl Into<String>, spec: crate::runtime::SpringSpec) -> Self {
+        Self { tag: tag.into(), duration_ms: 240, spring: Some(spec), curve: crate::tokens::MotionCurve::SpringSettle }
+    }
+
+    /// Runs `mutate` and enqueues the transition on `scheduler`.
+    pub fn apply<R>(self, scheduler: &mut AnimationScheduler, from: f32, to: f32, mutate: impl FnOnce() -> R) -> (R, crate::runtime::AnimationId) {
+        let out = mutate();
+        let id = match self.spring {
+            Some(spec) => scheduler.animate_spring(None, self.tag, from, to, spec),
+            None => scheduler.start_tween(self.tag, from, to, self.duration_ms, self.curve),
+        };
+        (out, id)
+    }
+}
+
+/// Declarative insertion/removal transition descriptor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TransitionSpec {
+    None,
+    Fade { duration_ms: u32 },
+    Slide { dx: f32, dy: f32, duration_ms: u32 },
+    Scale { from: f32, duration_ms: u32 },
+}
+
+impl TransitionSpec {
+    pub fn duration_ms(self, reduce_motion: bool) -> u32 {
+        if reduce_motion {
+            return 0;
+        }
+        match self {
+            Self::None => 0,
+            Self::Fade { duration_ms }
+            | Self::Slide { duration_ms, .. }
+            | Self::Scale { duration_ms, .. } => duration_ms,
+        }
+    }
+}
+
+/// Diagnostic finding produced by the developer preview inspector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewDiagnostic {
+    pub severity: &'static str,
+    pub node_id: u64,
+    pub message: String,
+}
+
 /// Hosts a reactive declarative `View` directly inside a shared `ComponentTree`.
 /// Automatically tracks every `State`/`Observable` read during `build()`,
-/// invalidates cleanly when any dependency changes, and reconciles updates in
+/// invalidates cleanly (and invokes any registered `on_invalidate` runtime
+/// scheduler callback) when any dependency changes, and reconciles updates in
 /// place via `reconcile_children` (never builds a second component tree).
 pub struct ViewHost<V: View> {
     pub view: V,
@@ -141,6 +196,7 @@ pub struct ViewHost<V: View> {
     pub animations: AnimationScheduler,
     root_id: Option<NodeId>,
     dirty: Rc<Cell<bool>>,
+    on_invalidate: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     _deps: Vec<SubscriptionGuard>,
     reconcile_count: u64,
 }
@@ -155,9 +211,20 @@ impl<V: View> ViewHost<V> {
             animations: AnimationScheduler::new(reduce),
             root_id: None,
             dirty: Rc::new(Cell::new(true)),
+            on_invalidate: Rc::new(RefCell::new(None)),
             _deps: Vec::new(),
             reconcile_count: 0,
         }
+    }
+
+    /// Connects `ViewHost` invalidations to an external app/compositor frame
+    /// scheduler so reactive state mutations actively trigger re-renders.
+    pub fn set_on_invalidate(&self, cb: Rc<dyn Fn()>) {
+        *self.on_invalidate.borrow_mut() = Some(cb);
+    }
+
+    pub fn clear_on_invalidate(&self) {
+        *self.on_invalidate.borrow_mut() = None;
     }
 
     pub fn root_id(&self) -> Option<NodeId> {
@@ -174,23 +241,40 @@ impl<V: View> ViewHost<V> {
 
     pub fn invalidate(&self) {
         self.dirty.set(true);
+        if let Some(cb) = self.on_invalidate.borrow().as_ref() {
+            cb();
+        }
     }
 
     pub fn set_environment(&mut self, env: EnvironmentValues) {
         self.animations.set_reduce_motion(env.reduce_motion);
         self.env = env;
-        self.dirty.set(true);
+        self.invalidate();
+    }
+
+    /// Evaluates `mutate` inside an explicit animation transaction scheduled on `self.animations`.
+    pub fn with_animation<R>(&mut self, tx: Transaction, from: f32, to: f32, mutate: impl FnOnce() -> R) -> (R, crate::runtime::AnimationId) {
+        let res = tx.apply(&mut self.animations, from, to, mutate);
+        self.invalidate();
+        res
     }
 
     fn evaluate(&mut self) -> UiNode {
         let ctx = ViewContext { env: &self.env, nav: &self.nav };
         let (spec, registrars) = track_reads(|| self.view.build(&ctx));
         let flag = Rc::clone(&self.dirty);
+        let hook = Rc::clone(&self.on_invalidate);
         self._deps = registrars
             .into_iter()
             .map(|reg| {
                 let f = Rc::clone(&flag);
-                reg(Rc::new(move || f.set(true)))
+                let h = Rc::clone(&hook);
+                reg(Rc::new(move || {
+                    f.set(true);
+                    if let Some(cb) = h.borrow().as_ref() {
+                        cb();
+                    }
+                }))
             })
             .collect();
         self.dirty.set(false);
@@ -501,6 +585,106 @@ pub fn for_each<T>(
         .collect()
 }
 
+/// Navigation stack container rendering breadcrumb trail + active destination body.
+pub fn navigation_stack_view(nav: &NavigationStackState, body: UiNode) -> UiNode {
+    let crumbs: Vec<String> = nav.path().to_vec();
+    let bc = UiNode::new(BreadcrumbComponent { segments: crumbs, on_click: None }).key("nav-breadcrumb");
+    v_stack(8, vec![bc, body.with_grow(1.0)]).key("nav-stack")
+}
+
+/// Declarative tab bar view coupled to active index and change callback.
+pub fn tab_bar_view(tabs: Vec<String>, active: usize, on_select: impl FnMut(usize) + 'static) -> UiNode {
+    let mut tb = TabBarComponent::new(tabs, active);
+    tb.on_select = Some(Box::new(on_select));
+    UiNode::new(tb)
+}
+
+/// Declarative modal sheet wrapper anchored with placement policy.
+pub fn sheet_view(placement: SheetPlacement, extent_px: u32, open: bool, child: UiNode) -> UiNode {
+    UiNode::new(SheetComponent { placement, extent_px }).visible(open).child(child)
+}
+
+/// Declarative modal alert dialog with primary confirmation button child.
+pub fn alert_view(
+    kind: crate::overlays::DialogKind,
+    title: impl Into<String>,
+    body: impl Into<String>,
+    confirm_label: impl Into<String>,
+    confirm_command: impl Into<CommandId>,
+) -> UiNode {
+    let confirm = UiNode::new(
+        ButtonComponent::new(confirm_label)
+            .variant(ButtonVariant::Primary)
+            .command(confirm_command),
+    )
+    .key("alert-confirm");
+    UiNode::new(DialogComponent::new(kind, title, body)).child(confirm)
+}
+
+/// Declarative confirmation dialog exposing cancel and confirm button children.
+pub fn confirmation_dialog_view(
+    title: impl Into<String>,
+    body: impl Into<String>,
+    confirm_label: impl Into<String>,
+    cancel_label: impl Into<String>,
+    confirm_command: impl Into<CommandId>,
+    cancel_command: impl Into<CommandId>,
+) -> UiNode {
+    let cancel = UiNode::new(ButtonComponent::new(cancel_label).command(cancel_command)).key("dialog-cancel");
+    let confirm = UiNode::new(
+        ButtonComponent::new(confirm_label)
+            .variant(ButtonVariant::Primary)
+            .command(confirm_command),
+    )
+    .key("dialog-confirm");
+    UiNode::new(DialogComponent::new(crate::overlays::DialogKind::Confirm, title, body))
+        .child(cancel)
+        .child(confirm)
+}
+
+/// Audits a laid-out `ComponentTree` for preview diagnostics: missing a11y
+/// labels, undersized touch targets (<44px when `touch_first`), and zero bounds.
+pub fn inspect_preview(tree: &ComponentTree, touch_first: bool) -> Vec<PreviewDiagnostic> {
+    let mut diags = Vec::new();
+    for node in &tree.last_a11y_tree.nodes {
+        if node.label.trim().is_empty() {
+            diags.push(PreviewDiagnostic {
+                severity: "warning",
+                node_id: node.id,
+                message: format!("accessible node {:?} has empty label", node.role),
+            });
+        }
+        if node.bounds.width == 0 || node.bounds.height == 0 {
+            diags.push(PreviewDiagnostic {
+                severity: "error",
+                node_id: node.id,
+                message: format!("accessible node {:?} '{}' laid out with zero bounds", node.role, node.label),
+            });
+        }
+        if touch_first
+            && matches!(
+                node.role,
+                crate::a11y::A11yRole::Button
+                    | crate::a11y::A11yRole::Switch
+                    | crate::a11y::A11yRole::Checkbox
+                    | crate::a11y::A11yRole::Radio
+                    | crate::a11y::A11yRole::Tab
+            )
+            && (node.bounds.width < 44 || node.bounds.height < 44)
+        {
+            diags.push(PreviewDiagnostic {
+                severity: "warning",
+                node_id: node.id,
+                message: format!(
+                    "touch target '{}' is {}x{}px (<44px recommended)",
+                    node.label, node.bounds.width, node.bounds.height
+                ),
+            });
+        }
+    }
+    diags
+}
+
 /// Developer preview harness rendering a declarative `View` across themes and
 /// viewport sizes for automated regression/snapshot testing.
 pub struct PreviewConfig {
@@ -515,6 +699,7 @@ pub struct PreviewResult {
     pub node_count: usize,
     pub a11y_nodes: usize,
     pub layout_passes: u64,
+    pub diagnostics: Vec<PreviewDiagnostic>,
     pub canvas: Canvas,
 }
 
@@ -526,6 +711,7 @@ pub fn run_preview<V: View>(view: V, cfg: PreviewConfig) -> Result<PreviewResult
     let mut host = ViewHost::new(view, EnvironmentValues::from_env(&env));
     host.mount(&mut tree)?;
     tree.layout(cfg.size);
+    let diagnostics = inspect_preview(&tree, cfg.touch_first);
     let theme = env.to_kit_theme();
     let mut canvas = Canvas::new(cfg.size.width.max(1) as usize, cfg.size.height.max(1) as usize, dl_ui::PixelFormat::Argb8888);
     {
@@ -538,6 +724,7 @@ pub fn run_preview<V: View>(view: V, cfg: PreviewConfig) -> Result<PreviewResult
         node_count: tree.node_count(),
         a11y_nodes: tree.last_a11y_tree.nodes.len(),
         layout_passes: tree.layout_passes(),
+        diagnostics,
         canvas,
     })
 }
@@ -647,5 +834,100 @@ mod tests {
         assert_eq!(host.nav.current(), Some("details"));
         host.invalidate();
         assert!(host.sync(&mut tree).unwrap());
+    }
+
+    #[test]
+    fn view_host_scheduler_hook_transactions_navigation_and_preview_diagnostics() {
+        let count = State::new(0i32);
+        let fired = Rc::new(Cell::new(0u32));
+        let host = ViewHost::new(
+            {
+                let c = count.clone();
+                move |ctx: &ViewContext<'_>| {
+                    let n = c.get();
+                    navigation_stack_view(
+                        ctx.nav,
+                        v_stack(
+                            6,
+                            vec![
+                                text(format!("v={n}")).key("val"),
+                                sheet_view(
+                                    SheetPlacement::Bottom,
+                                    260,
+                                    false,
+                                    alert_view(crate::overlays::DialogKind::Info, "Heads up", "Saved", "OK", "app.ok"),
+                                )
+                                .key("sheet"),
+                                confirmation_dialog_view("Delete?", "Undoable", "Delete", "Cancel", "app.del", "app.cancel")
+                                    .key("confirm")
+                                    .visible(false),
+                                tab_bar_view(vec!["One".into(), "Two".into()], 0, |_| {}).key("tabs"),
+                            ],
+                        ),
+                    )
+                }
+            },
+            EnvironmentValues::default(),
+        );
+        let mut host = host;
+        let f_clone = Rc::clone(&fired);
+        host.set_on_invalidate(Rc::new(move || f_clone.set(f_clone.get() + 1)));
+        let mut tree = ComponentTree::new(Environment::default());
+        host.mount(&mut tree).unwrap();
+        assert_eq!(fired.get(), 0);
+
+        // Tracked mutation schedules the external render hook immediately.
+        let (_, _anim_id) = host.with_animation(
+            Transaction::tween("count", 180, crate::tokens::MotionCurve::EaseOut),
+            0.0,
+            1.0,
+            || count.set(42),
+        );
+        assert!(fired.get() >= 1);
+        assert!(host.animations.active_count() <= 1);
+        assert_eq!(TransitionSpec::Fade { duration_ms: 200 }.duration_ms(true), 0);
+        assert_eq!(TransitionSpec::Fade { duration_ms: 200 }.duration_ms(false), 200);
+        assert!(host.sync(&mut tree).unwrap());
+
+        // Constraint conflict & zero-size diagnostics run cleanly on real trees.
+        tree.layout(Size::new(400, 600));
+        let bad_style = crate::runtime::LayoutStyle { min_w: 200, max_w: 100, ..crate::runtime::LayoutStyle::default() };
+        assert!(!crate::runtime::diagnose_style(&bad_style).is_empty());
+        let (_rects, over_diags) = crate::runtime::solve_stack_diagnosed(
+            dl_core::Rect::new(0, 0, 100, 40),
+            crate::layout::Axis::Horizontal,
+            8,
+            crate::runtime::MainAlign::Start,
+            crate::runtime::CrossAlign::Start,
+            crate::runtime::TextDirection::Ltr,
+            &[
+                crate::runtime::StackChildSpec {
+                    measured: crate::runtime::MeasureResult::new(80, 20),
+                    main_spec: LengthSpec::Fixed(80),
+                    cross_spec: LengthSpec::Hug,
+                    min_main: 80,
+                    max_main: 80,
+                    margin: InsetsPx::ZERO,
+                    compression_resistance: crate::runtime::LayoutPriority::REQUIRED,
+                    hugging: crate::runtime::LayoutPriority::DEFAULT,
+                },
+                crate::runtime::StackChildSpec {
+                    measured: crate::runtime::MeasureResult::new(60, 20),
+                    main_spec: LengthSpec::Fixed(60),
+                    cross_spec: LengthSpec::Hug,
+                    min_main: 60,
+                    max_main: 60,
+                    margin: InsetsPx::ZERO,
+                    compression_resistance: crate::runtime::LayoutPriority::REQUIRED,
+                    hugging: crate::runtime::LayoutPriority::DEFAULT,
+                },
+            ],
+        );
+        assert!(matches!(
+            over_diags.first().map(|d| &d.kind),
+            Some(crate::runtime::LayoutDiagnosticKind::CompressionOverflow { deficit: 48, .. })
+        ));
+        let _ = inspect_preview(&tree, true);
+        let _ = tree.inspect_tree_diagnostics();
     }
 }

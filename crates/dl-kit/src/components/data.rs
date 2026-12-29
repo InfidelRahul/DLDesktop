@@ -665,3 +665,65 @@ impl Component for CalendarGridComponent {
         Some(n)
     }
 }
+
+/// Compact historical sparkline graph rendering normalized `0.0..=1.0` samples
+/// using shared DLDesign palette tokens (used by `dl-monitor` and dashboards).
+pub struct SparklineComponent {
+    pub label: String,
+    pub samples: Vec<f32>,
+    pub color: Option<dl_core::ColorRgba>,
+    pub height_px: u32,
+}
+
+impl SparklineComponent {
+    pub fn new(label: impl Into<String>, samples: Vec<f32>) -> Self {
+        Self { label: label.into(), samples, color: None, height_px: 44 }
+    }
+
+    pub fn latest_pct(&self) -> Option<u8> {
+        self.samples.last().map(|v| (v.clamp(0.0, 1.0) * 100.0).round() as u8)
+    }
+}
+
+impl Component for SparklineComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w, self.height_px.max(24))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let theme = *painter.theme();
+        let tint = self.color.unwrap_or(theme.tokens.accent);
+        painter.fill_rounded_rect(bounds, 8.0, theme.track_off.with_alpha(90), Some(theme.divider));
+        if self.samples.is_empty() || bounds.width <= 8 || bounds.height <= 8 {
+            return;
+        }
+        let inner_w = bounds.width.saturating_sub(8) as usize;
+        let inner_h = bounds.height.saturating_sub(8) as f32;
+        let count = self.samples.len();
+        let bar_w = (inner_w as f32 / count as f32).max(2.0);
+        for (i, raw) in self.samples.iter().enumerate() {
+            let frac = raw.clamp(0.0, 1.0);
+            let h = (frac * inner_h).round().max(2.0) as u32;
+            let x = bounds.x + 4 + (i as f32 * bar_w).floor() as i32;
+            let y = bounds.bottom() - 4 - h as i32;
+            let w = (bar_w.floor() as u32).saturating_sub(1).max(1);
+            if x + w as i32 > bounds.right() - 2 {
+                break;
+            }
+            painter.fill_rounded_rect(Rect::new(x, y, w, h), 1.5, tint.with_alpha(190), None);
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::ProgressBar, &self.label, bounds);
+        n.value_text = Some(
+            self.latest_pct()
+                .map(|p| format!("{p}% ({} samples)", self.samples.len()))
+                .unwrap_or_else(|| "no samples".into()),
+        );
+        Some(n)
+    }
+}
