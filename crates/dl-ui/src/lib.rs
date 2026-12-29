@@ -8,6 +8,8 @@ pub mod font;
 pub mod font_atlas;
 pub mod icon_atlas;
 #[cfg(feature = "wayland")]
+pub mod multi_window;
+#[cfg(feature = "wayland")]
 pub mod wayland_app;
 
 pub use canvas::{Canvas, PixelFormat, ShellIcon};
