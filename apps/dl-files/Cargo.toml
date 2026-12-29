@@ -12,3 +12,4 @@ dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["serv
 dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }
 flate2 = "1.1.11"
 tar = "0.4.47"
+zip = { version = "2", default-features = false, features = ["deflate"] }

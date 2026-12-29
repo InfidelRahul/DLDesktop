@@ -207,13 +207,93 @@ pub fn extract_tar_gz_safely(archive: &Path, dest_dir: &Path) -> Result<usize, S
     Ok(count)
 }
 
+/// Creates a pure-Rust `.zip` archive (deflate) from a file or directory.
+pub fn create_zip(src: &Path, zip_path: &Path) -> Result<usize, String> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let file = fs::File::create(zip_path).map_err(|e| format!("create zip: {e}"))?;
+    let mut writer = zip::ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut count = 0usize;
+    fn add_recursive(
+        writer: &mut zip::ZipWriter<fs::File>,
+        base: &Path,
+        cur: &Path,
+        opts: SimpleFileOptions,
+        count: &mut usize,
+    ) -> Result<(), String> {
+        let rel = cur.strip_prefix(base).unwrap_or(cur);
+        let rel_name = rel.to_string_lossy().replace('\\', "/");
+        if cur.is_dir() {
+            if !rel_name.is_empty() {
+                writer.add_directory(format!("{rel_name}/"), opts).map_err(|e| format!("zip dir: {e}"))?;
+                *count += 1;
+            }
+            for entry in fs::read_dir(cur).map_err(|e| format!("readdir: {e}"))?.flatten() {
+                add_recursive(writer, base, &entry.path(), opts, count)?;
+            }
+        } else if cur.is_file() {
+            let name = if rel_name.is_empty() {
+                cur.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            } else {
+                rel_name
+            };
+            writer.start_file(name, opts).map_err(|e| format!("zip start: {e}"))?;
+            let bytes = fs::read(cur).map_err(|e| format!("read file: {e}"))?;
+            writer.write_all(&bytes).map_err(|e| format!("zip write: {e}"))?;
+            *count += 1;
+        }
+        Ok(())
+    }
+    let base = if src.is_dir() { src.parent().unwrap_or(src) } else { src };
+    add_recursive(&mut writer, base, src, opts, &mut count)?;
+    writer.finish().map_err(|e| format!("zip finish: {e}"))?;
+    Ok(count)
+}
+
+/// Safely extracts a `.zip` archive in pure Rust, rejecting path traversal and
+/// Unix symlink entries.
+pub fn extract_zip_safely(archive: &Path, dest_dir: &Path) -> Result<usize, String> {
+    let file = fs::File::open(archive).map_err(|e| format!("open zip: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("bad zip: {e}"))?;
+    fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir dest: {e}"))?;
+    let mut count = 0usize;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+        let name = entry.name().to_owned();
+        if !is_safe_archive_entry(&name) {
+            return Err(format!("refusing unsafe zip member: {name}"));
+        }
+        if let Some(mode) = entry.unix_mode() {
+            if (mode & 0o170000) == 0o120000 {
+                return Err(format!("refusing symlink zip member: {name}"));
+            }
+        }
+        let out_path = dest_dir.join(&name);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| format!("mkdir zip dir: {e}"))?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("mkdir zip parent: {e}"))?;
+            }
+            let mut out = fs::File::create(&out_path).map_err(|e| format!("create zip out: {e}"))?;
+            std::io::copy(&mut entry, &mut out).map_err(|e| format!("extract zip out: {e}"))?;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// Safely extracts a `.tar`, `.tar.gz`/`.tgz`, or `.tar.xz`/`.txz` archive using
-/// in-process Rust for `.tar.gz`/`.tgz` and verified host `tar` otherwise.
+/// in-process Rust for `.tar.gz`/`.tgz` and `.zip`, and verified host `tar` otherwise.
 pub fn extract_tar_safely(archive: &Path, dest_dir: &Path) -> Result<usize, String> {
     let lower = archive
         .file_name()
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
+    if lower.ends_with(".zip") {
+        return extract_zip_safely(archive, dest_dir);
+    }
     if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         return extract_tar_gz_safely(archive, dest_dir);
     }
@@ -1689,6 +1769,24 @@ mod tests {
         let extract_dir = root.join("out");
         assert_eq!(extract_tar_safely(&archive, &extract_dir).unwrap(), 1);
         assert_eq!(fs::read_to_string(extract_dir.join("hello.txt")).unwrap(), "archive payload");
+
+        // Pure-Rust .zip round-trip and traversal rejection.
+        let zpath = root.join("hello.zip");
+        assert_eq!(create_zip(&src_file, &zpath).unwrap(), 1);
+        let zout = root.join("zout");
+        assert_eq!(extract_tar_safely(&zpath, &zout).unwrap(), 1);
+        assert_eq!(fs::read_to_string(zout.join("hello.txt")).unwrap(), "archive payload");
+
+        let bad_zip = root.join("bad.zip");
+        {
+            use std::io::Write;
+            let f = fs::File::create(&bad_zip).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            zw.start_file("../escape.txt", zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"evil").unwrap();
+            zw.finish().unwrap();
+        }
+        assert!(extract_zip_safely(&bad_zip, &zout).is_err());
 
         assert!(!h.render().is_empty());
         let _ = fs::remove_dir_all(&root);
