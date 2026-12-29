@@ -416,6 +416,26 @@ impl TermBuffer {
         }
         None
     }
+
+    /// Case-insensitive search across combined scrollback and active screen rows.
+    /// Returns `(global_row_idx, char_col_start)` matches.
+    pub fn find_matches(&self, query: &str) -> Vec<(usize, usize)> {
+        let q = query.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut hits = Vec::new();
+        for (row_idx, line) in self.scrollback.iter().chain(self.lines.iter()).enumerate() {
+            let text: String = line.iter().map(|c| c.ch).collect();
+            let lower = text.to_ascii_lowercase();
+            let mut offset = 0usize;
+            while let Some(pos) = lower[offset..].find(&q) {
+                hits.push((row_idx, offset + pos));
+                offset += pos + q.len().max(1);
+            }
+        }
+        hits
+    }
 }
 
 pub struct PtyChild {
@@ -689,6 +709,9 @@ struct TerminalApp {
     active_tab: usize,
     next_tab_id: u32,
     internal_clipboard: String,
+    search_query: String,
+    font_scale_pct: u16,
+    split_pane: bool,
     tab_rects: Vec<(Rect, Option<Rect>)>,
     new_tab_rect: Rect,
     sel_rect: Rect,
@@ -710,6 +733,9 @@ impl TerminalApp {
             active_tab: 0,
             next_tab_id: 2,
             internal_clipboard: String::new(),
+            search_query: String::new(),
+            font_scale_pct: 100,
+            split_pane: false,
             tab_rects: Vec::new(),
             new_tab_rect: Rect::new(0, 0, 0, 0),
             sel_rect: Rect::new(0, 0, 0, 0),
@@ -1354,6 +1380,11 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
         };
         ctx.commands.register_descriptor(CommandDescriptor::new("terminal.new_tab", "New Tab").category("Shell"));
         ctx.commands.register_descriptor(CommandDescriptor::new("terminal.close_tab", "Close Tab").category("Shell"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.toggle_split", "Toggle Split Pane").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.zoom_in", "Zoom In").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.zoom_out", "Zoom Out").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.zoom_reset", "Reset Zoom").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("terminal.find_next", "Find Next in Scrollback").category("Edit"));
         ctx.commands.register_descriptor(CommandDescriptor::new("terminal.select_line", "Select Active Line").category("Edit"));
         ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_copy(), "Copy").category("Edit"));
         ctx.commands.register_descriptor(CommandDescriptor::new(std_commands::edit_paste(), "Paste").category("Edit"));
@@ -1362,6 +1393,14 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
                 MenuModel::new("Shell")
                     .push(MenuNode::action("terminal.new_tab"))
                     .push(MenuNode::action("terminal.close_tab")),
+            )
+            .add_menu(
+                MenuModel::new("View")
+                    .push(MenuNode::action("terminal.toggle_split"))
+                    .separator()
+                    .push(MenuNode::action("terminal.zoom_in"))
+                    .push(MenuNode::action("terminal.zoom_out"))
+                    .push(MenuNode::action("terminal.zoom_reset")),
             )
             .add_menu(
                 MenuModel::new("Edit")
@@ -1449,6 +1488,35 @@ impl dl_kit::runtime::Application for TerminalRuntimeApp {
                 "terminal.close_tab" => {
                     let idx = app.active_tab;
                     if app.tabs.len() > 1 { app.close_tab(idx); }
+                    (true, None)
+                }
+                "terminal.toggle_split" => {
+                    app.split_pane = !app.split_pane;
+                    (true, None)
+                }
+                "terminal.zoom_in" => {
+                    app.font_scale_pct = (app.font_scale_pct + 10).min(200);
+                    (true, None)
+                }
+                "terminal.zoom_out" => {
+                    app.font_scale_pct = app.font_scale_pct.saturating_sub(10).max(70);
+                    (true, None)
+                }
+                "terminal.zoom_reset" => {
+                    app.font_scale_pct = 100;
+                    (true, None)
+                }
+                "terminal.find_next" => {
+                    let q = app.search_query.clone();
+                    let next_off = app.current_mut().buf.lock().ok().and_then(|buf| {
+                        let hits = buf.find_matches(&q);
+                        let &(global_row, _) = hits.first()?;
+                        let sb_len = buf.scrollback.len();
+                        (global_row < sb_len).then_some(sb_len - global_row)
+                    });
+                    if let Some(off) = next_off {
+                        app.current_mut().scroll_offset = off;
+                    }
                     (true, None)
                 }
                 "terminal.select_line" => { app.select_active_line(); (true, None) }
@@ -1568,5 +1636,11 @@ mod tests {
         // "first" scrolled into scrollback[0]
         assert_eq!(tb.scrollback.len(), 1);
         assert_eq!(tb.extract_visible_lines(1, 0, 1), "first\nsecond");
+
+        // Scrollback + active screen case-insensitive search.
+        let hits = tb.find_matches("FIRST");
+        assert_eq!(hits, vec![(0, 0)]);
+        assert_eq!(tb.find_matches("fifth").len(), 1);
+        assert!(tb.find_matches("absent").is_empty());
     }
 }

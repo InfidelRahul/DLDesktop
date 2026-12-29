@@ -1698,6 +1698,7 @@ struct SettingsRuntimeApp {
     motion_node: Option<dl_kit::runtime::NodeId>,
     contrast_node: Option<dl_kit::runtime::NodeId>,
     opacity_node: Option<dl_kit::runtime::NodeId>,
+    caps_node: Option<dl_kit::runtime::NodeId>,
     status_node: Option<dl_kit::runtime::NodeId>,
 }
 
@@ -1715,8 +1716,23 @@ impl SettingsRuntimeApp {
             motion_node: None,
             contrast_node: None,
             opacity_node: None,
+            caps_node: None,
             status_node: None,
         }
+    }
+
+    fn format_capabilities_summary(caps: &dl_kit::runtime::ServiceCapabilities) -> String {
+        let flag = |b: bool| if b { "ready" } else { "unavailable" };
+        format!(
+            "Services: net={} · bt={} · power={} · audio={} · clip={} · print={} · at-spi={}",
+            flag(caps.network),
+            flag(caps.bluetooth),
+            flag(caps.power),
+            flag(caps.audio),
+            flag(caps.clipboard),
+            flag(caps.print),
+            flag(caps.at_spi_bus),
+        )
     }
 
     fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
@@ -1768,6 +1784,7 @@ impl SettingsRuntimeApp {
                 app.status.clone(),
             )
         };
+        let summary = Self::format_capabilities_summary(&ctx.services.capabilities);
         if let Some(win) = ctx.window_mut(wid) {
             if let Some(sb) = self.sidebar_node {
                 let _ = win.tree.update::<SidebarNavComponent, _>(sb, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
@@ -1802,6 +1819,9 @@ impl SettingsRuntimeApp {
             if let Some(n) = self.status_node {
                 let _ = win.tree.update::<LabelComponent, _>(n, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = status; });
             }
+            if let Some(cn) = self.caps_node {
+                let _ = win.tree.update::<LabelComponent, _>(cn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| { c.text = summary; });
+            }
             win.mark_dirty();
         }
     }
@@ -1818,10 +1838,14 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
         ctx.commands.register_descriptor(CommandDescriptor::new("settings.apply", "Apply Changes").category("Settings"));
         ctx.commands.register_descriptor(CommandDescriptor::new("settings.reset", "Reset Defaults").category("Settings"));
         ctx.commands.register_descriptor(CommandDescriptor::new("settings.toggle_blur", "Toggle Glass Blur").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("settings.refresh_capabilities", "Refresh System Capabilities").category("System"));
+        ctx.commands.register_descriptor(CommandDescriptor::new("settings.toggle_wifi", "Toggle Wi-Fi").category("Network"));
         ctx.menu_bar = MenuBarModel::new().add_menu(
             MenuModel::new("Settings")
                 .push(MenuNode::action("settings.apply"))
                 .push(MenuNode::action("settings.toggle_blur"))
+                .push(MenuNode::action("settings.refresh_capabilities"))
+                .push(MenuNode::action("settings.toggle_wifi"))
                 .separator()
                 .push(MenuNode::action("settings.reset")),
         );
@@ -1938,8 +1962,10 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
                                     .child(UiNode::new(hc_sw).key("contrast_switch"))
                                     .child(UiNode::new(mode_sel).key("mode_select"))
                                     .child(UiNode::new(DividerComponent::horizontal()))
+                                    .child(UiNode::new(LabelComponent::muted("Probing services...")).key("caps_summary"))
                                     .child(
                                         UiNode::new(StackComponent::row(8))
+                                            .child(UiNode::new(ButtonComponent::new("Probe Services").command("settings.refresh_capabilities")))
                                             .child(UiNode::new(ButtonComponent::new("Reset Defaults").command("settings.reset")))
                                             .child(UiNode::new(ButtonComponent::primary("Apply Changes").command("settings.apply"))),
                                     )
@@ -1956,6 +1982,7 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
             self.motion_node = win.tree.find_by_key("motion_switch");
             self.contrast_node = win.tree.find_by_key("contrast_switch");
             self.opacity_node = win.tree.find_by_key("opacity_slider");
+            self.caps_node = win.tree.find_by_key("caps_summary");
             self.status_node = win.tree.find_by_key("status");
         }
         self.sync_ui(ctx);
@@ -1966,6 +1993,21 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
             "settings.apply" => { self.shared.borrow_mut().apply_hit(HitTarget::ApplyChanges); true }
             "settings.reset" => { self.shared.borrow_mut().apply_hit(HitTarget::ResetDefaults); true }
             "settings.toggle_blur" => { self.shared.borrow_mut().apply_hit(HitTarget::BlurToggle); true }
+            "settings.refresh_capabilities" => {
+                ctx.services.capabilities = dl_platform_linux::services::probe_service_capabilities();
+                self.shared.borrow_mut().status = "Refreshed platform capabilities".into();
+                true
+            }
+            "settings.toggle_wifi" => {
+                let res = ctx.services.network.status().and_then(|st| {
+                    ctx.services.network.set_wifi_enabled(!st.wifi_enabled)
+                });
+                self.shared.borrow_mut().status = match res {
+                    Ok(()) => "Wi-Fi toggled".into(),
+                    Err(e) => format!("Wi-Fi unavailable: {e}"),
+                };
+                true
+            }
             _ => false,
         };
         if handled {

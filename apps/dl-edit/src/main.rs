@@ -703,6 +703,7 @@ struct EditNodes {
     status: NodeId,
     find_bar: NodeId,
     confirm_dialog: NodeId,
+    context_menu: NodeId,
 }
 
 pub struct DlEditApp {
@@ -726,15 +727,16 @@ impl DlEditApp {
 
     fn sync_ui(&mut self, ctx: &mut AppContext) {
         let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else { return };
-        let (labels, active, show_find, confirm_open, status_text, win_title) = {
+        let (labels, active, show_find, confirm_open, ctx_menu_open, status_text, win_title) = {
             let mut st = self.shared.borrow_mut();
             let labels: Vec<String> = st.tabs.iter().map(EditorTab::tab_label).collect();
             let active = st.active.min(st.tabs.len().saturating_sub(1));
             let show_find = st.show_find;
             let confirm_open = st.confirm_close_idx.is_some();
+            let ctx_menu_open = st.context_menu_pos.is_some();
             let title = format!("{} — DL-Edit", st.current().tab_label());
             let status_text = st.status_line();
-            (labels, active, show_find, confirm_open, status_text, title)
+            (labels, active, show_find, confirm_open, ctx_menu_open, status_text, title)
         };
         if let Some(win) = ctx.window_mut(wid) {
             win.set_title(win_title);
@@ -747,6 +749,7 @@ impl DlEditApp {
             });
             win.tree.set_visible(nodes.find_bar, show_find);
             win.tree.set_visible(nodes.confirm_dialog, confirm_open);
+            win.tree.set_visible(nodes.context_menu, ctx_menu_open);
             win.tree.mark_dirty(nodes.editor, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
             win.mark_dirty();
         }
@@ -870,6 +873,22 @@ impl Application for DlEditApp {
                         .visible(false)
                         .child(UiNode::new(ButtonComponent::new("Cancel").command(CMD_CONFIRM_CANCEL)))
                         .child(UiNode::new(ButtonComponent::new("Discard").variant(dl_kit::controls::ButtonVariant::Destructive).command(CMD_CONFIRM_DISCARD))),
+                    )
+                    .child(
+                        UiNode::new(PopoverComponent { title: Some("Edit Actions".into()) })
+                            .key("context_menu")
+                            .visible(false)
+                            .child(UiNode::new(MenuViewComponent {
+                                entries: vec![
+                                    ResolvedMenuEntry::Action { label: "Cut".into(), shortcut: Some("Ctrl+X".into()), icon: Some(IconName::Cut), enabled: true, checked: None, command: CommandId::new(CMD_CUT) },
+                                    ResolvedMenuEntry::Action { label: "Copy".into(), shortcut: Some("Ctrl+C".into()), icon: Some(IconName::Copy), enabled: true, checked: None, command: CommandId::new(CMD_COPY) },
+                                    ResolvedMenuEntry::Action { label: "Paste".into(), shortcut: Some("Ctrl+V".into()), icon: Some(IconName::Paste), enabled: true, checked: None, command: CommandId::new(CMD_PASTE) },
+                                    ResolvedMenuEntry::Separator,
+                                    ResolvedMenuEntry::Action { label: "Select All".into(), shortcut: Some("Ctrl+A".into()), icon: None, enabled: true, checked: None, command: CommandId::new(CMD_SELECT_ALL) },
+                                    ResolvedMenuEntry::Action { label: "Find".into(), shortcut: Some("Ctrl+F".into()), icon: Some(IconName::Search), enabled: true, checked: None, command: CommandId::new(CMD_FIND) },
+                                ],
+                                hovered_index: None,
+                            })),
                     ),
             )
             .expect("mount dl-edit tree");
@@ -881,6 +900,7 @@ impl Application for DlEditApp {
                 status: win.tree.find_by_key("status").unwrap(),
                 find_bar: win.tree.find_by_key("find_bar").unwrap(),
                 confirm_dialog: win.tree.find_by_key("confirm_dialog").unwrap(),
+                context_menu: win.tree.find_by_key("context_menu").unwrap(),
             });
             if let Some(ed) = win.tree.find_by_key("editor") {
                 win.tree.set_focus(ed);
@@ -1093,7 +1113,10 @@ impl Application for DlEditApp {
             }
             _ => handled = false,
         }
-        if handled { self.sync_ui(ctx); }
+        if handled {
+            self.shared.borrow_mut().context_menu_pos = None;
+            self.sync_ui(ctx);
+        }
         handled
     }
 }
@@ -1184,13 +1207,20 @@ mod tests {
             assert!(pt_byte <= tab.buffer.byte_len());
         }
 
-        // Crash-recovery draft restoration.
+        // Crash-recovery draft restoration + multilingual UTF-8 safety (Hindi, Arabic, CJK, emoji).
         let rec_dir = dir.join("recovery");
-        write_recovery_snapshot(&rec_dir, "draft1", b"recovered content").unwrap();
+        write_recovery_snapshot(&rec_dir, "draft1", "recovered नमस्ते مرحبا 🚀".as_bytes()).unwrap();
         let mut fresh = EditorSharedState::default();
         fresh.recovery_dir = rec_dir;
         assert_eq!(fresh.restore_recovery_drafts(), 1);
-        assert_eq!(fresh.current().buffer.to_string_raw(), "recovered content");
+        assert_eq!(fresh.current().buffer.to_string_raw(), "recovered नमस्ते مرحبا 🚀");
+
+        // Context menu popup becomes visible when requested and hides on command execution.
+        h.runtime.app.shared.borrow_mut().context_menu_pos = Some(dl_core::Point { x: 100, y: 120 });
+        h.runtime.app.sync_ui(&mut h.runtime.ctx);
+        assert!(!h.render().is_empty());
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_SELECT_ALL)));
+        assert!(h.runtime.app.shared.borrow().context_menu_pos.is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

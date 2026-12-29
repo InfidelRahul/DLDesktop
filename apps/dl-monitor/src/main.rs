@@ -248,8 +248,48 @@ pub fn sample_system(prev_cpu: &mut Option<CpuSample>) -> SystemSnapshot {
 }
 
 const CMD_CYCLE_SORT: &str = "monitor.cycle_sort";
+const CMD_CYCLE_INTERVAL: &str = "monitor.cycle_interval";
 const CMD_REFRESH: &str = "view.refresh";
 const HISTORY_LEN: usize = 40;
+const INTERVAL_CHOICES_MS: [u32; 5] = [500, 1000, 2000, 5000, 0];
+
+fn interval_label(ms: u32) -> &'static str {
+    match ms {
+        500 => "500ms",
+        1000 => "1s",
+        2000 => "2s",
+        5000 => "5s",
+        _ => "Paused",
+    }
+}
+
+/// Probes read-only GPU descriptor from DRM/KGSL sysfs if accessible.
+pub fn probe_gpu_label() -> String {
+    if let Ok(rd) = fs::read_dir("/sys/class/drm") {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("card") || name.contains('-') {
+                continue;
+            }
+            let dev = entry.path().join("device");
+            if let Ok(vendor) = fs::read_to_string(dev.join("vendor")) {
+                let device = fs::read_to_string(dev.join("device")).unwrap_or_default();
+                let v = vendor.trim();
+                let d = device.trim();
+                if !v.is_empty() {
+                    return format!("{name} ({v}:{d})");
+                }
+            }
+        }
+    }
+    if let Ok(model) = fs::read_to_string("/sys/class/kgsl/kgsl-3d0/gpu_model") {
+        let m = model.trim();
+        if !m.is_empty() {
+            return m.to_owned();
+        }
+    }
+    "N/A (restricted)".into()
+}
 
 fn push_history(buf: &mut VecDeque<u8>, pct: u8) {
     if buf.len() >= HISTORY_LEN {
@@ -261,9 +301,13 @@ fn push_history(buf: &mut VecDeque<u8>, pct: u8) {
 struct MonitorNodes {
     cpu_label: NodeId,
     cpu_bar: NodeId,
+    cpu_spark: NodeId,
     mem_label: NodeId,
     mem_bar: NodeId,
+    mem_spark: NodeId,
     meta_label: NodeId,
+    detail_label: NodeId,
+    interval_btn: NodeId,
     sort_btn: NodeId,
     proc_table: NodeId,
 }
@@ -273,6 +317,9 @@ struct MonitorApp {
     snap: SystemSnapshot,
     cpu_history: VecDeque<u8>,
     mem_history: VecDeque<u8>,
+    gpu_label: String,
+    interval_idx: usize,
+    selected_proc_pid: Option<u32>,
     sort: ProcSort,
     window_id: Option<WindowId>,
     nodes: Option<MonitorNodes>,
@@ -298,16 +345,39 @@ impl MonitorApp {
                 push_history(&mut mem_history, pct);
             }
         }
+        let selected_proc_pid = snap.top_procs.first().map(|p| p.pid);
         Self {
             prev_cpu,
             snap,
             cpu_history,
             mem_history,
+            gpu_label: probe_gpu_label(),
+            interval_idx: 1, // 1s default
+            selected_proc_pid,
             sort,
             window_id: None,
             nodes: None,
             tick_accum_ms: 0.0,
         }
+    }
+
+    fn refresh_interval_ms(&self) -> u32 {
+        INTERVAL_CHOICES_MS[self.interval_idx % INTERVAL_CHOICES_MS.len()]
+    }
+
+    fn selected_proc_detail(&self) -> String {
+        let found = self
+            .selected_proc_pid
+            .and_then(|pid| self.snap.top_procs.iter().find(|p| p.pid == pid))
+            .or_else(|| self.snap.top_procs.first());
+        match found {
+            Some(p) => format!("Selected PID {} · {} · RSS {}", p.pid, p.comm, format_bytes_short(p.rss_kb.saturating_mul(1024))),
+            None => "No accessible processes".into(),
+        }
+    }
+
+    fn history_samples(buf: &VecDeque<u8>) -> Vec<f32> {
+        buf.iter().map(|&v| v as f32 / 100.0).collect()
     }
 
     fn cpu_text(&self) -> String {
@@ -339,7 +409,7 @@ impl MonitorApp {
         };
         let load = self.snap.loadavg.as_deref().unwrap_or("N/A");
         let up = self.snap.uptime_secs.map(|u| format!("{u}s")).unwrap_or_else(|| "N/A".into());
-        format!("{disk}  ·  {net}  ·  Load {load}  ·  Up {up}")
+        format!("{disk}  ·  {net}  ·  GPU {}  ·  Load {load}  ·  Up {up}", self.gpu_label)
     }
 
     fn proc_rows(&self) -> Vec<Vec<String>> {
@@ -370,8 +440,12 @@ impl MonitorApp {
         let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else { return };
         let cpu_t = self.cpu_text();
         let cpu_f = self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0;
+        let cpu_hist = Self::history_samples(&self.cpu_history);
         let (mem_t, mem_f) = self.mem_text_and_frac();
+        let mem_hist = Self::history_samples(&self.mem_history);
         let meta_t = self.meta_text();
+        let detail_t = self.selected_proc_detail();
+        let int_l = format!("Refresh: {}", interval_label(self.refresh_interval_ms()));
         let sort_l = self.sort.label().to_owned();
         let rows = self.proc_rows();
         let sort_col = match self.sort {
@@ -382,9 +456,13 @@ impl MonitorApp {
         if let Some(win) = ctx.window_mut(wid) {
             win.tree.update::<LabelComponent, _>(nodes.cpu_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = cpu_t);
             win.tree.update::<ProgressBarComponent, _>(nodes.cpu_bar, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.fraction = cpu_f);
+            win.tree.update::<SparklineComponent, _>(nodes.cpu_spark, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |s| s.samples = cpu_hist);
             win.tree.update::<LabelComponent, _>(nodes.mem_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = mem_t);
             win.tree.update::<ProgressBarComponent, _>(nodes.mem_bar, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.fraction = mem_f);
+            win.tree.update::<SparklineComponent, _>(nodes.mem_spark, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |s| s.samples = mem_hist);
             win.tree.update::<LabelComponent, _>(nodes.meta_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = meta_t);
+            win.tree.update::<LabelComponent, _>(nodes.detail_label, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |l| l.text = detail_t);
+            win.tree.update::<ButtonComponent, _>(nodes.interval_btn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.label = int_l);
             win.tree.update::<ButtonComponent, _>(nodes.sort_btn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |b| b.label = sort_l);
             win.tree.update::<DataTableComponent, _>(nodes.proc_table, DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |dt| {
                 dt.rows = rows;
@@ -398,10 +476,12 @@ impl MonitorApp {
 impl Application for MonitorApp {
     fn on_startup(&mut self, ctx: &mut AppContext) {
         ctx.commands.register_descriptor(CommandDescriptor::new(CMD_CYCLE_SORT, "Cycle Process Sort").category("View"));
+        ctx.commands.register_descriptor(CommandDescriptor::new(CMD_CYCLE_INTERVAL, "Cycle Refresh Interval").category("View"));
         ctx.commands.register_descriptor(CommandDescriptor::new(CMD_REFRESH, "Refresh Metrics").category("View").shortcut(Shortcut::ctrl(keycode::KEY_R, "R")));
         ctx.menu_bar = MenuBarModel::new().add_menu(
             MenuModel::new("View")
                 .push(MenuNode::action(CMD_REFRESH))
+                .push(MenuNode::action(CMD_CYCLE_INTERVAL))
                 .push(MenuNode::action(CMD_CYCLE_SORT)),
         );
 
@@ -417,38 +497,51 @@ impl Application for MonitorApp {
 
         let cpu_t = self.cpu_text();
         let cpu_f = self.snap.cpu_pct.unwrap_or(0) as f32 / 100.0;
+        let cpu_hist = Self::history_samples(&self.cpu_history);
         let (mem_t, mem_f) = self.mem_text_and_frac();
+        let mem_hist = Self::history_samples(&self.mem_history);
         let meta_t = self.meta_text();
+        let detail_t = self.selected_proc_detail();
+        let int_label = format!("Refresh: {}", interval_label(self.refresh_interval_ms()));
         let rows = self.proc_rows();
         let sort_label = self.sort.label().to_owned();
 
         if let Some(win) = ctx.window_mut(wid) {
-            let root = win.tree.insert(StackComponent::column(12).padding(InsetsPx::all(16)));
-            let hdr = win.tree.insert(StackComponent::row(12).align(MainAlign::SpaceBetween, CrossAlign::Center).specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug]));
+            let root = win.tree.insert(StackComponent::column(10).padding(InsetsPx::all(16)));
+            let hdr = win.tree.insert(StackComponent::row(8).align(MainAlign::SpaceBetween, CrossAlign::Center).specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug, LengthSpec::Hug]));
             let title = win.tree.insert(LabelComponent::heading("System Monitor", 18.0));
+            let interval_btn = win.tree.insert(ButtonComponent::new(int_label).command(CMD_CYCLE_INTERVAL));
             let sort_btn = win.tree.insert(ButtonComponent::new(sort_label).command(CMD_CYCLE_SORT));
             win.tree.add_child(hdr, title);
+            win.tree.add_child(hdr, interval_btn);
             win.tree.add_child(hdr, sort_btn);
 
             let cpu_card = win.tree.insert(SurfaceComponent::card());
-            let cpu_stack = win.tree.insert(StackComponent::column(8));
+            let cpu_stack = win.tree.insert(StackComponent::column(6));
             let cpu_label = win.tree.insert(LabelComponent::new(cpu_t));
             let cpu_bar = win.tree.insert(ProgressBarComponent::new("CPU Usage", cpu_f));
+            let cpu_spark = win.tree.insert(SparklineComponent::new("CPU History", cpu_hist));
             win.tree.add_child(cpu_stack, cpu_label);
             win.tree.add_child(cpu_stack, cpu_bar);
+            win.tree.add_child(cpu_stack, cpu_spark);
             win.tree.add_child(cpu_card, cpu_stack);
 
             let mem_card = win.tree.insert(SurfaceComponent::card());
-            let mem_stack = win.tree.insert(StackComponent::column(8));
+            let mem_stack = win.tree.insert(StackComponent::column(6));
             let mem_label = win.tree.insert(LabelComponent::new(mem_t));
             let mut mem_bar_comp = ProgressBarComponent::new("Memory Usage", mem_f);
             mem_bar_comp.color = Some(ColorRgba::rgb(48, 209, 88));
             let mem_bar = win.tree.insert(mem_bar_comp);
+            let mut mem_spark_comp = SparklineComponent::new("Memory History", mem_hist);
+            mem_spark_comp.color = Some(ColorRgba::rgb(48, 209, 88));
+            let mem_spark = win.tree.insert(mem_spark_comp);
             win.tree.add_child(mem_stack, mem_label);
             win.tree.add_child(mem_stack, mem_bar);
+            win.tree.add_child(mem_stack, mem_spark);
             win.tree.add_child(mem_card, mem_stack);
 
             let meta_label = win.tree.insert(LabelComponent::muted(meta_t));
+            let detail_label = win.tree.insert(LabelComponent::new(detail_t));
 
             let proc_card = win.tree.insert_with_style(
                 SurfaceComponent::card(),
@@ -476,16 +569,21 @@ impl Application for MonitorApp {
             win.tree.add_child(root, cpu_card);
             win.tree.add_child(root, mem_card);
             win.tree.add_child(root, meta_label);
+            win.tree.add_child(root, detail_label);
             win.tree.add_child(root, proc_card);
             win.set_root(root);
 
-            self.nodes = Some(MonitorNodes { cpu_label, cpu_bar, mem_label, mem_bar, meta_label, sort_btn, proc_table });
+            self.nodes = Some(MonitorNodes { cpu_label, cpu_bar, cpu_spark, mem_label, mem_bar, mem_spark, meta_label, detail_label, interval_btn, sort_btn, proc_table });
         }
     }
 
     fn on_tick(&mut self, ctx: &mut AppContext, dt_ms: f32) -> bool {
+        let interval = self.refresh_interval_ms();
+        if interval == 0 {
+            return false;
+        }
         self.tick_accum_ms += dt_ms;
-        if self.tick_accum_ms >= 1000.0 {
+        if self.tick_accum_ms >= interval as f32 {
             self.tick_accum_ms = 0.0;
             self.refresh();
             self.sync_ui(ctx);
@@ -499,6 +597,13 @@ impl Application for MonitorApp {
             CMD_CYCLE_SORT => {
                 self.sort = self.sort.next();
                 sort_procs(&mut self.snap.top_procs, self.sort);
+                self.selected_proc_pid = self.snap.top_procs.first().map(|p| p.pid);
+                self.sync_ui(ctx);
+                true
+            }
+            CMD_CYCLE_INTERVAL => {
+                self.interval_idx = (self.interval_idx + 1) % INTERVAL_CHOICES_MS.len();
+                self.tick_accum_ms = 0.0;
                 self.sync_ui(ctx);
                 true
             }
@@ -590,5 +695,12 @@ Inter-|   Receive                                                |  Transmit
         }
         assert_eq!(h.len(), HISTORY_LEN);
         assert_eq!(*h.back().unwrap(), 100);
+        let mut h_test = TestHarness::new(MonitorApp::new(), Size::new(620, 560));
+        let wid = h_test.runtime.ctx.active_window().unwrap();
+        assert_eq!(h_test.runtime.app.refresh_interval_ms(), 1000);
+        assert!(h_test.runtime.app.on_command(&mut h_test.runtime.ctx, wid, &CommandId::new(CMD_CYCLE_INTERVAL)));
+        assert_eq!(h_test.runtime.app.refresh_interval_ms(), 2000);
+        assert!(!probe_gpu_label().is_empty());
+        assert!(!h_test.render().is_empty());
     }
 }

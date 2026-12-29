@@ -146,9 +146,77 @@ pub fn is_safe_archive_entry(entry: &str) -> bool {
         .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
 }
 
+/// Formats POSIX permission bits (`0o755`) as `rwxr-xr-x`.
+pub fn format_permissions(mode: u32) -> String {
+    let mut s = String::with_capacity(9);
+    for shift in [6, 3, 0] {
+        let bits = (mode >> shift) & 0o7;
+        s.push(if bits & 4 != 0 { 'r' } else { '-' });
+        s.push(if bits & 2 != 0 { 'w' } else { '-' });
+        s.push(if bits & 1 != 0 { 'x' } else { '-' });
+    }
+    s
+}
+
+/// Creates a `.tar.gz` archive from a single file or directory in pure Rust
+/// (zero shell interpolation). Returns number of archived entries.
+pub fn create_tar_gz(src: &Path, archive_path: &Path) -> Result<usize, String> {
+    let file = fs::File::create(archive_path).map_err(|e| format!("create archive: {e}"))?;
+    let enc = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut builder = tar::Builder::new(enc);
+    let root_name = src.file_name().ok_or("source has no filename")?;
+    let mut count = 0usize;
+    if src.is_dir() {
+        builder.append_dir_all(root_name, src).map_err(|e| format!("archive dir: {e}"))?;
+        count += 1;
+    } else {
+        builder.append_path_with_name(src, root_name).map_err(|e| format!("archive file: {e}"))?;
+        count += 1;
+    }
+    let enc = builder.into_inner().map_err(|e| format!("finish tar: {e}"))?;
+    enc.finish().map_err(|e| format!("finish gzip: {e}"))?;
+    Ok(count)
+}
+
+/// Safely extracts a `.tar.gz`/`.tgz` archive in pure Rust, validating every
+/// member path against traversal and rejecting symlink/hardlink entries.
+pub fn extract_tar_gz_safely(archive: &Path, dest_dir: &Path) -> Result<usize, String> {
+    let file = fs::File::open(archive).map_err(|e| format!("open archive: {e}"))?;
+    let dec = flate2::read::GzDecoder::new(file);
+    let mut ar = tar::Archive::new(dec);
+    fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir dest: {e}"))?;
+    let mut count = 0usize;
+    for item in ar.entries().map_err(|e| format!("read archive: {e}"))? {
+        let mut entry = item.map_err(|e| format!("bad entry: {e}"))?;
+        let etype = entry.header().entry_type();
+        if etype.is_symlink() || etype.is_hard_link() {
+            return Err("refusing symlink or hardlink archive member".into());
+        }
+        let rel = entry.path().map_err(|e| format!("bad entry path: {e}"))?.into_owned();
+        let rel_str = rel.to_string_lossy();
+        if !is_safe_archive_entry(&rel_str) {
+            return Err(format!("refusing unsafe archive member: {rel_str}"));
+        }
+        let out_path = dest_dir.join(&rel);
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("mkdir parent: {e}"))?;
+        }
+        entry.unpack(&out_path).map_err(|e| format!("unpack {}: {e}", rel_str))?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// Safely extracts a `.tar`, `.tar.gz`/`.tgz`, or `.tar.xz`/`.txz` archive using
-/// the host `tar` binary (no shell interpolation) after validating every member path.
+/// in-process Rust for `.tar.gz`/`.tgz` and verified host `tar` otherwise.
 pub fn extract_tar_safely(archive: &Path, dest_dir: &Path) -> Result<usize, String> {
+    let lower = archive
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        return extract_tar_gz_safely(archive, dest_dir);
+    }
     let listing = std::process::Command::new("tar")
         .arg("-tf")
         .arg(archive)
@@ -1049,9 +1117,15 @@ fn is_text_editable(path: &Path) -> bool {
 
 struct FilesRuntimeApp {
     shared: std::rc::Rc<std::cell::RefCell<FilesApp>>,
+    tabs: Vec<PathBuf>,
+    active_tab: usize,
+    split_enabled: bool,
+    secondary_dir: PathBuf,
     window_id: Option<dl_kit::runtime::WindowId>,
+    tabs_node: Option<dl_kit::runtime::NodeId>,
     breadcrumb_node: Option<dl_kit::runtime::NodeId>,
     list_node: Option<dl_kit::runtime::NodeId>,
+    secondary_list_node: Option<dl_kit::runtime::NodeId>,
     preview_card: Option<dl_kit::runtime::NodeId>,
     preview_label: Option<dl_kit::runtime::NodeId>,
     status_node: Option<dl_kit::runtime::NodeId>,
@@ -1060,10 +1134,16 @@ struct FilesRuntimeApp {
 impl FilesRuntimeApp {
     fn new(start_dir: PathBuf) -> Self {
         Self {
-            shared: std::rc::Rc::new(std::cell::RefCell::new(FilesApp::new(start_dir))),
+            shared: std::rc::Rc::new(std::cell::RefCell::new(FilesApp::new(start_dir.clone()))),
+            tabs: vec![start_dir.clone()],
+            active_tab: 0,
+            split_enabled: false,
+            secondary_dir: start_dir,
             window_id: None,
+            tabs_node: None,
             breadcrumb_node: None,
             list_node: None,
+            secondary_list_node: None,
             preview_card: None,
             preview_label: None,
             status_node: None,
@@ -1071,10 +1151,10 @@ impl FilesRuntimeApp {
     }
 
     fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::{BreadcrumbComponent, LabelComponent, ListViewComponent};
+        use dl_kit::components::{BreadcrumbComponent, LabelComponent, ListViewComponent, TabBarComponent};
         use dl_kit::runtime::DirtyFlags;
         let Some(wid) = self.window_id else { return };
-        let (segments, rows, preview, status, title) = {
+        let (cur_dir, segments, rows, preview, status, title) = {
             let app = self.shared.borrow();
             let segments: Vec<String> = app
                 .current_dir
@@ -1085,10 +1165,11 @@ impl FilesRuntimeApp {
                 .entries
                 .iter()
                 .map(|e| {
+                    let perm = format_permissions(e.mode);
                     let meta = if e.is_dir {
-                        format!("Folder  {:03o}", e.mode)
+                        format!("Folder  {perm} ({:03o})", e.mode)
                     } else {
-                        format!("{}  {:03o}", format_size(e.size_bytes), e.mode)
+                        format!("{}  {perm} ({:03o})", format_size(e.size_bytes), e.mode)
                     };
                     (e.name.clone(), meta)
                 })
@@ -1097,10 +1178,34 @@ impl FilesRuntimeApp {
                 "Files — {}",
                 app.current_dir.file_name().and_then(|n| n.to_str()).unwrap_or("/")
             );
-            (segments, rows, app.preview_text.clone(), app.status.clone(), title)
+            (app.current_dir.clone(), segments, rows, app.preview_text.clone(), app.status.clone(), title)
+        };
+        if let Some(slot) = self.tabs.get_mut(self.active_tab) {
+            *slot = cur_dir;
+        }
+        let tab_labels: Vec<String> = self
+            .tabs
+            .iter()
+            .map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("/").to_owned())
+            .collect();
+        let active_tab = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        let sec_rows = if self.split_enabled {
+            read_directory_filtered(&self.secondary_dir, false, false)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|e| (e.name, format_permissions(e.mode)))
+                .collect()
+        } else {
+            Vec::new()
         };
         if let Some(win) = ctx.window_mut(wid) {
             win.set_title(title);
+            if let Some(tn) = self.tabs_node {
+                let _ = win.tree.update::<TabBarComponent, _>(tn, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |tb| {
+                    tb.tabs = tab_labels;
+                    tb.active = active_tab;
+                });
+            }
             if let Some(bc) = self.breadcrumb_node {
                 let _ = win.tree.update::<BreadcrumbComponent, _>(bc, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
                     c.segments = segments;
@@ -1109,6 +1214,12 @@ impl FilesRuntimeApp {
             if let Some(lv) = self.list_node {
                 let _ = win.tree.update::<ListViewComponent, _>(lv, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
                     c.items = rows;
+                });
+            }
+            if let Some(slv) = self.secondary_list_node {
+                win.tree.set_visible(slv, self.split_enabled);
+                let _ = win.tree.update::<ListViewComponent, _>(slv, DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS, |c| {
+                    c.items = sec_rows;
                 });
             }
             if let Some(pc) = self.preview_card {
@@ -1140,13 +1251,18 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         };
         for (id, title, cat, sc) in [
             ("files.open_edit", "Open in DL-Edit", "File", None),
+            ("files.new_tab", "New Tab", "File", Some(Shortcut::ctrl(20, "T"))),
             ("files.new_folder", "New Folder", "File", Some(Shortcut::ctrl(keycode::KEY_N, "N"))),
+            ("files.archive", "Compress (.tar.gz)", "File", None),
+            ("files.extract", "Extract Archive", "File", None),
             ("files.copy", "Copy", "Edit", None),
             ("files.cut", "Cut", "Edit", None),
             ("files.paste", "Paste", "Edit", None),
+            ("files.move_other_pane", "Move to Other Pane", "Edit", None),
             ("files.trash", "Move to Trash", "Edit", None),
             ("files.delete", "Delete", "Edit", None),
             ("files.refresh", "Refresh", "View", Some(Shortcut::ctrl(keycode::KEY_R, "R"))),
+            ("files.toggle_split", "Toggle Split View", "View", None),
             ("files.toggle_hidden", "Toggle Hidden Files", "View", None),
             ("files.sort_size", "Toggle Sort by Size", "View", None),
             ("files.parent", "Parent Directory", "Go", None),
@@ -1236,10 +1352,21 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         }));
 
         if let Some(win) = ctx.window_mut(wid) {
+            let mut tab_bar = TabBarComponent::new(Vec::new(), 0);
+            let sh_tab = std::rc::Rc::clone(&self.shared);
+            let tabs_copy = self.tabs.clone();
+            tab_bar.on_select = Some(Box::new(move |idx| {
+                if let Some(dir) = tabs_copy.get(idx) {
+                    let mut app = sh_tab.borrow_mut();
+                    app.current_dir = dir.clone();
+                    app.reload();
+                }
+            }));
             let _ = mount_root(
                 &mut win.tree,
                 UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
                     .key("files-root")
+                    .child(UiNode::new(tab_bar).key("tabs"))
                     .child(UiNode::new(toolbar).key("toolbar"))
                     .child(
                         UiNode::new(StackComponent::row(8))
@@ -1247,9 +1374,19 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                             .child(UiNode::new(search).key("search").style(LayoutStyle { width: LengthSpec::Fixed(200), ..LayoutStyle::default() })),
                     )
                     .child(
-                        UiNode::new(list)
-                            .key("file_list")
-                            .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                        UiNode::new(StackComponent::row(8))
+                            .style(LayoutStyle { height: LengthSpec::Grow(1.0), ..LayoutStyle::default() })
+                            .child(
+                                UiNode::new(list)
+                                    .key("file_list")
+                                    .style(LayoutStyle { width: LengthSpec::Grow(1.0), height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                            )
+                            .child(
+                                UiNode::new(ListViewComponent::new(Vec::new(), 38))
+                                    .key("secondary_list")
+                                    .visible(false)
+                                    .style(LayoutStyle { width: LengthSpec::Grow(1.0), height: LengthSpec::Grow(1.0), ..LayoutStyle::default() }),
+                            ),
                     )
                     .child(
                         UiNode::new(SurfaceComponent::card())
@@ -1260,8 +1397,10 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                     .child(UiNode::new(DividerComponent::horizontal()))
                     .child(UiNode::new(LabelComponent::muted("Ready")).key("status")),
             );
+            self.tabs_node = win.tree.find_by_key("tabs");
             self.breadcrumb_node = win.tree.find_by_key("breadcrumb");
             self.list_node = win.tree.find_by_key("file_list");
+            self.secondary_list_node = win.tree.find_by_key("secondary_list");
             self.preview_card = win.tree.find_by_key("preview_card");
             self.preview_label = win.tree.find_by_key("preview_label");
             self.status_node = win.tree.find_by_key("status");
@@ -1287,6 +1426,67 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
                 } else {
                     false
                 }
+            }
+            "files.new_tab" => {
+                let dir = self.shared.borrow().current_dir.clone();
+                self.tabs.push(dir);
+                self.active_tab = self.tabs.len() - 1;
+                true
+            }
+            "files.toggle_split" => {
+                self.split_enabled = !self.split_enabled;
+                if self.split_enabled {
+                    self.secondary_dir = self.shared.borrow().current_dir.clone();
+                }
+                true
+            }
+            "files.move_other_pane" => {
+                if !self.split_enabled {
+                    self.shared.borrow_mut().status = "Enable Split View first".into();
+                    return true;
+                }
+                let src = self.shared.borrow().selected.clone();
+                if let Some(src_p) = src {
+                    if let Some(name) = src_p.file_name() {
+                        let dst = self.secondary_dir.join(name);
+                        let res = fs::rename(&src_p, &dst).map_err(|e| format!("move failed: {e}"));
+                        let mut app = self.shared.borrow_mut();
+                        app.status = match res {
+                            Ok(()) => { app.selected = None; app.reload(); format!("Moved to {}", self.secondary_dir.display()) }
+                            Err(e) => e,
+                        };
+                    }
+                }
+                true
+            }
+            "files.archive" => {
+                let sel = self.shared.borrow().selected.clone();
+                if let Some(src) = sel {
+                    let base = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into());
+                    let out = self.shared.borrow().current_dir.join(format!("{base}.tar.gz"));
+                    let res = create_tar_gz(&src, &out);
+                    let mut app = self.shared.borrow_mut();
+                    app.reload();
+                    app.status = match res {
+                        Ok(_) => format!("Created {}.tar.gz", base),
+                        Err(e) => e,
+                    };
+                }
+                true
+            }
+            "files.extract" => {
+                let sel = self.shared.borrow().selected.clone();
+                if let Some(arch) = sel {
+                    let dest = self.shared.borrow().current_dir.clone();
+                    let res = extract_tar_safely(&arch, &dest);
+                    let mut app = self.shared.borrow_mut();
+                    app.reload();
+                    app.status = match res {
+                        Ok(n) => format!("Extracted {n} item(s)"),
+                        Err(e) => e,
+                    };
+                }
+                true
             }
             "files.new_folder" => { let _ = self.shared.borrow_mut().create_new_folder(); true }
             "files.refresh" => { self.shared.borrow_mut().reload(); true }
@@ -1474,6 +1674,22 @@ mod tests {
         }
         assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.new_folder")));
         assert!(root.join("New Folder").is_dir());
+
+        // Tabs, split view, pure-Rust .tar.gz create & safe extraction, permissions formatting.
+        assert_eq!(format_permissions(0o755), "rwxr-xr-x");
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.new_tab")));
+        assert_eq!(h.runtime.app.tabs.len(), 2);
+        assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &dl_kit::runtime::CommandId::new("files.toggle_split")));
+        assert!(h.runtime.app.split_enabled);
+
+        let src_file = root.join("hello.txt");
+        fs::write(&src_file, b"archive payload").unwrap();
+        let archive = root.join("hello.tar.gz");
+        assert_eq!(create_tar_gz(&src_file, &archive).unwrap(), 1);
+        let extract_dir = root.join("out");
+        assert_eq!(extract_tar_safely(&archive, &extract_dir).unwrap(), 1);
+        assert_eq!(fs::read_to_string(extract_dir.join("hello.txt")).unwrap(), "archive payload");
+
         assert!(!h.render().is_empty());
         let _ = fs::remove_dir_all(&root);
     }
