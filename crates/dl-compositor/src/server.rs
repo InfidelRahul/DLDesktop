@@ -174,6 +174,14 @@ impl DlCompositorServer {
         self
     }
 
+    /// Returns a thread-safe handle to the latest live DLKit shell accessibility snapshot
+    /// for host screen readers (Android TalkBack virtual nodes, AT-SPI2).
+    pub fn shell_a11y_handle(
+        &self,
+    ) -> Arc<std::sync::Mutex<Vec<dl_shell::kit_view::ShellA11yNode>>> {
+        Arc::clone(&self.state.shared_a11y)
+    }
+
     pub fn handle(&self) -> CompositorHandle {
         self.handle.clone()
     }

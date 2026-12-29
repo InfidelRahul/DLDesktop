@@ -133,6 +133,8 @@ pub struct DlCompositorState {
     pub wallpaper_revision: u64,
     pub wallpaper_dark: Option<(u32, u32, Vec<u8>)>,
     pub wallpaper_light: Option<(u32, u32, Vec<u8>)>,
+    pub shared_a11y: Arc<std::sync::Mutex<Vec<dl_shell::kit_view::ShellA11yNode>>>,
+    last_a11y_gen: std::sync::atomic::AtomicU64,
     pub should_stop: bool,
     on_event: Option<EventCallback>,
 }
@@ -255,6 +257,8 @@ impl DlCompositorState {
             wallpaper_revision: 0,
             wallpaper_dark: None,
             wallpaper_light: None,
+            shared_a11y: Arc::new(std::sync::Mutex::new(Vec::new())),
+            last_a11y_gen: std::sync::atomic::AtomicU64::new(0),
             should_stop: false,
             on_event,
         })
@@ -298,7 +302,31 @@ impl DlCompositorState {
         )
     }
 
-    /// Renders Top Bar, Dock, and active overlay layers directly from `dl_shell::kit_view`.
+    /// Returns the O(1) structural generation counter for live DLKit shell chrome
+    /// (zero pixel-buffer hashing).
+    pub fn shell_chrome_generation(&self) -> u64 {
+        let running: Vec<(WindowId, String)> = self
+            .wm
+            .all_windows()
+            .into_iter()
+            .map(|w| (w.id, w.app_id.clone()))
+            .collect();
+        let active_ws_idx = self
+            .wm
+            .workspaces()
+            .iter()
+            .position(|ws| ws.id == self.wm.active_workspace())
+            .unwrap_or(0);
+        dl_shell::kit_view::shell_chrome_signature(
+            &self.shell,
+            self.wm.workspaces(),
+            &running,
+            active_ws_idx,
+        )
+    }
+
+    /// Renders Top Bar, Dock, and active overlay layers directly from `dl_shell::kit_view`
+    /// and publishes the matching `ShellA11yNode` snapshot whenever generation changes.
     pub fn build_shell_kit_layers(&self) -> dl_shell::kit_view::ShellKitLayers {
         let running: Vec<(WindowId, String)> = self
             .wm
@@ -312,12 +340,74 @@ impl DlCompositorState {
             .iter()
             .position(|ws| ws.id == self.wm.active_workspace())
             .unwrap_or(0);
-        dl_shell::kit_view::render_shell_kit_layers(
+        let layers = dl_shell::kit_view::render_shell_kit_layers(
             &self.shell,
             self.wm.workspaces(),
             &running,
             active_ws_idx,
-        )
+        );
+        let prev = self.last_a11y_gen.load(std::sync::atomic::Ordering::Relaxed);
+        if layers.generation != prev {
+            let snap = dl_shell::kit_view::build_shell_a11y_snapshot(
+                &self.shell,
+                self.wm.workspaces(),
+                &running,
+                active_ws_idx,
+            );
+            if let Ok(mut guard) = self.shared_a11y.lock() {
+                *guard = snap;
+            }
+            self.last_a11y_gen.store(layers.generation, std::sync::atomic::Ordering::Relaxed);
+        }
+        layers
+    }
+
+    /// Hit-tests pointer/touch taps directly against live DLKit shell overlays
+    /// (`QuickSettings`, `Launcher`, `Overview`, `Notifications`, `SystemMenu`).
+    pub fn dispatch_shell_kit_tap(&mut self, pos: DlPoint) -> bool {
+        if self.shell.mode == dl_shell::ShellMode::Desktop {
+            return false;
+        }
+        let running: Vec<(WindowId, String)> = self
+            .wm
+            .all_windows()
+            .into_iter()
+            .map(|w| (w.id, w.app_id.clone()))
+            .collect();
+        let active_ws_idx = self
+            .wm
+            .workspaces()
+            .iter()
+            .position(|ws| ws.id == self.wm.active_workspace())
+            .unwrap_or(0);
+        let cmds = dl_shell::kit_view::hit_test_shell_kit_commands(
+            &self.shell,
+            self.wm.workspaces(),
+            &running,
+            active_ws_idx,
+            pos,
+        );
+        if cmds.is_empty() {
+            return false;
+        }
+        for cmd in cmds {
+            let _ = self.dispatch_shell_kit_command(&cmd);
+        }
+        true
+    }
+
+    /// Executes the real DLKit shell command associated with accessible `node_id`.
+    pub fn perform_shell_a11y_action(&mut self, node_id: u64) -> bool {
+        let cmd = self
+            .shared_a11y
+            .lock()
+            .ok()
+            .and_then(|nodes| nodes.iter().find(|n| n.id == node_id).and_then(|n| n.command.clone()));
+        let Some(cmd_str) = cmd else {
+            return false;
+        };
+        let cmd_id = dl_kit::runtime::CommandId::new(cmd_str);
+        self.dispatch_shell_kit_command(&cmd_id)
     }
 
     /// Renders active DLKit-backed shell overlays (`QuickSettings`, `Launcher`,
@@ -748,10 +838,14 @@ impl DlCompositorState {
             HostCommand::PointerButton { button, pressed, time_ms } => {
                 let serial = SERIAL_COUNTER.next_serial();
                 if pressed {
+                    let dl_pt = DlPoint { x: self.pointer_pos.x as i32, y: self.pointer_pos.y as i32 };
+                    if self.dispatch_shell_kit_tap(dl_pt) {
+                        return;
+                    }
                     let all = self.wm.all_windows();
                     let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
                     let actions = self.shell.on_pointer_down(
-                        DlPoint { x: self.pointer_pos.x as i32, y: self.pointer_pos.y as i32 },
+                        dl_pt,
                         self.wm.workspaces(),
                         &all,
                         self.wm.active_workspace(),
@@ -831,6 +925,11 @@ impl DlCompositorState {
                 let dl_pt = DlPoint { x: x as i32, y: y as i32 };
                 let _ = self.gesture_arbiter.touch_down(slot, dl_pt, time_ms);
                 if self.grabbed_touch_slot.is_none() {
+                    if self.dispatch_shell_kit_tap(dl_pt) {
+                        self.gesture_arbiter.claim(GestureOwner::ShellChrome);
+                        self.grabbed_touch_slot = Some(slot);
+                        return;
+                    }
                     let all = self.wm.all_windows();
                     let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
                     let actions = self.shell.on_pointer_down(
@@ -1092,6 +1191,9 @@ impl DlCompositorState {
                 }
             }
             HostCommand::FocusWindow(id) => self.focus_window(id),
+            HostCommand::PerformShellA11yAction { node_id } => {
+                let _ = self.perform_shell_a11y_action(node_id);
+            }
             HostCommand::MoveResizeWindow { id, rect } => {
                 let work = self.layout_inputs().work_area();
                 let min = self.wm.window(id).map(|w| w.min_size).unwrap_or(dl_core::Size::new(200, 140));

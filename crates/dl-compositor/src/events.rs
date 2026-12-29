@@ -45,6 +45,8 @@ pub enum HostCommand {
     MaximizeWindow(WindowId),
     RestoreWindow(WindowId),
     CloseWindow(WindowId),
+    /// Triggers the live DLKit shell action matching accessible node `node_id`.
+    PerformShellA11yAction { node_id: u64 },
     /// Signaled by host VSync (`AChoreographer` on Android, vblank on DRM).
     Vsync { timestamp_ms: u32 },
     /// Attach an opaque host native window handle (`EGLNativeWindowType`, etc.).

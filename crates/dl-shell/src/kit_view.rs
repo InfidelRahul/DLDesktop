@@ -260,9 +260,143 @@ pub fn build_shell_tree(
     (tree, root)
 }
 
+/// Lightweight, serializable accessibility snapshot entry for host screen
+/// readers (Android TalkBack virtual nodes, Linux AT-SPI2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellA11yNode {
+    pub id: u64,
+    pub role: String,
+    pub label: String,
+    pub bounds: Rect,
+    pub focused: bool,
+    pub checked: Option<bool>,
+    pub disabled: bool,
+    pub command: Option<String>,
+}
+
+/// Computes an O(1) structural signature for shell chrome generation tracking
+/// (zero pixel-buffer hashing).
+pub fn shell_chrome_signature(
+    shell: &ShellState,
+    workspaces: &[Workspace],
+    running_windows: &[(WindowId, String)],
+    active_workspace_idx: usize,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(&shell.mode).hash(&mut h);
+    (shell.theme_mode == dl_core::ThemeMode::Dark).hash(&mut h);
+    shell.accent_color.as_str().hash(&mut h);
+    shell.output.logical_size.width.hash(&mut h);
+    shell.output.logical_size.height.hash(&mut h);
+    shell.output.scale_120.hash(&mut h);
+    shell.clock_label.hash(&mut h);
+    shell.date_label.hash(&mut h);
+    shell.search_query.hash(&mut h);
+    shell.quick_settings.do_not_disturb.hash(&mut h);
+    shell.quick_settings.power_saver.hash(&mut h);
+    shell.quick_settings.screen_brightness_pct.hash(&mut h);
+    workspaces.len().hash(&mut h);
+    active_workspace_idx.hash(&mut h);
+    shell.dock_pinned.hash(&mut h);
+    running_windows.len().hash(&mut h);
+    for (wid, aid) in running_windows {
+        wid.0.hash(&mut h);
+        aid.hash(&mut h);
+    }
+    shell.notifications().len().hash(&mut h);
+    for n in shell.notifications().iter().take(6) {
+        n.id.hash(&mut h);
+        n.title.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Builds the live shell `ShellA11yNode` snapshot straight from the active
+/// `ComponentTree` for TalkBack / host accessibility bridges.
+pub fn build_shell_a11y_snapshot(
+    shell: &ShellState,
+    workspaces: &[Workspace],
+    running_windows: &[(WindowId, String)],
+    active_workspace_idx: usize,
+) -> Vec<ShellA11yNode> {
+    let logical = shell.output.logical_size;
+    let (mut tree, _) = build_shell_tree(shell, workspaces, running_windows, active_workspace_idx);
+    tree.layout(Size::new(logical.width.max(1), logical.height.max(1)));
+    tree.last_a11y_tree
+        .nodes
+        .iter()
+        .map(|n| {
+            let cmd = infer_shell_command_for_label(&n.label, shell);
+            ShellA11yNode {
+                id: n.id,
+                role: format!("{:?}", n.role),
+                label: n.label.clone(),
+                bounds: n.bounds,
+                focused: n.focused,
+                checked: n.checked,
+                disabled: n.disabled,
+                command: cmd,
+            }
+        })
+        .collect()
+}
+
+fn infer_shell_command_for_label(label: &str, shell: &ShellState) -> Option<String> {
+    match label {
+        "Do Not Disturb" => Some("shell.toggle_dnd".into()),
+        "Power Saver" => Some("shell.toggle_power_saver".into()),
+        "Notifications" => Some("shell.open_notifications".into()),
+        "Overview" => Some("shell.open_overview".into()),
+        "Launcher" => Some("shell.open_launcher".into()),
+        "Quick Settings" => Some("shell.open_quick_settings".into()),
+        "Dismiss All" => Some("shell.dismiss_toasts".into()),
+        "New Workspace" => Some("shell.add_workspace".into()),
+        "Settings" => Some("shell.launch.org.dl.settings.desktop".into()),
+        "About" => Some("shell.launch.org.dl.about.desktop".into()),
+        "Log Out" => Some("shell.power.logout".into()),
+        "Restart" => Some("shell.power.reboot".into()),
+        "Shut Down" => Some("shell.power.poweroff".into()),
+        other => shell
+            .apps
+            .iter()
+            .find(|a| a.name == other)
+            .map(|a| format!("shell.launch.{}", a.desktop_id)),
+    }
+}
+
+/// Dispatches a pointer/touch tap at logical `(x, y)` directly into the active
+/// DLKit shell `ComponentTree` and returns any emitted `CommandId`s.
+pub fn hit_test_shell_kit_commands(
+    shell: &ShellState,
+    workspaces: &[Workspace],
+    running_windows: &[(WindowId, String)],
+    active_workspace_idx: usize,
+    pos: dl_core::Point,
+) -> Vec<CommandId> {
+    let logical = shell.output.logical_size;
+    let (mut tree, _) = build_shell_tree(shell, workspaces, running_windows, active_workspace_idx);
+    tree.layout(Size::new(logical.width.max(1), logical.height.max(1)));
+    let _ = tree.dispatch_event(dl_kit::runtime::UiEvent::PointerDown {
+        pos,
+        button: dl_kit::runtime::PointerButton::Primary,
+        kind: dl_kit::runtime::PointerKind::Mouse,
+        modifiers: dl_kit::runtime::Modifiers::NONE,
+        click_count: 1,
+    });
+    let _ = tree.dispatch_event(dl_kit::runtime::UiEvent::PointerUp {
+        pos,
+        button: dl_kit::runtime::PointerButton::Primary,
+        kind: dl_kit::runtime::PointerKind::Mouse,
+        modifiers: dl_kit::runtime::Modifiers::NONE,
+    });
+    tree.take_commands()
+}
+
 /// Tight RGBA canvases rendered by `dl_shell::kit_view` (`ComponentTree` + `Painter`)
 /// for live compositor composition over `SceneBuilder::build_backdrop_and_windows`.
 pub struct ShellKitLayers {
+    pub generation: u64,
     pub top_bar: (Rect, Canvas),
     pub dock: (Rect, Canvas),
     pub overlay: Option<(Rect, Canvas)>,
@@ -315,7 +449,8 @@ pub fn render_shell_kit_layers(
         _ => (!shell.notifications().is_empty()).then_some("shell-toasts"),
     };
     let overlay = overlay_key.and_then(|k| render_subtree_layer(&mut tree, &theme, k));
-    ShellKitLayers { top_bar, dock, overlay }
+    let generation = shell_chrome_signature(shell, workspaces, running_windows, active_workspace_idx);
+    ShellKitLayers { generation, top_bar, dock, overlay }
 }
 
 /// Renders active DLKit-backed Shell chrome overlay (`QuickSettings`, `Launcher`,
@@ -476,7 +611,19 @@ mod tests {
             shell.mode = mode;
             let layers_m = render_shell_kit_layers(&shell, wm.workspaces(), &[], 0);
             assert!(layers_m.overlay.is_some(), "mode {mode:?} must render live overlay");
+            let sig = shell_chrome_signature(&shell, wm.workspaces(), &[], 0);
+            assert_eq!(layers_m.generation, sig);
         }
+
+        // Snapshot exposes actionable virtual accessibility nodes and real hit-testing works.
+        shell.mode = ShellMode::QuickSettings;
+        let snap = build_shell_a11y_snapshot(&shell, wm.workspaces(), &[], 0);
+        let dnd_node = snap.iter().find(|n| n.label == "Do Not Disturb").expect("DND a11y node");
+        assert_eq!(dnd_node.command.as_deref(), Some("shell.toggle_dnd"));
+        let cx = dnd_node.bounds.x + (dnd_node.bounds.width as i32 / 2);
+        let cy = dnd_node.bounds.y + (dnd_node.bounds.height as i32 / 2);
+        let hit_cmds = hit_test_shell_kit_commands(&shell, wm.workspaces(), &[], 0, dl_core::Point { x: cx, y: cy });
+        assert_eq!(hit_cmds, vec![CommandId::new("shell.toggle_dnd")]);
 
         // `build_backdrop_and_windows` omits duplicated Top Bar / Dock / Launcher chrome.
         let full = crate::scene::SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
