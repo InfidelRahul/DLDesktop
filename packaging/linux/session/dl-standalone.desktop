@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=DLDesktop (Standalone Wayland)
+Comment=Standalone DRM/KMS Wayland desktop session powered by dl-compositor
+Exec=dl-tty-session
+Type=Application
+DesktopNames=DL

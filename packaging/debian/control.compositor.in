@@ -1,0 +1,13 @@
+Package: dl-compositor
+Version: @VERSION@
+Section: x11
+Priority: optional
+Architecture: @ARCH@
+Maintainer: DroidLinux Contributors <noreply@droidlinux.local>
+Depends: libc6 (>= 2.38), libdrm2, libgbm1, libinput10, libseat1, libudev1, libegl1, libgles2, libxkbcommon0, dl-session (>= @VERSION@), dl-fonts (>= @VERSION@), dl-icons
+Recommends: xwayland, mesa-vulkan-drivers
+Description: DLDesktop standalone Wayland compositor (DRM/KMS + Smithay)
+ Installs the standalone dl-compositor Wayland compositor, native TTY launch
+ wrapper (dl-tty-session), and Wayland session entry for conventional Linux
+ systems. Not required inside Android-hosted environments where the host app
+ provides its own Android presenter around the shared compositor crate.

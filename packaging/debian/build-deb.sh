@@ -8,18 +8,19 @@
 #         - target/deb/dl-icons_<icons_ver>_all.deb
 #         - target/deb/dl-desktop-deps_<ver>_all.deb
 #
-#   ./packaging/debian/build-deb.sh [--bin-dir DIR] [--icons-svg-dir DIR] [--arch arm64]
+#   ./packaging/debian/build-deb.sh [--bin-dir DIR] [--icons-svg-dir DIR] [--arch arm64] [--with-compositor]
 #       Builds the modular package suite (refuses Android Bionic `[libc.so]` binaries):
 #         - target/deb/dl-fonts_<ver>_all.deb
 #         - target/deb/dl-icons_<icons_ver>_all.deb
 #         - target/deb/dl-session_<ver>_<arch>.deb
+#         - target/deb/dl-compositor_<ver>_<arch>.deb   (when --with-compositor or binary exists)
 #         - target/deb/dl-files_<ver>_<arch>.deb
 #         - target/deb/dl-terminal_<ver>_<arch>.deb
 #         - target/deb/dl-settings_<ver>_<arch>.deb
 #         - target/deb/dl-monitor_<ver>_<arch>.deb
 #         - target/deb/dl-about_<ver>_<arch>.deb
 #         - target/deb/dl-edit_<ver>_<arch>.deb
-#         - target/deb/dl-desktop_<ver>_all.deb   (metapackage; hard Depends on all above)
+#         - target/deb/dl-desktop_<ver>_all.deb   (metapackage; hard Depends on all apps/session/assets)
 
 set -euo pipefail
 
@@ -28,6 +29,7 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 ICONS_VERSION="$(tr -d '[:space:]' < "$ROOT/crates/dl-ui/assets/icons/VERSION")"
 ARCH="arm64"
 DEPS_ONLY=0
+WITH_COMPOSITOR=0
 BIN_DIR=""
 ICONS_SVG_DIR=""
 OUT_DIR="$ROOT/target/deb"
@@ -35,6 +37,7 @@ OUT_DIR="$ROOT/target/deb"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --deps-only) DEPS_ONLY=1; shift ;;
+        --with-compositor) WITH_COMPOSITOR=1; shift ;;
         --arch) ARCH="${2:?missing --arch value}"; shift 2 ;;
         --bin-dir) BIN_DIR="${2:?missing --bin-dir value}"; shift 2 ;;
         --icons-svg-dir) ICONS_SVG_DIR="${2:?missing --icons-svg-dir value}"; shift 2 ;;
@@ -178,6 +181,20 @@ build_app_pkg() {
     pack_deb "$pkg_root" "$OUT_DIR/${pkg}_${VERSION}_${ARCH}.deb"
 }
 
+build_compositor_pkg() {
+    local comp_bin="$1"
+    verify_linux_elf "$comp_bin"
+    local pkg_root="$STAGE/dl-compositor"
+    mkdir -p "$pkg_root/DEBIAN" "$pkg_root/usr/bin" "$pkg_root/usr/share/wayland-sessions"
+    sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$ARCH/g" \
+        "$ROOT/packaging/debian/control.compositor.in" > "$pkg_root/DEBIAN/control"
+    install -m 0755 "$comp_bin" "$pkg_root/usr/bin/dl-compositor"
+    install -m 0755 "$ROOT/packaging/linux/session/dl-tty-session" "$pkg_root/usr/bin/dl-tty-session"
+    install -m 0644 "$ROOT/packaging/linux/session/dl-standalone.desktop" \
+        "$pkg_root/usr/share/wayland-sessions/dl-standalone.desktop"
+    pack_deb "$pkg_root" "$OUT_DIR/dl-compositor_${VERSION}_${ARCH}.deb"
+}
+
 build_meta_pkg() {
     local pkg_root="$STAGE/dl-desktop"
     mkdir -p "$pkg_root/DEBIAN"
@@ -201,6 +218,11 @@ else
 fi
 
 build_session_pkg "$SESSION_BIN"
+if [[ "$WITH_COMPOSITOR" -eq 1 ]]; then
+    build_compositor_pkg "$APPS_DIR/dl-compositor"
+elif [[ -f "$APPS_DIR/dl-compositor" ]]; then
+    build_compositor_pkg "$APPS_DIR/dl-compositor"
+fi
 build_app_pkg dl-files "$APPS_DIR/dl-files" org.dl.files.desktop \
     "DroidLinux Desktop (dl) file manager" \
     "Standalone Wayland-native Linux filesystem manager for DroidLinux Desktop."
