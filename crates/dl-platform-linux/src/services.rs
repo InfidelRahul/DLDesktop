@@ -587,7 +587,9 @@ pub fn probe_service_capabilities() -> ServiceCapabilities {
         bluetooth: find_in_path("bluetoothctl").is_some(),
         power: has_battery || find_in_path("upower").is_some(),
         audio: find_in_path("wpctl").is_some() || find_in_path("pactl").is_some(),
-        autostart: true,
+        autostart: std::env::var_os("HOME")
+            .is_some_and(|h| std::path::Path::new(&h).join(".config/autostart").is_dir())
+            || std::path::Path::new("/etc/xdg/autostart").is_dir(),
         recent_docs: std::env::var_os("XDG_DATA_HOME").is_some() || std::env::var_os("HOME").is_some(),
         at_spi_bus: at_spi_bus_available(),
     }

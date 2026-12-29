@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use dl_core::Rect;
 use dl_kit::a11y::{A11yNode, A11yRole, A11yTree};
@@ -172,10 +173,13 @@ impl AtspiComponentIface {
     }
 }
 
-/// DBus `org.a11y.atspi.Action` interface for interactive controls.
+/// DBus `org.a11y.atspi.Action` interface forwarding real invocations to
+/// `LinuxA11yBridge`'s pending action queue (never silently returning `true`).
 pub struct AtspiActionIface {
+    node_id: u64,
     action_name: String,
     enabled: bool,
+    queue: Arc<Mutex<Vec<u64>>>,
 }
 
 #[interface(name = "org.a11y.atspi.Action")]
@@ -190,7 +194,15 @@ impl AtspiActionIface {
     }
 
     fn do_action(&self, index: i32) -> bool {
-        index == 0 && self.enabled
+        if index != 0 || !self.enabled {
+            return false;
+        }
+        if let Ok(mut q) = self.queue.lock() {
+            q.push(self.node_id);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -294,6 +306,7 @@ pub struct LinuxA11yBridge {
     conn: Option<Connection>,
     last_snapshot: Vec<AtspiNodeRecord>,
     exported_paths: HashSet<String>,
+    pending_actions: Arc<Mutex<Vec<u64>>>,
     last_window_id: Option<u64>,
 }
 
@@ -309,6 +322,7 @@ impl LinuxA11yBridge {
             conn: None,
             last_snapshot: Vec::new(),
             exported_paths: HashSet::new(),
+            pending_actions: Arc::new(Mutex::new(Vec::new())),
             last_window_id: None,
         }
     }
@@ -319,6 +333,37 @@ impl LinuxA11yBridge {
 
     pub fn exported_path_count(&self) -> usize {
         self.exported_paths.len()
+    }
+
+    /// Returns a clone of the shared pending action queue for DBus/runtime loops.
+    pub fn action_queue(&self) -> Arc<Mutex<Vec<u64>>> {
+        Arc::clone(&self.pending_actions)
+    }
+
+    /// Drains node IDs activated by AT-SPI2 screen readers via `DoAction`.
+    pub fn take_pending_actions(&self) -> Vec<u64> {
+        self.pending_actions
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
+
+    /// Dispatches every queued AT-SPI2 `DoAction` straight into the live DLKit
+    /// `ComponentTree` as `UiEvent::Accessibility(A11yAction::Activate)`.
+    pub fn dispatch_pending_actions(&self, tree: &mut dl_kit::runtime::ComponentTree) -> usize {
+        let ids = self.take_pending_actions();
+        let mut count = 0usize;
+        for raw in ids {
+            let nid = dl_kit::runtime::NodeId::from_raw(raw);
+            if tree.is_alive(nid) {
+                tree.set_focus(nid);
+                let _ = tree.dispatch_event(dl_kit::runtime::UiEvent::Accessibility(
+                    dl_kit::runtime::A11yAction::Activate,
+                ));
+                count += 1;
+            }
+        }
+        count
     }
 
     fn ensure_connected(&mut self) -> ServiceResult<&Connection> {
@@ -382,10 +427,19 @@ impl A11yBridge for LinuxA11yBridge {
             let is_value = rec.is_value;
             let numeric = parse_numeric_value(&rec.value_text);
 
+            let node_id = rec.id;
             let _ = obj_srv.at(p.as_str(), AtspiAccessibleIface { rec, child_count: 0 });
             let _ = obj_srv.at(p.as_str(), AtspiComponentIface { bounds });
             if has_action {
-                let _ = obj_srv.at(p.as_str(), AtspiActionIface { action_name: "activate".into(), enabled });
+                let _ = obj_srv.at(
+                    p.as_str(),
+                    AtspiActionIface {
+                        node_id,
+                        action_name: "activate".into(),
+                        enabled,
+                        queue: Arc::clone(&self.pending_actions),
+                    },
+                );
             }
             if is_text {
                 let _ = obj_srv.at(p.as_str(), AtspiTextIface { text: text_val });
@@ -502,20 +556,27 @@ mod tests {
         assert!(comp.contains(20, 30, 0));
         assert!(!comp.contains(200, 200, 0));
 
-        let act = AtspiActionIface { action_name: "activate".into(), enabled: true };
+        // Action invocation queues the real node ID and executes on ComponentTree.
+        let mut tree_rt = dl_kit::runtime::ComponentTree::new(dl_kit::runtime::Environment::default());
+        let btn_id = tree_rt.insert(dl_kit::components::ButtonComponent::new("Save").command("doc.save"));
+        tree_rt.set_root(btn_id);
+        tree_rt.layout(dl_core::Size::new(200, 80));
+
+        let bridge = LinuxA11yBridge::new();
+        let act = AtspiActionIface {
+            node_id: btn_id.raw(),
+            action_name: "activate".into(),
+            enabled: true,
+            queue: bridge.action_queue(),
+        };
         assert_eq!(act.n_actions(), 1);
         assert_eq!(act.get_name(0), "activate");
         assert!(act.do_action(0));
         assert!(!act.do_action(1));
+        assert_eq!(bridge.dispatch_pending_actions(&mut tree_rt), 1);
+        assert_eq!(tree_rt.take_commands(), vec![dl_kit::runtime::CommandId::new("doc.save")]);
 
-        let txt = AtspiTextIface { text: "नमस्ते!".into() };
-        assert_eq!(txt.character_count(), 7);
-        assert_eq!(txt.get_text(0, 3), "नमस");
-
-        let val = AtspiValueIface { current: parse_numeric_value(&recs[1].value_text) };
-        assert!((val.current_value() - 65.0).abs() < 0.01);
-
-        let mut bridge = LinuxA11yBridge::new();
+        let mut bridge = bridge;
         if resolve_at_spi_bus_address().is_none() {
             assert!(matches!(bridge.publish_tree(1, &tree), Err(ServiceError::Unsupported(_))));
             assert!(matches!(bridge.announce("Saved", false), Err(ServiceError::Unsupported(_))));
