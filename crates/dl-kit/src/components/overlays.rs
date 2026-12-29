@@ -10,6 +10,7 @@ use dl_ui::FontFace;
 
 use crate::a11y::{A11yNode, A11yRole, LiveRegion};
 use crate::icon_system::{IconName, IconVariant};
+use crate::runtime::command::CommandId;
 use crate::overlays::{fuzzy_score, DialogKind, ToastItem};
 use crate::runtime::command::CommandDescriptor;
 use crate::runtime::event::{keycode, EventOutcome, EventPhase, PointerButton, UiEvent};
@@ -397,5 +398,113 @@ impl Component for CommandPaletteComponent {
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
         Some(A11yNode::new(id.raw(), A11yRole::Dialog, "Command Palette", bounds))
+    }
+}
+
+/// Inline validation or error strip rendered beneath form controls.
+pub struct InlineErrorComponent {
+    pub message: String,
+}
+
+impl InlineErrorComponent {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self { message: message.into() }
+    }
+}
+
+impl Component for InlineErrorComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        let h = if self.message.is_empty() { 0 } else { 22 };
+        MeasureResult::new(constraints.max_w, h)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        if self.message.is_empty() { return; }
+        let err = ColorRgba::rgb(235, 87, 87);
+        painter.draw_icon(Rect::new(bounds.x, bounds.y + 3, 14, 14), IconName::Warning, IconVariant::Outline, err);
+        painter.draw_text_vcentered(Rect::new(bounds.x + 20, bounds.y, bounds.width.saturating_sub(20), bounds.height), &self.message, err, FontFace::Sans, env.text_base_px - 1.5);
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        if self.message.is_empty() { return None; }
+        let mut n = A11yNode::new(id.raw(), A11yRole::Alert, &self.message, bounds);
+        n.live = LiveRegion::Assertive;
+        Some(n)
+    }
+}
+
+/// Dismissible informational/warning/error status banner with optional action command.
+pub struct BannerComponent {
+    pub title: String,
+    pub body: String,
+    pub kind: DialogKind,
+    pub dismissed: bool,
+    pub action_label: Option<String>,
+    pub action_command: Option<CommandId>,
+}
+
+impl BannerComponent {
+    pub fn new(kind: DialogKind, title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self { title: title.into(), body: body.into(), kind, dismissed: false, action_label: None, action_command: None }
+    }
+
+    pub fn action(mut self, label: impl Into<String>, cmd: impl Into<CommandId>) -> Self {
+        self.action_label = Some(label.into());
+        self.action_command = Some(cmd.into());
+        self
+    }
+}
+
+impl Component for BannerComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        if self.dismissed { return MeasureResult::new(constraints.max_w, 0); }
+        MeasureResult::new(constraints.max_w, env.min_hit_target().max(48))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        if self.dismissed { return; }
+        let theme = *painter.theme();
+        let tint = match self.kind {
+            DialogKind::Error => ColorRgba::rgb(235, 87, 87),
+            DialogKind::Warning => ColorRgba::rgb(255, 195, 45),
+            _ => theme.tokens.accent,
+        };
+        painter.fill_rounded_rect(bounds, 10.0, tint.with_alpha(38), Some(tint.with_alpha(120)));
+        let text = if self.body.is_empty() { self.title.clone() } else { format!("{} — {}", self.title, self.body) };
+        painter.draw_text_vcentered(Rect::new(bounds.x + 14, bounds.y, bounds.width.saturating_sub(110), bounds.height), &text, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+        if let Some(ref lbl) = self.action_label {
+            painter.draw_text_vcentered(Rect::new(bounds.right() - 96, bounds.y, 64, bounds.height), lbl, tint, FontFace::SansBold, env.text_base_px - 1.0);
+        }
+        painter.draw_icon(Rect::new(bounds.right() - 26, bounds.y + (bounds.height as i32 - 14) / 2, 14, 14), IconName::WindowClose, IconVariant::Outline, theme.tokens.text_secondary);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if self.dismissed || ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        if let UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } = event {
+            if pos.x >= ctx.bounds.right() - 32 {
+                self.dismissed = true;
+                ctx.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                return EventOutcome::StopPropagation;
+            }
+            if let Some(ref cmd) = self.action_command {
+                ctx.emit_command(cmd.clone());
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        if self.dismissed { return None; }
+        let mut n = A11yNode::new(id.raw(), A11yRole::Alert, &self.title, bounds);
+        n.live = LiveRegion::Polite;
+        Some(n)
     }
 }

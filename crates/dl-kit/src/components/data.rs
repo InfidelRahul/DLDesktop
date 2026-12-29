@@ -409,3 +409,125 @@ impl Component for SpinnerComponent {
         Some(n)
     }
 }
+
+/// Centered loading placeholder combining an animated spinner ring with a status label.
+pub struct LoadingStateComponent {
+    pub message: String,
+    pub phase_rad: f32,
+}
+
+impl LoadingStateComponent {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self { message: message.into(), phase_rad: 0.0 }
+    }
+}
+
+impl Component for LoadingStateComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(280).max(constraints.min_w), constraints.min_h.max(96))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let cx = bounds.x + bounds.width as i32 / 2;
+        let cy = bounds.y + bounds.height as i32 / 2 - 12;
+        let center = dl_core::Point { x: cx, y: cy };
+        painter.draw_arc_ring(center, 14.0, 2.5, 0.0, std::f32::consts::TAU, theme.track_off);
+        painter.draw_arc_ring(center, 14.0, 2.5, self.phase_rad, std::f32::consts::PI * 0.9, theme.tokens.accent);
+        painter.draw_text_centered(
+            Rect::new(bounds.x + 12, cy + 20, bounds.width.saturating_sub(24), 24),
+            &self.message,
+            theme.tokens.text_secondary,
+            FontFace::Sans,
+            env.text_base_px,
+        );
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::ProgressBar, &self.message, bounds);
+        n.live = crate::a11y::LiveRegion::Polite;
+        Some(n)
+    }
+}
+
+/// Recoverable error presentation view with icon, message, and optional Retry command.
+pub struct ErrorStateComponent {
+    pub title: String,
+    pub detail: String,
+    pub retry_label: String,
+    pub retry_command: Option<crate::runtime::command::CommandId>,
+    pub on_retry: Option<Box<dyn FnMut()>>,
+}
+
+impl ErrorStateComponent {
+    pub fn new(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            detail: detail.into(),
+            retry_label: "Retry".into(),
+            retry_command: None,
+            on_retry: None,
+        }
+    }
+
+    pub fn retry_command(mut self, cmd: impl Into<crate::runtime::command::CommandId>) -> Self {
+        self.retry_command = Some(cmd.into());
+        self
+    }
+
+    fn retry_rect(&self, bounds: Rect, env: &Environment) -> Rect {
+        let w = 112u32;
+        let h = env.min_hit_target().max(36);
+        Rect::new(bounds.x + (bounds.width as i32 - w as i32) / 2, bounds.y + 84, w, h)
+    }
+}
+
+impl Component for ErrorStateComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(340).max(constraints.min_w), constraints.min_h.max(132))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.card, theme.control_bg, Some(dl_core::ColorRgba::rgba(220, 62, 62, 120)));
+        painter.draw_icon(Rect::new(bounds.x + (bounds.width as i32 - 24) / 2, bounds.y + 12, 24, 24), IconName::Warning, IconVariant::Outline, dl_core::ColorRgba::rgb(235, 87, 87));
+        painter.draw_text_centered(Rect::new(bounds.x + 12, bounds.y + 40, bounds.width.saturating_sub(24), 20), &self.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0);
+        painter.draw_text_centered(Rect::new(bounds.x + 12, bounds.y + 60, bounds.width.saturating_sub(24), 20), &self.detail, theme.tokens.text_secondary, FontFace::Sans, env.text_base_px - 1.0);
+        if self.retry_command.is_some() || self.on_retry.is_some() {
+            let rr = self.retry_rect(bounds, env);
+            let bg = if state.pressed { theme.tokens.accent.scale_brightness(0.84) } else { theme.tokens.accent };
+            painter.fill_rounded_rect(rr, RadiusScale::DEFAULT.control, bg, None);
+            painter.draw_text_centered(rr, &self.retry_label, bg.on_color(), FontFace::SansBold, env.text_base_px);
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let trigger = match event {
+            UiEvent::PointerDown { button: PointerButton::Primary, .. } | UiEvent::TouchDown { .. } => true,
+            UiEvent::KeyDown { keycode, .. } => matches!(*keycode, crate::runtime::event::keycode::ENTER | crate::runtime::event::keycode::SPACE),
+            _ => false,
+        };
+        if trigger && (self.retry_command.is_some() || self.on_retry.is_some()) {
+            if let Some(cmd) = &self.retry_command { ctx.emit_command(cmd.clone()); }
+            if let Some(cb) = &mut self.on_retry { cb(); }
+            ctx.request_repaint();
+            return EventOutcome::StopPropagation;
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Card, format!("Error: {} - {}", self.title, self.detail), bounds);
+        n.live = crate::a11y::LiveRegion::Assertive;
+        n.focused = state.focused;
+        Some(n)
+    }
+}

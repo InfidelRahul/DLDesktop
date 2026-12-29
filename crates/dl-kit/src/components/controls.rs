@@ -1063,6 +1063,219 @@ impl Component for RepeatButtonComponent {
     }
 }
 
+/// Star rating selector supporting pointer, touch, and Left/Right keyboard stepping.
+pub struct RatingControlComponent {
+    pub value: u8,
+    pub max: u8,
+    pub on_change: Option<Box<dyn FnMut(u8)>>,
+}
+
+impl RatingControlComponent {
+    pub fn new(value: u8, max: u8) -> Self {
+        let m = max.max(1);
+        Self { value: value.min(m), max: m, on_change: None }
+    }
+}
+
+impl Component for RatingControlComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let sz = constraints.clamp((self.max as u32) * 28, env.min_hit_target().max(32));
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let theme = *painter.theme();
+        let step = (bounds.width / self.max as u32).max(20) as i32;
+        for i in 0..self.max {
+            let filled = i < self.value;
+            let color = if filled { ColorRgba::rgb(255, 195, 45) } else { theme.tokens.text_tertiary };
+            let r = Rect::new(bounds.x + i as i32 * step + 4, bounds.y + (bounds.height as i32 - 18) / 2, 18, 18);
+            painter.fill_rounded_rect(r, 9.0, color, None);
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let next = match event {
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                let rel = (pos.x - ctx.bounds.x).max(0) as u32;
+                let step = (ctx.bounds.width / self.max as u32).max(1);
+                Some(((rel / step) as u8 + 1).min(self.max))
+            }
+            UiEvent::KeyDown { keycode: keycode::RIGHT, .. } => Some((self.value + 1).min(self.max)),
+            UiEvent::KeyDown { keycode: keycode::LEFT, .. } => Some(self.value.saturating_sub(1)),
+            _ => None,
+        };
+        if let Some(v) = next {
+            if v != self.value {
+                self.value = v;
+                if let Some(cb) = &mut self.on_change { cb(v); }
+                ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+            }
+            return EventOutcome::StopPropagation;
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Slider, format!("Rating {} of {}", self.value, self.max), bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{}/{}", self.value, self.max));
+        Some(n)
+    }
+}
+
+/// Interactive swatch cycling curated Horizon Glass palette colors on click/touch/keyboard.
+pub struct ColorWellComponent {
+    pub label: String,
+    pub selected: usize,
+    pub palette: Vec<ColorRgba>,
+    pub on_change: Option<Box<dyn FnMut(ColorRgba)>>,
+}
+
+impl ColorWellComponent {
+    pub fn new(label: impl Into<String>, palette: Vec<ColorRgba>) -> Self {
+        Self { label: label.into(), selected: 0, palette, on_change: None }
+    }
+
+    pub fn current(&self) -> ColorRgba {
+        self.palette.get(self.selected).copied().unwrap_or(ColorRgba::rgb(10, 132, 255))
+    }
+}
+
+impl Component for ColorWellComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(160).max(48), env.min_hit_target().max(34))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let sw = Rect::new(bounds.x, bounds.y + (bounds.height as i32 - 24) / 2, 32, 24);
+        painter.fill_rounded_rect(sw, 6.0, self.current(), Some(theme.divider));
+        painter.draw_text_vcentered(Rect::new(bounds.x + 40, bounds.y, bounds.width.saturating_sub(40), bounds.height), &self.label, theme.tokens.text_primary, FontFace::Sans, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target || self.palette.is_empty() { return EventOutcome::Ignored; }
+        let step = match event {
+            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } | UiEvent::KeyDown { keycode: keycode::ENTER, .. } | UiEvent::KeyDown { keycode: keycode::SPACE, .. } => true,
+            _ => false,
+        };
+        if step {
+            self.selected = (self.selected + 1) % self.palette.len();
+            let c = self.current();
+            if let Some(cb) = &mut self.on_change { cb(c); }
+            ctx.request_repaint();
+            return EventOutcome::StopPropagation;
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Button, &self.label, bounds);
+        n.focused = state.focused;
+        let c = self.current();
+        n.value_text = Some(format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b));
+        Some(n)
+    }
+}
+
+/// Interactive `YYYY-MM-DD` date stepper backed by `crate::inputs::DateValue`.
+pub struct DatePickerComponent {
+    pub value: crate::inputs::DateValue,
+}
+
+impl Component for DatePickerComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(180).max(120), env.min_hit_target().max(36))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, theme.control_bg, Some(theme.divider));
+        let txt = format!("{:04}-{:02}-{:02}", self.value.year, self.value.month, self.value.day);
+        painter.draw_text_centered(bounds, &txt, theme.tokens.text_primary, FontFace::Mono, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let delta = match event {
+            UiEvent::KeyDown { keycode: keycode::UP | keycode::RIGHT, .. } => 1i32,
+            UiEvent::KeyDown { keycode: keycode::DOWN | keycode::LEFT, .. } => -1i32,
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 { -1 } else { 1 }
+            }
+            _ => return EventOutcome::Ignored,
+        };
+        self.value.day = (self.value.day as i32 + delta).clamp(1, 31) as u8;
+        ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        EventOutcome::StopPropagation
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::TextInput, "Date", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{:04}-{:02}-{:02}", self.value.year, self.value.month, self.value.day));
+        Some(n)
+    }
+}
+
+/// Interactive `HH:MM` time stepper backed by `crate::inputs::TimeValue`.
+pub struct TimePickerComponent {
+    pub value: crate::inputs::TimeValue,
+}
+
+impl Component for TimePickerComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], env: &Environment) -> MeasureResult {
+        MeasureResult::new(constraints.max_w.min(130).max(90), env.min_hit_target().max(36))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, theme.control_bg, Some(theme.divider));
+        let txt = format!("{:02}:{:02}", self.value.hour, self.value.minute);
+        painter.draw_text_centered(bounds, &txt, theme.tokens.text_primary, FontFace::Mono, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let delta = match event {
+            UiEvent::KeyDown { keycode: keycode::UP | keycode::RIGHT, .. } => 1i32,
+            UiEvent::KeyDown { keycode: keycode::DOWN | keycode::LEFT, .. } => -1i32,
+            UiEvent::PointerDown { pos, .. } | UiEvent::TouchDown { pos, .. } => {
+                if pos.x < ctx.bounds.x + ctx.bounds.width as i32 / 2 { -1 } else { 1 }
+            }
+            _ => return EventOutcome::Ignored,
+        };
+        self.value.minute = (self.value.minute as i32 + delta).rem_euclid(60) as u8;
+        ctx.dirty.insert(crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+        EventOutcome::StopPropagation
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::TextInput, "Time", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(format!("{:02}:{:02}", self.value.hour, self.value.minute));
+        Some(n)
+    }
+}
+
 /// Ensures unused imports warning doesn't trigger if Point is used in tests.
 #[allow(dead_code)]
 fn _point_check(_p: Point) {}

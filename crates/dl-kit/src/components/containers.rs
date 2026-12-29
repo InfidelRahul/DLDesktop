@@ -581,3 +581,144 @@ impl Component for DividerComponent {
         painter.fill_rect(bounds, painter.theme().divider);
     }
 }
+
+/// Layered Z-stack container overlapping all children inside the same bounds.
+pub struct ZStackComponent {
+    pub padding: InsetsPx,
+}
+
+impl Default for ZStackComponent {
+    fn default() -> Self { Self { padding: InsetsPx::ZERO } }
+}
+
+impl Component for ZStackComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, children: &[MeasureResult], _: &Environment) -> MeasureResult {
+        let w = children.iter().map(|c| c.size.width).max().unwrap_or(0) + self.padding.left + self.padding.right;
+        let h = children.iter().map(|c| c.size.height).max().unwrap_or(0) + self.padding.top + self.padding.bottom;
+        let sz = constraints.clamp(w, h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
+        vec![self.padding.apply(bounds); children.len()]
+    }
+}
+
+/// Collapsible disclosure section toggling child visibility via pointer, touch, or keyboard.
+pub struct DisclosureComponent {
+    pub title: String,
+    pub expanded: bool,
+}
+
+impl DisclosureComponent {
+    pub fn new(title: impl Into<String>, expanded: bool) -> Self {
+        Self { title: title.into(), expanded }
+    }
+}
+
+impl Component for DisclosureComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+    fn focus_policy(&self) -> FocusPolicy { FocusPolicy::PointerAndKeyboard }
+
+    fn measure(&mut self, constraints: LayoutConstraints, children: &[MeasureResult], env: &Environment) -> MeasureResult {
+        let hdr = env.min_hit_target().max(34);
+        let body_h = if self.expanded { children.iter().map(|c| c.size.height).sum::<u32>() + 8 } else { 0 };
+        let sz = constraints.clamp(constraints.max_w, hdr + body_h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], env: &Environment) -> Vec<Rect> {
+        let hdr = env.min_hit_target().max(34) as i32;
+        if !self.expanded {
+            return vec![Rect::new(bounds.x, bounds.y + hdr, 0, 0); children.len()];
+        }
+        let mut y = bounds.y + hdr + 4;
+        children
+            .iter()
+            .map(|c| {
+                let r = Rect::new(bounds.x + 12, y, bounds.width.saturating_sub(24), c.size.height);
+                y += c.size.height as i32;
+                r
+            })
+            .collect()
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        let hdr_h = env.min_hit_target().max(34);
+        let hdr = Rect::new(bounds.x, bounds.y, bounds.width, hdr_h);
+        let bg = if state.hovered || state.pressed { theme.control_hover } else { theme.control_bg };
+        painter.fill_rounded_rect(hdr, 8.0, bg, Some(theme.divider));
+        let icon = if self.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+        painter.draw_icon(Rect::new(hdr.x + 10, hdr.y + (hdr_h as i32 - 14) / 2, 14, 14), icon, IconVariant::Outline, theme.tokens.text_secondary);
+        painter.draw_text_vcentered(Rect::new(hdr.x + 30, hdr.y, hdr.width.saturating_sub(38), hdr_h), &self.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px);
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
+        let hdr_h = ctx.env.min_hit_target().max(34) as i32;
+        let toggle = match event {
+            UiEvent::PointerDown { pos, button: PointerButton::Primary, .. } | UiEvent::TouchDown { pos, .. } => pos.y <= ctx.bounds.y + hdr_h,
+            UiEvent::KeyDown { keycode, .. } => matches!(*keycode, crate::runtime::event::keycode::ENTER | crate::runtime::event::keycode::SPACE),
+            _ => false,
+        };
+        if toggle {
+            self.expanded = !self.expanded;
+            ctx.dirty.insert(crate::runtime::tree::DirtyFlags::LAYOUT | crate::runtime::tree::DirtyFlags::PAINT | crate::runtime::tree::DirtyFlags::SEMANTICS);
+            return EventOutcome::StopPropagation;
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::Button, &self.title, bounds);
+        n.value_text = Some(if self.expanded { "expanded" } else { "collapsed" }.into());
+        n.focused = state.focused;
+        Some(n)
+    }
+}
+
+/// Property-inspector sidebar container presenting grouped property sections and rows.
+pub struct InspectorPanelComponent {
+    pub title: String,
+    pub rows: Vec<(String, String)>,
+}
+
+impl InspectorPanelComponent {
+    pub fn new(title: impl Into<String>, rows: Vec<(String, String)>) -> Self {
+        Self { title: title.into(), rows }
+    }
+}
+
+impl Component for InspectorPanelComponent {
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+
+    fn measure(&mut self, constraints: LayoutConstraints, _: &[MeasureResult], _: &Environment) -> MeasureResult {
+        let h = 40 + (self.rows.len() as u32) * 30;
+        let sz = constraints.clamp(constraints.max_w.min(280), h);
+        MeasureResult::new(sz.width, sz.height)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, env: &Environment) {
+        let theme = *painter.theme();
+        painter.draw_material(bounds, RadiusScale::DEFAULT.panel, MaterialClass::Frosted, ElevationToken::LOW);
+        painter.draw_text(bounds.x + 14, bounds.y + 10, &self.title, theme.tokens.text_primary, FontFace::SansBold, env.text_base_px + 1.0, Some(bounds.width.saturating_sub(28)));
+        painter.fill_rect(Rect::new(bounds.x + 10, bounds.y + 34, bounds.width.saturating_sub(20), 1), theme.divider);
+        for (i, (k, v)) in self.rows.iter().enumerate() {
+            let y = bounds.y + 42 + i as i32 * 30;
+            if y + 24 > bounds.bottom() { break; }
+            let kw = (bounds.width * 42 / 100).max(60);
+            painter.draw_text_vcentered(Rect::new(bounds.x + 14, y, kw, 24), k, theme.tokens.text_secondary, FontFace::Sans, env.text_base_px - 1.0);
+            painter.draw_text_vcentered(Rect::new(bounds.x + 18 + kw as i32, y, bounds.width.saturating_sub(kw + 30), 24), v, theme.tokens.text_primary, FontFace::Mono, env.text_base_px - 1.5);
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(id.raw(), A11yRole::Card, &self.title, bounds))
+    }
+}
