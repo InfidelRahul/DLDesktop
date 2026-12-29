@@ -195,12 +195,56 @@ impl PieceTableBuffer {
         out
     }
 
+    /// Returns a UTF-8 slice for `start..end` by walking only overlapping pieces
+    /// (zero whole-document flattening).
+    pub fn slice_byte_range(&self, start: usize, end: usize) -> String {
+        let s = start.min(self.cached_len);
+        let e = end.min(self.cached_len);
+        if s >= e {
+            return String::new();
+        }
+        let mut out = String::with_capacity(e - s);
+        let mut cur = 0usize;
+        for p in &self.pieces {
+            let p_start = cur;
+            let p_end = cur + p.len;
+            cur = p_end;
+            if p_end <= s {
+                continue;
+            }
+            if p_start >= e {
+                break;
+            }
+            let lo = s.saturating_sub(p_start);
+            let hi = (e - p_start).min(p.len);
+            let ps = self.piece_slice(*p);
+            out.push_str(&ps[lo..hi]);
+        }
+        out
+    }
+
+    fn clamp_piece_char_boundary(&self, byte_pos: usize) -> usize {
+        let clamped = byte_pos.min(self.cached_len);
+        let mut cur = 0usize;
+        for p in &self.pieces {
+            let p_start = cur;
+            let p_end = cur + p.len;
+            cur = p_end;
+            if clamped >= p_start && clamped < p_end {
+                let ps = self.piece_slice(*p);
+                let rel = clamp_char_boundary(ps, clamped - p_start);
+                return p_start + rel;
+            }
+        }
+        self.cached_len
+    }
+
     pub fn insert(&mut self, byte_pos: usize, text: &str) {
         let sanitized = text.replace("\r\n", "\n").replace('\r', "\n");
         if sanitized.is_empty() {
             return;
         }
-        let pos = clamp_char_boundary(&self.to_string_raw(), byte_pos);
+        let pos = self.clamp_piece_char_boundary(byte_pos);
         self.push_undo();
         let add_start = self.add.len();
         self.add.push_str(&sanitized);
@@ -212,13 +256,8 @@ impl PieceTableBuffer {
     }
 
     pub fn delete(&mut self, start_byte: usize, end_byte: usize) {
-        let (s, e) = (start_byte.min(self.cached_len), end_byte.min(self.cached_len));
-        if s >= e {
-            return;
-        }
-        let full = self.to_string_raw();
-        let s = clamp_char_boundary(&full, s);
-        let e = clamp_char_boundary(&full, e);
+        let s = self.clamp_piece_char_boundary(start_byte);
+        let e = self.clamp_piece_char_boundary(end_byte);
         if s >= e {
             return;
         }
@@ -259,34 +298,44 @@ impl PieceTableBuffer {
 
     pub fn line_text(&mut self, line_idx: usize) -> String {
         self.ensure_lines();
-        let full = self.to_string_raw();
         let Some(&start) = self.line_starts.get(line_idx) else { return String::new() };
         let end = self
             .line_starts
             .get(line_idx + 1)
             .map(|&n| n.saturating_sub(1))
-            .unwrap_or(full.len());
-        full[start.min(full.len())..end.min(full.len())].to_owned()
+            .unwrap_or(self.cached_len);
+        self.slice_byte_range(start, end)
     }
 
-    /// Slices only visible lines (`start_line..end_line`) for fast large-file viewport rendering.
+    /// Slices only visible lines (`start_line..end_line`) via piece-range extraction
+    /// without flattening the entire document.
     pub fn slice_lines(&mut self, start_line: usize, end_line: usize) -> Vec<(usize, String)> {
         self.ensure_lines();
-        let full = self.to_string_raw();
         let hi = end_line.min(self.line_starts.len());
         let lo = start_line.min(hi);
         let mut out = Vec::with_capacity(hi - lo);
         for i in lo..hi {
-            let s = self.line_starts[i].min(full.len());
+            let s = self.line_starts[i];
             let e = self
                 .line_starts
                 .get(i + 1)
                 .map(|&n| n.saturating_sub(1))
-                .unwrap_or(full.len())
-                .min(full.len());
-            out.push((i, full[s..e].to_owned()));
+                .unwrap_or(self.cached_len);
+            out.push((i, self.slice_byte_range(s, e)));
         }
         out
+    }
+
+    /// Returns `(start_byte, end_byte)` for a given line without copying text.
+    pub fn line_byte_bounds(&mut self, line_idx: usize) -> Option<(usize, usize)> {
+        self.ensure_lines();
+        let &start = self.line_starts.get(line_idx)?;
+        let end = self
+            .line_starts
+            .get(line_idx + 1)
+            .map(|&n| n.saturating_sub(1))
+            .unwrap_or(self.cached_len);
+        Some((start, end))
     }
 
     pub fn byte_to_line_col(&mut self, byte_pos: usize) -> (usize, usize) {
@@ -312,23 +361,60 @@ impl PieceTableBuffer {
         (start + col).min(end)
     }
 
+    /// Unicode-safe search returning exact byte ranges in the **original** UTF-8
+    /// document (never indexes the original buffer with lowercased byte offsets!).
     pub fn find_all(&self, needle: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
         if needle.is_empty() {
             return Vec::new();
         }
         let full = self.to_string_raw();
-        let (hay, pat) = if case_sensitive {
-            (full, needle.to_owned())
-        } else {
-            (full.to_lowercase(), needle.to_lowercase())
-        };
         let mut hits = Vec::new();
+        if case_sensitive {
+            let mut off = 0usize;
+            while let Some(idx) = full[off..].find(needle) {
+                let start = off + idx;
+                let end = start + needle.len();
+                hits.push((start, end));
+                off = end.max(start + 1);
+            }
+            return hits;
+        }
+        // Build folded string alongside exact original UTF-8 byte spans per folded char.
+        let pat: String = needle.chars().flat_map(char::to_lowercase).collect();
+        if pat.is_empty() {
+            return hits;
+        }
+        let mut folded = String::with_capacity(full.len());
+        let mut folded_starts: Vec<usize> = Vec::with_capacity(full.len());
+        let mut folded_ends: Vec<usize> = Vec::with_capacity(full.len());
+        for (orig_start, ch) in full.char_indices() {
+            let orig_end = orig_start + ch.len_utf8();
+            for lc in ch.to_lowercase() {
+                let mut buf = [0u8; 4];
+                let enc = lc.encode_utf8(&mut buf);
+                for _ in 0..enc.len() {
+                    folded_starts.push(orig_start);
+                    folded_ends.push(orig_end);
+                }
+                folded.push_str(enc);
+            }
+        }
         let mut off = 0usize;
-        while let Some(idx) = hay[off..].find(&pat) {
-            let start = off + idx;
-            let end = start + pat.len();
-            hits.push((start, end));
-            off = end.max(start + 1);
+        while off < folded.len() {
+            let Some(idx) = folded[off..].find(&pat) else { break };
+            let f_start = off + idx;
+            let f_end = f_start + pat.len();
+            if f_end > 0 && f_end <= folded_ends.len() {
+                let orig_s = folded_starts[f_start];
+                let orig_e = folded_ends[f_end - 1];
+                if orig_e > orig_s && full.is_char_boundary(orig_s) && full.is_char_boundary(orig_e) {
+                    hits.push((orig_s, orig_e));
+                }
+            }
+            off = f_end.max(f_start + 1);
+            while off < folded.len() && !folded.is_char_boundary(off) {
+                off += 1;
+            }
         }
         hits
     }
@@ -542,6 +628,74 @@ pub fn prev_grapheme_boundary(text: &str, byte_pos: usize) -> usize {
     prev
 }
 
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// Moves backward to the start of the previous word.
+pub fn prev_word_boundary(text: &str, byte_pos: usize) -> usize {
+    let mut pos = clamp_char_boundary(text, byte_pos);
+    while pos > 0 {
+        let prev = prev_grapheme_boundary(text, pos);
+        let ch = text[prev..pos].chars().next().unwrap_or(' ');
+        if is_word_char(ch) {
+            break;
+        }
+        pos = prev;
+    }
+    while pos > 0 {
+        let prev = prev_grapheme_boundary(text, pos);
+        let ch = text[prev..pos].chars().next().unwrap_or(' ');
+        if !is_word_char(ch) {
+            break;
+        }
+        pos = prev;
+    }
+    pos
+}
+
+/// Moves forward to the end of the next word.
+pub fn next_word_boundary(text: &str, byte_pos: usize) -> usize {
+    let mut pos = clamp_char_boundary(text, byte_pos);
+    while pos < text.len() {
+        let next = next_grapheme_boundary(text, pos);
+        let ch = text[pos..next].chars().next().unwrap_or(' ');
+        if is_word_char(ch) {
+            break;
+        }
+        pos = next;
+    }
+    while pos < text.len() {
+        let next = next_grapheme_boundary(text, pos);
+        let ch = text[pos..next].chars().next().unwrap_or(' ');
+        if !is_word_char(ch) {
+            break;
+        }
+        pos = next;
+    }
+    pos
+}
+
+/// Returns `(start, end)` UTF-8 byte range of the word containing `byte_pos`.
+pub fn word_range_at(text: &str, byte_pos: usize) -> (usize, usize) {
+    let pos = clamp_char_boundary(text, byte_pos);
+    let mut s = pos;
+    let mut e = pos;
+    while s > 0 {
+        let prev = prev_grapheme_boundary(text, s);
+        let ch = text[prev..s].chars().next().unwrap_or(' ');
+        if !is_word_char(ch) { break; }
+        s = prev;
+    }
+    while e < text.len() {
+        let next = next_grapheme_boundary(text, e);
+        let ch = text[e..next].chars().next().unwrap_or(' ');
+        if !is_word_char(ch) { break; }
+        e = next;
+    }
+    (s, e)
+}
+
 /// Wraps a single paragraph into visual lines of at most `max_cols` characters.
 pub fn wrap_line(line: &str, max_cols: usize) -> Vec<String> {
     if max_cols == 0 || line.chars().count() <= max_cols {
@@ -609,5 +763,28 @@ mod tests {
         assert_eq!(lbuf.encoding, TextEncoding::Latin1);
         assert_eq!(lbuf.to_bytes().unwrap(), latin_bytes);
         assert_eq!(wrap_line("hello world from dldesktop", 12).len(), 3);
+    }
+
+    #[test]
+    fn unicode_case_insensitive_search_preserves_original_byte_offsets() {
+        // 'İ' (U+0130, 2 UTF-8 bytes) lowercases to "i\u{0307}" (3 bytes),
+        // 'K' (Kelvin sign, 3 bytes) lowercases to 'k' (1 byte).
+        let text = "İSTANBUL Kelvin beta";
+        let mut buf = PieceTableBuffer::new(text);
+        let hits_kelvin = buf.find_all("kelvin", false);
+        assert_eq!(hits_kelvin.len(), 1);
+        assert_eq!(&text[hits_kelvin[0].0..hits_kelvin[0].1], "Kelvin");
+
+        let hits_beta = buf.find_all("BETA", false);
+        assert_eq!(hits_beta.len(), 1);
+        assert_eq!(&text[hits_beta[0].0..hits_beta[0].1], "beta");
+
+        assert_eq!(buf.replace_all("beta", "gamma", false), 1);
+        assert_eq!(buf.to_string_raw(), "İSTANBUL Kelvin gamma");
+
+        let w = word_range_at("hello world_2!", 8);
+        assert_eq!(&"hello world_2!"[w.0..w.1], "world_2");
+        assert_eq!(prev_word_boundary("hello world_2", 13), 6);
+        assert_eq!(next_word_boundary("hello world_2", 0), 5);
     }
 }

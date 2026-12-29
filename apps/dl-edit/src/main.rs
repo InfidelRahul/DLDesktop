@@ -204,16 +204,81 @@ impl EditorTab {
 
     pub fn move_left(&mut self, extend: bool) {
         let raw = self.buffer.to_string_raw();
-        if extend && self.anchor_byte.is_none() { self.anchor_byte = Some(self.cursor_byte); }
-        else if !extend { self.anchor_byte = None; }
+        self.apply_selection_extend(extend);
         self.cursor_byte = prev_grapheme_boundary(&raw, self.cursor_byte);
     }
 
     pub fn move_right(&mut self, extend: bool) {
         let raw = self.buffer.to_string_raw();
-        if extend && self.anchor_byte.is_none() { self.anchor_byte = Some(self.cursor_byte); }
-        else if !extend { self.anchor_byte = None; }
+        self.apply_selection_extend(extend);
         self.cursor_byte = next_grapheme_boundary(&raw, self.cursor_byte);
+    }
+
+    pub fn move_word_left(&mut self, extend: bool) {
+        let raw = self.buffer.to_string_raw();
+        self.apply_selection_extend(extend);
+        self.cursor_byte = prev_word_boundary(&raw, self.cursor_byte);
+    }
+
+    pub fn move_word_right(&mut self, extend: bool) {
+        let raw = self.buffer.to_string_raw();
+        self.apply_selection_extend(extend);
+        self.cursor_byte = next_word_boundary(&raw, self.cursor_byte);
+    }
+
+    pub fn move_line_home(&mut self, extend: bool) {
+        self.apply_selection_extend(extend);
+        let (ln, _) = self.buffer.byte_to_line_col(self.cursor_byte);
+        self.cursor_byte = self.buffer.line_col_to_byte(ln, 0);
+    }
+
+    pub fn move_line_end(&mut self, extend: bool) {
+        self.apply_selection_extend(extend);
+        let (ln, _) = self.buffer.byte_to_line_col(self.cursor_byte);
+        if let Some((_, end)) = self.buffer.line_byte_bounds(ln) {
+            self.cursor_byte = end;
+        }
+    }
+
+    pub fn move_vertical(&mut self, delta_lines: isize, extend: bool) {
+        self.apply_selection_extend(extend);
+        let (ln, col) = self.buffer.byte_to_line_col(self.cursor_byte);
+        let max_ln = self.buffer.line_count().saturating_sub(1);
+        let target_ln = (ln as isize + delta_lines).clamp(0, max_ln as isize) as usize;
+        self.cursor_byte = self.buffer.line_col_to_byte(target_ln, col);
+    }
+
+    pub fn select_word_at(&mut self, byte_pos: usize) {
+        let raw = self.buffer.to_string_raw();
+        let (s, e) = word_range_at(&raw, byte_pos);
+        self.anchor_byte = Some(s);
+        self.cursor_byte = e;
+    }
+
+    pub fn point_to_byte(&mut self, pos: dl_core::Point, bounds: Rect, font_px: f32, show_line_numbers: bool) -> usize {
+        let gutter_w = if show_line_numbers { 46 } else { 0 };
+        let line_h = (font_px * 1.5).round().max(18.0) as i32;
+        let rel_row = ((pos.y - (bounds.y + 8)).max(0) / line_h) as usize;
+        let max_ln = self.buffer.line_count().saturating_sub(1);
+        let target_ln = (self.scroll_line + rel_row).min(max_ln);
+        let char_w = (font_px * 0.62).max(5.0);
+        let rel_x = (pos.x - (bounds.x + gutter_w + 12)).max(0) as f32;
+        let approx_col = (rel_x / char_w).round() as usize;
+        let line_txt = self.buffer.line_text(target_ln);
+        let mut byte_col = 0usize;
+        for (i, ch) in line_txt.chars().enumerate() {
+            if i >= approx_col { break; }
+            byte_col += ch.len_utf8();
+        }
+        self.buffer.line_col_to_byte(target_ln, byte_col)
+    }
+
+    fn apply_selection_extend(&mut self, extend: bool) {
+        if extend && self.anchor_byte.is_none() {
+            self.anchor_byte = Some(self.cursor_byte);
+        } else if !extend {
+            self.anchor_byte = None;
+        }
     }
 }
 
@@ -233,6 +298,8 @@ pub struct EditorSharedState {
     pub status: String,
     pub recovery_dir: PathBuf,
     pub confirm_close_idx: Option<usize>,
+    pub dragging_selection: bool,
+    pub context_menu_pos: Option<dl_core::Point>,
 }
 
 impl Default for EditorSharedState {
@@ -259,11 +326,45 @@ impl Default for EditorSharedState {
             status: "Ready".into(),
             recovery_dir,
             confirm_close_idx: None,
+            dragging_selection: false,
+            context_menu_pos: None,
         }
     }
 }
 
 impl EditorSharedState {
+    /// Restores any pending autosave crash-recovery drafts from `recovery_dir`.
+    pub fn restore_recovery_drafts(&mut self) -> usize {
+        let drafts = list_recovery_snapshots(&self.recovery_dir);
+        let mut restored = 0usize;
+        for (key, bytes) in drafts {
+            let id = self.next_id;
+            self.next_id += 1;
+            let tab = EditorTab {
+                id,
+                path: None,
+                title: format!("Recovered-{key}.txt"),
+                buffer: PieceTableBuffer::from_bytes(&bytes),
+                language: SyntaxLanguage::Plain,
+                cursor_byte: 0,
+                anchor_byte: None,
+                scroll_line: 0,
+                disk_mtime: None,
+                external_conflict: false,
+            };
+            if self.tabs.len() == 1 && self.tabs[0].path.is_none() && self.tabs[0].buffer.is_empty() {
+                self.tabs[0] = tab;
+            } else {
+                self.tabs.push(tab);
+            }
+            self.active = self.tabs.len() - 1;
+            restored += 1;
+        }
+        if restored > 0 {
+            self.status = format!("Restored {restored} recovery draft(s)");
+        }
+        restored
+    }
     pub fn current(&self) -> &EditorTab {
         &self.tabs[self.active.min(self.tabs.len() - 1)]
     }
@@ -434,9 +535,60 @@ impl Component for EditorViewportComponent {
         if ctx.phase != EventPhase::Target { return EventOutcome::Ignored; }
         let mut st = self.shared.borrow_mut();
         match event {
-            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } => {
+            UiEvent::PointerDown { pos, button: PointerButton::Secondary, .. } => {
                 ctx.request_focus = Some(ctx.node);
-                EventOutcome::Handled
+                st.context_menu_pos = Some(*pos);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerDown { pos, button: PointerButton::Primary, click_count, modifiers, .. } => {
+                ctx.request_focus = Some(ctx.node);
+                st.context_menu_pos = None;
+                let (font_px, show_nums) = (st.font_px, st.show_line_numbers);
+                let byte_pos = st.current_mut().point_to_byte(*pos, ctx.bounds, font_px, show_nums);
+                if *click_count >= 2 {
+                    st.current_mut().select_word_at(byte_pos);
+                    st.dragging_selection = false;
+                } else {
+                    let tab = st.current_mut();
+                    tab.apply_selection_extend(modifiers.shift);
+                    tab.cursor_byte = byte_pos;
+                    st.dragging_selection = true;
+                    ctx.capture_pointer = true;
+                }
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerMove { pos, .. } if st.dragging_selection => {
+                let (font_px, show_nums) = (st.font_px, st.show_line_numbers);
+                let byte_pos = st.current_mut().point_to_byte(*pos, ctx.bounds, font_px, show_nums);
+                let tab = st.current_mut();
+                if tab.anchor_byte.is_none() {
+                    tab.anchor_byte = Some(tab.cursor_byte);
+                }
+                tab.cursor_byte = byte_pos;
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. } => {
+                if st.dragging_selection {
+                    st.dragging_selection = false;
+                    ctx.release_pointer = true;
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::TouchDown { pos, .. } => {
+                ctx.request_focus = Some(ctx.node);
+                st.context_menu_pos = None;
+                let (font_px, show_nums) = (st.font_px, st.show_line_numbers);
+                let byte_pos = st.current_mut().point_to_byte(*pos, ctx.bounds, font_px, show_nums);
+                let tab = st.current_mut();
+                tab.anchor_byte = None;
+                tab.cursor_byte = byte_pos;
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
             }
             UiEvent::Scroll { dy, .. } => {
                 let tab = st.current_mut();
@@ -480,6 +632,16 @@ impl Component for EditorViewportComponent {
                             ctx.request_repaint();
                             return EventOutcome::StopPropagation;
                         }
+                        keycode::LEFT => {
+                            st.current_mut().move_word_left(modifiers.shift);
+                            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                            return EventOutcome::StopPropagation;
+                        }
+                        keycode::RIGHT => {
+                            st.current_mut().move_word_right(modifiers.shift);
+                            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                            return EventOutcome::StopPropagation;
+                        }
                         _ => return EventOutcome::Ignored,
                     }
                 }
@@ -489,6 +651,12 @@ impl Component for EditorViewportComponent {
                     keycode::DELETE => st.current_mut().delete_forward(),
                     keycode::LEFT => st.current_mut().move_left(modifiers.shift),
                     keycode::RIGHT => st.current_mut().move_right(modifiers.shift),
+                    keycode::UP => st.current_mut().move_vertical(-1, modifiers.shift),
+                    keycode::DOWN => st.current_mut().move_vertical(1, modifiers.shift),
+                    keycode::HOME => st.current_mut().move_line_home(modifiers.shift),
+                    keycode::END => st.current_mut().move_line_end(modifiers.shift),
+                    keycode::PAGE_UP => st.current_mut().move_vertical(-15, modifiers.shift),
+                    keycode::PAGE_DOWN => st.current_mut().move_vertical(15, modifiers.shift),
                     _ => {
                         if let Some(t) = text {
                             st.current_mut().insert_text(t);
@@ -589,6 +757,8 @@ impl Application for DlEditApp {
     fn on_startup(&mut self, ctx: &mut AppContext) {
         if let Some(path) = self.initial_path.take() {
             let _ = self.shared.borrow_mut().open_path(path);
+        } else {
+            let _ = self.shared.borrow_mut().restore_recovery_drafts();
         }
         let specs = [
             (CMD_NEW, "New", "File", Some(Shortcut::ctrl(keycode::KEY_N, "N"))),
@@ -602,7 +772,7 @@ impl Application for DlEditApp {
             (CMD_COPY, "Copy", "Edit", None),
             (CMD_PASTE, "Paste", "Edit", None),
             (CMD_SELECT_ALL, "Select All", "Edit", None),
-            (CMD_FIND, "Find", "Edit", None),
+            (CMD_FIND, "Find", "Edit", Some(Shortcut::ctrl(keycode::KEY_F, "F"))),
             (CMD_FIND_NEXT, "Find Next", "Edit", None),
             (CMD_REPLACE_ALL, "Replace All", "Edit", None),
             (CMD_TOGGLE_WRAP, "Word Wrap", "View", None),
@@ -995,6 +1165,32 @@ mod tests {
         assert_eq!(h.runtime.app.shared.borrow().current().buffer.byte_len(), 0);
         assert!(h.runtime.app.on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_PASTE)));
         assert_eq!(h.runtime.app.shared.borrow().current().buffer.to_string_raw(), "# Hello\nnew word\n");
+
+        // Word, home/end, vertical, and shift-selection navigation.
+        {
+            let mut st = h.runtime.app.shared.borrow_mut();
+            let tab = st.current_mut();
+            tab.cursor_byte = 0;
+            tab.anchor_byte = None;
+            tab.move_vertical(1, false);
+            assert_eq!(tab.buffer.byte_to_line_col(tab.cursor_byte).0, 1);
+            tab.move_line_home(false);
+            tab.move_word_right(true);
+            assert_eq!(tab.selected_text().as_deref(), Some("new"));
+            tab.move_line_end(false);
+            tab.select_word_at(9);
+            assert_eq!(tab.selected_text().as_deref(), Some("new"));
+            let pt_byte = tab.point_to_byte(dl_core::Point { x: 80, y: 12 }, Rect::new(0, 0, 800, 500), 13.0, true);
+            assert!(pt_byte <= tab.buffer.byte_len());
+        }
+
+        // Crash-recovery draft restoration.
+        let rec_dir = dir.join("recovery");
+        write_recovery_snapshot(&rec_dir, "draft1", b"recovered content").unwrap();
+        let mut fresh = EditorSharedState::default();
+        fresh.recovery_dir = rec_dir;
+        assert_eq!(fresh.restore_recovery_drafts(), 1);
+        assert_eq!(fresh.current().buffer.to_string_raw(), "recovered content");
 
         let _ = fs::remove_dir_all(&dir);
     }
