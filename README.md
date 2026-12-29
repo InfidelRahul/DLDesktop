@@ -9,14 +9,14 @@ Zero Android application code, SDK/NDK dependencies, or proprietary third-party 
 - `crates/dl-core/` — Platform-independent geometry, window/workspace model, display presets & `PresetTransaction`, `GestureArbiter`, capabilities, and Horizon Glass design tokens.
 - `crates/dl-graphics/` — Platform-neutral `MaterialClass` engine (`Clear`, `Frosted`, `Elevated`, `Floating`, `Modal`, `SolidFallback`), `RenderGraph`, `DamageTracker`, `RenderMetrics`, `PresenterCaps`, `SyncFence`, and original GLSL shaders.
 - `crates/dl-ipc/` — Bounded length-framed typed RPC codec (`DLIP` v4).
-- `crates/dl-ui/` — Low-level SDF canvas, pre-baked **Inter** / **JetBrains Mono** glyph atlases, **Bootstrap Icons 1.13.2** atlas, and optional `wayland` client loop.
-- `crates/dl-kit/` — Independent touch-first Rust UI toolkit (`layout`, `theme`, `widgets`, `a11y`).
+- `crates/dl-ui/` — Low-level SDF canvas, pre-baked **Inter** / **JetBrains Mono** glyph atlases, **Bootstrap Icons 1.13.2** atlas, and optional `wayland` single-window & multi-window (`multi_window`) client loops.
+- `crates/dl-kit/` — Independent touch-first Rust UI toolkit (`runtime`, `compose`, `session`, `editor`, `components`, `layout`, `tokens`, `a11y`).
 - `crates/dl-compositor/` — Smithay `0.7` Wayland server with `PresenterBackend` + `AuxLoopSetup` hooks, `GestureArbiter`, fractional scaling, `wp_viewporter`, `zwp_linux_dmabuf_v1`, and default `linux-egl` feature.
 - `crates/dl-platform-linux/` — Non-privileged Linux host probe (DRM/KMS, libinput, XWayland, PipeWire, NetworkManager, BlueZ, Polkit, XDG portals, seatd/logind) and `LinuxDisplayService` with rollback.
 - `crates/dl-shell/` — Portable shell state machine & Horizon Glass scene builder (original rounded-square pill window controls, slim global bar, floating dock, overview, launcher, control center, notifications).
 - `crates/dl-session/` — Guest session daemon (`dbus-daemon`, `pipewire`, XDG `.desktop` scanner, tracked launcher on `$XDG_RUNTIME_DIR/dl/dl-launcher.sock`).
-- `apps/dl-files/`, `apps/dl-terminal/`, `apps/dl-settings/`, `apps/dl-monitor/`, `apps/dl-about/` — Real first-party Wayland applications.
-- `sdk/examples/dlkit-hello/` — Standalone example built exclusively on `dl-kit`.
+- `apps/dl-files/`, `apps/dl-terminal/`, `apps/dl-settings/`, `apps/dl-monitor/`, `apps/dl-about/`, `apps/dl-edit/` — Real first-party Wayland applications.
+- `sdk/examples/` — 7 standalone examples built exclusively on `dl-kit`.
 
 ## Licensing & Compliance
 
