@@ -115,7 +115,7 @@ pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &Kit
         outer.width * s as u32,
         outer.height * s as u32,
     );
-    let c = theme.tokens.accent;
+    let c = theme.resolved.colors.accent.primary;
     canvas.fill_rounded_rect(
         scaled,
         (radius + pad as f32) * sf,

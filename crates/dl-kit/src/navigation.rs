@@ -36,12 +36,17 @@ pub fn draw_sidebar_nav(
         }
         let active = item.id == active_id;
         if active {
-            canvas.fill_rounded_rect(sr(r, s), 9.0 * sf, theme.tokens.accent, None);
+            canvas.fill_rounded_rect(
+                sr(r, s),
+                9.0 * sf,
+                theme.resolved.colors.accent.primary,
+                None,
+            );
         }
         let fg = if active {
-            theme.tokens.accent.on_color()
+            theme.resolved.colors.accent.primary.on_color()
         } else {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         };
         crate::icon_system::draw_bootstrap_compat(
             canvas,
@@ -101,9 +106,9 @@ pub fn draw_breadcrumb(
         let tw = (sans.measure_width(seg, 12.0 * sf).ceil() as i32 / s).max(16) as u32;
         let r = Rect::new(x, rect.y, tw + 10, rect.height);
         let fg = if is_last {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         } else {
-            theme.tokens.text_secondary
+            theme.resolved.colors.text.secondary
         };
         let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, 12.0 * sf);
         canvas.draw_text_ttf(
@@ -128,7 +133,7 @@ pub fn draw_breadcrumb(
                     s,
                 ),
                 BootstrapIcon::ChevronRight,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
             );
             x += 14;
         }
@@ -161,7 +166,7 @@ pub fn draw_pagination(
     canvas.draw_text_ttf_centered(
         sr(prev, s),
         "<",
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         12.0 * sf,
         false,
@@ -169,7 +174,7 @@ pub fn draw_pagination(
     canvas.draw_text_ttf_centered(
         sr(next, s),
         ">",
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         12.0 * sf,
         false,
@@ -183,7 +188,7 @@ pub fn draw_pagination(
     canvas.draw_text_ttf_centered(
         sr(mid, s),
         &label,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::Mono,
         11.5 * sf,
         false,
@@ -219,9 +224,9 @@ pub fn draw_bottom_nav(
         );
         let active = item.id == active_id;
         let fg = if active {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         } else {
-            theme.tokens.text_secondary
+            theme.resolved.colors.text.secondary
         };
         crate::icon_system::draw_bootstrap_compat(
             canvas,
@@ -267,14 +272,14 @@ pub fn draw_workspace_pills(
         let r = Rect::new(x, rect.y, pw, rect.height.min(26));
         let is_cur = i == active;
         let bg = if is_cur {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         } else {
             theme.control_bg
         };
         let fg = if is_cur {
-            theme.tokens.accent.on_color()
+            theme.resolved.colors.accent.primary.on_color()
         } else {
-            theme.tokens.text_secondary
+            theme.resolved.colors.text.secondary
         };
         canvas.fill_rounded_rect(
             sr(r, theme.scale),

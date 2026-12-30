@@ -36,7 +36,7 @@ pub fn draw_section_header(
         rect.x * s,
         rect.y * s,
         title,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         14.0 * sf,
         Some(rect.width * s as u32),
@@ -46,7 +46,7 @@ pub fn draw_section_header(
             rect.x * s,
             (rect.y + 20) * s,
             sub,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
             FontFace::Sans,
             11.5 * sf,
             Some(rect.width * s as u32),
@@ -61,7 +61,7 @@ pub fn draw_group_box(canvas: &mut Canvas, rect: Rect, title: &str, theme: &KitT
         rect.x * s,
         rect.y * s,
         title,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::SansBold,
         11.0 * sf,
         Some(rect.width * s as u32),
@@ -92,7 +92,7 @@ pub fn draw_accordion_header(
         (rect.x + 14) * s,
         ty,
         title,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         12.5 * sf,
         Some(rect.width.saturating_sub(42) * s as u32),
@@ -114,7 +114,7 @@ pub fn draw_accordion_header(
             s,
         ),
         icon,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
     );
 }
 
@@ -134,7 +134,7 @@ pub fn draw_empty_state(
         canvas,
         sr(Rect::new(cx - 18, cy - 38, 36, 36), s),
         icon,
-        theme.tokens.text_tertiary,
+        theme.resolved.colors.text.tertiary,
     );
     canvas.draw_text_ttf_centered(
         sr(
@@ -142,7 +142,7 @@ pub fn draw_empty_state(
             s,
         ),
         title,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         14.0 * sf,
         false,
@@ -153,7 +153,7 @@ pub fn draw_empty_state(
             s,
         ),
         hint,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::Sans,
         12.0 * sf,
         false,

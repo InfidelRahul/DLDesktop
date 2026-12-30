@@ -49,9 +49,9 @@ pub fn draw_button_variant(
     let (bg, fg, border) = match variant {
         ButtonVariant::Primary => {
             let b = if state.pressed {
-                theme.tokens.accent.scale_brightness(0.84)
+                theme.resolved.colors.accent.primary.scale_brightness(0.84)
             } else {
-                theme.tokens.accent
+                theme.resolved.colors.accent.primary
             };
             (b, b.on_color(), None)
         }
@@ -61,7 +61,7 @@ pub fn draw_button_variant(
             } else {
                 theme.control_bg
             },
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             Some(theme.divider),
         ),
         ButtonVariant::Tertiary => (
@@ -70,11 +70,11 @@ pub fn draw_button_variant(
             } else {
                 ColorRgba::rgba(0, 0, 0, 0)
             },
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             None,
         ),
         ButtonVariant::Destructive => {
-            let red = theme.tokens.danger;
+            let red = theme.resolved.colors.status.error;
             let b = if state.pressed {
                 red.scale_brightness(0.84)
             } else {
@@ -89,12 +89,12 @@ pub fn draw_button_variant(
         bg
     };
     let fg = if state.disabled {
-        theme.tokens.text_tertiary
+        theme.resolved.colors.text.tertiary
     } else {
         fg
     };
     let border = if state.focused {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else {
         border
     };
@@ -138,21 +138,21 @@ pub fn draw_icon_button(
     let s = theme.scale;
     let sf = s as f32;
     let bg = if state.active {
-        theme.tokens.accent
+        theme.resolved.colors.accent.primary
     } else if state.pressed || state.hovered {
         theme.control_hover
     } else {
         theme.control_bg
     };
     let fg = if state.active {
-        theme.tokens.accent.on_color()
+        theme.resolved.colors.accent.primary.on_color()
     } else if state.disabled {
-        theme.tokens.text_tertiary
+        theme.resolved.colors.text.tertiary
     } else {
-        theme.tokens.text_primary
+        theme.resolved.colors.text.primary
     };
     let border = if state.focused {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else {
         Some(theme.divider)
     };
@@ -224,12 +224,12 @@ pub fn draw_checkbox_tristate(
     let by = rect.y + ((rect.height.saturating_sub(box_d)) / 2) as i32;
     let active = !matches!(check_state, CheckState::Unchecked);
     let fill = if active {
-        theme.tokens.accent
+        theme.resolved.colors.accent.primary
     } else {
         theme.control_bg
     };
     let border = if state.focused {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else if active {
         None
     } else {
@@ -246,13 +246,13 @@ pub fn draw_checkbox_tristate(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
-            theme.tokens.accent.on_color(),
+            theme.resolved.colors.accent.primary.on_color(),
         ),
         CheckState::Indeterminate => crate::icon_system::draw_bootstrap_compat(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Dash,
-            theme.tokens.accent.on_color(),
+            theme.resolved.colors.accent.primary.on_color(),
         ),
         CheckState::Unchecked => {}
     }
@@ -263,9 +263,9 @@ pub fn draw_checkbox_tristate(
         ly,
         label,
         if state.disabled {
-            theme.tokens.text_tertiary
+            theme.resolved.colors.text.tertiary
         } else {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         },
         FontFace::Sans,
         12.5 * sf,
@@ -297,7 +297,7 @@ pub fn draw_switch_row(
             rect.x * s,
             (rect.y + 5) * s,
             label,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             12.5 * sf,
             Some(text_w * s as u32),
@@ -306,7 +306,7 @@ pub fn draw_switch_row(
             rect.x * s,
             (rect.y + 23) * s,
             desc,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
             FontFace::Sans,
             11.0 * sf,
             Some(text_w * s as u32),
@@ -318,7 +318,7 @@ pub fn draw_switch_row(
             rect.x * s,
             ty,
             label,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             12.5 * sf,
             Some(text_w * s as u32),
@@ -354,7 +354,7 @@ pub fn draw_range_slider(
     canvas.fill_rounded_rect(
         sr(Rect::new(x0, ty, w, th), s),
         2.0 * sf,
-        theme.tokens.accent,
+        theme.resolved.colors.accent.primary,
         None,
     );
     let kd = 14u32;
@@ -407,7 +407,7 @@ impl StepperState {
                 s,
             ),
             BootstrapIcon::Dash,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
         );
         crate::icon_system::draw_bootstrap_compat(
             canvas,
@@ -416,12 +416,12 @@ impl StepperState {
                 s,
             ),
             BootstrapIcon::Plus,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
         );
         canvas.draw_text_ttf_centered(
             sr(mid, s),
             &self.value.to_string(),
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             12.5 * sf,
             false,
@@ -474,7 +474,7 @@ pub fn draw_select(
     let s = theme.scale;
     let sf = s as f32;
     let border = if open {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else {
         Some(theme.divider)
     };
@@ -485,7 +485,7 @@ pub fn draw_select(
         (rect.x + 12) * s,
         ty,
         selected_label,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::Sans,
         12.5 * sf,
         Some(rect.width.saturating_sub(36) * s as u32),
@@ -502,6 +502,6 @@ pub fn draw_select(
             s,
         ),
         BootstrapIcon::ChevronRight,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
     );
 }

@@ -118,7 +118,9 @@ impl Component for LabelComponent {
         } else {
             FontFace::Sans
         };
-        let fg = self.color.unwrap_or(painter.theme().tokens.text_primary);
+        let fg = self
+            .color
+            .unwrap_or(painter.theme().resolved.colors.text.primary);
         painter.draw_text_vcentered(bounds, &self.text, fg, face, px);
     }
 
@@ -190,7 +192,9 @@ impl Component for RichTextComponent {
                 FontFace::Sans
             };
             let w = FontAtlas::for_face(face).measure_width(&sp.text, px).ceil() as u32;
-            let fg = sp.color.unwrap_or(painter.theme().tokens.text_primary);
+            let fg = sp
+                .color
+                .unwrap_or(painter.theme().resolved.colors.text.primary);
             painter.draw_text_vcentered(
                 Rect::new(
                     x,
@@ -336,9 +340,9 @@ impl Component for TextFieldComponent {
         };
         let box_r = Rect::new(bounds.x, bounds.y, bounds.width, box_h);
         let border = match &self.validation {
-            ValidationState::Error(_) => Some(theme.tokens.error()),
-            ValidationState::Warning(_) => Some(theme.tokens.warning),
-            ValidationState::Valid if state.focused => Some(theme.tokens.accent),
+            ValidationState::Error(_) => Some(theme.resolved.colors.status.error),
+            ValidationState::Warning(_) => Some(theme.resolved.colors.status.warning),
+            ValidationState::Valid if state.focused => Some(theme.resolved.colors.accent.primary),
             ValidationState::Valid => Some(theme.divider),
         };
         painter.fill_rounded_rect(
@@ -353,7 +357,7 @@ impl Component for TextFieldComponent {
                 Rect::new(x, box_r.y + (box_h as i32 - 14) / 2, 14, 14),
                 IconName::Search,
                 IconVariant::Outline,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
             );
             x += 20;
         }
@@ -365,7 +369,7 @@ impl Component for TextFieldComponent {
             painter.draw_text_vcentered(
                 Rect::new(x, box_r.y, pw as u32, box_h),
                 p,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -373,9 +377,12 @@ impl Component for TextFieldComponent {
         }
         let shown = self.displayed();
         let (txt, fg) = if shown.is_empty() {
-            (self.placeholder.as_str(), theme.tokens.text_tertiary)
+            (
+                self.placeholder.as_str(),
+                theme.resolved.colors.text.tertiary,
+            )
         } else {
-            (shown.as_str(), theme.tokens.text_primary)
+            (shown.as_str(), theme.resolved.colors.text.primary)
         };
         let reserve = if self.max_chars.is_some() || self.suffix.is_some() {
             54
@@ -393,7 +400,7 @@ impl Component for TextFieldComponent {
                 let sw = atlas.measure_width(&sel_chars, env.text_base_px).round() as u32;
                 painter.fill_rect(
                     Rect::new(sx, box_r.y + 8, sw.min(avail_w), box_h.saturating_sub(16)),
-                    theme.tokens.accent.with_alpha(80),
+                    theme.resolved.colors.accent.primary.with_alpha(80),
                 );
             }
         }
@@ -416,7 +423,7 @@ impl Component for TextFieldComponent {
                     2,
                     box_h.saturating_sub(18),
                 ),
-                theme.tokens.accent,
+                theme.resolved.colors.accent.primary,
             );
         }
         if let Some(max) = self.max_chars {
@@ -424,7 +431,7 @@ impl Component for TextFieldComponent {
             painter.draw_text_vcentered(
                 Rect::new(box_r.right() - 48, box_r.y, 42, box_h),
                 &c,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Mono,
                 10.0,
             );
@@ -432,7 +439,7 @@ impl Component for TextFieldComponent {
             painter.draw_text_vcentered(
                 Rect::new(box_r.right() - 44, box_r.y, 38, box_h),
                 suf,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Sans,
                 11.0,
             );
@@ -442,7 +449,7 @@ impl Component for TextFieldComponent {
                 box_r.x + 4,
                 box_r.bottom() + 2,
                 msg,
-                theme.tokens.error(),
+                theme.resolved.colors.status.error,
                 FontFace::Sans,
                 11.0,
                 Some(bounds.width),
@@ -451,7 +458,7 @@ impl Component for TextFieldComponent {
                 box_r.x + 4,
                 box_r.bottom() + 2,
                 msg,
-                theme.tokens.warning,
+                theme.resolved.colors.status.warning,
                 FontFace::Sans,
                 11.0,
                 Some(bounds.width),
@@ -656,7 +663,7 @@ impl Component for TextAreaComponent {
     ) {
         let theme = *painter.theme();
         let border = if state.focused {
-            Some(theme.tokens.accent)
+            Some(theme.resolved.colors.accent.primary)
         } else {
             Some(theme.divider)
         };
@@ -695,7 +702,7 @@ impl Component for TextAreaComponent {
                     bounds.x + 8,
                     y,
                     &format!("{:>3}", line_no),
-                    theme.tokens.text_tertiary,
+                    theme.resolved.colors.text.tertiary,
                     FontFace::Mono,
                     11.0,
                     Some(26),
@@ -705,7 +712,7 @@ impl Component for TextAreaComponent {
                 bounds.x + gutter_w + 10,
                 y,
                 line,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 face,
                 (env.text_base_px - 0.5).max(11.0),
                 Some(bounds.width.saturating_sub((gutter_w + 18) as u32)),
@@ -722,7 +729,7 @@ impl Component for TextAreaComponent {
                 bounds.x + 12,
                 bounds.bottom() - 18,
                 &stats,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Mono,
                 10.0,
                 Some(bounds.width.saturating_sub(24)),
@@ -885,7 +892,7 @@ impl Component for TokenInputComponent {
             RadiusScale::DEFAULT.control,
             theme.control_bg,
             Some(if state.focused {
-                theme.tokens.accent
+                theme.resolved.colors.accent.primary
             } else {
                 theme.divider
             }),
@@ -905,8 +912,8 @@ impl Component for TokenInputComponent {
             painter.fill_rounded_rect(
                 pill,
                 12.0,
-                theme.tokens.accent.with_alpha(52),
-                Some(theme.tokens.accent),
+                theme.resolved.colors.accent.primary.with_alpha(52),
+                Some(theme.resolved.colors.accent.primary),
             );
             painter.draw_text_vcentered(
                 Rect::new(
@@ -916,7 +923,7 @@ impl Component for TokenInputComponent {
                     pill.height,
                 ),
                 tok,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::Sans,
                 11.5,
             );
@@ -929,7 +936,7 @@ impl Component for TokenInputComponent {
             painter.draw_text_vcentered(
                 Rect::new(x, bounds.y, (bounds.right() - x - 8) as u32, bounds.height),
                 &self.draft,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -1062,7 +1069,7 @@ impl Component for AutocompleteComponent {
                         30,
                     ),
                     s,
-                    painter.theme().tokens.text_primary,
+                    painter.theme().resolved.colors.text.primary,
                     FontFace::Sans,
                     env.text_base_px,
                 );
@@ -1185,7 +1192,7 @@ impl Component for ComboBoxComponent {
             Rect::new(btn.x + 7, btn.y + (ih as i32 - 14) / 2, 14, 14),
             ch,
             IconVariant::Outline,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
         );
         if self.open {
             let items = self.filtered_options();
@@ -1213,14 +1220,14 @@ impl Component for ComboBoxComponent {
                         painter.fill_rounded_rect(
                             row,
                             6.0,
-                            theme.tokens.accent.with_alpha(52),
+                            theme.resolved.colors.accent.primary.with_alpha(52),
                             None,
                         );
                     }
                     painter.draw_text_vcentered(
                         Rect::new(row.x + 10, row.y, row.width.saturating_sub(20), row.height),
                         label,
-                        theme.tokens.text_primary,
+                        theme.resolved.colors.text.primary,
                         FontFace::Sans,
                         env.text_base_px,
                     );
@@ -1390,7 +1397,7 @@ impl Component for FontPickerComponent {
                 32,
             ),
             &summary,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             face,
             env.text_base_px,
         );
@@ -1405,7 +1412,7 @@ impl Component for FontPickerComponent {
         painter.draw_text_centered(
             Rect::new(bounds.x + 10, btn_y, third, 28),
             "Next Family",
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             11.5,
         );
@@ -1418,19 +1425,19 @@ impl Component for FontPickerComponent {
         painter.draw_text_centered(
             Rect::new(bounds.x + 14 + third as i32, btn_y, third, 28),
             "- / + Size",
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             11.5,
         );
         let b_bg = if self.bold {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         } else {
             theme.control_hover
         };
         let b_fg = if self.bold {
             b_bg.on_color()
         } else {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         };
         painter.fill_rounded_rect(
             Rect::new(bounds.x + 18 + (third * 2) as i32, btn_y, third, 28),

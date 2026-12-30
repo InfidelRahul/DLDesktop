@@ -312,7 +312,7 @@ impl<'a> Painter<'a> {
                     .scale_brightness(if dark { 0.96 } else { 0.97 })
                     .with_alpha(252),
                 self.theme.resolved.colors.border.subtle,
-                Some(ColorRgba::rgba(255, 255, 255, if dark { 20 } else { 120 })),
+                Some(dl_design::NeutralPalette::WHITE.with_alpha(if dark { 20 } else { 120 })),
             ),
             dl_graphics::FallbackMode::None | dl_graphics::FallbackMode::TranslucentNoBlur => {
                 // Luminous liquid-glass gradient with crisp top specular rim highlight.
@@ -335,7 +335,7 @@ impl<'a> Painter<'a> {
                         if dark { 255.0 } else { 36.0 },
                     ) as u8,
                 );
-                let hl = ColorRgba::rgba(255, 255, 255, rim_a);
+                let hl = dl_design::NeutralPalette::WHITE.with_alpha(rim_a);
                 (top, bot, border, Some(hl))
             }
         };
@@ -624,7 +624,7 @@ impl<'a> Painter<'a> {
             icon,
             variant,
             c,
-            self.theme.tokens.accent,
+            self.theme.resolved.colors.accent.primary,
         );
     }
 

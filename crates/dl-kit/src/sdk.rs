@@ -5,13 +5,30 @@
 //! when using reactive view composition) rather than inventing local color
 //! palettes, typography systems, glass renderers, or competing runtimes.
 
+pub use dl_core::{ColorRgba, Point, Rect, Size};
 pub use dl_design::{
-    AccentColor, AppearancePreference, BorderWidthScale, ComponentRecipes, ControlHeightScale,
-    DensityMetrics, DensityMode, DesignSystem, ElevationToken, FallbackMode, IconSizeScale,
-    MaterialRecipe, MaterialRole, MaterialStyle, MotionCurve, MotionSpec, RadiusScale,
-    ResolvedTheme, SemanticColors, SpacingScale, SpringSpec, ThemeMode, ThemeResolver, TypeScale,
-    ZLayerTokens,
+    accent_swatch, adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio,
+    AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonRecipe, ChipRecipe,
+    ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode, DesignSystem, DialogRecipe,
+    DockItemRecipe, ElevationToken, FallbackMode, FontFamilyRole, FontWeight, IconSizeScale,
+    InputRecipe, InspectorRecipe, ListTableRecipe, MaterialRecipe, MaterialRole, MaterialStyle,
+    MenuRecipe, MotionCurve, MotionSpec, NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme,
+    SearchFieldRecipe, SemanticColors, SpacingScale, SpringSpec, StateViewRecipe, StatusPalette,
+    TabRecipe, TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe, ToolbarRecipe,
+    TypeScale, WindowChromeRecipe, ZLayerTokens,
 };
+
+/// Recommended one-line import for ordinary DLDesktop applications.
+pub mod prelude {
+    pub use super::{
+        AccentColor, AppConfig, AppContext, AppRuntime, AppearancePreference, Application,
+        ColorRgba, CommandDescriptor, CommandId, Component, ComponentTree, DensityMode,
+        DesignSystem, Environment, EventContext, EventOutcome, LayoutConstraints, LengthSpec,
+        MaterialRole, NodeId, NodeInteraction, Painter, Point, Rect, ResolvedTheme, Size, State,
+        ThemeMode, UiEvent, UiNode, WindowId, WindowOptions,
+    };
+    pub use crate::components::*;
+}
 
 pub use crate::a11y::{A11yNode, A11yRole, A11yTree, LiveRegion};
 pub use crate::components::{

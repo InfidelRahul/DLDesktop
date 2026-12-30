@@ -141,7 +141,7 @@ pub fn draw_shortcut_chip(canvas: &mut Canvas, rect: Rect, shortcut: &str, theme
     canvas.draw_text_ttf_centered(
         sr(rect, theme.scale),
         shortcut,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::Mono,
         9.5 * theme.scale as f32,
         false,

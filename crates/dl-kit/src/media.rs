@@ -122,14 +122,14 @@ pub fn draw_media_controls(
     ];
     for (r, icon, active) in items {
         let bg = if active {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         } else {
             theme.control_bg
         };
         let fg = if active {
-            theme.tokens.accent.on_color()
+            theme.resolved.colors.accent.primary.on_color()
         } else {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         };
         canvas.fill_rounded_rect(sr(r, s), 9.0 * sf, bg, Some(theme.divider));
         let id = (r.width.min(r.height) * 54 / 100).clamp(12, 22);

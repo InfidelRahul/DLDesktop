@@ -194,7 +194,7 @@ impl WindowContent {
         let start = std::time::Instant::now();
         self.tree.layout(self.size);
         let theme = self.tree.environment().to_kit_theme();
-        let bg = theme.tokens.background;
+        let bg = theme.resolved.colors.surface.canvas;
         {
             let mut painter = Painter::new(canvas, &theme, None, Some(&mut self.metrics));
             painter.clear(bg);

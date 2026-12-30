@@ -85,15 +85,15 @@ impl Component for TabBarComponent {
             );
             let active = i == self.active;
             if active {
-                painter.fill_rounded_rect(r, 7.0, theme.tokens.accent, None);
+                painter.fill_rounded_rect(r, 7.0, theme.resolved.colors.accent.primary, None);
             }
             painter.draw_text_centered(
                 r,
                 t,
                 if active {
-                    theme.tokens.accent.on_color()
+                    theme.resolved.colors.accent.primary.on_color()
                 } else {
-                    theme.tokens.text_secondary
+                    theme.resolved.colors.text.secondary
                 },
                 if active {
                     FontFace::SansBold
@@ -223,14 +223,14 @@ impl Component for SidebarNavComponent {
                 painter.fill_rounded_rect(
                     r,
                     RadiusScale::DEFAULT.control,
-                    theme.tokens.accent,
+                    theme.resolved.colors.accent.primary,
                     None,
                 );
             }
             let fg = if active {
-                theme.tokens.accent.on_color()
+                theme.resolved.colors.accent.primary.on_color()
             } else {
-                theme.tokens.text_primary
+                theme.resolved.colors.text.primary
             };
             if self.rail_mode {
                 painter.draw_icon(
@@ -267,16 +267,17 @@ impl Component for SidebarNavComponent {
                     painter.fill_rounded_rect(
                         b,
                         9.0,
-                        theme
-                            .tokens
-                            .accent
-                            .with_alpha(if active { 90 } else { 220 }),
+                        theme.resolved.colors.accent.primary.with_alpha(if active {
+                            90
+                        } else {
+                            220
+                        }),
                         None,
                     );
                     painter.draw_text_centered(
                         b,
                         &item.badge.min(99).to_string(),
-                        theme.tokens.accent.on_color(),
+                        theme.resolved.colors.accent.primary.on_color(),
                         FontFace::SansBold,
                         10.0,
                     );
@@ -361,9 +362,9 @@ impl Component for BreadcrumbComponent {
                 Rect::new(x, bounds.y, w, bounds.height),
                 seg,
                 if last {
-                    painter.theme().tokens.text_primary
+                    painter.theme().resolved.colors.text.primary
                 } else {
-                    painter.theme().tokens.text_secondary
+                    painter.theme().resolved.colors.text.secondary
                 },
                 if last {
                     FontFace::SansBold
@@ -378,7 +379,7 @@ impl Component for BreadcrumbComponent {
                     Rect::new(x, bounds.y + (bounds.height as i32 - 12) / 2, 12, 12),
                     IconName::ChevronRight,
                     IconVariant::Outline,
-                    painter.theme().tokens.text_tertiary,
+                    painter.theme().resolved.colors.text.tertiary,
                 );
                 x += 16;
             }
@@ -463,12 +464,12 @@ impl Component for ToolbarComponent {
                 Rect::new(r.x + 8, r.y + (r.height as i32 - 14) / 2, 14, 14),
                 act.icon,
                 IconVariant::Outline,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
             );
             painter.draw_text_vcentered(
                 Rect::new(r.x + 28, r.y, r.width.saturating_sub(32), r.height),
                 &act.label,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::Sans,
                 (env.text_base_px - 0.5).max(11.0),
             );
@@ -556,7 +557,7 @@ impl Component for PaginationComponent {
             ),
             IconName::ChevronLeft,
             IconVariant::Outline,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
         );
         painter.draw_icon(
             Rect::new(
@@ -567,13 +568,13 @@ impl Component for PaginationComponent {
             ),
             IconName::ChevronRight,
             IconVariant::Outline,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
         );
         let label = format!("{} / {}", self.page + 1, self.total_pages.max(1));
         painter.draw_text_centered(
             bounds,
             &label,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -692,9 +693,9 @@ impl Component for HistoryControlsComponent {
             IconName::ArrowLeft,
             IconVariant::Outline,
             if self.can_back {
-                theme.tokens.text_primary
+                theme.resolved.colors.text.primary
             } else {
-                theme.tokens.text_tertiary
+                theme.resolved.colors.text.tertiary
             },
         );
         painter.draw_icon(
@@ -707,9 +708,9 @@ impl Component for HistoryControlsComponent {
             IconName::ArrowRight,
             IconVariant::Outline,
             if self.can_forward {
-                theme.tokens.text_primary
+                theme.resolved.colors.text.primary
             } else {
-                theme.tokens.text_tertiary
+                theme.resolved.colors.text.tertiary
             },
         );
     }

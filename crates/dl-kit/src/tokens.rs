@@ -34,11 +34,14 @@ mod tests {
         assert_eq!(ts.body, 14.0);
         assert!(ts.large_title > ts.title && ts.title > ts.heading && ts.heading > ts.body);
         assert!(ts.small_caption < ts.caption && ts.code <= ts.monospaced);
-        assert!(BorderWidthScale::DEFAULT.focus_ring > BorderWidthScale::DEFAULT.thin);
-        assert!(IconSizeScale::DEFAULT.app_launcher > IconSizeScale::DEFAULT.app_dock);
-        assert!(ControlHeightScale::DEFAULT.touch_recommended >= 48);
-        assert!(
-            ZLayerTokens::TOOLTIP > ZLayerTokens::MODAL && ZLayerTokens::MODAL > ZLayerTokens::DOCK
-        );
+        const {
+            assert!(BorderWidthScale::DEFAULT.focus_ring > BorderWidthScale::DEFAULT.thin);
+            assert!(IconSizeScale::DEFAULT.app_launcher > IconSizeScale::DEFAULT.app_dock);
+            assert!(ControlHeightScale::DEFAULT.touch_recommended >= 48);
+            assert!(
+                ZLayerTokens::TOOLTIP > ZLayerTokens::MODAL
+                    && ZLayerTokens::MODAL > ZLayerTokens::DOCK
+            );
+        }
     }
 }

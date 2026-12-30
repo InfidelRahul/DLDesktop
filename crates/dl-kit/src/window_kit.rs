@@ -88,7 +88,7 @@ pub fn draw_window_pill_controls(
             canvas,
             sr(Rect::new(r.x + 5, r.y + 3, 12, 12), s),
             icon,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
         );
         rects[i] = r;
     }
@@ -100,7 +100,7 @@ pub fn draw_dock_capsule(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
 }
 
 pub fn draw_snap_preview(canvas: &mut Canvas, zone_rect: Rect, theme: &KitTheme) {
-    let ac = theme.tokens.accent;
+    let ac = theme.resolved.colors.accent.primary;
     canvas.fill_rounded_rect(
         sr(zone_rect, theme.scale),
         12.0 * theme.scale as f32,
@@ -136,9 +136,9 @@ pub fn draw_titlebar(
         ),
         title,
         if focused {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         } else {
-            theme.tokens.text_secondary
+            theme.resolved.colors.text.secondary
         },
         FontFace::SansBold,
         13.0 * sf,

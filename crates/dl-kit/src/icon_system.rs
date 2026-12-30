@@ -196,10 +196,10 @@ pub struct DLIconTheme {
 impl DLIconTheme {
     pub fn from_kit(theme: &KitTheme) -> Self {
         Self {
-            primary: theme.tokens.text_primary,
-            secondary: theme.tokens.text_secondary,
-            tertiary: theme.tokens.text_tertiary,
-            accent: theme.tokens.accent,
+            primary: theme.resolved.colors.text.primary,
+            secondary: theme.resolved.colors.text.secondary,
+            tertiary: theme.resolved.colors.text.tertiary,
+            accent: theme.resolved.colors.accent.primary,
             mode: theme.mode,
             stroke_width: DEFAULT_STROKE_W,
         }

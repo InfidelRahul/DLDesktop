@@ -131,7 +131,7 @@ impl Component for SurfaceComponent {
                 bounds.x + self.padding.left as i32,
                 bounds.y + 8,
                 t,
-                painter.theme().tokens.text_secondary,
+                painter.theme().resolved.colors.text.secondary,
                 FontFace::SansBold,
                 12.0,
                 Some(bounds.width.saturating_sub(24)),
@@ -490,7 +490,13 @@ impl Component for ScrollContainerComponent {
         painter.fill_rounded_rect(
             Rect::new(bounds.right() - 6, bar_y, 4, bar_h),
             2.0,
-            painter.theme().tokens.text_tertiary.with_alpha(150),
+            painter
+                .theme()
+                .resolved
+                .colors
+                .text
+                .tertiary
+                .with_alpha(150),
             None,
         );
     }
@@ -751,12 +757,12 @@ impl Component for AccordionComponent {
             Rect::new(hdr.x + 12, hdr.y + (hdr_h as i32 - 14) / 2, 14, 14),
             ic,
             IconVariant::Outline,
-            painter.theme().tokens.text_secondary,
+            painter.theme().resolved.colors.text.secondary,
         );
         painter.draw_text_vcentered(
             Rect::new(hdr.x + 34, hdr.y, hdr.width.saturating_sub(44), hdr_h),
             &self.title,
-            painter.theme().tokens.text_primary,
+            painter.theme().resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -831,7 +837,7 @@ impl Component for ResizableRegionComponent {
         painter.fill_rounded_rect(
             Rect::new(bounds.right() - 12, bounds.bottom() - 12, 10, 10),
             2.0,
-            painter.theme().tokens.text_tertiary,
+            painter.theme().resolved.colors.text.tertiary,
             None,
         );
     }
@@ -1075,12 +1081,12 @@ impl Component for DisclosureComponent {
             Rect::new(hdr.x + 10, hdr.y + (hdr_h as i32 - 14) / 2, 14, 14),
             icon,
             IconVariant::Outline,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
         );
         painter.draw_text_vcentered(
             Rect::new(hdr.x + 30, hdr.y, hdr.width.saturating_sub(38), hdr_h),
             &self.title,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1183,7 +1189,7 @@ impl Component for InspectorPanelComponent {
             bounds.x + 14,
             bounds.y + 10,
             &self.title,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
             Some(bounds.width.saturating_sub(28)),
@@ -1206,7 +1212,7 @@ impl Component for InspectorPanelComponent {
             painter.draw_text_vcentered(
                 Rect::new(bounds.x + 14, y, kw, 24),
                 k,
-                theme.tokens.text_secondary,
+                theme.resolved.colors.text.secondary,
                 FontFace::Sans,
                 env.text_base_px - 1.0,
             );
@@ -1218,7 +1224,7 @@ impl Component for InspectorPanelComponent {
                     24,
                 ),
                 v,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::Mono,
                 env.text_base_px - 1.5,
             );

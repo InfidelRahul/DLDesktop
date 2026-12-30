@@ -68,9 +68,9 @@ pub fn draw_button(
         theme.control_bg.with_alpha(theme.control_bg.a / 2)
     } else if primary {
         if state.pressed {
-            theme.tokens.accent.scale_brightness(0.84)
+            theme.resolved.colors.accent.primary.scale_brightness(0.84)
         } else {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         }
     } else if state.pressed || state.hovered {
         theme.control_hover
@@ -78,17 +78,17 @@ pub fn draw_button(
         theme.control_bg
     };
     let border = if state.focused {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else {
         Some(theme.divider)
     };
     canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, bg, border);
     let fg = if primary {
-        theme.tokens.accent.on_color()
+        theme.resolved.colors.accent.primary.on_color()
     } else if state.disabled {
-        theme.tokens.text_tertiary
+        theme.resolved.colors.text.tertiary
     } else {
-        theme.tokens.text_primary
+        theme.resolved.colors.text.primary
     };
     let face = if primary {
         FontFace::SansBold
@@ -126,7 +126,7 @@ pub fn draw_switch(canvas: &mut Canvas, rect: Rect, on: bool, theme: &KitTheme) 
     canvas.draw_toggle_switch(
         sr(rect, theme.scale),
         on,
-        theme.tokens.accent,
+        theme.resolved.colors.accent.primary,
         theme.track_off,
     );
 }
@@ -143,7 +143,7 @@ pub fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, theme: &Kit
         canvas.fill_rounded_rect(
             sr(Rect::new(track.x, track.y, fw, th), s),
             2.0 * sf,
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             None,
         );
     }
@@ -195,7 +195,7 @@ pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, th
         (rect.x + 14) * s,
         ky,
         key,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::SansBold,
         12.0 * sf,
         Some(key_w * s as u32),
@@ -204,7 +204,7 @@ pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, th
         (rect.x + 14 + key_w as i32 + 12) * s,
         vy,
         value,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::Sans,
         12.0 * sf,
         Some(rect.width.saturating_sub(key_w + 38) * s as u32),
@@ -226,12 +226,12 @@ pub fn draw_checkbox(
     let by = rect.y + ((rect.height.saturating_sub(box_d)) / 2) as i32;
     let box_r = Rect::new(bx, by, box_d, box_d);
     let fill = if checked {
-        theme.tokens.accent
+        theme.resolved.colors.accent.primary
     } else {
         theme.control_bg
     };
     let border = if state.focused {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else if checked {
         None
     } else {
@@ -243,16 +243,16 @@ pub fn draw_checkbox(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
-            theme.tokens.accent.on_color(),
+            theme.resolved.colors.accent.primary.on_color(),
         );
     }
     let sans = FontAtlas::for_face(FontFace::Sans);
     let px = 12.5 * sf;
     let ly = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
     let fg = if state.disabled {
-        theme.tokens.text_tertiary
+        theme.resolved.colors.text.tertiary
     } else {
-        theme.tokens.text_primary
+        theme.resolved.colors.text.primary
     };
     canvas.draw_text_ttf(
         (bx + box_d as i32 + 10) * s,
@@ -279,7 +279,7 @@ pub fn draw_radio(
     let rx = rect.x + 2;
     let ry = rect.y + ((rect.height.saturating_sub(d)) / 2) as i32;
     let border = if selected || state.focused {
-        Some(theme.tokens.accent)
+        Some(theme.resolved.colors.accent.primary)
     } else {
         Some(theme.divider)
     };
@@ -294,7 +294,7 @@ pub fn draw_radio(
         canvas.fill_rounded_rect(
             sr(Rect::new(rx + 5, ry + 5, dot, dot), s),
             dot as f32 * 0.5 * sf,
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             None,
         );
     }
@@ -302,9 +302,9 @@ pub fn draw_radio(
     let px = 12.5 * sf;
     let ly = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
     let fg = if state.disabled {
-        theme.tokens.text_tertiary
+        theme.resolved.colors.text.tertiary
     } else {
-        theme.tokens.text_primary
+        theme.resolved.colors.text.primary
     };
     canvas.draw_text_ttf(
         (rx + d as i32 + 10) * s,
@@ -350,12 +350,17 @@ pub fn draw_tabs(
         let seg = Rect::new(sx, rect.y + pad, sw, seg_h);
         let active = idx == active_idx;
         if active {
-            canvas.fill_rounded_rect(sr(seg, s), 8.0 * sf, theme.tokens.accent, None);
+            canvas.fill_rounded_rect(
+                sr(seg, s),
+                8.0 * sf,
+                theme.resolved.colors.accent.primary,
+                None,
+            );
         }
         let fg = if active {
-            theme.tokens.accent.on_color()
+            theme.resolved.colors.accent.primary.on_color()
         } else {
-            theme.tokens.text_secondary
+            theme.resolved.colors.text.secondary
         };
         canvas.draw_text_ttf_centered(
             sr(seg, s),
@@ -453,7 +458,7 @@ impl TextField {
         let s = theme.scale;
         let sf = s as f32;
         let border = if self.focused {
-            Some(theme.tokens.accent)
+            Some(theme.resolved.colors.accent.primary)
         } else {
             Some(theme.divider)
         };
@@ -462,9 +467,12 @@ impl TextField {
         let px = 12.5 * sf;
         let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
         let (display, fg) = if self.text.is_empty() {
-            (self.placeholder.as_str(), theme.tokens.text_tertiary)
+            (
+                self.placeholder.as_str(),
+                theme.resolved.colors.text.tertiary,
+            )
         } else {
-            (self.text.as_str(), theme.tokens.text_primary)
+            (self.text.as_str(), theme.resolved.colors.text.primary)
         };
         let tx = (rect.x + 12) * s;
         canvas.draw_text_ttf(
@@ -484,7 +492,7 @@ impl TextField {
             let cy = rect.y * s + ((rect.height * s as u32 - ch) / 2) as i32;
             canvas.fill_rect(
                 Rect::new(cx.min(max_cx), cy, (2 * s).max(1) as u32, ch),
-                theme.tokens.accent,
+                theme.resolved.colors.accent.primary,
             );
         }
     }
@@ -522,7 +530,7 @@ pub fn draw_dialog(
         (dx + 20) * s,
         (dy + 20) * s,
         title,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         15.0 * sf,
         Some(dw.saturating_sub(40) * s as u32),
@@ -531,7 +539,7 @@ pub fn draw_dialog(
         (dx + 20) * s,
         (dy + 52) * s,
         body,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::Sans,
         12.5 * sf,
         Some(dw.saturating_sub(40) * s as u32),
@@ -614,7 +622,7 @@ mod tests {
             &mut canvas,
             Rect::new(300, 140, 28, 28),
             BootstrapIcon::Cpu,
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             &theme,
         );
         let non_zero = canvas

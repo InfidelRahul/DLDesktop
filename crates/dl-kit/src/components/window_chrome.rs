@@ -69,7 +69,7 @@ impl Component for TitleBarComponent {
                 bounds.height,
             ),
             &self.title,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -87,7 +87,7 @@ impl Component for TitleBarComponent {
                     Rect::new(r.x + 6, r.y + 4, 14, 14),
                     icon,
                     IconVariant::Outline,
-                    theme.tokens.text_primary,
+                    theme.resolved.colors.text.primary,
                 );
             }
         }
@@ -152,7 +152,7 @@ impl Component for SnapPreviewComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         if let Some(zone) = self.zone {
             let zr = zone.rect_in(bounds);
-            let a = painter.theme().tokens.accent;
+            let a = painter.theme().resolved.colors.accent.primary;
             painter.fill_rounded_rect(zr, 14.0, a.with_alpha(52), Some(a));
         }
     }
@@ -212,7 +212,7 @@ impl Component for WorkspaceSelectorComponent {
                 r,
                 8.0,
                 if active {
-                    theme.tokens.accent
+                    theme.resolved.colors.accent.primary
                 } else {
                     theme.control_bg
                 },
@@ -222,9 +222,9 @@ impl Component for WorkspaceSelectorComponent {
                 r,
                 &(i + 1).to_string(),
                 if active {
-                    theme.tokens.accent.on_color()
+                    theme.resolved.colors.accent.primary.on_color()
                 } else {
-                    theme.tokens.text_primary
+                    theme.resolved.colors.text.primary
                 },
                 FontFace::SansBold,
                 12.0,
@@ -301,7 +301,12 @@ impl Component for DockItemComponent {
                 14,
                 3,
             );
-            painter.fill_rounded_rect(pill, 1.5, painter.theme().tokens.accent, None);
+            painter.fill_rounded_rect(
+                pill,
+                1.5,
+                painter.theme().resolved.colors.accent.primary,
+                None,
+            );
         }
     }
 

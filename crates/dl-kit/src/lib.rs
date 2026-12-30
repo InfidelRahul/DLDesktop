@@ -306,7 +306,7 @@ mod integration_tests {
         draw_color_swatch(
             &mut canvas,
             Rect::new(500, 300, 28, 28),
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             true,
             &theme,
         );
@@ -314,21 +314,21 @@ mod integration_tests {
             &mut canvas,
             Rect::new(538, 300, 32, 32),
             "DL",
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             &theme,
         );
         draw_waveform(
             &mut canvas,
             Rect::new(580, 300, 120, 32),
             &[0.2, 0.8, 0.5, 0.9, 0.3],
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             1,
         );
         draw_settings_row(
             &mut canvas,
             Rect::new(500, 344, 260, 52),
             BootstrapIcon::Display,
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             "Display",
             Some("1584x720"),
             Some("2.0x"),

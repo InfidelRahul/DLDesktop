@@ -52,9 +52,9 @@ pub fn draw_menu(
     for item in items {
         let r = Rect::new(origin.0 + 6, y, width.saturating_sub(12), row_h);
         let fg = if item.disabled {
-            theme.tokens.text_tertiary
+            theme.resolved.colors.text.tertiary
         } else {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         };
         let mut tx = r.x + 8;
         if let Some(ic) = item.icon {
@@ -81,7 +81,7 @@ pub fn draw_menu(
                 (r.right() - 46) * s,
                 ly,
                 sc,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Mono,
                 10.0 * sf,
                 Some(40 * s as u32),
@@ -91,7 +91,7 @@ pub fn draw_menu(
                 canvas,
                 sr(Rect::new(r.right() - 18, r.y + 10, 12, 12), s),
                 BootstrapIcon::ChevronRight,
-                theme.tokens.text_secondary,
+                theme.resolved.colors.text.secondary,
             );
         }
         if item.separator_after {
@@ -135,7 +135,7 @@ pub fn draw_tooltip(
     canvas.draw_text_ttf_centered(
         sr(r, s),
         text,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         11.0 * sf,
         false,

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Horizon Glass theme adapter backed directly by `dl_design::ResolvedTheme`.
 
-use dl_core::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_core::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode};
 use dl_design::{AppearancePreference, DensityMode, DesignSystem, MaterialRole, ResolvedTheme};
 use dl_graphics::{MaterialClass, MaterialParams, MaterialStyle};
 
 #[derive(Clone, Copy, Debug)]
 pub struct KitTheme {
     pub mode: ThemeMode,
-    pub tokens: DesignTokens,
     pub resolved: ResolvedTheme,
     pub material_policy: MaterialPolicy,
     pub glass_opacity_pct: u8,
@@ -23,12 +22,10 @@ pub struct KitTheme {
 
 impl KitTheme {
     pub fn from_resolved(resolved: ResolvedTheme) -> Self {
-        let tokens = resolved.legacy_tokens();
         let surface_card = resolved.material(MaterialRole::Card).params;
         let surface_elevated = resolved.material(MaterialRole::Floating).params;
         Self {
             mode: resolved.mode,
-            tokens,
             resolved,
             material_policy: resolved.material_policy,
             glass_opacity_pct: resolved.glass_opacity_pct,

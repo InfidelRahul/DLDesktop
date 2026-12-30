@@ -40,13 +40,13 @@ pub fn draw_osd_overlay(
         canvas,
         sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale),
         icon,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
     );
     crate::feedback::draw_progress_bar(
         canvas,
         Rect::new(r.x + 42, r.y + 20, w.saturating_sub(58), 8),
         fraction,
-        theme.tokens.accent,
+        theme.resolved.colors.accent.primary,
         theme,
     );
 }
@@ -120,7 +120,7 @@ pub fn draw_lock_banner(
     canvas.draw_text_ttf_centered(
         sr(Rect::new(r.x, r.y + 12, w, 44), s),
         clock_text,
-        theme.tokens.text_primary,
+        theme.resolved.colors.text.primary,
         FontFace::SansBold,
         32.0 * sf,
         false,
@@ -128,7 +128,7 @@ pub fn draw_lock_banner(
     canvas.draw_text_ttf_centered(
         sr(Rect::new(r.x, r.y + 58, w, 22), s),
         date_text,
-        theme.tokens.text_secondary,
+        theme.resolved.colors.text.secondary,
         FontFace::Sans,
         13.0 * sf,
         false,

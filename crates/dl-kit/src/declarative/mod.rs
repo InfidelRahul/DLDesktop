@@ -36,6 +36,10 @@ pub struct EnvironmentValues {
     pub reduce_motion: bool,
     pub high_contrast: bool,
     pub font_base_px: f32,
+    pub glass_opacity_pct: u8,
+    pub blur_enabled: bool,
+    pub hardware_accelerated: bool,
+    pub density: dl_design::DensityMode,
     injected: BTreeMap<TypeId, Rc<dyn Any>>,
 }
 
@@ -49,6 +53,10 @@ impl Default for EnvironmentValues {
             reduce_motion: false,
             high_contrast: false,
             font_base_px: 13.0,
+            glass_opacity_pct: 76,
+            blur_enabled: true,
+            hardware_accelerated: true,
+            density: dl_design::DensityMode::PointerFirst,
             injected: BTreeMap::new(),
         }
     }
@@ -64,8 +72,41 @@ impl EnvironmentValues {
             reduce_motion: env.reduce_motion,
             high_contrast: env.high_contrast,
             font_base_px: env.text_base_px,
+            glass_opacity_pct: 76,
+            blur_enabled: env.material_policy.quality == dl_core::MaterialQuality::GlassBlur,
+            hardware_accelerated: env.material_policy.quality != dl_core::MaterialQuality::Solid,
+            density: if env.touch_first {
+                dl_design::DensityMode::TouchFirst
+            } else {
+                dl_design::DensityMode::PointerFirst
+            },
             injected: BTreeMap::new(),
         }
+    }
+
+    /// Resolves the canonical `dl_design::DesignSystem` for this view subtree.
+    pub fn design_system(&self) -> dl_design::DesignSystem {
+        dl_design::DesignSystem {
+            appearance: match self.theme_mode {
+                ThemeMode::Light => dl_design::AppearancePreference::Light,
+                ThemeMode::Dark => dl_design::AppearancePreference::Dark,
+            },
+            system_mode: self.theme_mode,
+            accent: self.accent,
+            high_contrast: self.high_contrast,
+            reduce_motion: self.reduce_motion,
+            density: self.density,
+            scale: self.scale,
+            text_base_px: self.font_base_px,
+            glass_opacity_pct: self.glass_opacity_pct,
+            blur_enabled: self.blur_enabled,
+            hardware_accelerated: self.hardware_accelerated,
+        }
+    }
+
+    /// Resolves the canonical `dl_design::ResolvedTheme` for this view subtree.
+    pub fn resolved_theme(&self) -> dl_design::ResolvedTheme {
+        self.design_system().resolve()
     }
 
     pub fn inject<T: 'static>(&mut self, value: T) {
@@ -1150,7 +1191,7 @@ pub fn run_preview<V: View>(view: V, cfg: PreviewConfig) -> Result<PreviewResult
     );
     {
         let mut painter = Painter::new(&mut canvas, &theme, None, None);
-        painter.clear(theme.tokens.background);
+        painter.clear(theme.resolved.colors.surface.canvas);
         tree.paint(&mut painter);
     }
     Ok(PreviewResult {
@@ -1532,7 +1573,13 @@ mod tests {
         let resolved = gtree.environment().resolved_theme();
         assert_eq!(
             resolved.colors.accent.primary,
-            gtree.environment().to_kit_theme().tokens.accent
+            gtree
+                .environment()
+                .to_kit_theme()
+                .resolved
+                .colors
+                .accent
+                .primary
         );
     }
 }

@@ -25,9 +25,9 @@ impl Component for CounterTile {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, state: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        let bg = if state.pressed { theme.tokens.accent } else { theme.control_bg };
+        let bg = if state.pressed { theme.resolved.colors.accent.primary } else { theme.control_bg };
         painter.fill_rounded_rect(bounds, 14.0, bg, Some(theme.divider));
-        painter.draw_text_centered(bounds, &format!("Count: {}", self.count), theme.tokens.text_primary, FontFace::SansBold, 16.0);
+        painter.draw_text_centered(bounds, &format!("Count: {}", self.count), theme.resolved.colors.text.primary, FontFace::SansBold, 16.0);
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {

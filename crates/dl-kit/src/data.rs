@@ -86,7 +86,7 @@ pub fn draw_data_table(
             hx * s,
             hy,
             &format!("{}{arrow}", col.title),
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
             FontFace::SansBold,
             11.0 * sf,
             Some(col.width_px * s as u32),
@@ -117,7 +117,7 @@ pub fn draw_data_table(
             break;
         }
         if selection.contains(ri) {
-            let ac = theme.tokens.accent;
+            let ac = theme.resolved.colors.accent.primary;
             canvas.fill_rounded_rect(
                 sr(
                     Rect::new(
@@ -141,7 +141,7 @@ pub fn draw_data_table(
                     cx * s,
                     cy,
                     cell,
-                    theme.tokens.text_primary,
+                    theme.resolved.colors.text.primary,
                     FontFace::Sans,
                     11.5 * sf,
                     Some(col.width_px.saturating_sub(6) * s as u32),

@@ -74,7 +74,9 @@ impl InputField {
         let border = match &self.validation {
             ValidationState::Error(_) => Some(ColorRgba::rgb(255, 69, 58)),
             ValidationState::Warning(_) => Some(ColorRgba::rgb(255, 195, 10)),
-            ValidationState::Valid if self.field.focused => Some(theme.tokens.accent),
+            ValidationState::Valid if self.field.focused => {
+                Some(theme.resolved.colors.accent.primary)
+            }
             ValidationState::Valid => Some(theme.divider),
         };
         canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg, border);
@@ -88,7 +90,7 @@ impl InputField {
                     s,
                 ),
                 BootstrapIcon::Search,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
             );
             x += 20;
             avail = avail.saturating_sub(20);
@@ -102,7 +104,7 @@ impl InputField {
                 x * s,
                 ty,
                 p,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Sans,
                 px,
                 None,
@@ -112,9 +114,12 @@ impl InputField {
         }
         let shown = self.displayed_text();
         let (txt, fg) = if shown.is_empty() {
-            (self.field.placeholder.as_str(), theme.tokens.text_tertiary)
+            (
+                self.field.placeholder.as_str(),
+                theme.resolved.colors.text.tertiary,
+            )
         } else {
-            (shown.as_str(), theme.tokens.text_primary)
+            (shown.as_str(), theme.resolved.colors.text.primary)
         };
         let suffix_reserve = if self.suffix.is_some() || self.max_chars.is_some() {
             54
@@ -136,7 +141,7 @@ impl InputField {
                 (rect.right() - 48) * s,
                 ty,
                 &counter,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Mono,
                 9.5 * sf,
                 Some(42 * s as u32),
@@ -146,7 +151,7 @@ impl InputField {
                 (rect.right() - 44) * s,
                 ty,
                 suf,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Sans,
                 10.5 * sf,
                 Some(38 * s as u32),
@@ -241,7 +246,7 @@ impl TextArea {
                     (rect.x + 8) * s,
                     y * s,
                     &format!("{:>2}", i + 1),
-                    theme.tokens.text_tertiary,
+                    theme.resolved.colors.text.tertiary,
                     FontFace::Mono,
                     10.5 * sf,
                     Some(22 * s as u32),
@@ -251,7 +256,7 @@ impl TextArea {
                 (rect.x + gutter_w + 10) * s,
                 y * s,
                 line,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 if self.show_line_numbers {
                     FontFace::Mono
                 } else {

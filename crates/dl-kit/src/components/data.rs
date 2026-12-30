@@ -66,7 +66,7 @@ impl Component for ListItemComponent {
     ) {
         let theme = *painter.theme();
         let bg = if self.selected {
-            theme.tokens.accent.with_alpha(52)
+            theme.resolved.colors.accent.primary.with_alpha(52)
         } else {
             theme.control_bg
         };
@@ -75,7 +75,7 @@ impl Component for ListItemComponent {
         painter.draw_text_vcentered(
             Rect::new(bounds.x + 14, bounds.y, key_w, bounds.height),
             &self.title,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -87,7 +87,7 @@ impl Component for ListItemComponent {
                 bounds.height,
             ),
             &self.value,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -172,7 +172,7 @@ impl Component for ListViewComponent {
             let y = bounds.y + (idx as u32 * self.row_height) as i32 - sc.offset_px as i32;
             let row = Rect::new(bounds.x, y, bounds.width, self.row_height.saturating_sub(2));
             let bg = if self.selection.contains(idx) {
-                theme.tokens.accent.with_alpha(58)
+                theme.resolved.colors.accent.primary.with_alpha(58)
             } else {
                 theme.control_bg
             };
@@ -180,7 +180,7 @@ impl Component for ListViewComponent {
             painter.draw_text_vcentered(
                 Rect::new(row.x + 12, row.y, row.width * 4 / 10, row.height),
                 title,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::SansBold,
                 env.text_base_px,
             );
@@ -192,7 +192,7 @@ impl Component for ListViewComponent {
                     row.height,
                 ),
                 subtitle,
-                theme.tokens.text_secondary,
+                theme.resolved.colors.text.secondary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -293,7 +293,7 @@ impl Component for DataTableComponent {
             painter.draw_text_vcentered(
                 Rect::new(x, hdr.y, col.width_px, hdr.height),
                 &label,
-                theme.tokens.text_secondary,
+                theme.resolved.colors.text.secondary,
                 FontFace::SansBold,
                 11.5,
             );
@@ -306,7 +306,12 @@ impl Component for DataTableComponent {
             }
             let rr = Rect::new(bounds.x, y, bounds.width, 30);
             if self.selection.contains(ri) {
-                painter.fill_rounded_rect(rr, 6.0, theme.tokens.accent.with_alpha(52), None);
+                painter.fill_rounded_rect(
+                    rr,
+                    6.0,
+                    theme.resolved.colors.accent.primary.with_alpha(52),
+                    None,
+                );
             }
             let mut rx = rr.x + 8;
             for (ci, col) in self.columns.iter().enumerate() {
@@ -314,7 +319,7 @@ impl Component for DataTableComponent {
                     painter.draw_text_vcentered(
                         Rect::new(rx, rr.y, col.width_px, rr.height),
                         cell,
-                        theme.tokens.text_primary,
+                        theme.resolved.colors.text.primary,
                         FontFace::Sans,
                         (env.text_base_px - 0.5).max(11.0),
                     );
@@ -409,7 +414,7 @@ impl Component for TreeViewComponent {
                 painter.fill_rounded_rect(
                     Rect::new(bounds.x, y, bounds.width, 28),
                     6.0,
-                    theme.tokens.accent.with_alpha(54),
+                    theme.resolved.colors.accent.primary.with_alpha(54),
                     None,
                 );
             }
@@ -422,7 +427,7 @@ impl Component for TreeViewComponent {
                         IconName::ChevronRight
                     },
                     IconVariant::Outline,
-                    theme.tokens.text_secondary,
+                    theme.resolved.colors.text.secondary,
                 );
             }
             painter.draw_text_vcentered(
@@ -433,7 +438,7 @@ impl Component for TreeViewComponent {
                     28,
                 ),
                 &row.label,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -491,7 +496,7 @@ impl Component for TimelineComponent {
             painter.fill_rounded_rect(
                 Rect::new(bounds.x + 8, y + 10, 10, 10),
                 5.0,
-                theme.tokens.accent,
+                theme.resolved.colors.accent.primary,
                 None,
             );
             if i + 1 < self.items.len() {
@@ -501,7 +506,7 @@ impl Component for TimelineComponent {
                 bounds.x + 28,
                 y + 4,
                 &it.title,
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 FontFace::SansBold,
                 env.text_base_px,
                 Some(bounds.width.saturating_sub(110)),
@@ -510,7 +515,7 @@ impl Component for TimelineComponent {
                 bounds.x + 28,
                 y + 24,
                 &it.detail,
-                theme.tokens.text_secondary,
+                theme.resolved.colors.text.secondary,
                 FontFace::Sans,
                 11.5,
                 Some(bounds.width.saturating_sub(40)),
@@ -519,7 +524,7 @@ impl Component for TimelineComponent {
                 bounds.right() - 78,
                 y + 4,
                 &it.timestamp,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::Mono,
                 10.5,
                 Some(72),
@@ -564,19 +569,19 @@ impl Component for EmptyStateComponent {
             Rect::new(cx - 18, bounds.y + 16, 36, 36),
             self.icon,
             IconVariant::Outline,
-            painter.theme().tokens.text_tertiary,
+            painter.theme().resolved.colors.text.tertiary,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x, bounds.y + 60, bounds.width, 24),
             &self.title,
-            painter.theme().tokens.text_primary,
+            painter.theme().resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x, bounds.y + 84, bounds.width, 22),
             &self.subtitle,
-            painter.theme().tokens.text_secondary,
+            painter.theme().resolved.colors.text.secondary,
             FontFace::Sans,
             12.0,
         );
@@ -658,7 +663,7 @@ impl Component for ProgressBarComponent {
             painter.fill_rounded_rect(
                 Rect::new(bounds.x, bounds.y, fw, bounds.height),
                 r,
-                self.color.unwrap_or(theme.tokens.accent),
+                self.color.unwrap_or(theme.resolved.colors.accent.primary),
                 None,
             );
         }
@@ -723,7 +728,7 @@ impl Component for SpinnerComponent {
             2.5,
             self.phase_rad,
             std::f32::consts::PI * 0.9,
-            painter.theme().tokens.accent,
+            painter.theme().resolved.colors.accent.primary,
         );
     }
 
@@ -794,12 +799,12 @@ impl Component for LoadingStateComponent {
             2.5,
             self.phase_rad,
             std::f32::consts::PI * 0.9,
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x + 12, cy + 20, bounds.width.saturating_sub(24), 24),
             &self.message,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -895,7 +900,7 @@ impl Component for ErrorStateComponent {
             ),
             IconName::Warning,
             IconVariant::Outline,
-            theme.tokens.error(),
+            theme.resolved.colors.status.error,
         );
         painter.draw_text_centered(
             Rect::new(
@@ -905,7 +910,7 @@ impl Component for ErrorStateComponent {
                 20,
             ),
             &self.title,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
         );
@@ -917,16 +922,16 @@ impl Component for ErrorStateComponent {
                 20,
             ),
             &self.detail,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
             FontFace::Sans,
             env.text_base_px - 1.0,
         );
         if self.retry_command.is_some() || self.on_retry.is_some() {
             let rr = self.retry_rect(bounds, env);
             let bg = if state.pressed {
-                theme.tokens.accent.scale_brightness(0.84)
+                theme.resolved.colors.accent.primary.scale_brightness(0.84)
             } else {
-                theme.tokens.accent
+                theme.resolved.colors.accent.primary
             };
             painter.fill_rounded_rect(rr, RadiusScale::DEFAULT.control, bg, None);
             painter.draw_text_centered(
@@ -1080,7 +1085,7 @@ impl Component for CalendarGridComponent {
         painter.draw_text_centered(
             Rect::new(bounds.x, bounds.y + 6, bounds.width, 28),
             &hdr,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1095,7 +1100,7 @@ impl Component for CalendarGridComponent {
                     20,
                 ),
                 d,
-                theme.tokens.text_tertiary,
+                theme.resolved.colors.text.tertiary,
                 FontFace::SansBold,
                 11.0,
             );
@@ -1113,11 +1118,11 @@ impl Component for CalendarGridComponent {
                 26,
             );
             if day == self.selected_day {
-                painter.fill_rounded_rect(r, 6.0, theme.tokens.accent, None);
+                painter.fill_rounded_rect(r, 6.0, theme.resolved.colors.accent.primary, None);
                 painter.draw_text_centered(
                     r,
                     &day.to_string(),
-                    theme.tokens.accent.on_color(),
+                    theme.resolved.colors.accent.primary.on_color(),
                     FontFace::SansBold,
                     12.0,
                 );
@@ -1125,7 +1130,7 @@ impl Component for CalendarGridComponent {
                 painter.draw_text_centered(
                     r,
                     &day.to_string(),
-                    theme.tokens.text_primary,
+                    theme.resolved.colors.text.primary,
                     FontFace::Sans,
                     12.0,
                 );
@@ -1266,7 +1271,7 @@ impl Component for SparklineComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        let tint = self.color.unwrap_or(theme.tokens.accent);
+        let tint = self.color.unwrap_or(theme.resolved.colors.accent.primary);
         painter.fill_rounded_rect(
             bounds,
             8.0,

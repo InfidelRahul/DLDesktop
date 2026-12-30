@@ -3,7 +3,7 @@
 //! `FabComponent`, `ToggleButtonComponent`, `BadgeComponent`, `ChipComponent`,
 //! `AvatarComponent`, `IconComponent`, and `ImageContainerComponent`.
 //!
-//! Every component uses semantic `KitTheme`/`DesignTokens` colors, supports
+//! Every component uses semantic `ResolvedTheme` colors (via `KitTheme`), supports
 //! keyboard/pointer/touch activation where interactive, and emits accurate
 //! `A11yNode` semantics.
 
@@ -117,13 +117,13 @@ impl Component for FabComponent {
     ) {
         let theme = *painter.theme();
         let base = if !state.enabled {
-            theme.tokens.disabled()
+            theme.resolved.colors.interaction.disabled
         } else if state.pressed {
-            theme.tokens.accent.scale_brightness(0.84)
+            theme.resolved.colors.accent.primary.scale_brightness(0.84)
         } else if state.hovered {
-            theme.tokens.accent.scale_brightness(1.08)
+            theme.resolved.colors.accent.primary.scale_brightness(1.08)
         } else {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         };
         let fg = base.on_color();
         let radius = (bounds.height as f32 * 0.5).min(RadiusScale::DEFAULT.pill);
@@ -282,9 +282,9 @@ impl Component for ToggleButtonComponent {
         let theme = *painter.theme();
         let (bg, fg, border) = if self.selected {
             let b = if state.pressed {
-                theme.tokens.accent.scale_brightness(0.86)
+                theme.resolved.colors.accent.primary.scale_brightness(0.86)
             } else {
-                theme.tokens.accent
+                theme.resolved.colors.accent.primary
             };
             (b, b.on_color(), None)
         } else {
@@ -294,14 +294,14 @@ impl Component for ToggleButtonComponent {
                 } else {
                     theme.control_bg
                 },
-                theme.tokens.text_primary,
+                theme.resolved.colors.text.primary,
                 Some(theme.divider),
             )
         };
         let fg = if state.enabled {
             fg
         } else {
-            theme.tokens.text_tertiary
+            theme.resolved.colors.text.tertiary
         };
         painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, bg, border);
         if let Some(ic) = self.icon {
@@ -520,21 +520,21 @@ impl Component for ChipComponent {
     ) {
         let theme = *painter.theme();
         let bg = if self.selected {
-            theme.tokens.accent_soft
+            theme.resolved.colors.accent.soft
         } else if state.hovered {
             theme.control_hover
         } else {
             theme.control_bg
         };
         let border = if self.selected {
-            theme.tokens.accent
+            theme.resolved.colors.accent.primary
         } else {
             theme.divider
         };
         let fg = if self.selected {
-            theme.tokens.accent_ink
+            theme.resolved.colors.accent.ink
         } else {
-            theme.tokens.text_primary
+            theme.resolved.colors.text.primary
         };
         painter.fill_rounded_rect(bounds, bounds.height as f32 * 0.5, bg, Some(border));
         let close_w = if self.closable { 20 } else { 0 };
@@ -654,7 +654,7 @@ impl Component for AvatarComponent {
             side,
             side,
         );
-        let bg = self.tint.unwrap_or(theme.tokens.accent);
+        let bg = self.tint.unwrap_or(theme.resolved.colors.accent.primary);
         painter.fill_rounded_rect(circle, side as f32 * 0.5, bg, Some(theme.divider));
         painter.draw_text_centered(
             circle,
@@ -672,11 +672,16 @@ impl Component for AvatarComponent {
                 dot,
             );
             let c = if online {
-                theme.tokens.success
+                theme.resolved.colors.status.success
             } else {
-                theme.tokens.text_tertiary
+                theme.resolved.colors.text.tertiary
             };
-            painter.fill_rounded_rect(dr, dot as f32 * 0.5, c, Some(theme.tokens.background));
+            painter.fill_rounded_rect(
+                dr,
+                dot as f32 * 0.5,
+                c,
+                Some(theme.resolved.colors.surface.canvas),
+            );
         }
     }
 
@@ -731,7 +736,7 @@ impl Component for IconComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let fg = self
             .tint
-            .unwrap_or_else(|| painter.theme().tokens.text_primary);
+            .unwrap_or_else(|| painter.theme().resolved.colors.text.primary);
         let side = self.size_px.min(bounds.width).min(bounds.height);
         let dst = Rect::new(
             bounds.x + (bounds.width as i32 - side as i32) / 2,
@@ -832,7 +837,7 @@ impl Component for ImageContainerComponent {
             ir,
             IconName::ImageFile,
             IconVariant::Outline,
-            theme.tokens.text_tertiary,
+            theme.resolved.colors.text.tertiary,
         );
     }
 

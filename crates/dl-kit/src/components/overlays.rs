@@ -125,14 +125,19 @@ impl Component for MenuViewComponent {
                 } => {
                     let row = Rect::new(bounds.x + 6, y, bounds.width.saturating_sub(12), 32);
                     if self.hovered_index == Some(idx) && *enabled {
-                        painter.fill_rounded_rect(row, 7.0, theme.tokens.accent, None);
+                        painter.fill_rounded_rect(
+                            row,
+                            7.0,
+                            theme.resolved.colors.accent.primary,
+                            None,
+                        );
                     }
                     let fg = if !enabled {
-                        theme.tokens.text_tertiary
+                        theme.resolved.colors.text.tertiary
                     } else if self.hovered_index == Some(idx) {
-                        theme.tokens.accent.on_color()
+                        theme.resolved.colors.accent.primary.on_color()
                     } else {
-                        theme.tokens.text_primary
+                        theme.resolved.colors.text.primary
                     };
                     let mut x = row.x + 10;
                     if let Some(ch) = checked {
@@ -168,7 +173,7 @@ impl Component for MenuViewComponent {
                             if self.hovered_index == Some(idx) {
                                 fg
                             } else {
-                                theme.tokens.text_tertiary
+                                theme.resolved.colors.text.tertiary
                             },
                             FontFace::Mono,
                             10.5,
@@ -184,14 +189,14 @@ impl Component for MenuViewComponent {
                             Rect::new(x, row.y + 9, 14, 14),
                             *ic,
                             IconVariant::Outline,
-                            theme.tokens.text_primary,
+                            theme.resolved.colors.text.primary,
                         );
                         x += 20;
                     }
                     painter.draw_text_vcentered(
                         Rect::new(x, row.y, row.width.saturating_sub(48), row.height),
                         title,
-                        theme.tokens.text_primary,
+                        theme.resolved.colors.text.primary,
                         FontFace::Sans,
                         env.text_base_px,
                     );
@@ -199,7 +204,7 @@ impl Component for MenuViewComponent {
                         Rect::new(row.right() - 20, row.y + 10, 12, 12),
                         IconName::ChevronRight,
                         IconVariant::Outline,
-                        theme.tokens.text_secondary,
+                        theme.resolved.colors.text.secondary,
                     );
                     y += 34;
                 }
@@ -386,7 +391,7 @@ impl Component for DialogComponent {
             card.x + 20,
             card.y + 20,
             &self.title,
-            painter.theme().tokens.text_primary,
+            painter.theme().resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 3.0,
             Some(card.width.saturating_sub(40)),
@@ -395,7 +400,7 @@ impl Component for DialogComponent {
             card.x + 20,
             card.y + 52,
             &self.body,
-            painter.theme().tokens.text_secondary,
+            painter.theme().resolved.colors.text.secondary,
             FontFace::Sans,
             env.text_base_px,
             Some(card.width.saturating_sub(40)),
@@ -496,7 +501,7 @@ impl Component for TooltipComponent {
         painter.draw_text_centered(
             bounds,
             &self.text,
-            painter.theme().tokens.text_primary,
+            painter.theme().resolved.colors.text.primary,
             FontFace::SansBold,
             11.5,
         );
@@ -675,7 +680,7 @@ impl Component for ToastHostComponent {
                 r.x + 14,
                 r.y + 9,
                 &item.title,
-                painter.theme().tokens.text_primary,
+                painter.theme().resolved.colors.text.primary,
                 FontFace::SansBold,
                 env.text_base_px,
                 Some(r.width.saturating_sub(28)),
@@ -684,7 +689,7 @@ impl Component for ToastHostComponent {
                 r.x + 14,
                 r.y + 29,
                 &item.body,
-                painter.theme().tokens.text_secondary,
+                painter.theme().resolved.colors.text.secondary,
                 FontFace::Sans,
                 11.5,
                 Some(r.width.saturating_sub(28)),
@@ -766,7 +771,7 @@ impl Component for CommandPaletteComponent {
             search_r,
             RadiusScale::DEFAULT.control,
             theme.control_bg,
-            Some(theme.tokens.accent),
+            Some(theme.resolved.colors.accent.primary),
         );
         let shown = if self.query.is_empty() {
             "Type a command..."
@@ -782,9 +787,9 @@ impl Component for CommandPaletteComponent {
             ),
             shown,
             if self.query.is_empty() {
-                theme.tokens.text_tertiary
+                theme.resolved.colors.text.tertiary
             } else {
-                theme.tokens.text_primary
+                theme.resolved.colors.text.primary
             },
             FontFace::Sans,
             env.text_base_px,
@@ -797,14 +802,14 @@ impl Component for CommandPaletteComponent {
                 32,
             );
             if i == self.selected {
-                painter.fill_rounded_rect(row, 7.0, theme.tokens.accent, None);
+                painter.fill_rounded_rect(row, 7.0, theme.resolved.colors.accent.primary, None);
             }
             let fg = if i == self.selected {
-                theme.tokens.accent.on_color()
+                theme.resolved.colors.accent.primary.on_color()
             } else if !cmd.enabled {
-                theme.tokens.text_tertiary
+                theme.resolved.colors.text.tertiary
             } else {
-                theme.tokens.text_primary
+                theme.resolved.colors.text.primary
             };
             painter.draw_text_vcentered(
                 Rect::new(row.x + 10, row.y, row.width.saturating_sub(96), row.height),
@@ -928,7 +933,7 @@ impl Component for InlineErrorComponent {
         if self.message.is_empty() {
             return;
         }
-        let err = painter.theme().tokens.error();
+        let err = painter.theme().resolved.colors.status.error;
         painter.draw_icon(
             Rect::new(bounds.x, bounds.y + 3, 14, 14),
             IconName::Warning,
@@ -1023,9 +1028,9 @@ impl Component for BannerComponent {
         }
         let theme = *painter.theme();
         let tint = match self.kind {
-            DialogKind::Error => theme.tokens.error(),
-            DialogKind::Warning => theme.tokens.warning,
-            _ => theme.tokens.accent,
+            DialogKind::Error => theme.resolved.colors.status.error,
+            DialogKind::Warning => theme.resolved.colors.status.warning,
+            _ => theme.resolved.colors.accent.primary,
         };
         painter.fill_rounded_rect(
             bounds,
@@ -1046,7 +1051,7 @@ impl Component for BannerComponent {
                 bounds.height,
             ),
             &text,
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -1068,7 +1073,7 @@ impl Component for BannerComponent {
             ),
             IconName::WindowClose,
             IconVariant::Outline,
-            theme.tokens.text_secondary,
+            theme.resolved.colors.text.secondary,
         );
     }
 
@@ -1177,7 +1182,7 @@ impl Component for PrintPanelComponent {
             bounds.x + 16,
             bounds.y + 12,
             &format!("Print — {}", self.document_title),
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
             Some(bounds.width.saturating_sub(32)),
@@ -1201,7 +1206,7 @@ impl Component for PrintPanelComponent {
                 34,
             ),
             &format!("Printer: {}", self.selected_printer_name()),
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -1224,7 +1229,7 @@ impl Component for PrintPanelComponent {
                 34,
             ),
             &format!("Copies: -   {}   +", self.copies),
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -1238,20 +1243,20 @@ impl Component for PrintPanelComponent {
         painter.draw_text_centered(
             Rect::new(bounds.x + 16, bounds.y + 130, half, 34),
             "Cancel",
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
         painter.fill_rounded_rect(
             Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34),
             8.0,
-            theme.tokens.accent,
+            theme.resolved.colors.accent.primary,
             None,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34),
             "Print",
-            theme.tokens.accent.on_color(),
+            theme.resolved.colors.accent.primary.on_color(),
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1398,7 +1403,7 @@ impl Component for ColorPanelComponent {
         painter.draw_text_vcentered(
             Rect::new(bounds.x + 72, bounds.y + 14, 120, 30),
             &self.hex(),
-            theme.tokens.text_primary,
+            theme.resolved.colors.text.primary,
             FontFace::Mono,
             13.0,
         );
@@ -1603,14 +1608,14 @@ impl Component for RadialMenuComponent {
             let pill = Rect::new(px, py, 68, 32);
             let active = self.selected == Some(i);
             let bg = if active {
-                theme.tokens.accent
+                theme.resolved.colors.accent.primary
             } else {
                 theme.control_bg
             };
             let fg = if active {
-                theme.tokens.accent.on_color()
+                theme.resolved.colors.accent.primary.on_color()
             } else {
-                theme.tokens.text_primary
+                theme.resolved.colors.text.primary
             };
             painter.fill_rounded_rect(pill, 16.0, bg, Some(theme.divider));
             painter.draw_text_centered(
