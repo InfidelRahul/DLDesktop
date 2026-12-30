@@ -1,34 +1,109 @@
 # DL-Edit (`org.dl.edit`)
 
-First-party text and code document editor for DLDesktop (`dl`), built directly on `dl_kit::sdk` (retained `ComponentTree`, `AppRuntime`, `CommandRegistry`, `MenuBarModel`, `TextFieldComponent`, Horizon Luminous Glass `MaterialRole` surfaces, and `dl_platform_linux::services`).
+First-party text, Markdown, and source-code editor for DLDesktop (`dl`), built on `dl_kit::sdk` (retained `ComponentTree`, `AppRuntime`, `CommandRegistry`, `MenuBarModel`, `TextFieldComponent`, Horizon Luminous Glass `MaterialRole` surfaces, and `dl_platform_linux::services`).
 
 ## Architecture
 
 - **Reusable editing engine (`crates/dl-kit/src/editor/`):**
-  - `buffer.rs` — `PieceTableBuffer` keeping original file bytes immutable with append-only add buffer, incremental `line_starts`, `slice_lines`, undo/redo snapshots, `find_all` / `find_next` / `find_prev` / `replace_range` / `replace_all`, word/line/char stats, `LineEnding` (`LF` / `CRLF`), `TextEncoding` (`UTF-8`, `UTF-8 BOM`, `ISO-8859-1`, `UTF-16 LE`, `UTF-16 BE`), pure-Rust extended grapheme stepping (incl. Devanagari and Arabic combining marks, ZWJ, flags), and hard-breaking `wrap_line`.
+  - `buffer.rs` — `PieceTableBuffer` keeping original bytes immutable with append-only add buffer, incremental `line_starts`, `slice_lines`, undo/redo snapshots, `find_all` / `find_all_opts` / `find_next_opts` / `find_prev_opts` / `replace_range` / `replace_all_opts` (case-sensitive and whole-word), word/line/char stats, `LineEnding` (`LF` / `CRLF`), `TextEncoding` (`UTF-8`, `UTF-8 BOM`, `ISO-8859-1`, `UTF-16 LE`, `UTF-16 BE`), pure-Rust extended grapheme stepping (incl. Devanagari and Arabic combining marks, ZWJ, flags), and hard-breaking `wrap_line`.
   - `highlight.rs` — declarative `LanguageDefinition` registry supporting **18** languages (`Plain`, `Markdown`, `Rust`, `TOML`, `JSON`, `YAML`, `XML`, `HTML`, `CSS`, `JavaScript`, `TypeScript`, `Python`, `Shell`, `SQL`, `C`, `C++`, `INI`, `Log`) with multi-span inline tokenization and `SyntaxLanguage::from_name_or_ext` for fenced code blocks.
   - `markdown.rs` — `parse_markdown` and `parse_inline` supporting headings (`H1`–`H6`), paragraphs, unordered/ordered/task lists, blockquotes, fenced code blocks, GFM tables, horizontal rules, `**bold**`, `*italic*`, `` `code` ``, and `[label](url)`.
-  - `recovery.rs` — `save_file_atomic` (temp write + `fsync` + rename + dir `fsync`), `file_modified_externally`, checksummed `DLRCV01` crash-recovery snapshots with `.recovery.corrupt` quarantine (backward compatible with legacy raw `.recovery` files), and persisted `RecentDocuments`.
+  - `recovery.rs` — `save_file_atomic` (temp write + `fsync` + permission preservation + atomic rename + dir `fsync`), `file_modified_externally`, checksummed `DLRCV01` crash-recovery snapshots with `.recovery.corrupt` quarantine (backward compatible with legacy raw `.recovery` files), and persisted `RecentDocuments`.
 - **Application (`apps/dl-edit/src/`):**
-  - `prefs.rs` — `EditorPrefs` (font family, font size, line spacing, word wrap, line numbers, tab width, indent mode, default encoding, default line ending, syntax highlighting, default Markdown preview mode, autosave recovery) persisted atomically to `$XDG_CONFIG_HOME/dl/dl-edit.toml`.
-  - `state.rs` — `EditorTab`, `EditorSharedState`, wrapped logical-line span slicing (`VisualLine`), `FontAtlas` glyph-metric `point_to_byte`, `Save All` / `Close Others` / `Close All`, `Find Prev`/`Next`/`Replace`/`Replace All` + case sensitivity + match counter, external-conflict reload/overwrite, `file://` drag-and-drop path decoding, and autosave/recovery integration.
-  - `viewport.rs` — `EditorViewportComponent`: per-span inline syntax highlighting (sliced from full logical lines across wrapped segments), active-line tint, multi-line selection overlay, search-match highlights, cursor caret, IME preedit underline, draggable touch selection handles, proportional clickable/draggable scrollbar, resizable split-pane divider (auto-stacked vertically when width `< 600px`), and rich live Markdown preview (tables, task checkboxes, syntax-highlighted fenced code blocks, inline emphasis/code/links).
-  - `chrome.rs` — `CompactActionStrip` (responsive labels/icons), `DocumentStrip` (dirty dot, per-tab `×`, `+`, overflow scroll arrows, secondary-click tab menu), `ConflictNotice`, `FindActionRow`, `StatusStrip` (clickable language/encoding/line-ending pills), `ConfirmChangesOverlay`, `EditorPrefsOverlay`, `RecentDocsOverlay`, and `FloatingMenuOverlay`.
-  - `main.rs` — `DlEditApp` coordinating `AppRuntime`, full shortcut suite (`Ctrl+N/O/S/Shift+S/Shift+N/W/Z/Shift+Z/Y/F/H/=/-/0/Esc`, plus viewport `Ctrl+X/C/V/A/Left/Right/Home/End/Tab`), `MenuBarModel`, and graceful close/shutdown autosave.
-- **Host & launcher fixes shipped alongside:**
-  - `AppRuntime::dispatch_event` (`crates/dl-kit/src/runtime/app.rs`) routes descriptor-only shortcuts to `Application::on_command`.
-  - `RuntimeMultiHost::on_drag_drop` (`crates/dl-kit/src/wayland_host.rs`) forwards Wayland `wl_data_device` drag-and-drop events as `UiEvent::Drag(DragEvent::*)`.
-  - `dl-files` launches `"org.dl.edit.desktop"`, and `LinuxAppLauncher::launch_app` falls back cleanly to `dl-<name>` binaries when `.desktop` entries or `gtk-launch` are absent.
+  - `cli.rs` — terminal argument parser, path validation, help/version output, and conflicting/invalid option rejection.
+  - `ipc.rs` — secure per-user `0600` Unix-domain socket single-instance IPC (`DLEDIT_IPC_V1`) with Linux `SO_PEERCRED` peer-UID verification, stale-socket recovery, allowlisted `OPEN` forwarding, and `--wait` close notification.
+  - `privileged.rs` — safe `sudoedit`-style privileged handoff (never runs the GUI as root).
+  - `doc_state.rs` — versioned `DLDOCSTATE01` document/scroll/viewport persistence keyed by canonical path and Unix `(dev, ino)` file identity.
+  - `prefs.rs` — `EditorPrefs` (12 settings) persisted atomically to `$XDG_CONFIG_HOME/dl/dl-edit.toml`.
+  - `state.rs` — `EditorTab`, `EditorSharedState`, per-tab `preview_mode` / `scroll_line` / `scroll_x` / `preview_scroll_y` / `read_only`, wrapped logical-line syntax span slicing (`VisualLine`), `FontAtlas` glyph-metric `point_to_byte`, `Save All` / `Close Others` / `Close All`, `Find Prev`/`Next`/`Replace`/`Replace All` (case-sensitive & whole-word), external-conflict reload/overwrite, `file://` drag-and-drop URI parsing, `goto_line_col`, `open_stdin`, and debounced state persistence.
+  - `viewport.rs` — `EditorViewportComponent`: inline syntax highlighting, active-line band, multi-line selection overlay, search-match highlights, horizontal scrolling (`scroll_x`), independent Markdown preview scroll (`preview_scroll_y`), cursor caret, IME preedit underline (preserved across unrelated updates), draggable touch selection handles with scroll-vs-tap disambiguation, proportional scrollbar, resizable split divider (auto-stacked vertically when width `< 600px`), and read-only enforcement.
+  - `chrome.rs` — `CompactActionStrip`, `DocumentStrip` (`[RO]` badge, dirty dot, per-tab `×`, `+`, overflow scroll arrows, tab context menu), `ConflictNotice`, `FindActionRow` (`Aa`, `W` whole-word, `Prev`, `Next`, `Rep`, `All`, `X`), `StatusStrip` (`RO`/`RW`, language, encoding, line-ending pills), `ConfirmChangesOverlay`, `EditorPrefsOverlay`, `RecentDocsOverlay`, and `FloatingMenuOverlay`.
+  - `main.rs` — CLI entry, root detection & `sudo` handoff, single-instance forwarding / IPC server bind, `AppRuntime` lifecycle (`80ms` tick interval for non-blocking IPC polling & `2s` debounced doc-state flush), shortcut suite, `MenuBarModel`, and graceful shutdown signaling.
 
-## Packaging & Desktop Integration
+## Terminal Usage & CLI Options
 
-- Desktop entry: `packaging/linux/applications/org.dl.edit.desktop` (`org.dl.edit`).
-- Debian package: `dl-edit_<version>_<arch>.deb` built by `packaging/debian/build-deb.sh` and depended on by `dl-desktop`.
+Executable name: `dl-edit` (packaged at `/usr/bin/dl-edit`).
 
-## Testing & Known Limits
+```sh
+dl-edit                                  # launch or restore recovery drafts
+dl-edit file.txt file2.rs                # open one or more files
+dl-edit --line 120 document.rs           # jump to 1-indexed line 120
+dl-edit --line 120 --column 8 doc.rs     # jump to 1-indexed line 120, column 8
+dl-edit --readonly config.toml           # open read-only (blocks edits/saves)
+dl-edit --encoding utf-16le notes.txt    # override encoding detection
+dl-edit --new-window file.txt            # start separate window/instance
+dl-edit --reuse-window file.txt          # explicitly forward to running instance
+dl-edit --wait file.txt                  # block until opened tab(s) close
+cat application.log | dl-edit -          # load document from stdin
+dl-edit --stdin < application.log        # equivalent explicit stdin flag
+dl-edit --version                        # print version and exit
+dl-edit --help                           # print usage and exit
+dl-edit -- -leading-dash.txt             # open filenames starting with '-'
+```
 
-- Run `cargo test -p dl-kit editor::` and `cargo test -p dl-edit`.
-- Render real-canvas headless screenshots on demand via `DL_EDIT_RENDER_DIR=<dir> cargo test -p dl-edit --no-default-features`.
-- Offline builds without `--features shaping` use the embedded ASCII `.dlfa` atlas (`0x20..=0x7E`); non-ASCII bytes (Devanagari, Arabic, CJK, emoji) are stored, navigated by extended grapheme cluster, and round-tripped losslessly in `PieceTableBuffer`.
-- Native open/save file dialogs require `zenity` or `kdialog` on `PATH` (otherwise `ServiceError::Unsupported` is reported cleanly in the status bar without fake dialogs).
-- Interactive live Wayland rendering, IME composition on a physical device, and touch selection handle ergonomics remain pending hardware validation.
+- **Indexing convention:** `--line` (`-l`) and `--column` (`-c`) are **1-indexed** (`0` or non-numeric values exit with status `2`). If `--column` is given without `--line`, line defaults to `1`.
+- **Conflicting flags:** `--new-window` and `--reuse-window` together exit with status `2`.
+- **Missing/invalid paths:** directories, missing parent directories, and unreadable files print a clear error on `stderr` and exit non-zero. Nonexistent files inside an existing parent directory open as a new buffer bound to that path.
+- **Standard input:** `-` or `--stdin` reads bytes losslessly into a `stdin-<id>.txt` buffer (max `16 MiB` when forwarded over IPC).
+
+## Single-Instance Operation & IPC
+
+- Socket path: `$XDG_RUNTIME_DIR/dl/dl-edit.sock` (fallback `$TMPDIR/dl-edit-<uid>/dl-edit.sock`).
+- Permissions: directory `0700` (owned by current UID, symlink-rejected), socket `0600`.
+- Peer validation: Linux `SO_PEERCRED` verified on **both** client and server (`peer.uid == geteuid()`).
+- Protocol: `DLEDIT_IPC_V1` allowlisted `OPEN` request only (paths, line, column, readonly, encoding, wait, optional `stdin_len` payload) — zero arbitrary command execution.
+- `--new-window` skips forwarding and leaves the primary socket owner untouched.
+- `--wait` keeps the verified socket stream open until every tab opened by that request closes (or the editor exits), then receives `CLOSED`.
+
+## Privileged System-File Editing (`sudo` / `sudoedit`)
+
+**DL-Edit never runs the graphical editor process as root.**
+
+```sh
+sudo dl-edit /etc/example.conf
+EDITOR="dl-edit --wait" sudoedit /etc/example.conf
+```
+
+When `geteuid() == 0`:
+1. Validates non-root `SUDO_UID` / `SUDO_GID` and resolves invoking user's home directory from `/etc/passwd` (rejects missing, non-numeric, or `UID 0`).
+2. Verifies a validated user-owned `XDG_RUNTIME_DIR` (`0700`, non-symlink, `uid == SUDO_UID`) and display socket (`WAYLAND_DISPLAY` or `DISPLAY`). Otherwise refuses cleanly with instructions for `EDITOR="dl-edit --wait" sudoedit <file>`.
+3. Opens targets with `O_NOFOLLOW` (rejecting symlinks and non-regular files) and records `(dev, ino, mode, uid, gid, size, mtime, FNV-1a hash)`.
+4. Creates a `0700` temp directory and `0600` working copy owned by the invoking user.
+5. Spawns unprivileged `dl-edit --wait <tmp>` after `env_clear()`, passing only sanitized invoking-user variables (`USER`, `LOGNAME`, `HOME`, `XDG_RUNTIME_DIR`, display/locale/`PATH`), dropping groups/GID/UID via `setgroups`/`setgid`/`setuid`.
+6. On exit: if unchanged or cancelled, removes temp files without touching target; on change, re-validates target (`O_NOFOLLOW`, `(dev, ino)`, `mtime`, content hash) — if modified concurrently, refuses overwrite and preserves the temp draft path!
+7. Writes back via `O_CREAT|O_EXCL|O_NOFOLLOW` staging file in the target's parent directory, restores `uid:gid` and `mode & 0o7777`, `fsync`s file, atomically renames, `fsync`s parent dir, and removes temp files via `Drop` guard.
+
+## Document State, Scroll-Position Restoration & Recovery
+
+- State file: `$XDG_STATE_HOME/dl/dl-edit-docstate.v1` (`DLDOCSTATE01`, max `256` MRU entries, atomic write).
+- Identity: canonical path + Unix `(dev, ino)` so symlinks and renamed/moved files keep their saved state. Ephemeral paths (`dl-edit-priv-*`, `.recovery`, `sudoedit`, `/var/tmp/`) are never persisted.
+- Preserved fields: vertical scroll (`scroll_line`), horizontal scroll (`scroll_x`), independent Markdown preview scroll (`preview_scroll_y`), cursor byte/line/col, selection anchor, active pane (`Edit`/`Split`/`Preview`), `split_ratio`, read-only flag, and content fingerprint.
+- Safety: if file contents match the fingerprint, exact clamped byte offsets are restored; if modified substantially or shortened, cursor falls back to clamped `(cursor_line, cursor_col)` and clamped `scroll_line`.
+- Debouncing: in-memory updates mark dirty; disk writes flush after `2s` idle, on save, on tab close, and on shutdown. Corrupt or outdated state lines are skipped cleanly.
+- Crash recovery: dirty non-read-only tabs autosave every `30s` and on close/shutdown as checksummed `DLRCV01` snapshots under `$XDG_STATE_HOME/dl/dl-edit-recovery`; corrupt snapshots are quarantined as `*.recovery.corrupt`.
+
+## Desktop Integration & Packaging
+
+- Desktop entry: [org.dl.edit.desktop](file:///data/data/com.termux/files/home/dl-desktop/packaging/linux/applications/org.dl.edit.desktop) (`Name=DL-Edit`, `Exec=/usr/bin/dl-edit %F`, `StartupWMClass=org.dl.edit`, `Keywords=editor;text;markdown;code;notes;source;`).
+- MIME associations: `text/plain`, `text/markdown`, `text/x-markdown`, `text/x-rust`, `text/x-python`, `text/x-shellscript`, `application/x-shellscript`, `text/x-c`, `text/x-c++`, `text/x-csrc`, `text/x-chdr`, `text/x-c++src`, `text/html`, `text/css`, `text/javascript`, `application/javascript`, `application/json`, `application/toml`, `text/x-toml`, `application/yaml`, `application/x-yaml`, `text/xml`, `application/xml`, `text/x-sql`, `text/x-log`. (No catch-all binary MIME types.)
+- Debian package: `dl-edit_<version>_<arch>.deb` built by `packaging/debian/build-deb.sh` (installs `/usr/bin/dl-edit`, `org.dl.edit.desktop`, and non-destructive `postinst`/`postrm` calling `update-desktop-database -q /usr/share/applications`).
+
+## Dependencies & Known Limits
+
+- Dependencies: `dl-kit` (`wayland`), `dl-platform-linux` (`services`), `libc = "0.2"` (already in workspace lockfile). Zero new external crates.
+- Native Open/Save dialogs require `zenity` or `kdialog` on `PATH` (reports `ServiceError::Unsupported` honestly otherwise; no XDG Desktop Portal backend yet).
+- Builds without `--features shaping` use the embedded ASCII `.dlfa` atlas (`0x20..=0x7E`); non-ASCII bytes (Devanagari, Arabic, CJK, emoji) are stored, grapheme-navigated, and round-tripped losslessly.
+- Live Wayland compositor launching, `xdg-open` registration on a live desktop, real `sudo`/`sudoedit` interactive handoff, IME composition on a physical device, and touch selection-handle ergonomics remain pending hardware/desktop validation.
+
+## Build & Test Commands
+
+```sh
+cargo fmt --all -- --check
+cargo test -p dl-kit editor:: --no-default-features
+cargo test -p dl-edit
+cargo clippy -p dl-edit --all-targets -- -D warnings
+cargo build -p dl-edit --release
+DL_EDIT_RENDER_DIR=/tmp/dl-edit-shots cargo test -p dl-edit --no-default-features
+./scripts/test-architecture-boundaries.sh
+./scripts/compliance-check.sh --sbom
+```
