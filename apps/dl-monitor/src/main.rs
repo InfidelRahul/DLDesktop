@@ -10,6 +10,7 @@ use std::mem::MaybeUninit;
 use std::time::Duration;
 
 use dl_core::{ColorRgba, Size};
+use dl_graphics::GpuDiagnosticsReport;
 use dl_kit::components::*;
 use dl_kit::data::{SortOrder, TableColumn};
 use dl_kit::layout::InsetsPx;
@@ -321,6 +322,75 @@ pub fn probe_gpu_label() -> String {
     "N/A (restricted)".into()
 }
 
+/// Reads the live compositor/host `gpu-diag.json` snapshot using standard runtime env vars.
+pub fn read_gpu_diagnostics() -> Option<GpuDiagnosticsReport> {
+    let mut candidates = Vec::new();
+    if let Some(p) = std::env::var_os("DL_GPU_DIAG_PATH") {
+        candidates.push(std::path::PathBuf::from(p));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
+        candidates.push(std::path::PathBuf::from(xdg).join("gpu-diag.json"));
+    }
+    if let Some(wd) = std::env::var_os("WAYLAND_DISPLAY") {
+        let p = std::path::PathBuf::from(wd);
+        if p.is_absolute() {
+            if let Some(parent) = p.parent() {
+                candidates.push(parent.join("gpu-diag.json"));
+            }
+        }
+    }
+    for path in candidates {
+        if let Ok(text) = fs::read_to_string(&path) {
+            let parsed = GpuDiagnosticsReport::from_json_fields(&text);
+            if !parsed.active_backend.is_empty() || !parsed.gpu_device.is_empty() {
+                return Some(parsed);
+            }
+        }
+    }
+    None
+}
+
+pub fn format_gpu_diagnostics_summary(
+    diag: Option<&GpuDiagnosticsReport>,
+    fallback_label: &str,
+) -> String {
+    let Some(d) = diag else {
+        return format!("GPU {fallback_label} · Backend N/A (gpu-diag.json unavailable)");
+    };
+    let accel = if d.hardware_accelerated { "HW" } else { "SW" };
+    let hz = if d.refresh_mhz > 0 {
+        format!("{:.0}Hz", d.refresh_mhz as f32 / 1000.0)
+    } else {
+        "N/A".into()
+    };
+    let sync = if d.explicit_sync {
+        "explicit-sync"
+    } else {
+        "implicit-sync"
+    };
+    let fb = d
+        .fallback_reason
+        .as_deref()
+        .map(|s| format!(" · Fallback: {s}"))
+        .unwrap_or_default();
+    format!(
+        "GPU {} ({accel}) · Backend {} · {} · {} · {} · {} · Frames {} (idle {}, drop {}){fb}",
+        if d.gpu_device.is_empty() {
+            fallback_label
+        } else {
+            &d.gpu_device
+        },
+        d.active_backend,
+        d.zero_copy_path,
+        sync,
+        d.presentation_mode,
+        hz,
+        d.frames_submitted,
+        d.frames_skipped_idle,
+        d.dropped_frames,
+    )
+}
+
 fn push_history(buf: &mut VecDeque<u8>, pct: u8) {
     if buf.len() >= HISTORY_LEN {
         buf.pop_front();
@@ -337,6 +407,7 @@ struct MonitorNodes {
     mem_spark: NodeId,
     meta_label: NodeId,
     detail_label: NodeId,
+    gpu_diag_label: NodeId,
     interval_btn: NodeId,
     sort_btn: NodeId,
     proc_table: NodeId,
@@ -348,6 +419,7 @@ struct MonitorApp {
     cpu_history: VecDeque<u8>,
     mem_history: VecDeque<u8>,
     gpu_label: String,
+    gpu_diag: Option<GpuDiagnosticsReport>,
     interval_idx: usize,
     selected_proc_pid: Option<u32>,
     sort: ProcSort,
@@ -383,6 +455,7 @@ impl MonitorApp {
             cpu_history,
             mem_history,
             gpu_label: probe_gpu_label(),
+            gpu_diag: read_gpu_diagnostics(),
             interval_idx: 1, // 1s default
             selected_proc_pid,
             sort,
@@ -486,6 +559,7 @@ impl MonitorApp {
 
     fn refresh(&mut self) {
         self.snap = sample_system(&mut self.prev_cpu);
+        self.gpu_diag = read_gpu_diagnostics();
         sort_procs(&mut self.snap.top_procs, self.sort);
         if let Some(c) = self.snap.cpu_pct {
             push_history(&mut self.cpu_history, c);
@@ -511,6 +585,7 @@ impl MonitorApp {
         let (mem_t, mem_f) = self.mem_text_and_frac();
         let mem_hist = Self::history_samples(&self.mem_history);
         let meta_t = self.meta_text();
+        let gpu_diag_t = format_gpu_diagnostics_summary(self.gpu_diag.as_ref(), &self.gpu_label);
         let detail_t = self.selected_proc_detail();
         let int_l = format!("Refresh: {}", interval_label(self.refresh_interval_ms()));
         let sort_l = self.sort.label().to_owned();
@@ -555,6 +630,11 @@ impl MonitorApp {
                 nodes.meta_label,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                 |l| l.text = meta_t,
+            );
+            win.tree.update::<LabelComponent, _>(
+                nodes.gpu_diag_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = gpu_diag_t,
             );
             win.tree.update::<LabelComponent, _>(
                 nodes.detail_label,
@@ -680,6 +760,14 @@ impl Application for MonitorApp {
             win.tree.add_child(mem_card, mem_stack);
 
             let meta_label = win.tree.insert(LabelComponent::muted(meta_t));
+            let gpu_card = win.tree.insert(SurfaceComponent::card());
+            let gpu_diag_label =
+                win.tree
+                    .insert(LabelComponent::muted(format_gpu_diagnostics_summary(
+                        self.gpu_diag.as_ref(),
+                        &self.gpu_label,
+                    )));
+            win.tree.add_child(gpu_card, gpu_diag_label);
             let detail_label = win.tree.insert(LabelComponent::new(detail_t));
 
             let proc_card = win.tree.insert_with_style(
@@ -723,6 +811,7 @@ impl Application for MonitorApp {
             win.tree.add_child(root, cpu_card);
             win.tree.add_child(root, mem_card);
             win.tree.add_child(root, meta_label);
+            win.tree.add_child(root, gpu_card);
             win.tree.add_child(root, detail_label);
             win.tree.add_child(root, proc_card);
             win.set_root(root);
@@ -736,6 +825,7 @@ impl Application for MonitorApp {
                 mem_spark,
                 meta_label,
                 detail_label,
+                gpu_diag_label,
                 interval_btn,
                 sort_btn,
                 proc_table,
@@ -885,6 +975,23 @@ Inter-|   Receive                                                |  Transmit
         ));
         assert_eq!(h_test.runtime.app.refresh_interval_ms(), 2000);
         assert!(!probe_gpu_label().is_empty());
+        let missing = format_gpu_diagnostics_summary(None, "Adreno");
+        assert!(missing.contains("N/A"));
+        let rep = GpuDiagnosticsReport {
+            active_backend: "native-linux".into(),
+            gpu_device: "TestGPU".into(),
+            hardware_accelerated: true,
+            explicit_sync: true,
+            presentation_mode: "drm-atomic-kms".into(),
+            zero_copy_path: "gpu-import-no-cpu-copy".into(),
+            refresh_mhz: 120_000,
+            frames_submitted: 42,
+            ..Default::default()
+        };
+        let summary = format_gpu_diagnostics_summary(Some(&rep), "fallback");
+        assert!(summary.contains("TestGPU (HW)"));
+        assert!(summary.contains("native-linux"));
+        assert!(summary.contains("120Hz"));
         assert!(!h_test.render().is_empty());
     }
 }

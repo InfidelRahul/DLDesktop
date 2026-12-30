@@ -7,11 +7,15 @@
 //! `MemoryRenderBuffer` layers interleaved in exact z-order with real Wayland
 //! client surface textures using `OutputDamageTracker`.
 
-use std::ffi::{c_char, c_int, c_uint, c_void};
+use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::sync::Arc;
+use std::time::Instant;
 
 use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
-use dl_graphics::{HORIZON_FRAG_GLES2, HORIZON_VERT_GLES2};
+use dl_graphics::{
+    is_software_renderer_name, BufferFlowStage, ExtendedRenderMetrics, FramePacer, GpuBackendKind,
+    GpuDiagnosticsReport, HORIZON_FRAG_GLES2, HORIZON_VERT_GLES2,
+};
 use dl_shell::SceneCommand;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::display::EGLDisplayHandle;
@@ -406,6 +410,12 @@ pub struct EglPresenter {
     last_scene: Vec<SceneCommand>,
     last_buf_scale: i32,
     cached_layers: Vec<CachedLayer>,
+    gl_vendor: String,
+    gl_renderer: String,
+    gl_version: String,
+    is_software: bool,
+    metrics: ExtendedRenderMetrics,
+    frame_pacer: FramePacer,
 }
 
 impl EglPresenter {
@@ -481,10 +491,26 @@ impl EglPresenter {
                 .map_err(|e| format!("EGLContext::from_raw failed: {e}"))?;
             let mut renderer =
                 GlesRenderer::new(egl_ctx).map_err(|e| format!("GlesRenderer::new failed: {e}"))?;
-            let blur_pipeline = renderer
-                .with_context(|gl| HorizonBlurPipeline::init(gl))
-                .ok()
-                .and_then(Result::ok);
+            let (gl_vendor, gl_renderer, gl_version, blur_pipeline) = renderer
+                .with_context(|gl| unsafe {
+                    let qstr = |name: c_uint| -> String {
+                        let p = gl.GetString(name);
+                        if p.is_null() {
+                            String::new()
+                        } else {
+                            CStr::from_ptr(p as *const c_char)
+                                .to_string_lossy()
+                                .into_owned()
+                        }
+                    };
+                    let v = qstr(gles_ffi::VENDOR);
+                    let r = qstr(gles_ffi::RENDERER);
+                    let ver = qstr(gles_ffi::VERSION);
+                    let pipe = HorizonBlurPipeline::init(gl).ok();
+                    (v, r, ver, pipe)
+                })
+                .unwrap_or_else(|_| (String::new(), String::new(), String::new(), None));
+            let is_software = is_software_renderer_name(&gl_renderer);
 
             let bg = DesignTokens::for_mode(mode).background;
             Ok(Self {
@@ -501,6 +527,12 @@ impl EglPresenter {
                 last_scene: Vec::new(),
                 last_buf_scale: 0,
                 cached_layers: Vec::new(),
+                gl_vendor,
+                gl_renderer,
+                gl_version,
+                is_software,
+                metrics: ExtendedRenderMetrics::default(),
+                frame_pacer: FramePacer::default(),
             })
         }
     }
@@ -800,6 +832,7 @@ impl EglPresenter {
         }
         back_to_front.reverse();
 
+        let frame_start = Instant::now();
         let Some(ref mut egl_surface) = self.surface else {
             return Ok(false);
         };
@@ -820,12 +853,24 @@ impl EglPresenter {
             .map_err(|e| format!("render_output failed: {e}"))?;
         drop(fb);
         if result.damage.is_none() {
+            self.metrics.record_idle_skip();
             return Ok(false);
         }
+        let cpu_us = frame_start.elapsed().as_micros() as u64;
+        let swap_start = Instant::now();
         let mut damage = result.damage.cloned();
         egl_surface
             .swap_buffers(damage.as_deref_mut())
             .map_err(|e| format!("swap_buffers failed: {e}"))?;
+        let submit_us = swap_start.elapsed().as_micros() as u64;
+        self.metrics
+            .record_submitted_frame(cpu_us, submit_us, self.frame_pacer.frame_budget_us());
+        if self.is_software {
+            self.metrics.fallback_frames = self.metrics.fallback_frames.saturating_add(1);
+        }
+        self.metrics
+            .flow
+            .record(BufferFlowStage::HostCompositor, !self.is_software, 0);
         Ok(true)
     }
 }
@@ -872,6 +917,62 @@ impl crate::presenter::PresenterBackend for EglPresenter {
             explicit_sync,
             format_count,
         }
+    }
+
+    fn hardware_acceleration(&self) -> bool {
+        !self.is_software
+    }
+
+    fn blur_supported(&self) -> bool {
+        !self.is_software && self.blur_pipeline.is_some()
+    }
+
+    fn set_refresh_rate_mhz(&mut self, refresh_mhz: u32) {
+        self.frame_pacer.set_refresh_rate_mhz(refresh_mhz);
+    }
+
+    fn frame_metrics(&self) -> ExtendedRenderMetrics {
+        self.metrics
+    }
+
+    fn diagnostics(&self) -> GpuDiagnosticsReport {
+        let caps = self.caps();
+        let exts = self.display.extensions();
+        let backend = if self.is_software {
+            GpuBackendKind::SoftwareLlvmpipe
+        } else {
+            GpuBackendKind::NativeLinux
+        };
+        let mut r = GpuDiagnosticsReport {
+            active_backend: backend.as_str().to_string(),
+            gpu_device: if self.gl_renderer.is_empty() {
+                "unknown".to_string()
+            } else {
+                self.gl_renderer.clone()
+            },
+            driver_name: self.gl_vendor.clone(),
+            driver_info: self.gl_version.clone(),
+            vulkan_version: "external-probe".to_string(),
+            gl_version: self.gl_version.clone(),
+            hardware_accelerated: !self.is_software,
+            blur_supported: !self.is_software && self.blur_pipeline.is_some(),
+            dmabuf_import: caps.dmabuf_import,
+            dmabuf_modifiers: caps.dmabuf_modifiers,
+            external_buffer_interop: false,
+            explicit_sync: caps.explicit_sync,
+            swap_with_damage: exts.iter().any(|e| e == "EGL_KHR_swap_buffers_with_damage"),
+            presentation_time: false,
+            presentation_mode: "egl-swap-damage".to_string(),
+            zero_copy_path: caps.classify_buffer_path(false, false).as_str().to_string(),
+            refresh_mhz: self.frame_pacer.refresh_mhz(),
+            format_count: caps.format_count,
+            fallback_reason: self
+                .is_software
+                .then(|| "EGL GL_RENDERER reported software rasterizer".to_string()),
+            ..Default::default()
+        };
+        r.apply_metrics(&self.metrics);
+        r
     }
 
     fn query_dmabuf_formats(&self) -> Vec<smithay::backend::allocator::Format> {

@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dl_core::{DisplayPreset, DisplayScaleOverride, Insets, PlatformCapabilities, Rotation};
+use dl_graphics::{is_software_renderer_name, GpuBackendKind, GpuDiagnosticsReport};
 use dl_platform_linux::{find_xwayland, LinuxHostProbe, RestartBackoff};
 use dl_shell::SceneCommand;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
@@ -400,36 +401,99 @@ impl NativeLoopState {
                 return;
             }
         };
-        let blur_pipeline = renderer
-            .with_context(|gl| unsafe { HorizonBlurPipeline::init(gl) })
-            .ok()
-            .and_then(Result::ok);
+        let (gl_vendor, gl_renderer, gl_version, blur_pipeline) = renderer
+            .with_context(|gl| unsafe {
+                let qstr = |name: u32| -> String {
+                    let p = gl.GetString(name);
+                    if p.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr(p as *const std::ffi::c_char)
+                            .to_string_lossy()
+                            .into_owned()
+                    }
+                };
+                let v = qstr(smithay::backend::renderer::gles::ffi::VENDOR);
+                let r = qstr(smithay::backend::renderer::gles::ffi::RENDERER);
+                let ver = qstr(smithay::backend::renderer::gles::ffi::VERSION);
+                let pipe = HorizonBlurPipeline::init(gl).ok();
+                (v, r, ver, pipe)
+            })
+            .unwrap_or_else(|_| (String::new(), String::new(), String::new(), None));
+        let is_software = is_software_renderer_name(&gl_renderer);
+        let hw_accel = !is_software;
 
         let exts = egl_display.extensions();
         let dmabuf_import = exts.iter().any(|e| e == "EGL_EXT_image_dma_buf_import");
+        let dmabuf_modifiers = exts
+            .iter()
+            .any(|e| e == "EGL_EXT_image_dma_buf_import_modifiers");
         let explicit_sync = exts.iter().any(|e| e == "EGL_KHR_fence_sync");
         let formats: Vec<_> = egl_display
             .dmabuf_texture_formats()
             .iter()
             .copied()
             .collect();
-        let blur_ok = blur_pipeline.is_some();
+        let blur_ok = hw_accel && blur_pipeline.is_some();
         eprintln!(
-            "dl-compositor(native): opened {} atomic={} dmabuf_import={} explicit_sync={} blur={} formats={}",
+            "dl-compositor(native): opened {} atomic={} hw={} renderer='{}' dmabuf_import={} explicit_sync={} blur={} formats={}",
             path.display(),
             drm.is_atomic(),
+            hw_accel,
+            gl_renderer,
             dmabuf_import,
             explicit_sync,
             blur_ok,
             formats.len()
         );
         self.compositor_state.configure_backend_graphics_caps(
-            true,
+            hw_accel,
             blur_ok,
             dmabuf_import,
             explicit_sync,
-            formats,
+            formats.clone(),
         );
+        if let Some(run_dir) = env::var_os("XDG_RUNTIME_DIR") {
+            let report = GpuDiagnosticsReport {
+                active_backend: if is_software {
+                    GpuBackendKind::SoftwareLlvmpipe
+                } else {
+                    GpuBackendKind::NativeLinux
+                }
+                .as_str()
+                .to_string(),
+                gpu_device: gl_renderer,
+                driver_name: gl_vendor,
+                driver_info: gl_version.clone(),
+                vulkan_version: "external-probe".to_string(),
+                gl_version,
+                hardware_accelerated: hw_accel,
+                blur_supported: blur_ok,
+                dmabuf_import,
+                dmabuf_modifiers,
+                external_buffer_interop: false,
+                explicit_sync,
+                swap_with_damage: exts.iter().any(|e| e == "EGL_KHR_swap_buffers_with_damage"),
+                presentation_mode: if drm.is_atomic() {
+                    "drm-atomic-kms"
+                } else {
+                    "drm-legacy-kms"
+                }
+                .to_string(),
+                zero_copy_path: if dmabuf_import {
+                    "gpu-import-no-cpu-copy"
+                } else {
+                    "cpu-copy"
+                }
+                .to_string(),
+                refresh_mhz: self.compositor_state.output_info.refresh_mhz,
+                format_count: formats.len(),
+                fallback_reason: is_software
+                    .then(|| "DRM EGL renderer reported software rasterizer".to_string()),
+                ..Default::default()
+            };
+            crate::server::write_gpu_diagnostics(Path::new(&run_dir), &report.to_json());
+        }
 
         let drm_token = match self
             .loop_handle

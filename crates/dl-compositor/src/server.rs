@@ -104,6 +104,10 @@ impl CompositorHandle {
         let _ = self.tx.send(HostCommand::Vsync { timestamp_ms });
     }
 
+    pub fn notify_vsync_ns(&self, timestamp_ns: i64) {
+        let _ = self.tx.send(HostCommand::VsyncNanos { timestamp_ns });
+    }
+
     pub fn shutdown(&self) {
         let _ = self.tx.send(HostCommand::Shutdown);
     }
@@ -279,6 +283,7 @@ impl DlCompositorServer {
         let mut presenter_factory = self.presenter_factory.take();
         let presenter_cmd = Rc::clone(&presenter);
         let sig_cmd = signal.clone();
+        let diag_dir = self.run_dir.clone();
         loop_handle
             .insert_source(self.cmd_rx, move |event, _, st| match event {
                 ChannelEvent::Msg(cmd) => match cmd {
@@ -306,13 +311,16 @@ impl DlCompositorServer {
                                 )
                             } {
                                 Ok(()) => {
+                                    p.set_refresh_rate_mhz(st.output_info.refresh_mhz);
                                     let zc = p.caps();
                                     let fmts = p.query_dmabuf_formats();
                                     let fmt_count = fmts.len();
-                                    // Presenter attached a live GPU context; promote real negotiated graphics flags.
+                                    let hw_accel = p.hardware_acceleration();
+                                    let blur_ok = p.blur_supported();
+                                    // Promote strictly the live probed GPU capabilities.
                                     st.configure_backend_graphics_caps(
-                                        true,
-                                        true,
+                                        hw_accel,
+                                        blur_ok,
                                         zc.dmabuf_import,
                                         zc.explicit_sync,
                                         fmts,
@@ -336,6 +344,9 @@ impl DlCompositorServer {
                                         Ok(false) => {}
                                         Err(err) => st.emit(HostEvent::Error(err)),
                                     }
+                                    let diag_json = p.diagnostics().to_json();
+                                    write_gpu_diagnostics(&diag_dir, &diag_json);
+                                    st.emit(HostEvent::GpuDiagnosticsUpdated(diag_json));
                                 }
                                 Err(err) => st.emit(HostEvent::Error(err)),
                             }
@@ -357,6 +368,35 @@ impl DlCompositorServer {
                                     st.emit(HostEvent::FrameCommitted {
                                         count: st.frames_committed,
                                     });
+                                    if st.frames_committed % 30 == 0 {
+                                        let diag_json = p.diagnostics().to_json();
+                                        write_gpu_diagnostics(&diag_dir, &diag_json);
+                                        st.emit(HostEvent::GpuDiagnosticsUpdated(diag_json));
+                                    }
+                                }
+                                Err(err) => st.emit(HostEvent::Error(err)),
+                                Ok(false) => {}
+                            }
+                        }
+                        st.handle_command(HostCommand::Vsync { timestamp_ms });
+                    }
+                    HostCommand::VsyncNanos { timestamp_ns } => {
+                        let timestamp_ms = (timestamp_ns.max(0) / 1_000_000) as u32;
+                        if let Some(ref mut p) = *presenter_cmd.borrow_mut() {
+                            p.set_presentation_time_ns(Some(timestamp_ns));
+                            sync_output_to_surface(p.as_ref(), st);
+                            p.destroy_buffers(st.take_destroyed_buffers());
+                            match p.render_scene(st) {
+                                Ok(true) => {
+                                    st.frames_committed += 1;
+                                    st.emit(HostEvent::FrameCommitted {
+                                        count: st.frames_committed,
+                                    });
+                                    if st.frames_committed % 30 == 0 {
+                                        let diag_json = p.diagnostics().to_json();
+                                        write_gpu_diagnostics(&diag_dir, &diag_json);
+                                        st.emit(HostEvent::GpuDiagnosticsUpdated(diag_json));
+                                    }
                                 }
                                 Err(err) => st.emit(HostEvent::Error(err)),
                                 Ok(false) => {}
@@ -368,6 +408,8 @@ impl DlCompositorServer {
                         {
                             let mut slot = presenter_cmd.borrow_mut();
                             if let Some(ref mut p) = *slot {
+                                let diag_json = p.diagnostics().to_json();
+                                write_gpu_diagnostics(&diag_dir, &diag_json);
                                 p.detach_surface();
                             }
                             *slot = None;
@@ -375,7 +417,14 @@ impl DlCompositorServer {
                         st.handle_command(HostCommand::Shutdown);
                         sig_cmd.stop();
                     }
-                    other => st.handle_command(other),
+                    other => {
+                        if let HostCommand::UpdateOutput { refresh_mhz, .. } = other {
+                            if let Some(ref mut p) = *presenter_cmd.borrow_mut() {
+                                p.set_refresh_rate_mhz(refresh_mhz);
+                            }
+                        }
+                        st.handle_command(other);
+                    }
                 },
                 ChannelEvent::Closed => sig_cmd.stop(),
             })
@@ -445,6 +494,16 @@ pub fn sync_output_to_surface(presenter: &dyn PresenterBackend, st: &mut DlCompo
         rotation: next.rotation,
         safe_area: next.safe_area,
     });
+}
+
+/// Atomically writes `gpu-diag.json` (`0644`) into `run_dir` for monitors and CLI tools.
+pub fn write_gpu_diagnostics(run_dir: &Path, json: &str) {
+    let tmp = run_dir.join("gpu-diag.json.tmp");
+    let dst = run_dir.join("gpu-diag.json");
+    if fs::write(&tmp, json.as_bytes()).is_ok() {
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+        let _ = fs::rename(&tmp, &dst);
+    }
 }
 
 extern "C" {

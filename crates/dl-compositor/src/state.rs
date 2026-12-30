@@ -1494,6 +1494,10 @@ impl DlCompositorState {
                     window.send_frame(&out, time, Some(Duration::ZERO), |_, _| Some(out.clone()));
                 }
             }
+            HostCommand::VsyncNanos { timestamp_ns } => {
+                let timestamp_ms = (timestamp_ns.max(0) / 1_000_000) as u32;
+                self.handle_command(HostCommand::Vsync { timestamp_ms });
+            }
             HostCommand::AttachNativeWindow { .. } | HostCommand::DetachNativeWindow { .. } => {
                 // Handled directly by the compositor loop thread owning the thread-local EGL context.
             }

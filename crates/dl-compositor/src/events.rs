@@ -102,9 +102,13 @@ pub enum HostCommand {
         action: i32,
         text: Option<String>,
     },
-    /// Signaled by host VSync (`AChoreographer` on Android, vblank on DRM).
+    /// Signaled by host VSync (`AChoreographer` on external hosts, vblank on DRM).
     Vsync {
         timestamp_ms: u32,
+    },
+    /// Nanosecond-precision VSync tick used for dynamic frame pacing and presentation timestamps.
+    VsyncNanos {
+        timestamp_ns: i64,
     },
     /// Attach an opaque host native window handle (`EGLNativeWindowType`, etc.).
     /// Safety: caller must keep the handle alive until `DetachNativeWindow` is acknowledged.
@@ -150,6 +154,8 @@ pub enum HostEvent {
         explicit_sync: bool,
         format_count: usize,
     },
+    /// Structured JSON snapshot from `dl-graphics::GpuDiagnosticsReport`.
+    GpuDiagnosticsUpdated(String),
     Error(String),
     Stopped,
 }
