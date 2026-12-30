@@ -9,5 +9,6 @@ description = "Real Linux filesystem manager for DroidLinux Desktop"
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
 dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }
 flate2 = "1.1.11"
+libc = "0.2"
 tar = "0.4.47"
 zip = { version = "2", default-features = false, features = ["deflate"] }

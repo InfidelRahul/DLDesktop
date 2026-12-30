@@ -178,7 +178,7 @@ build_app_pkg() {
     install -m 0755 "$bin" "$pkg_root/usr/bin/$pkg"
     install -m 0644 "$ROOT/packaging/linux/applications/$desktop_file" \
         "$pkg_root/usr/share/applications/$desktop_file"
-    if [[ "$pkg" == "dl-edit" ]]; then
+    if [[ "$pkg" == "dl-edit" || "$pkg" == "dl-files" ]]; then
         cat > "$pkg_root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
