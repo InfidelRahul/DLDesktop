@@ -10,11 +10,13 @@ use dl_kit::sdk::geometry::Point;
 use crate::archive::{ArchiveEntry, ArchiveFormat, ArchiveInfo, BackendCapabilities};
 use crate::fs_ops::UndoAction;
 use crate::model::{
-    ClipboardOp, DirEntryItem, FileMetadata, GroupBy, Location, SortKey, SortOrder, ViewMode,
+    ClipboardOp, DirEntryItem, FileMetadata, GroupBy, Location, SecretString, SortKey, SortOrder,
+    ViewMode,
 };
 use crate::mounts::{ManagedMount, MountedVolume};
 use crate::prefs::{default_prefs_path, FilesPrefs};
 use crate::tasks::{SearchCoordinator, TransferManager};
+use crate::thumbs::{ThumbCapabilities, ThumbnailManager};
 
 pub const CMD_BACK: &str = "files.back";
 pub const CMD_FORWARD: &str = "files.forward";
@@ -64,6 +66,15 @@ pub const CMD_DISMISS_OVERLAY: &str = "files.dismiss_overlay";
 pub const CMD_DIALOG_CONFIRM: &str = "files.dialog_confirm";
 pub const CMD_DIALOG_CANCEL: &str = "files.dialog_cancel";
 pub const CMD_DIALOG_ALT: &str = "files.dialog_alt";
+pub const CMD_DIALOG_REPLACE: &str = "files.dialog_replace";
+pub const CMD_DIALOG_CYCLE_FORMAT: &str = "files.dialog_cycle_format";
+pub const CMD_DIALOG_LEVEL_DOWN: &str = "files.dialog_level_down";
+pub const CMD_DIALOG_LEVEL_UP: &str = "files.dialog_level_up";
+pub const CMD_DIALOG_TOGGLE_SOLID: &str = "files.dialog_toggle_solid";
+pub const CMD_DIALOG_TOGGLE_PW: &str = "files.dialog_toggle_pw";
+pub const CMD_PREVIEW: &str = "files.preview";
+pub const CMD_LOCATION_CANCEL: &str = "files.location_cancel";
+pub const CMD_SPLIT_PARENT: &str = "files.split_parent";
 
 #[derive(Clone, Debug)]
 pub struct SidebarItem {
@@ -83,17 +94,18 @@ pub struct ContextMenuState {
 
 #[derive(Clone, Debug)]
 pub enum ActiveDialog {
-    #[allow(dead_code)]
     NewFolder {
         name: String,
+        error: Option<String>,
     },
-    #[allow(dead_code)]
     NewFile {
         name: String,
+        error: Option<String>,
     },
     Rename {
         target: PathBuf,
         name: String,
+        error: Option<String>,
     },
     ConfirmPermanentDelete {
         targets: Vec<PathBuf>,
@@ -101,19 +113,28 @@ pub enum ActiveDialog {
     Properties {
         meta: FileMetadata,
     },
+    Preview {
+        meta: FileMetadata,
+        text_body: Option<String>,
+        rich_meta: Option<String>,
+    },
     Compress {
         sources: Vec<PathBuf>,
         format: ArchiveFormat,
         level: u8,
         solid: bool,
-        password: String,
+        password: SecretString,
+        show_password: bool,
         output_name: String,
+        error: Option<String>,
     },
     Password {
         archive: PathBuf,
         dest_dir: PathBuf,
         selected: Option<Vec<String>>,
-        password: String,
+        password: SecretString,
+        show_password: bool,
+        error: Option<String>,
     },
     ExtractConflict {
         archive: PathBuf,
@@ -203,12 +224,14 @@ pub struct FilesState {
     pub search_active_results: Option<Vec<DirEntryItem>>,
     pub search: SearchCoordinator,
     pub location_input_mode: bool,
+    pub location_input_text: String,
     pub clipboard: Option<(ClipboardOp, Vec<PathBuf>)>,
     pub undo_stack: Vec<UndoAction>,
     pub trash_root: PathBuf,
     pub prefs: FilesPrefs,
     pub prefs_path: PathBuf,
     pub caps: BackendCapabilities,
+    pub thumbs: ThumbnailManager,
     pub managed_mounts: Vec<ManagedMount>,
     pub volumes: Vec<MountedVolume>,
     pub sidebar_items: Vec<SidebarItem>,
@@ -221,12 +244,15 @@ pub struct FilesState {
     pub dragging_sidebar_resize: bool,
     pub long_press_ms: f32,
     pub long_press_target: Option<(usize, Point)>,
+    pub secondary_selected: Option<PathBuf>,
+    pub pending_command: Option<String>,
 }
 
 impl FilesState {
     pub fn new(start_dir: PathBuf, prefs_path: PathBuf, trash_root: PathBuf) -> Self {
         let prefs = FilesPrefs::load(&prefs_path);
         let caps = BackendCapabilities::detect();
+        let thumbs = ThumbnailManager::new(ThumbCapabilities::detect());
         let transfers = TransferManager::new(caps.clone());
         let mut st = Self {
             tabs: vec![TabState::new(Location::Directory(start_dir.clone()))],
@@ -253,12 +279,14 @@ impl FilesState {
             search_active_results: None,
             search: SearchCoordinator::default(),
             location_input_mode: false,
+            location_input_text: String::new(),
             clipboard: None,
             undo_stack: Vec::new(),
             trash_root,
             prefs,
             prefs_path,
             caps,
+            thumbs,
             managed_mounts: Vec::new(),
             volumes: Vec::new(),
             sidebar_items: Vec::new(),
@@ -271,6 +299,8 @@ impl FilesState {
             dragging_sidebar_resize: false,
             long_press_ms: 0.0,
             long_press_target: None,
+            secondary_selected: None,
+            pending_command: None,
         };
         st.refresh_sidebar();
         st.reload();

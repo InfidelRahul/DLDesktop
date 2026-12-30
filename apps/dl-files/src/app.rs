@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `FilesRuntimeApp`: connects `FilesState`, `TransferManager`, async search,
-//! Open Terminal Here, archive management, ISO/IMG mounting, and Horizon
-//! Luminous Glass DLKit chrome inside `AppRuntime`.
+//! async thumbnail decoding, safe Open Terminal Here, capability-detected
+//! archive engine, disk-image mount manager, and real interactive Horizon
+//! Luminous Glass DLKit dialogs inside `AppRuntime`.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -16,35 +17,83 @@ use dl_kit::sdk::events::keycode;
 use dl_kit::sdk::icons::IconName;
 use dl_kit::sdk::layout::{InsetsPx, LayoutStyle, LengthSpec};
 use dl_kit::sdk::Size;
+use dl_kit::sdk::ValidationState;
 
 use crate::archive::{
     ArchiveFormat, CompressOptions, ConflictPolicy as ArchiveConflict, ExtractOptions,
 };
 use crate::fs_ops::{self, ConflictPolicy};
-use crate::model::{ClipboardOp, EntryKind, GroupBy, Location, SortOrder, ViewMode};
+use crate::model::{
+    format_size, format_timestamp, ClipboardOp, EntryKind, GroupBy, Location, SecretString,
+    SortOrder, ViewMode,
+};
 use crate::state::*;
 use crate::tasks::TransferSpec;
 use crate::terminal::open_terminal_here;
 use crate::views::{
-    FilesInspectorComponent, FilesOverlayComponent, FilesSidebarComponent, FilesWorkspaceComponent,
+    FilesInspectorComponent, FilesModalBackdropComponent, FilesOverlayComponent,
+    FilesPreviewImageComponent, FilesSecondaryPaneComponent, FilesSidebarComponent,
+    FilesTransfersPanelComponent, FilesWorkspaceComponent,
 };
 
 struct UiNodes {
     tabs: NodeId,
     breadcrumb: NodeId,
+    location_input: NodeId,
     search: NodeId,
     sidebar: NodeId,
     workspace: NodeId,
+    secondary_pane: NodeId,
     inspector: NodeId,
     overlay: NodeId,
+    modal_backdrop: NodeId,
+    dlg_title: NodeId,
+    dlg_body: NodeId,
+    dlg_preview_img: NodeId,
+    dlg_input: NodeId,
+    dlg_pw_row: NodeId,
+    dlg_pw_input: NodeId,
+    dlg_pw_toggle: NodeId,
+    dlg_compress_row: NodeId,
+    dlg_fmt_btn: NodeId,
+    dlg_lvl_down: NodeId,
+    dlg_lvl_lbl: NodeId,
+    dlg_lvl_up: NodeId,
+    dlg_solid_btn: NodeId,
+    dlg_transfers: NodeId,
+    dlg_error: NodeId,
+    dlg_alt_btn: NodeId,
+    dlg_replace_btn: NodeId,
+    dlg_cancel_btn: NodeId,
+    dlg_ok_btn: NodeId,
     status: NodeId,
     transfer_btn_label: NodeId,
+}
+
+fn dialog_kind_tag(dlg: Option<&ActiveDialog>) -> u8 {
+    match dlg {
+        None => 0,
+        Some(ActiveDialog::NewFolder { .. }) => 1,
+        Some(ActiveDialog::NewFile { .. }) => 2,
+        Some(ActiveDialog::Rename { .. }) => 3,
+        Some(ActiveDialog::Compress { .. }) => 4,
+        Some(ActiveDialog::Password { .. }) => 5,
+        Some(ActiveDialog::ConfirmPermanentDelete { .. }) => 6,
+        Some(ActiveDialog::Properties { .. }) => 7,
+        Some(ActiveDialog::Preview { .. }) => 8,
+        Some(ActiveDialog::ExtractConflict { .. }) => 9,
+        Some(ActiveDialog::ConfirmUnmount { .. }) => 10,
+        Some(ActiveDialog::Transfers) => 11,
+        Some(ActiveDialog::ErrorNotice { .. }) => 12,
+    }
 }
 
 pub struct FilesRuntimeApp {
     pub shared: Rc<RefCell<FilesState>>,
     window_id: Option<WindowId>,
     nodes: Option<UiNodes>,
+    last_dialog_tag: u8,
+    last_loc_mode: bool,
 }
 
 impl FilesRuntimeApp {
@@ -53,6 +102,8 @@ impl FilesRuntimeApp {
             shared: Rc::new(RefCell::new(FilesState::default_start(start_dir))),
             window_id: None,
             nodes: None,
+            last_dialog_tag: 0,
+            last_loc_mode: false,
         }
     }
 
@@ -62,6 +113,365 @@ impl FilesRuntimeApp {
             shared: Rc::new(RefCell::new(state)),
             window_id: None,
             nodes: None,
+            last_dialog_tag: 0,
+            last_loc_mode: false,
+        }
+    }
+
+    fn sync_dialog_ui(&mut self, ctx: &mut AppContext) {
+        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
+            return;
+        };
+        let (tag, dlg_snap, caps) = {
+            let st = self.shared.borrow();
+            (
+                dialog_kind_tag(st.dialog.as_ref()),
+                st.dialog.clone(),
+                st.caps.clone(),
+            )
+        };
+        let opened_new = tag != self.last_dialog_tag && tag != 0;
+        let closed_old = tag == 0 && self.last_dialog_tag != 0;
+        self.last_dialog_tag = tag;
+
+        let Some(win) = ctx.window_mut(wid) else {
+            return;
+        };
+
+        let Some(dlg) = dlg_snap else {
+            // Clear password field immediately when modal closes.
+            let _ = win.tree.update::<TextFieldComponent, _>(
+                nodes.dlg_pw_input,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |tf| {
+                    tf.set_text("");
+                    tf.masked = true;
+                    tf.validation = ValidationState::Valid;
+                },
+            );
+            let _ = win.tree.update::<TextFieldComponent, _>(
+                nodes.dlg_input,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |tf| {
+                    tf.set_text("");
+                    tf.validation = ValidationState::Valid;
+                },
+            );
+            win.tree.set_visible(nodes.modal_backdrop, false);
+            if closed_old {
+                win.tree.set_focus(nodes.workspace);
+            }
+            return;
+        };
+
+        let title: String;
+        let body: String;
+        let mut error_msg: Option<String> = None;
+        let mut show_preview_img = false;
+        let mut show_input = false;
+        let mut input_init: Option<(String, &str)> = None;
+        let mut show_pw = false;
+        let mut pw_masked = true;
+        let mut show_compress = false;
+        let mut fmt_label = String::new();
+        let mut lvl_label = String::new();
+        let mut show_lvl = false;
+        let mut show_solid = false;
+        let mut solid_label = String::new();
+        let mut show_transfers = false;
+        let ok_label: &str;
+        let mut show_cancel = true;
+        let mut alt_label: Option<&str> = None;
+        let mut show_replace = false;
+        let mut focus_target = nodes.dlg_ok_btn;
+
+        match dlg {
+            ActiveDialog::NewFolder { name, error } => {
+                title = "New Folder".into();
+                body = "Enter a name for the new folder:".into();
+                show_input = true;
+                input_init = Some((name, "Folder name"));
+                error_msg = error;
+                ok_label = "Create";
+                focus_target = nodes.dlg_input;
+            }
+            ActiveDialog::NewFile { name, error } => {
+                title = "New File".into();
+                body = "Enter a filename (including extension if desired):".into();
+                show_input = true;
+                input_init = Some((name, "Filename (e.g. notes.txt)"));
+                error_msg = error;
+                ok_label = "Create";
+                focus_target = nodes.dlg_input;
+            }
+            ActiveDialog::Rename { name, error, .. } => {
+                title = "Rename Item".into();
+                body = "Enter a new name:".into();
+                show_input = true;
+                input_init = Some((name, "New name"));
+                error_msg = error;
+                ok_label = "Rename";
+                focus_target = nodes.dlg_input;
+            }
+            ActiveDialog::ConfirmPermanentDelete { targets } => {
+                title = "Delete Permanently?".into();
+                body = format!(
+                    "{} item(s) will be permanently removed without moving to Trash.",
+                    targets.len()
+                );
+                ok_label = "Delete";
+            }
+            ActiveDialog::Properties { meta } => {
+                title = "Properties".into();
+                let mut lines = vec![
+                    format!("Name: {}", meta.name),
+                    format!("Type: {} ({})", meta.kind.label(), meta.mime),
+                    format!("Size: {}", format_size(meta.size_bytes)),
+                    format!("Modified: {}", format_timestamp(meta.modified_epoch_s)),
+                ];
+                if meta.mode != 0 {
+                    lines.push(format!(
+                        "Permissions: {} ({:03o})",
+                        crate::model::format_permissions(meta.mode),
+                        meta.mode
+                    ));
+                    lines.push(format!("Owner: {}:{}", meta.owner_name, meta.group_name));
+                }
+                if let Some((w, h)) = meta.image_dimensions {
+                    lines.push(format!("Dimensions: {w} × {h} px"));
+                }
+                if let Some(ref target) = meta.symlink_target {
+                    lines.push(format!("Symlink Target: {}", target.display()));
+                }
+                if let Some(ref orig) = meta.trash_original {
+                    lines.push(format!("Original Location: {}", orig.display()));
+                }
+                lines.push(format!("Path: {}", meta.path.display()));
+                body = lines.join("\n");
+                ok_label = "Close";
+                show_cancel = false;
+            }
+            ActiveDialog::Preview {
+                meta,
+                text_body,
+                rich_meta,
+            } => {
+                title = format!("Preview — {}", meta.name);
+                if let Some(t) = text_body {
+                    body = t;
+                } else if let Some(rm) = rich_meta {
+                    body = rm;
+                    show_preview_img = meta.mime == "application/pdf";
+                } else if meta.kind == EntryKind::Image {
+                    let dims = meta
+                        .image_dimensions
+                        .map(|(w, h)| format!("{w} × {h} px · "))
+                        .unwrap_or_default();
+                    body = format!("{dims}{} · {}", format_size(meta.size_bytes), meta.mime);
+                    show_preview_img = true;
+                } else {
+                    body = format!(
+                        "{} · {} (no inline preview available for this format)",
+                        meta.mime,
+                        format_size(meta.size_bytes)
+                    );
+                }
+                ok_label = "Close";
+                show_cancel = false;
+            }
+            ActiveDialog::Compress {
+                format,
+                level,
+                solid,
+                show_password,
+                output_name,
+                error,
+                ..
+            } => {
+                let fcap = caps.for_format(format);
+                title = "Compress Archive".into();
+                body = format!(
+                    "Backend: {} · Output name below{}",
+                    fcap.backend,
+                    if fcap.can_create {
+                        ""
+                    } else {
+                        " (creation unavailable)"
+                    }
+                );
+                show_input = true;
+                input_init = Some((output_name, "Archive filename"));
+                show_compress = true;
+                fmt_label = format!("Format: {}", format.label());
+                show_lvl = fcap.supports_level;
+                lvl_label = format!("Level {level}");
+                show_solid = fcap.supports_solid;
+                solid_label = format!("Solid: {}", if solid { "On" } else { "Off" });
+                show_pw = fcap.supports_password_write;
+                pw_masked = !show_password;
+                error_msg = error;
+                ok_label = if fcap.can_create { "Compress" } else { "Close" };
+                focus_target = nodes.dlg_input;
+            }
+            ActiveDialog::Password {
+                archive,
+                show_password,
+                error,
+                ..
+            } => {
+                title = "Archive Password".into();
+                body = format!(
+                    "Enter password for {} (never logged or saved):",
+                    archive.file_name().unwrap_or_default().to_string_lossy()
+                );
+                show_pw = true;
+                pw_masked = !show_password;
+                error_msg = error;
+                ok_label = "Extract";
+                focus_target = nodes.dlg_pw_input;
+            }
+            ActiveDialog::ExtractConflict { detail, .. } => {
+                title = "Extraction Conflict".into();
+                body = detail;
+                ok_label = "Keep Both";
+                alt_label = Some("Skip");
+                show_replace = true;
+            }
+            ActiveDialog::ConfirmUnmount { volume } => {
+                title = "Eject Volume?".into();
+                body = format!(
+                    "Unmount {} ({})?",
+                    volume.mount_point.display(),
+                    volume.device
+                );
+                ok_label = "Eject";
+            }
+            ActiveDialog::Transfers => {
+                title = "Transfers".into();
+                body = "Active and recent background jobs:".into();
+                show_transfers = true;
+                ok_label = "Close";
+                show_cancel = false;
+            }
+            ActiveDialog::ErrorNotice {
+                title: t,
+                message: m,
+            } => {
+                title = t;
+                body = m;
+                ok_label = "OK";
+                show_cancel = false;
+            }
+        }
+
+        let _ = win.tree.update::<LabelComponent, _>(
+            nodes.dlg_title,
+            DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+            |l| l.text = title,
+        );
+        let _ = win.tree.update::<LabelComponent, _>(
+            nodes.dlg_body,
+            DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+            |l| l.text = body,
+        );
+        win.tree
+            .set_visible(nodes.dlg_preview_img, show_preview_img);
+        win.tree.set_visible(nodes.dlg_input, show_input);
+        if let Some((init_val, placeholder)) = input_init {
+            let err_clone = error_msg.clone();
+            let _ = win.tree.update::<TextFieldComponent, _>(
+                nodes.dlg_input,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |tf| {
+                    tf.placeholder = placeholder.into();
+                    if opened_new {
+                        tf.set_text(&init_val);
+                    }
+                    tf.validation = match err_clone {
+                        Some(ref e) => ValidationState::Error(e.clone()),
+                        None => ValidationState::Valid,
+                    };
+                },
+            );
+        }
+        win.tree.set_visible(nodes.dlg_pw_row, show_pw);
+        if show_pw {
+            let err_clone = error_msg.clone();
+            let _ = win.tree.update::<TextFieldComponent, _>(
+                nodes.dlg_pw_input,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |tf| {
+                    if opened_new {
+                        tf.set_text("");
+                    }
+                    tf.masked = pw_masked;
+                    tf.validation = match err_clone {
+                        Some(ref e) => ValidationState::Error(e.clone()),
+                        None => ValidationState::Valid,
+                    };
+                },
+            );
+            let _ = win.tree.update::<ButtonComponent, _>(
+                nodes.dlg_pw_toggle,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.label = if pw_masked { "Show" } else { "Hide" }.into(),
+            );
+        }
+        win.tree.set_visible(nodes.dlg_compress_row, show_compress);
+        if show_compress {
+            let _ = win.tree.update::<ButtonComponent, _>(
+                nodes.dlg_fmt_btn,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.label = fmt_label,
+            );
+            win.tree.set_visible(nodes.dlg_lvl_down, show_lvl);
+            win.tree.set_visible(nodes.dlg_lvl_lbl, show_lvl);
+            win.tree.set_visible(nodes.dlg_lvl_up, show_lvl);
+            if show_lvl {
+                let _ = win.tree.update::<LabelComponent, _>(
+                    nodes.dlg_lvl_lbl,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| l.text = lvl_label,
+                );
+            }
+            win.tree.set_visible(nodes.dlg_solid_btn, show_solid);
+            if show_solid {
+                let _ = win.tree.update::<ButtonComponent, _>(
+                    nodes.dlg_solid_btn,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |b| b.label = solid_label,
+                );
+            }
+        }
+        win.tree.set_visible(nodes.dlg_transfers, show_transfers);
+        let has_err = error_msg.is_some();
+        win.tree.set_visible(nodes.dlg_error, has_err);
+        if let Some(err) = error_msg {
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.dlg_error,
+                DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = err,
+            );
+        }
+        win.tree.set_visible(nodes.dlg_alt_btn, alt_label.is_some());
+        if let Some(al) = alt_label {
+            let _ = win.tree.update::<ButtonComponent, _>(
+                nodes.dlg_alt_btn,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.label = al.into(),
+            );
+        }
+        win.tree.set_visible(nodes.dlg_replace_btn, show_replace);
+        win.tree.set_visible(nodes.dlg_cancel_btn, show_cancel);
+        let _ = win.tree.update::<ButtonComponent, _>(
+            nodes.dlg_ok_btn,
+            DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+            |b| b.label = ok_label.into(),
+        );
+
+        win.tree.set_visible(nodes.modal_backdrop, true);
+        if opened_new {
+            win.tree.set_focus(focus_target);
         }
     }
 
@@ -69,7 +479,19 @@ impl FilesRuntimeApp {
         let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
             return;
         };
-        let (title, tab_labels, active_tab, crumbs, status, show_insp, has_overlay, jobs_s) = {
+        let (
+            title,
+            tab_labels,
+            active_tab,
+            crumbs,
+            status,
+            show_insp,
+            split_on,
+            loc_mode,
+            loc_text,
+            has_menu,
+            jobs_s,
+        ) = {
             let st = self.shared.borrow();
             let title = format!("Files — {}", st.current_location().display_title());
             let labels: Vec<String> = st.tabs.iter().map(|t| t.location.display_title()).collect();
@@ -81,6 +503,10 @@ impl FilesRuntimeApp {
             } else {
                 "Transfers".into()
             };
+            let loc_t = st
+                .current_dir_opt()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
             (
                 title,
                 labels,
@@ -88,10 +514,15 @@ impl FilesRuntimeApp {
                 crumbs,
                 st.status.clone(),
                 st.show_inspector,
-                st.context_menu.is_some() || st.dialog.is_some(),
+                st.split_enabled,
+                st.location_input_mode,
+                loc_t,
+                st.context_menu.is_some(),
                 jobs_s,
             )
         };
+        let entered_loc = loc_mode && !self.last_loc_mode;
+        self.last_loc_mode = loc_mode;
         if let Some(win) = ctx.window_mut(wid) {
             win.set_title(title);
             let _ = win.tree.update::<TabBarComponent, _>(
@@ -102,6 +533,16 @@ impl FilesRuntimeApp {
                     tb.active = active_tab;
                 },
             );
+            win.tree.set_visible(nodes.breadcrumb, !loc_mode);
+            win.tree.set_visible(nodes.location_input, loc_mode);
+            if entered_loc {
+                let _ = win.tree.update::<TextFieldComponent, _>(
+                    nodes.location_input,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |tf| tf.set_text(&loc_text),
+                );
+                win.tree.set_focus(nodes.location_input);
+            }
             let _ = win.tree.update::<BreadcrumbComponent, _>(
                 nodes.breadcrumb,
                 DirtyFlags::LAYOUT | DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
@@ -118,23 +559,21 @@ impl FilesRuntimeApp {
             );
             let _ = win.tree.update::<LabelComponent, _>(
                 nodes.transfer_btn_label,
-                DirtyFlags::PAINT,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                 |l| {
                     l.text = jobs_s;
                 },
             );
             win.tree.set_visible(nodes.inspector, show_insp);
-            win.tree.set_visible(nodes.overlay, has_overlay);
-            win.tree
-                .mark_dirty(nodes.sidebar, DirtyFlags::LAYOUT | DirtyFlags::PAINT);
-            win.tree
-                .mark_dirty(nodes.workspace, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-            win.tree
-                .mark_dirty(nodes.inspector, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-            win.tree
-                .mark_dirty(nodes.overlay, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-            win.mark_dirty();
+            win.tree.set_visible(nodes.secondary_pane, split_on);
+            win.tree.set_visible(nodes.overlay, has_menu);
+            win.tree.mark_dirty(nodes.sidebar, DirtyFlags::PAINT);
+            win.tree.mark_dirty(nodes.workspace, DirtyFlags::PAINT);
+            win.tree.mark_dirty(nodes.secondary_pane, DirtyFlags::PAINT);
+            win.tree.mark_dirty(nodes.inspector, DirtyFlags::PAINT);
+            win.tree.mark_dirty(nodes.overlay, DirtyFlags::PAINT);
         }
+        self.sync_dialog_ui(ctx);
     }
 
     fn handle_open_selection(&mut self, ctx: &mut AppContext) {
@@ -271,6 +710,28 @@ impl FilesRuntimeApp {
         }
         st.current_dir_opt()
     }
+
+    fn enqueue_extract_with_conflict(
+        &mut self,
+        archive: PathBuf,
+        dest_dir: PathBuf,
+        selected: Option<Vec<String>>,
+        conflict: ArchiveConflict,
+    ) {
+        self.shared
+            .borrow_mut()
+            .transfers
+            .enqueue(TransferSpec::Extract {
+                archive,
+                options: ExtractOptions {
+                    dest_dir,
+                    selected,
+                    password: None,
+                    conflict,
+                    limits: Default::default(),
+                },
+            });
+    }
 }
 
 impl Application for FilesRuntimeApp {
@@ -280,6 +741,7 @@ impl Application for FilesRuntimeApp {
             (CMD_FORWARD, "Forward", "Go", None),
             (CMD_PARENT, "Parent Folder", "Go", None),
             (CMD_OPEN, "Open", "File", None),
+            (CMD_PREVIEW, "Quick Preview", "File", None),
             (CMD_OPEN_EDIT, "Open in DL-Edit", "File", None),
             (CMD_OPEN_TERMINAL, "Open Terminal Here", "File", None),
             (
@@ -296,12 +758,12 @@ impl Application for FilesRuntimeApp {
             ),
             (
                 CMD_NEW_FOLDER,
-                "New Folder",
+                "New Folder…",
                 "File",
                 Some(Shortcut::ctrl(keycode::KEY_N, "N")),
             ),
-            (CMD_NEW_FILE, "New File", "File", None),
-            (CMD_RENAME, "Rename", "File", None),
+            (CMD_NEW_FILE, "New File…", "File", None),
+            (CMD_RENAME, "Rename…", "File", None),
             (CMD_PROPERTIES, "Properties", "File", None),
             (CMD_STAR_TOGGLE, "Toggle Star", "File", None),
             (CMD_COMPRESS_DIALOG, "Compress…", "Archive", None),
@@ -390,6 +852,7 @@ impl Application for FilesRuntimeApp {
                     .push(MenuNode::action(CMD_NEW_FOLDER))
                     .push(MenuNode::action(CMD_NEW_FILE))
                     .separator()
+                    .push(MenuNode::action(CMD_PREVIEW))
                     .push(MenuNode::action(CMD_OPEN_EDIT))
                     .push(MenuNode::action(CMD_OPEN_TERMINAL))
                     .push(MenuNode::action(CMD_PROPERTIES)),
@@ -424,6 +887,7 @@ impl Application for FilesRuntimeApp {
                     .push(MenuNode::action(CMD_TOGGLE_HIDDEN))
                     .push(MenuNode::action(CMD_SORT_CYCLE))
                     .push(MenuNode::action(CMD_GROUP_TOGGLE))
+                    .push(MenuNode::action(CMD_TOGGLE_SPLIT))
                     .push(MenuNode::action(CMD_TOGGLE_INSPECTOR))
                     .push(MenuNode::action(CMD_TOGGLE_TRANSFERS))
                     .push(MenuNode::action(CMD_REFRESH)),
@@ -556,6 +1020,25 @@ impl Application for FilesRuntimeApp {
             }
         }));
 
+        let mut location_input = TextFieldComponent::new("Enter path...");
+        let sh_loc_change = Rc::clone(&self.shared);
+        location_input.on_change = Some(Box::new(move |t| {
+            sh_loc_change.borrow_mut().location_input_text = t.to_owned();
+        }));
+        let sh_loc_submit = Rc::clone(&self.shared);
+        location_input.on_submit = Some(Box::new(move |t| {
+            let mut st = sh_loc_submit.borrow_mut();
+            let trimmed = t.trim();
+            let p = PathBuf::from(trimmed);
+            st.location_input_mode = false;
+            if p.is_dir() {
+                st.navigate_to(Location::Directory(p));
+            } else {
+                st.status = format!("Directory not found: {trimmed}");
+            }
+            st.pending_command = Some("ui.sync".into());
+        }));
+
         let mut search = TextFieldComponent::search("Search files...");
         let sh_search = Rc::clone(&self.shared);
         search.on_change = Some(Box::new(move |q| {
@@ -569,7 +1052,194 @@ impl Application for FilesRuntimeApp {
             }
         }));
 
+        let mut dlg_input = TextFieldComponent::new("Name");
+        let sh_din_chg = Rc::clone(&self.shared);
+        dlg_input.on_change = Some(Box::new(move |text| {
+            let mut st = sh_din_chg.borrow_mut();
+            let cur_dir = st.current_dir_opt();
+            if let Some(ref mut dlg) = st.dialog {
+                match dlg {
+                    ActiveDialog::NewFolder { name, error }
+                    | ActiveDialog::NewFile { name, error } => {
+                        *name = text.to_owned();
+                        *error = cur_dir
+                            .as_deref()
+                            .and_then(|d| fs_ops::validate_new_entry_name(d, text).err());
+                    }
+                    ActiveDialog::Rename {
+                        target,
+                        name,
+                        error,
+                    } => {
+                        *name = text.to_owned();
+                        *error = fs_ops::validate_rename_target(target, text).err();
+                    }
+                    ActiveDialog::Compress {
+                        output_name, error, ..
+                    } => {
+                        *output_name = text.to_owned();
+                        *error = fs_ops::validate_entry_name(text).err();
+                    }
+                    _ => {}
+                }
+            }
+        }));
+        let sh_din_sub = Rc::clone(&self.shared);
+        dlg_input.on_submit = Some(Box::new(move |text| {
+            let mut st = sh_din_sub.borrow_mut();
+            if let Some(ref mut dlg) = st.dialog {
+                match dlg {
+                    ActiveDialog::NewFolder { name, .. }
+                    | ActiveDialog::NewFile { name, .. }
+                    | ActiveDialog::Rename { name, .. } => *name = text.to_owned(),
+                    ActiveDialog::Compress { output_name, .. } => *output_name = text.to_owned(),
+                    _ => {}
+                }
+            }
+            st.pending_command = Some(CMD_DIALOG_CONFIRM.into());
+        }));
+
+        let mut dlg_pw_input = TextFieldComponent::password("Password");
+        let sh_pw_chg = Rc::clone(&self.shared);
+        dlg_pw_input.on_change = Some(Box::new(move |text| {
+            let mut st = sh_pw_chg.borrow_mut();
+            if let Some(ref mut dlg) = st.dialog {
+                match dlg {
+                    ActiveDialog::Password {
+                        password, error, ..
+                    } => {
+                        *password = SecretString::new(text.to_owned());
+                        *error = None;
+                    }
+                    ActiveDialog::Compress { password, .. } => {
+                        *password = SecretString::new(text.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }));
+        let sh_pw_sub = Rc::clone(&self.shared);
+        dlg_pw_input.on_submit = Some(Box::new(move |text| {
+            let mut st = sh_pw_sub.borrow_mut();
+            if let Some(ref mut dlg) = st.dialog {
+                match dlg {
+                    ActiveDialog::Password {
+                        password, error, ..
+                    } => {
+                        *password = SecretString::new(text.to_owned());
+                        *error = None;
+                    }
+                    ActiveDialog::Compress { password, .. } => {
+                        *password = SecretString::new(text.to_owned());
+                    }
+                    _ => {}
+                }
+            }
+            st.pending_command = Some(CMD_DIALOG_CONFIRM.into());
+        }));
+
         if let Some(win) = ctx.window_mut(wid) {
+            let modal_card = UiNode::new(ModalSurface::new()).key("modal_card").child(
+                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(16)))
+                    .child(UiNode::new(LabelComponent::new("Dialog")).key("dlg_title"))
+                    .child(UiNode::new(LabelComponent::muted("")).key("dlg_body"))
+                    .child(
+                        UiNode::new(FilesPreviewImageComponent {
+                            shared: Rc::clone(&self.shared),
+                        })
+                        .key("dlg_preview_img")
+                        .visible(false),
+                    )
+                    .child(UiNode::new(dlg_input).key("dlg_input").visible(false))
+                    .child(
+                        UiNode::new(StackComponent::row(6))
+                            .key("dlg_pw_row")
+                            .visible(false)
+                            .child(UiNode::new(dlg_pw_input).key("dlg_pw_input").style(
+                                LayoutStyle {
+                                    width: LengthSpec::Grow(1.0),
+                                    ..LayoutStyle::default()
+                                },
+                            ))
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Show").command(CMD_DIALOG_TOGGLE_PW),
+                                )
+                                .key("dlg_pw_toggle"),
+                            ),
+                    )
+                    .child(
+                        UiNode::new(StackComponent::row(6))
+                            .key("dlg_compress_row")
+                            .visible(false)
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Format: ZIP")
+                                        .command(CMD_DIALOG_CYCLE_FORMAT),
+                                )
+                                .key("dlg_fmt_btn"),
+                            )
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("-").command(CMD_DIALOG_LEVEL_DOWN),
+                                )
+                                .key("dlg_lvl_down"),
+                            )
+                            .child(UiNode::new(LabelComponent::muted("Level 6")).key("dlg_lvl_lbl"))
+                            .child(
+                                UiNode::new(ButtonComponent::new("+").command(CMD_DIALOG_LEVEL_UP))
+                                    .key("dlg_lvl_up"),
+                            )
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Solid: Off")
+                                        .command(CMD_DIALOG_TOGGLE_SOLID),
+                                )
+                                .key("dlg_solid_btn"),
+                            ),
+                    )
+                    .child(
+                        UiNode::new(FilesTransfersPanelComponent {
+                            shared: Rc::clone(&self.shared),
+                        })
+                        .key("dlg_transfers")
+                        .visible(false),
+                    )
+                    .child(
+                        UiNode::new(LabelComponent::muted(""))
+                            .key("dlg_error")
+                            .visible(false),
+                    )
+                    .child(
+                        UiNode::new(StackComponent::row(8))
+                            .key("dlg_buttons")
+                            .child(
+                                UiNode::new(ButtonComponent::new("Skip").command(CMD_DIALOG_ALT))
+                                    .key("dlg_alt_btn")
+                                    .visible(false),
+                            )
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Replace").command(CMD_DIALOG_REPLACE),
+                                )
+                                .key("dlg_replace_btn")
+                                .visible(false),
+                            )
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Cancel").command(CMD_DIALOG_CANCEL),
+                                )
+                                .key("dlg_cancel_btn"),
+                            )
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::primary("OK").command(CMD_DIALOG_CONFIRM),
+                                )
+                                .key("dlg_ok_btn"),
+                            ),
+                    ),
+            );
+
             let _ =
                 mount_root(
                     &mut win.tree,
@@ -588,6 +1258,15 @@ impl Application for FilesRuntimeApp {
                                                     ..LayoutStyle::default()
                                                 },
                                             ))
+                                            .child(
+                                                UiNode::new(location_input)
+                                                    .key("location_input")
+                                                    .visible(false)
+                                                    .style(LayoutStyle {
+                                                        width: LengthSpec::Grow(1.0),
+                                                        ..LayoutStyle::default()
+                                                    }),
+                                            )
                                             .child(UiNode::new(search).key("search").style(
                                                 LayoutStyle {
                                                     width: LengthSpec::Fixed(220),
@@ -617,6 +1296,13 @@ impl Application for FilesRuntimeApp {
                                                     height: LengthSpec::Grow(1.0),
                                                     ..LayoutStyle::default()
                                                 }),
+                                            )
+                                            .child(
+                                                UiNode::new(FilesSecondaryPaneComponent {
+                                                    shared: Rc::clone(&self.shared),
+                                                })
+                                                .key("secondary_pane")
+                                                .visible(false),
                                             )
                                             .child(
                                                 UiNode::new(FilesInspectorComponent {
@@ -649,16 +1335,46 @@ impl Application for FilesRuntimeApp {
                             })
                             .key("overlay")
                             .visible(false),
+                        )
+                        .child(
+                            UiNode::new(FilesModalBackdropComponent {
+                                shared: Rc::clone(&self.shared),
+                            })
+                            .key("modal_backdrop")
+                            .visible(false)
+                            .child(modal_card),
                         ),
                 );
             self.nodes = Some(UiNodes {
                 tabs: win.tree.find_by_key("tabs").unwrap(),
                 breadcrumb: win.tree.find_by_key("breadcrumb").unwrap(),
+                location_input: win.tree.find_by_key("location_input").unwrap(),
                 search: win.tree.find_by_key("search").unwrap(),
                 sidebar: win.tree.find_by_key("sidebar").unwrap(),
                 workspace: win.tree.find_by_key("workspace").unwrap(),
+                secondary_pane: win.tree.find_by_key("secondary_pane").unwrap(),
                 inspector: win.tree.find_by_key("inspector").unwrap(),
                 overlay: win.tree.find_by_key("overlay").unwrap(),
+                modal_backdrop: win.tree.find_by_key("modal_backdrop").unwrap(),
+                dlg_title: win.tree.find_by_key("dlg_title").unwrap(),
+                dlg_body: win.tree.find_by_key("dlg_body").unwrap(),
+                dlg_preview_img: win.tree.find_by_key("dlg_preview_img").unwrap(),
+                dlg_input: win.tree.find_by_key("dlg_input").unwrap(),
+                dlg_pw_row: win.tree.find_by_key("dlg_pw_row").unwrap(),
+                dlg_pw_input: win.tree.find_by_key("dlg_pw_input").unwrap(),
+                dlg_pw_toggle: win.tree.find_by_key("dlg_pw_toggle").unwrap(),
+                dlg_compress_row: win.tree.find_by_key("dlg_compress_row").unwrap(),
+                dlg_fmt_btn: win.tree.find_by_key("dlg_fmt_btn").unwrap(),
+                dlg_lvl_down: win.tree.find_by_key("dlg_lvl_down").unwrap(),
+                dlg_lvl_lbl: win.tree.find_by_key("dlg_lvl_lbl").unwrap(),
+                dlg_lvl_up: win.tree.find_by_key("dlg_lvl_up").unwrap(),
+                dlg_solid_btn: win.tree.find_by_key("dlg_solid_btn").unwrap(),
+                dlg_transfers: win.tree.find_by_key("dlg_transfers").unwrap(),
+                dlg_error: win.tree.find_by_key("dlg_error").unwrap(),
+                dlg_alt_btn: win.tree.find_by_key("dlg_alt_btn").unwrap(),
+                dlg_replace_btn: win.tree.find_by_key("dlg_replace_btn").unwrap(),
+                dlg_cancel_btn: win.tree.find_by_key("dlg_cancel_btn").unwrap(),
+                dlg_ok_btn: win.tree.find_by_key("dlg_ok_btn").unwrap(),
                 status: win.tree.find_by_key("status").unwrap(),
                 transfer_btn_label: win.tree.find_by_key("transfer_label").unwrap(),
             });
@@ -678,11 +1394,20 @@ impl Application for FilesRuntimeApp {
             let mut st = self.shared.borrow_mut();
             let report = st.transfers.drain();
             if let Some(vol) = report.new_mount {
-                st.managed_mounts.push(crate::mounts::ManagedMount {
-                    image_path: vol.backing_image.clone().unwrap_or_default(),
-                    loop_device: vol.device.clone(),
-                    mount_point: vol.mount_point.clone(),
-                });
+                // Only claim ownership for mounts actually created by DL Files.
+                if vol.managed_by_us {
+                    let exists = st
+                        .managed_mounts
+                        .iter()
+                        .any(|m| m.loop_device == vol.device);
+                    if !exists {
+                        st.managed_mounts.push(crate::mounts::ManagedMount {
+                            image_path: vol.backing_image.clone().unwrap_or_default(),
+                            loop_device: vol.device.clone(),
+                            mount_point: vol.mount_point.clone(),
+                        });
+                    }
+                }
                 st.refresh_sidebar();
                 mount_to_open = Some(vol.mount_point);
             }
@@ -707,7 +1432,9 @@ impl Application for FilesRuntimeApp {
                                     archive: archive.clone(),
                                     dest_dir: options.dest_dir.clone(),
                                     selected: options.selected.clone(),
-                                    password: String::new(),
+                                    password: SecretString::default(),
+                                    show_password: false,
+                                    error: Some(msg.clone()),
                                 })
                             }
                             _ => None,
@@ -721,6 +1448,9 @@ impl Application for FilesRuntimeApp {
             }
             if report.reload_needed {
                 st.reload();
+                changed = true;
+            }
+            if st.thumbs.drain() {
                 changed = true;
             }
         }
@@ -769,6 +1499,7 @@ impl Application for FilesRuntimeApp {
                         pos,
                         items: vec![
                             (CMD_OPEN.into(), "Open".into()),
+                            (CMD_PREVIEW.into(), "Quick Preview".into()),
                             (CMD_OPEN_TERMINAL.into(), "Open Terminal Here".into()),
                             (CMD_COMPRESS_DIALOG.into(), "Compress…".into()),
                             (CMD_PROPERTIES.into(), "Properties".into()),
@@ -781,10 +1512,22 @@ impl Application for FilesRuntimeApp {
             }
         }
 
+        let pending = self.shared.borrow_mut().pending_command.take();
+        if let (Some(cmd), Some(wid)) = (pending, self.window_id) {
+            self.on_command(ctx, wid, &CommandId::new(cmd));
+            changed = true;
+        }
+
         if changed {
             self.sync_ui(ctx);
         }
         changed
+    }
+
+    fn on_shutdown(&mut self, _ctx: &mut AppContext) {
+        let mut st = self.shared.borrow_mut();
+        let active = st.current_dir_opt();
+        let _ = crate::mounts::cleanup_managed_mounts(&mut st.managed_mounts, active.as_deref());
     }
 
     fn on_command(&mut self, ctx: &mut AppContext, _: WindowId, command: &CommandId) -> bool {
@@ -838,7 +1581,36 @@ impl Application for FilesRuntimeApp {
                     _ => {}
                 }
             }
+            CMD_SPLIT_PARENT => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(p) = st.secondary_dir.parent().map(Path::to_path_buf) {
+                    st.secondary_dir = p;
+                    st.secondary_selected = None;
+                    st.reload();
+                }
+            }
             CMD_OPEN => self.handle_open_selection(ctx),
+            CMD_PREVIEW => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(sel) = st.selected.iter().next().cloned() {
+                    if let Ok(meta) = fs_ops::inspect_metadata(&sel, None) {
+                        let text_body = if meta.kind != EntryKind::Image
+                            && meta.kind != EntryKind::DiskImage
+                            && meta.mime != "application/pdf"
+                        {
+                            fs_ops::read_full_text_preview(&sel, 64 * 1024, 16)
+                        } else {
+                            None
+                        };
+                        let rich_meta = crate::thumbs::probe_rich_metadata(&sel, st.thumbs.caps());
+                        st.dialog = Some(ActiveDialog::Preview {
+                            meta,
+                            text_body,
+                            rich_meta,
+                        });
+                    }
+                }
+            }
             CMD_OPEN_EDIT => {
                 let sel = self.shared.borrow().selected.iter().next().cloned();
                 if let Some(p) = sel {
@@ -887,31 +1659,29 @@ impl Application for FilesRuntimeApp {
             CMD_NEW_FOLDER => {
                 let mut st = self.shared.borrow_mut();
                 if let Some(dir) = st.current_dir_opt() {
-                    match fs_ops::create_folder(&dir, "") {
-                        Ok((created, undo)) => {
-                            st.push_undo(undo);
-                            st.selected.clear();
-                            st.selected.insert(created);
-                            st.reload();
-                            st.status = "Created new folder".into();
-                        }
-                        Err(e) => st.status = e,
-                    }
+                    let suggested = fs_ops::unique_dest(&dir, "New Folder")
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    st.dialog = Some(ActiveDialog::NewFolder {
+                        name: suggested,
+                        error: None,
+                    });
                 }
             }
             CMD_NEW_FILE => {
                 let mut st = self.shared.borrow_mut();
                 if let Some(dir) = st.current_dir_opt() {
-                    match fs_ops::create_file(&dir, "") {
-                        Ok((created, undo)) => {
-                            st.push_undo(undo);
-                            st.selected.clear();
-                            st.selected.insert(created);
-                            st.reload();
-                            st.status = "Created new file".into();
-                        }
-                        Err(e) => st.status = e,
-                    }
+                    let suggested = fs_ops::unique_dest(&dir, "Untitled.txt")
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    st.dialog = Some(ActiveDialog::NewFile {
+                        name: suggested,
+                        error: None,
+                    });
                 }
             }
             CMD_RENAME => {
@@ -922,15 +1692,40 @@ impl Application for FilesRuntimeApp {
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    st.dialog = Some(ActiveDialog::Rename { target, name });
+                    st.dialog = Some(ActiveDialog::Rename {
+                        target,
+                        name,
+                        error: None,
+                    });
                 }
             }
             CMD_COPY => {
                 let mut st = self.shared.borrow_mut();
-                let srcs = st.selected_sources();
-                if !srcs.is_empty() {
-                    st.status = format!("Copied {} item(s)", srcs.len());
-                    st.clipboard = Some((ClipboardOp::Copy, srcs));
+                if let Location::Archive { archive_path, .. } = st.current_location().clone() {
+                    if !st.selected_archive_paths.is_empty() {
+                        let sel: Vec<String> = st.selected_archive_paths.iter().cloned().collect();
+                        let dest = archive_path
+                            .parent()
+                            .map(Path::to_path_buf)
+                            .unwrap_or_else(|| PathBuf::from("."));
+                        st.transfers.enqueue(TransferSpec::Extract {
+                            archive: archive_path,
+                            options: ExtractOptions {
+                                dest_dir: dest,
+                                selected: Some(sel),
+                                password: None,
+                                conflict: ArchiveConflict::KeepBoth,
+                                limits: Default::default(),
+                            },
+                        });
+                        st.status = "Extracting selected archive items...".into();
+                    }
+                } else {
+                    let srcs = st.selected_sources();
+                    if !srcs.is_empty() {
+                        st.status = format!("Copied {} item(s)", srcs.len());
+                        st.clipboard = Some((ClipboardOp::Copy, srcs));
+                    }
                 }
             }
             CMD_CUT => {
@@ -1090,8 +1885,10 @@ impl Application for FilesRuntimeApp {
                         format: ArchiveFormat::Zip,
                         level: 6,
                         solid: false,
-                        password: String::new(),
+                        password: SecretString::default(),
+                        show_password: false,
                         output_name: format!("{base}.zip"),
+                        error: None,
                     });
                 }
             }
@@ -1173,27 +1970,35 @@ impl Application for FilesRuntimeApp {
                     _ => (None, None, PathBuf::new()),
                 };
                 if let Some(archive) = arch {
-                    let conflict_name = crate::archive::list_archive_entries(
+                    let listing = crate::archive::list_archive_entries(
                         &archive,
                         &st.caps,
                         None,
                         Default::default(),
-                    )
-                    .ok()
-                    .and_then(|(_, entries)| {
+                    );
+                    let conflict_detail = listing.ok().and_then(|(_, entries)| {
                         entries.into_iter().find_map(|e| {
                             let top = e.path.split('/').next()?;
-                            (!top.is_empty() && dest_dir.join(top).exists()).then(|| top.to_owned())
+                            if top.is_empty() {
+                                return None;
+                            }
+                            let existing_p = dest_dir.join(top);
+                            let ex_meta = std::fs::symlink_metadata(&existing_p).ok()?;
+                            Some(format!(
+                                "'{top}' already exists ({} in destination vs {} in archive). Choose Keep Both, Replace, or Skip.",
+                                format_size(ex_meta.len()),
+                                format_size(e.size_bytes)
+                            ))
                         })
                     });
-                    if let Some(existing) = conflict_name {
+                    if let Some(detail) = conflict_detail {
                         st.dialog = Some(ActiveDialog::ExtractConflict {
                             archive,
                             dest_dir,
                             selected,
-                            detail: format!("'{existing}' already exists in destination. Keep both copies or skip existing?"),
+                            detail,
                         });
-                        st.status = format!("Conflict detected: {existing}");
+                        st.status = "Extraction conflict detected".into();
                     } else {
                         st.transfers.enqueue(TransferSpec::Extract {
                             archive,
@@ -1314,6 +2119,60 @@ impl Application for FilesRuntimeApp {
             CMD_LOCATION_FOCUS => {
                 self.shared.borrow_mut().location_input_mode = true;
             }
+            CMD_LOCATION_CANCEL => {
+                self.shared.borrow_mut().location_input_mode = false;
+            }
+            CMD_DIALOG_TOGGLE_PW => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(
+                    ActiveDialog::Password { show_password, .. }
+                    | ActiveDialog::Compress { show_password, .. },
+                ) = st.dialog.as_mut()
+                {
+                    *show_password = !*show_password;
+                }
+            }
+            CMD_DIALOG_CYCLE_FORMAT => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(ActiveDialog::Compress {
+                    format,
+                    output_name,
+                    sources,
+                    password,
+                    ..
+                }) = st.dialog.as_mut()
+                {
+                    let list = ArchiveFormat::creatable_formats();
+                    let pos = list.iter().position(|f| f == format).unwrap_or(0);
+                    *format = list[(pos + 1) % list.len()];
+                    let base = sources
+                        .first()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("archive");
+                    *output_name = format!("{base}{}", format.extension());
+                    password.clear();
+                    self.last_dialog_tag = 0; // refresh input widget text cleanly
+                }
+            }
+            CMD_DIALOG_LEVEL_DOWN => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(ActiveDialog::Compress { level, .. }) = st.dialog.as_mut() {
+                    *level = level.saturating_sub(1);
+                }
+            }
+            CMD_DIALOG_LEVEL_UP => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(ActiveDialog::Compress { level, .. }) = st.dialog.as_mut() {
+                    *level = (*level + 1).min(9);
+                }
+            }
+            CMD_DIALOG_TOGGLE_SOLID => {
+                let mut st = self.shared.borrow_mut();
+                if let Some(ActiveDialog::Compress { solid, .. }) = st.dialog.as_mut() {
+                    *solid = !*solid;
+                }
+            }
             CMD_REFRESH => {
                 let mut st = self.shared.borrow_mut();
                 st.refresh_sidebar();
@@ -1345,24 +2204,46 @@ impl Application for FilesRuntimeApp {
                         format,
                         level,
                         solid,
-                        password,
+                        mut password,
                         output_name,
+                        ..
                     }) => {
                         let mut st = self.shared.borrow_mut();
-                        if st.caps.for_format(format).can_create {
-                            if let Some(dir) = st.current_dir_opt() {
-                                st.transfers.enqueue(TransferSpec::Compress {
-                                    sources,
-                                    options: CompressOptions {
-                                        format,
-                                        output_path: dir.join(output_name),
-                                        level,
-                                        password: (!password.is_empty()).then_some(password),
-                                        solid,
-                                    },
-                                });
-                                st.status = format!("Compressing {}...", format.label());
-                            }
+                        let fcap = st.caps.for_format(format);
+                        if !fcap.can_create {
+                            password.clear();
+                            st.status = format!("{} creation unavailable", format.label());
+                        } else if let Err(err) = fs_ops::validate_entry_name(&output_name) {
+                            st.dialog = Some(ActiveDialog::Compress {
+                                sources,
+                                format,
+                                level,
+                                solid,
+                                password,
+                                show_password: false,
+                                output_name,
+                                error: Some(err),
+                            });
+                        } else if let Some(dir) = st.current_dir_opt() {
+                            let pw = if fcap.supports_password_write && !password.is_empty() {
+                                let owned = password.as_str().to_owned();
+                                password.clear();
+                                Some(SecretString::new(owned))
+                            } else {
+                                password.clear();
+                                None
+                            };
+                            st.transfers.enqueue(TransferSpec::Compress {
+                                sources,
+                                options: CompressOptions {
+                                    format,
+                                    output_path: dir.join(output_name.trim()),
+                                    level,
+                                    password: pw,
+                                    solid,
+                                },
+                            });
+                            st.status = format!("Compressing {}...", format.label());
                         }
                     }
                     Some(ActiveDialog::ConfirmUnmount { volume }) => {
@@ -1375,31 +2256,59 @@ impl Application for FilesRuntimeApp {
                             existing_managed: managed,
                         });
                     }
-                    Some(ActiveDialog::NewFolder { name }) => {
+                    Some(ActiveDialog::NewFolder { name, .. }) => {
                         let mut st = self.shared.borrow_mut();
                         if let Some(dir) = st.current_dir_opt() {
-                            match fs_ops::create_folder(&dir, &name) {
-                                Ok((created, undo)) => {
-                                    st.push_undo(undo);
-                                    st.selected.clear();
-                                    st.selected.insert(created);
-                                    st.reload();
+                            match fs_ops::validate_new_entry_name(&dir, &name) {
+                                Ok(valid) => match fs_ops::create_folder(&dir, &valid) {
+                                    Ok((created, undo)) => {
+                                        st.push_undo(undo);
+                                        st.selected.clear();
+                                        st.selected.insert(created);
+                                        st.reload();
+                                        st.status = format!("Created folder '{valid}'");
+                                    }
+                                    Err(e) => {
+                                        st.dialog = Some(ActiveDialog::NewFolder {
+                                            name,
+                                            error: Some(e),
+                                        });
+                                    }
+                                },
+                                Err(e) => {
+                                    st.dialog = Some(ActiveDialog::NewFolder {
+                                        name,
+                                        error: Some(e),
+                                    });
                                 }
-                                Err(e) => st.status = e,
                             }
                         }
                     }
-                    Some(ActiveDialog::NewFile { name }) => {
+                    Some(ActiveDialog::NewFile { name, .. }) => {
                         let mut st = self.shared.borrow_mut();
                         if let Some(dir) = st.current_dir_opt() {
-                            match fs_ops::create_file(&dir, &name) {
-                                Ok((created, undo)) => {
-                                    st.push_undo(undo);
-                                    st.selected.clear();
-                                    st.selected.insert(created);
-                                    st.reload();
+                            match fs_ops::validate_new_entry_name(&dir, &name) {
+                                Ok(valid) => match fs_ops::create_file(&dir, &valid) {
+                                    Ok((created, undo)) => {
+                                        st.push_undo(undo);
+                                        st.selected.clear();
+                                        st.selected.insert(created);
+                                        st.reload();
+                                        st.status = format!("Created file '{valid}'");
+                                    }
+                                    Err(e) => {
+                                        st.dialog = Some(ActiveDialog::NewFile {
+                                            name,
+                                            error: Some(e),
+                                        });
+                                    }
+                                },
+                                Err(e) => {
+                                    st.dialog = Some(ActiveDialog::NewFile {
+                                        name,
+                                        error: Some(e),
+                                    });
                                 }
-                                Err(e) => st.status = e,
                             }
                         }
                     }
@@ -1407,21 +2316,35 @@ impl Application for FilesRuntimeApp {
                         archive,
                         dest_dir,
                         selected,
-                        password,
+                        mut password,
+                        ..
                     }) => {
-                        self.shared
-                            .borrow_mut()
-                            .transfers
-                            .enqueue(TransferSpec::Extract {
+                        if password.is_empty() {
+                            self.shared.borrow_mut().dialog = Some(ActiveDialog::Password {
                                 archive,
-                                options: ExtractOptions {
-                                    dest_dir,
-                                    selected,
-                                    password: (!password.is_empty()).then_some(password),
-                                    conflict: ArchiveConflict::KeepBoth,
-                                    limits: Default::default(),
-                                },
+                                dest_dir,
+                                selected,
+                                password,
+                                show_password: false,
+                                error: Some("Password cannot be empty".into()),
                             });
+                        } else {
+                            let pw = SecretString::new(password.as_str().to_owned());
+                            password.clear();
+                            self.shared
+                                .borrow_mut()
+                                .transfers
+                                .enqueue(TransferSpec::Extract {
+                                    archive,
+                                    options: ExtractOptions {
+                                        dest_dir,
+                                        selected,
+                                        password: Some(pw),
+                                        conflict: ArchiveConflict::KeepBoth,
+                                        limits: Default::default(),
+                                    },
+                                });
+                        }
                     }
                     Some(ActiveDialog::ExtractConflict {
                         archive,
@@ -1429,30 +2352,39 @@ impl Application for FilesRuntimeApp {
                         selected,
                         ..
                     }) => {
-                        self.shared
-                            .borrow_mut()
-                            .transfers
-                            .enqueue(TransferSpec::Extract {
-                                archive,
-                                options: ExtractOptions {
-                                    dest_dir,
-                                    selected,
-                                    password: None,
-                                    conflict: ArchiveConflict::KeepBoth,
-                                    limits: Default::default(),
-                                },
-                            });
+                        self.enqueue_extract_with_conflict(
+                            archive,
+                            dest_dir,
+                            selected,
+                            ArchiveConflict::KeepBoth,
+                        );
                     }
-                    Some(ActiveDialog::Rename { target, name }) => {
+                    Some(ActiveDialog::Rename { target, name, .. }) => {
                         let mut st = self.shared.borrow_mut();
-                        match fs_ops::rename_entry(&target, &name) {
-                            Ok((new_p, undo)) => {
-                                st.push_undo(undo);
-                                st.selected.clear();
-                                st.selected.insert(new_p);
-                                st.reload();
+                        match fs_ops::validate_rename_target(&target, &name) {
+                            Ok(valid) => match fs_ops::rename_entry(&target, &valid) {
+                                Ok((new_p, undo)) => {
+                                    st.push_undo(undo);
+                                    st.selected.clear();
+                                    st.selected.insert(new_p);
+                                    st.reload();
+                                    st.status = format!("Renamed to '{valid}'");
+                                }
+                                Err(e) => {
+                                    st.dialog = Some(ActiveDialog::Rename {
+                                        target,
+                                        name,
+                                        error: Some(e),
+                                    });
+                                }
+                            },
+                            Err(e) => {
+                                st.dialog = Some(ActiveDialog::Rename {
+                                    target,
+                                    name,
+                                    error: Some(e),
+                                });
                             }
-                            Err(e) => st.status = e,
                         }
                     }
                     _ => {}
@@ -1467,19 +2399,29 @@ impl Application for FilesRuntimeApp {
                     ..
                 }) = dlg
                 {
-                    self.shared
-                        .borrow_mut()
-                        .transfers
-                        .enqueue(TransferSpec::Extract {
-                            archive,
-                            options: ExtractOptions {
-                                dest_dir,
-                                selected,
-                                password: None,
-                                conflict: ArchiveConflict::Skip,
-                                limits: Default::default(),
-                            },
-                        });
+                    self.enqueue_extract_with_conflict(
+                        archive,
+                        dest_dir,
+                        selected,
+                        ArchiveConflict::Skip,
+                    );
+                }
+            }
+            CMD_DIALOG_REPLACE => {
+                let dlg = self.shared.borrow_mut().dialog.take();
+                if let Some(ActiveDialog::ExtractConflict {
+                    archive,
+                    dest_dir,
+                    selected,
+                    ..
+                }) = dlg
+                {
+                    self.enqueue_extract_with_conflict(
+                        archive,
+                        dest_dir,
+                        selected,
+                        ArchiveConflict::Replace,
+                    );
                 }
             }
             _ => handled = false,

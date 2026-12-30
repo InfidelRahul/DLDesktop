@@ -23,7 +23,6 @@ use dl_kit::sdk::layout::LayoutConstraints;
 
 const KEY_F2: u32 = 60;
 
-use crate::archive::ArchiveFormat;
 use crate::model::{
     format_permissions, format_size, format_timestamp, EntryKind, Location, ViewMode,
 };
@@ -36,6 +35,14 @@ const GRID_CELL_W: i32 = 112;
 const GRID_CELL_H: i32 = 96;
 const SIDEBAR_ROW_H: i32 = 30;
 const CTX_ROW_H: i32 = 30;
+
+fn supports_thumb(entry_kind: EntryKind, path: &std::path::Path) -> bool {
+    entry_kind == EntryKind::Image
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
 
 fn icon_for_kind(kind: EntryKind) -> IconName {
     match kind {
@@ -386,6 +393,15 @@ impl FilesWorkspaceComponent {
                     items.push((CMD_PROPERTIES.into(), "Properties".into()));
                 } else {
                     items.push((CMD_OPEN.into(), "Open".into()));
+                    if matches!(
+                        entry.kind,
+                        EntryKind::Image
+                            | EntryKind::Document
+                            | EntryKind::Audio
+                            | EntryKind::Video
+                    ) {
+                        items.push((CMD_PREVIEW.into(), "Quick Preview".into()));
+                    }
                     if entry.is_dir {
                         items.push((CMD_OPEN_TERMINAL.into(), "Open Terminal Here".into()));
                     } else if crate::model::is_text_editable(&entry.path) {
@@ -464,7 +480,7 @@ impl Component for FilesWorkspaceComponent {
         _: &Environment,
     ) {
         let c = painter.theme().resolved().colors;
-        let st = self.shared.borrow();
+        let mut st = self.shared.borrow_mut();
         let border = if state.focused {
             c.accent.primary
         } else {
@@ -587,7 +603,14 @@ impl Component for FilesWorkspaceComponent {
                 let first_vis = (st.scroll_px / LIST_ROW_H).max(0) as usize;
                 let max_vis =
                     ((bounds.bottom() - (top + LIST_HEADER_H)) / LIST_ROW_H + 2).max(1) as usize;
-                for (offset, entry) in st.entries.iter().skip(first_vis).take(max_vis).enumerate() {
+                let vis_entries: Vec<_> = st
+                    .entries
+                    .iter()
+                    .skip(first_vis)
+                    .take(max_vis)
+                    .cloned()
+                    .collect();
+                for (offset, entry) in vis_entries.iter().enumerate() {
                     let idx = first_vis + offset;
                     let y = top + LIST_HEADER_H + idx as i32 * LIST_ROW_H - st.scroll_px;
                     if y + LIST_ROW_H < top + LIST_HEADER_H || y > bounds.bottom() {
@@ -623,12 +646,31 @@ impl Component for FilesWorkspaceComponent {
                     } else {
                         c.text.secondary
                     };
-                    painter.draw_icon(
-                        Rect::new(row.x + 8, row.y + 9, 18, 18),
-                        icon_for_kind(entry.kind),
-                        IconVariant::Outline,
-                        icon_col,
-                    );
+                    let icon_r = Rect::new(row.x + 6, row.y + 7, 22, 22);
+                    if !entry.is_archive_entry && supports_thumb(entry.kind, &entry.path) {
+                        if let Some(thumb) = st.thumbs.get_or_request(
+                            &entry.path,
+                            entry.size_bytes,
+                            entry.modified_epoch_s,
+                            96,
+                        ) {
+                            painter.draw_image_rgba(icon_r, thumb.width, thumb.height, &thumb.rgba);
+                        } else {
+                            painter.draw_icon(
+                                Rect::new(row.x + 8, row.y + 9, 18, 18),
+                                icon_for_kind(entry.kind),
+                                IconVariant::Outline,
+                                icon_col,
+                            );
+                        }
+                    } else {
+                        painter.draw_icon(
+                            Rect::new(row.x + 8, row.y + 9, 18, 18),
+                            icon_for_kind(entry.kind),
+                            IconVariant::Outline,
+                            icon_col,
+                        );
+                    }
                     painter.draw_text(
                         row.x + 32,
                         row.y + 10,
@@ -678,7 +720,14 @@ impl Component for FilesWorkspaceComponent {
                 let vis_rows = ((bounds.bottom() - top) / (GRID_CELL_H + 8) + 2).max(1) as usize;
                 let start = first_row * cols;
                 let take_n = vis_rows * cols;
-                for (offset, entry) in st.entries.iter().skip(start).take(take_n).enumerate() {
+                let vis_entries: Vec<_> = st
+                    .entries
+                    .iter()
+                    .skip(start)
+                    .take(take_n)
+                    .cloned()
+                    .collect();
+                for (offset, entry) in vis_entries.iter().enumerate() {
                     let idx = start + offset;
                     let col = idx % cols;
                     let row = idx / cols;
@@ -714,12 +763,37 @@ impl Component for FilesWorkspaceComponent {
                     } else {
                         c.text.secondary
                     };
-                    painter.draw_icon(
-                        Rect::new(cell.x + (GRID_CELL_W - 36) / 2, cell.y + 16, 36, 36),
-                        icon_for_kind(entry.kind),
-                        IconVariant::Outline,
-                        icon_col,
-                    );
+                    let thumb_r =
+                        Rect::new(cell.x + 18, cell.y + 10, (GRID_CELL_W - 36) as u32, 46);
+                    if !entry.is_archive_entry && supports_thumb(entry.kind, &entry.path) {
+                        if let Some(thumb) = st.thumbs.get_or_request(
+                            &entry.path,
+                            entry.size_bytes,
+                            entry.modified_epoch_s,
+                            96,
+                        ) {
+                            painter.draw_image_rgba(
+                                thumb_r,
+                                thumb.width,
+                                thumb.height,
+                                &thumb.rgba,
+                            );
+                        } else {
+                            painter.draw_icon(
+                                Rect::new(cell.x + (GRID_CELL_W - 36) / 2, cell.y + 16, 36, 36),
+                                icon_for_kind(entry.kind),
+                                IconVariant::Outline,
+                                icon_col,
+                            );
+                        }
+                    } else {
+                        painter.draw_icon(
+                            Rect::new(cell.x + (GRID_CELL_W - 36) / 2, cell.y + 16, 36, 36),
+                            icon_for_kind(entry.kind),
+                            IconVariant::Outline,
+                            icon_col,
+                        );
+                    }
                     painter.draw_text(
                         cell.x + 8,
                         cell.y + 62,
@@ -1005,7 +1079,7 @@ impl Component for FilesInspectorComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let c = painter.theme().resolved().colors;
-        let st = self.shared.borrow();
+        let mut st = self.shared.borrow_mut();
         painter.fill_rounded_rect(bounds, 10.0, c.surface.sidebar, Some(c.border.subtle));
         painter.push_clip(bounds);
 
@@ -1021,7 +1095,7 @@ impl Component for FilesInspectorComponent {
         );
         y += 24;
 
-        let Some(ref meta) = st.inspector_meta else {
+        let Some(meta) = st.inspector_meta.clone() else {
             painter.draw_text(
                 bounds.x + 12,
                 y,
@@ -1044,6 +1118,23 @@ impl Component for FilesInspectorComponent {
             painter.restore();
             return;
         };
+
+        if supports_thumb(meta.kind, &meta.path) {
+            let preview_r = Rect::new(
+                bounds.x + 12,
+                y,
+                bounds.width.saturating_sub(24).min(196),
+                112,
+            );
+            if let Some(thumb) =
+                st.thumbs
+                    .get_or_request(&meta.path, meta.size_bytes, meta.modified_epoch_s, 256)
+            {
+                painter.fill_rounded_rect(preview_r, 8.0, c.surface.canvas, Some(c.border.subtle));
+                painter.draw_image_rgba(preview_r, thumb.width, thumb.height, &thumb.rgba);
+                y += 120;
+            }
+        }
 
         painter.draw_icon(
             Rect::new(bounds.x + 12, y, 28, 28),
@@ -1173,17 +1264,6 @@ impl FilesOverlayComponent {
         );
         Rect::new(x, y, w, h)
     }
-
-    fn dialog_rect(bounds: Rect) -> Rect {
-        let w = 420u32.min(bounds.width.saturating_sub(32));
-        let h = 290u32.min(bounds.height.saturating_sub(32));
-        Rect::new(
-            bounds.x + (bounds.width as i32 - w as i32) / 2,
-            bounds.y + (bounds.height as i32 - h as i32) / 2,
-            w,
-            h,
-        )
-    }
 }
 
 impl Component for FilesOverlayComponent {
@@ -1209,279 +1289,23 @@ impl Component for FilesOverlayComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let c = painter.theme().resolved().colors;
         let st = self.shared.borrow();
-        if let Some(ref menu) = st.context_menu {
-            let mr = Self::menu_rect(menu, bounds);
-            painter.fill_rounded_rect(mr, 10.0, c.surface.elevated, Some(c.border.strong));
-            let mut y = mr.y + 6;
-            for (_, label) in &menu.items {
-                painter.draw_text(
-                    mr.x + 12,
-                    y + 7,
-                    label,
-                    c.text.primary,
-                    FontFace::Sans,
-                    12.5,
-                    Some(mr.width.saturating_sub(24)),
-                );
-                y += CTX_ROW_H;
-            }
-            return;
-        }
-        let Some(ref dlg) = st.dialog else {
+        let Some(ref menu) = st.context_menu else {
             return;
         };
-        painter.fill_rect(bounds, c.surface.canvas.with_alpha(120));
-        let dr = Self::dialog_rect(bounds);
-        painter.fill_rounded_rect(dr, 14.0, c.surface.elevated, Some(c.border.strong));
-
-        let (title, body, ok_label, alt_label) = match dlg {
-            ActiveDialog::NewFolder { name } => {
-                ("New Folder", format!("Name: {name}"), "Create", None)
-            }
-            ActiveDialog::NewFile { name } => ("New File", format!("Name: {name}"), "Create", None),
-            ActiveDialog::Rename { name, .. } => {
-                ("Rename Item", format!("New name: {name}"), "Rename", None)
-            }
-            ActiveDialog::ConfirmPermanentDelete { targets } => (
-                "Delete Permanently?",
-                format!(
-                    "{} item(s) will be removed permanently without Trash.",
-                    targets.len()
-                ),
-                "Delete",
-                None,
-            ),
-            ActiveDialog::Properties { meta } => (
-                "Properties",
-                format!(
-                    "{} · {} · {} · {} ({:03o}) · {}:{}",
-                    meta.name,
-                    meta.mime,
-                    format_size(meta.size_bytes),
-                    format_permissions(meta.mode),
-                    meta.mode,
-                    meta.owner_name,
-                    meta.group_name
-                ),
-                "Close",
-                None,
-            ),
-            ActiveDialog::Compress {
-                format,
-                level,
-                solid,
-                output_name,
-                ..
-            } => {
-                let fcap = st.caps.for_format(*format);
-                let mut detail = format!(
-                    "Format: {} ({})  ·  Output: {output_name}",
-                    format.label(),
-                    fcap.backend
-                );
-                if fcap.supports_level {
-                    detail.push_str(&format!("  ·  Level: {level}"));
-                }
-                if fcap.supports_solid {
-                    detail.push_str(&format!(
-                        "  ·  Solid: {}",
-                        if *solid { "On" } else { "Off" }
-                    ));
-                }
-                if !fcap.can_create {
-                    detail.push_str("  ·  [Creation unavailable]");
-                }
-                (
-                    "Compress Archive",
-                    detail,
-                    if fcap.can_create { "Compress" } else { "Close" },
-                    Some("Format"),
-                )
-            }
-            ActiveDialog::Password { archive, .. } => (
-                "Archive Password",
-                format!(
-                    "Enter password for {}",
-                    archive.file_name().unwrap_or_default().to_string_lossy()
-                ),
-                "Extract",
-                None,
-            ),
-            ActiveDialog::ExtractConflict { detail, .. } => (
-                "Extraction Conflict",
-                detail.clone(),
-                "Keep Both",
-                Some("Skip"),
-            ),
-            ActiveDialog::ConfirmUnmount { volume } => (
-                "Eject Volume?",
-                format!(
-                    "Unmount {} ({})?",
-                    volume.mount_point.display(),
-                    volume.device
-                ),
-                "Eject",
-                None,
-            ),
-            ActiveDialog::Transfers => {
-                painter.draw_text(
-                    dr.x + 18,
-                    dr.y + 16,
-                    "Transfers",
-                    c.text.primary,
-                    FontFace::SansBold,
-                    15.0,
-                    Some(dr.width.saturating_sub(36)),
-                );
-                let mut y = dr.y + 46;
-                if st.transfers.records.is_empty() {
-                    painter.draw_text(
-                        dr.x + 18,
-                        y,
-                        "No active or recent transfers.",
-                        c.text.tertiary,
-                        FontFace::Sans,
-                        12.5,
-                        Some(dr.width.saturating_sub(36)),
-                    );
-                } else {
-                    for rec in st.transfers.records.iter().take(5) {
-                        let tag = match rec.status {
-                            JobStatus::Queued => "Queued",
-                            JobStatus::Running => "Running",
-                            JobStatus::Completed => "Done",
-                            JobStatus::Cancelled => "Cancelled",
-                            JobStatus::Failed => "Failed",
-                        };
-                        painter.draw_text(
-                            dr.x + 18,
-                            y,
-                            &format!("{} — {} ({}%)", rec.title, tag, rec.progress_pct),
-                            c.text.primary,
-                            FontFace::SansBold,
-                            12.0,
-                            Some(dr.width.saturating_sub(36)),
-                        );
-                        painter.draw_text(
-                            dr.x + 18,
-                            y + 16,
-                            &rec.detail,
-                            c.text.secondary,
-                            FontFace::Sans,
-                            10.5,
-                            Some(dr.width.saturating_sub(110)),
-                        );
-                        let action_lbl = match rec.status {
-                            JobStatus::Queued | JobStatus::Running => Some("Cancel"),
-                            JobStatus::Failed | JobStatus::Cancelled => Some("Retry"),
-                            JobStatus::Completed => None,
-                        };
-                        if let Some(lbl) = action_lbl {
-                            let btn_r = Rect::new(dr.right() - 78, y + 6, 60, 22);
-                            painter.fill_rounded_rect(
-                                btn_r,
-                                6.0,
-                                c.surface.control,
-                                Some(c.border.subtle),
-                            );
-                            painter.draw_text(
-                                btn_r.x + 12,
-                                btn_r.y + 5,
-                                lbl,
-                                c.text.primary,
-                                FontFace::Sans,
-                                10.5,
-                                Some(48),
-                            );
-                        }
-                        y += 38;
-                    }
-                }
-                let close_r = Rect::new(dr.right() - 96, dr.bottom() - 44, 80, 30);
-                painter.fill_rounded_rect(close_r, 8.0, c.accent.primary, None);
-                painter.draw_text(
-                    close_r.x + 22,
-                    close_r.y + 8,
-                    "Close",
-                    c.accent.foreground,
-                    FontFace::SansBold,
-                    12.0,
-                    Some(60),
-                );
-                return;
-            }
-            ActiveDialog::ErrorNotice { title, message } => {
-                (title.as_str(), message.clone(), "OK", None)
-            }
-        };
-
-        painter.draw_text(
-            dr.x + 18,
-            dr.y + 18,
-            title,
-            c.text.primary,
-            FontFace::SansBold,
-            15.0,
-            Some(dr.width.saturating_sub(36)),
-        );
-        painter.draw_text(
-            dr.x + 18,
-            dr.y + 58,
-            &body,
-            c.text.secondary,
-            FontFace::Sans,
-            12.5,
-            Some(dr.width.saturating_sub(36)),
-        );
-        if let ActiveDialog::Compress { format, .. } = dlg {
+        let mr = Self::menu_rect(menu, bounds);
+        painter.fill_rounded_rect(mr, 10.0, c.surface.elevated, Some(c.border.strong));
+        let mut y = mr.y + 6;
+        for (_, label) in &menu.items {
             painter.draw_text(
-                dr.x + 18,
-                dr.y + 108,
-                &format!(
-                    "Available: {}  (click Format to cycle)",
-                    st.caps.summary_line()
-                ),
-                c.text.tertiary,
-                FontFace::Sans,
-                11.0,
-                Some(dr.width.saturating_sub(36)),
-            );
-            let _ = format;
-        }
-        let ok_r = Rect::new(dr.right() - 104, dr.bottom() - 44, 86, 30);
-        let cancel_r = Rect::new(ok_r.x - 94, dr.bottom() - 44, 84, 30);
-        painter.fill_rounded_rect(cancel_r, 8.0, c.surface.control, Some(c.border.subtle));
-        painter.draw_text(
-            cancel_r.x + 20,
-            cancel_r.y + 8,
-            "Cancel",
-            c.text.primary,
-            FontFace::Sans,
-            12.0,
-            Some(60),
-        );
-        painter.fill_rounded_rect(ok_r, 8.0, c.accent.primary, None);
-        painter.draw_text(
-            ok_r.x + 16,
-            ok_r.y + 8,
-            ok_label,
-            c.accent.foreground,
-            FontFace::SansBold,
-            12.0,
-            Some(64),
-        );
-        if let Some(alt) = alt_label {
-            let alt_r = Rect::new(cancel_r.x - 94, dr.bottom() - 44, 84, 30);
-            painter.fill_rounded_rect(alt_r, 8.0, c.surface.control, Some(c.border.strong));
-            painter.draw_text(
-                alt_r.x + 16,
-                alt_r.y + 8,
-                alt,
+                mr.x + 12,
+                y + 7,
+                label,
                 c.text.primary,
                 FontFace::Sans,
-                12.0,
-                Some(64),
+                12.5,
+                Some(mr.width.saturating_sub(24)),
             );
+            y += CTX_ROW_H;
         }
     }
 
@@ -1489,11 +1313,7 @@ impl Component for FilesOverlayComponent {
         if ctx.phase != EventPhase::Target {
             return EventOutcome::Ignored;
         }
-        let (has_menu, has_dlg) = {
-            let st = self.shared.borrow();
-            (st.context_menu.is_some(), st.dialog.is_some())
-        };
-        if !has_menu && !has_dlg {
+        if self.shared.borrow().context_menu.is_none() {
             return EventOutcome::Ignored;
         }
         if let UiEvent::KeyDown {
@@ -1523,85 +1343,482 @@ impl Component for FilesOverlayComponent {
                 ctx.emit_command(CommandId::new("ui.sync"));
                 return EventOutcome::StopPropagation;
             }
-            if st.dialog.is_some() {
-                let dr = Self::dialog_rect(ctx.bounds);
-                if matches!(st.dialog, Some(ActiveDialog::Transfers)) {
-                    let close_r = Rect::new(dr.right() - 96, dr.bottom() - 44, 80, 30);
-                    if close_r.contains(*pos) {
-                        ctx.emit_command(CommandId::new(CMD_DIALOG_CANCEL));
-                        return EventOutcome::StopPropagation;
-                    }
-                    let mut y = dr.y + 46;
-                    let ids: Vec<(u64, JobStatus)> = st
-                        .transfers
-                        .records
-                        .iter()
-                        .take(5)
-                        .map(|r| (r.id, r.status))
-                        .collect();
-                    for (jid, status) in ids {
-                        let btn_r = Rect::new(dr.right() - 78, y + 6, 60, 22);
-                        if btn_r.contains(*pos) {
-                            match status {
-                                JobStatus::Queued | JobStatus::Running => {
-                                    st.transfers.cancel(jid);
-                                }
-                                JobStatus::Failed | JobStatus::Cancelled => {
-                                    st.transfers.retry(jid);
-                                }
-                                JobStatus::Completed => {}
-                            }
-                            ctx.request_repaint();
-                            return EventOutcome::StopPropagation;
-                        }
-                        y += 38;
-                    }
-                    return EventOutcome::StopPropagation;
-                }
-                let ok_r = Rect::new(dr.right() - 104, dr.bottom() - 44, 86, 30);
-                let cancel_r = Rect::new(ok_r.x - 94, dr.bottom() - 44, 84, 30);
-                let alt_r = Rect::new(cancel_r.x - 94, dr.bottom() - 44, 84, 30);
-                if ok_r.contains(*pos) {
-                    ctx.emit_command(CommandId::new(CMD_DIALOG_CONFIRM));
-                } else if cancel_r.contains(*pos) {
-                    ctx.emit_command(CommandId::new(CMD_DIALOG_CANCEL));
-                } else if alt_r.contains(*pos) {
-                    if let Some(ActiveDialog::Compress {
-                        format,
-                        output_name,
-                        sources,
-                        ..
-                    }) = st.dialog.as_mut()
-                    {
-                        let list = ArchiveFormat::creatable_formats();
-                        let pos_i = list.iter().position(|f| f == format).unwrap_or(0);
-                        *format = list[(pos_i + 1) % list.len()];
-                        let base = sources
-                            .first()
-                            .and_then(|p| p.file_name())
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("archive");
-                        *output_name = format!("{base}{}", format.extension());
-                        ctx.request_repaint();
-                        return EventOutcome::StopPropagation;
-                    }
-                    ctx.emit_command(CommandId::new(CMD_DIALOG_ALT));
-                } else if !dr.contains(*pos) {
-                    ctx.emit_command(CommandId::new(CMD_DIALOG_CANCEL));
-                }
-                return EventOutcome::StopPropagation;
-            }
         }
         EventOutcome::StopPropagation
     }
 
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Menu,
+            "Context Menu",
+            bounds,
+        ))
+    }
+}
+
+/// Interactive secondary dual-pane view rendered when Split View is enabled.
+pub struct FilesSecondaryPaneComponent {
+    pub shared: Rc<RefCell<FilesState>>,
+}
+
+impl Component for FilesSecondaryPaneComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+    fn clips_children(&self) -> bool {
+        true
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let w = (c.max_w / 3).clamp(180, 320).min(c.max_w);
+        MeasureResult::new(w, c.max_h.max(120))
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
         let st = self.shared.borrow();
-        let role = if st.context_menu.is_some() {
-            A11yRole::Menu
-        } else {
-            A11yRole::Dialog
+        painter.fill_rounded_rect(bounds, 10.0, c.surface.canvas, Some(c.border.subtle));
+        painter.push_clip(bounds);
+
+        let hdr = Rect::new(
+            bounds.x + 1,
+            bounds.y + 1,
+            bounds.width.saturating_sub(2),
+            30,
+        );
+        painter.fill_rect(hdr, c.surface.sidebar);
+        let dir_name = st
+            .secondary_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("/");
+        painter.draw_text(
+            hdr.x + 10,
+            hdr.y + 8,
+            &format!("Pane 2: {dir_name}"),
+            c.text.primary,
+            FontFace::SansBold,
+            11.5,
+            Some(hdr.width.saturating_sub(48)),
+        );
+        painter.draw_text(
+            hdr.right() - 32,
+            hdr.y + 8,
+            "Up",
+            c.accent.ink,
+            FontFace::SansBold,
+            11.0,
+            Some(28),
+        );
+
+        let mut y = hdr.bottom() + 4;
+        for entry in &st.secondary_entries {
+            if y + 26 > bounds.bottom() {
+                break;
+            }
+            let row = Rect::new(bounds.x + 4, y, bounds.width.saturating_sub(8), 24);
+            if st.secondary_selected.as_ref() == Some(&entry.path) {
+                painter.fill_rounded_rect(row, 6.0, c.accent.soft, Some(c.accent.primary));
+            }
+            painter.draw_icon(
+                Rect::new(row.x + 6, row.y + 4, 16, 16),
+                icon_for_kind(entry.kind),
+                IconVariant::Outline,
+                if entry.is_dir {
+                    c.accent.primary
+                } else {
+                    c.text.secondary
+                },
+            );
+            painter.draw_text(
+                row.x + 26,
+                row.y + 5,
+                &entry.name,
+                c.text.primary,
+                FontFace::Sans,
+                11.5,
+                Some(row.width.saturating_sub(32)),
+            );
+            y += 26;
+        }
+        painter.restore();
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        if let UiEvent::PointerDown {
+            pos,
+            click_count,
+            button: PointerButton::Primary,
+            ..
+        } = event
+        {
+            if pos.y <= ctx.bounds.y + 31 && pos.x >= ctx.bounds.right() - 40 {
+                ctx.emit_command(CommandId::new(CMD_SPLIT_PARENT));
+                return EventOutcome::StopPropagation;
+            }
+            let rel_y = pos.y - (ctx.bounds.y + 35);
+            if rel_y >= 0 {
+                let idx = (rel_y / 26) as usize;
+                let mut st = self.shared.borrow_mut();
+                if let Some(entry) = st.secondary_entries.get(idx).cloned() {
+                    if *click_count >= 2 && entry.is_dir {
+                        st.secondary_dir = entry.path;
+                        st.secondary_selected = None;
+                        st.reload();
+                    } else {
+                        st.secondary_selected = Some(entry.path);
+                    }
+                    ctx.emit_command(CommandId::new("ui.sync"));
+                    return EventOutcome::StopPropagation;
+                }
+            }
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::List,
+            "Secondary Pane",
+            bounds,
+        ))
+    }
+}
+
+/// Modal HLG scrim container that centers its single `ModalSurface` dialog
+/// child, traps modal scope, dismisses on outside click or `Escape`, and
+/// passes all interior pointer/key/IME events straight to real DLKit controls.
+pub struct FilesModalBackdropComponent {
+    pub shared: Rc<RefCell<FilesState>>,
+}
+
+impl Component for FilesModalBackdropComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn is_modal_scope(&self) -> bool {
+        true
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::None
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w, c.max_h)
+    }
+
+    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
+        children
+            .iter()
+            .map(|ch| {
+                let w = ch
+                    .size
+                    .width
+                    .clamp(280, 480)
+                    .min(bounds.width.saturating_sub(24));
+                let h = ch
+                    .size
+                    .height
+                    .clamp(140, 480)
+                    .min(bounds.height.saturating_sub(24));
+                Rect::new(
+                    bounds.x + (bounds.width as i32 - w as i32) / 2,
+                    bounds.y + (bounds.height as i32 - h as i32) / 2,
+                    w,
+                    h,
+                )
+            })
+            .collect()
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        painter.fill_rect(bounds, c.surface.canvas.with_alpha(132));
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase == EventPhase::Bubble {
+            if let UiEvent::KeyDown {
+                keycode: keycode::ESC,
+                ..
+            } = event
+            {
+                ctx.emit_command(CommandId::new(CMD_DIALOG_CANCEL));
+                return EventOutcome::StopPropagation;
+            }
+            return EventOutcome::Ignored;
+        }
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::KeyDown {
+                keycode: keycode::ESC,
+                ..
+            } => {
+                ctx.emit_command(CommandId::new(CMD_DIALOG_CANCEL));
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerDown { .. } => {
+                ctx.emit_command(CommandId::new(CMD_DIALOG_CANCEL));
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::StopPropagation,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let label = match self.shared.borrow().dialog.as_ref() {
+            Some(ActiveDialog::NewFolder { .. }) => "New Folder Dialog",
+            Some(ActiveDialog::NewFile { .. }) => "New File Dialog",
+            Some(ActiveDialog::Rename { .. }) => "Rename Dialog",
+            Some(ActiveDialog::Password { .. }) => "Archive Password Dialog",
+            Some(ActiveDialog::Compress { .. }) => "Compress Archive Dialog",
+            Some(ActiveDialog::ExtractConflict { .. }) => "Extraction Conflict Dialog",
+            Some(ActiveDialog::ConfirmPermanentDelete { .. }) => "Delete Permanently Dialog",
+            Some(ActiveDialog::ConfirmUnmount { .. }) => "Eject Volume Dialog",
+            Some(ActiveDialog::Properties { .. }) => "Properties Dialog",
+            Some(ActiveDialog::Preview { .. }) => "Preview Dialog",
+            Some(ActiveDialog::Transfers) => "Transfers Dialog",
+            Some(ActiveDialog::ErrorNotice { .. }) => "Error Dialog",
+            None => "Dialog Backdrop",
         };
-        Some(A11yNode::new(id.raw(), role, "Files Overlay", bounds))
+        Some(A11yNode::new(id.raw(), A11yRole::Dialog, label, bounds))
+    }
+}
+
+/// Renders decoded RGBA thumbnail preview inside `ActiveDialog::Preview`.
+pub struct FilesPreviewImageComponent {
+    pub shared: Rc<RefCell<FilesState>>,
+}
+
+impl Component for FilesPreviewImageComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w.min(400), 170)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let mut st = self.shared.borrow_mut();
+        let meta = match st.dialog.as_ref() {
+            Some(ActiveDialog::Preview { meta, .. }) => meta.clone(),
+            _ => return,
+        };
+        painter.fill_rounded_rect(bounds, 8.0, c.surface.canvas, Some(c.border.subtle));
+        if supports_thumb(meta.kind, &meta.path) {
+            if let Some(thumb) =
+                st.thumbs
+                    .get_or_request(&meta.path, meta.size_bytes, meta.modified_epoch_s, 320)
+            {
+                let inner = Rect::new(
+                    bounds.x + 4,
+                    bounds.y + 4,
+                    bounds.width.saturating_sub(8),
+                    bounds.height.saturating_sub(8),
+                );
+                painter.draw_image_rgba(inner, thumb.width, thumb.height, &thumb.rgba);
+                return;
+            }
+        }
+        painter.draw_text(
+            bounds.x + 16,
+            bounds.y + 76,
+            "Preview decoding or unavailable for this format — use Open to view externally.",
+            c.text.tertiary,
+            FontFace::Sans,
+            11.5,
+            Some(bounds.width.saturating_sub(32)),
+        );
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Card,
+            "File Preview Image",
+            bounds,
+        ))
+    }
+}
+
+/// Interactive transfer manager rows (progress, cancel, retry) inside `ActiveDialog::Transfers`.
+pub struct FilesTransfersPanelComponent {
+    pub shared: Rc<RefCell<FilesState>>,
+}
+
+impl Component for FilesTransfersPanelComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let count = self.shared.borrow().transfers.records.len().clamp(1, 5) as u32;
+        MeasureResult::new(c.max_w.min(420), count * 42 + 8)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let st = self.shared.borrow();
+        if st.transfers.records.is_empty() {
+            painter.draw_text(
+                bounds.x + 4,
+                bounds.y + 12,
+                "No active or recent transfers.",
+                c.text.tertiary,
+                FontFace::Sans,
+                12.0,
+                Some(bounds.width.saturating_sub(8)),
+            );
+            return;
+        }
+        let mut y = bounds.y + 2;
+        for rec in st.transfers.records.iter().take(5) {
+            let tag = match rec.status {
+                JobStatus::Queued => "Queued",
+                JobStatus::Running => "Running",
+                JobStatus::Completed => "Done",
+                JobStatus::Cancelled => "Cancelled",
+                JobStatus::Failed => "Failed",
+            };
+            painter.draw_text(
+                bounds.x + 2,
+                y,
+                &format!("{} — {} ({}%)", rec.title, tag, rec.progress_pct),
+                c.text.primary,
+                FontFace::SansBold,
+                11.5,
+                Some(bounds.width.saturating_sub(76)),
+            );
+            painter.draw_text(
+                bounds.x + 2,
+                y + 16,
+                &rec.detail,
+                c.text.secondary,
+                FontFace::Sans,
+                10.5,
+                Some(bounds.width.saturating_sub(76)),
+            );
+            let bar_bg = Rect::new(bounds.x + 2, y + 32, bounds.width.saturating_sub(80), 4);
+            painter.fill_rounded_rect(bar_bg, 2.0, c.surface.control, None);
+            let fill_w = bar_bg.width * u32::from(rec.progress_pct.min(100)) / 100;
+            if fill_w > 0 {
+                painter.fill_rounded_rect(
+                    Rect::new(bar_bg.x, bar_bg.y, fill_w, 4),
+                    2.0,
+                    c.accent.primary,
+                    None,
+                );
+            }
+            let action_lbl = match rec.status {
+                JobStatus::Queued | JobStatus::Running => Some("Cancel"),
+                JobStatus::Failed | JobStatus::Cancelled => Some("Retry"),
+                JobStatus::Completed => None,
+            };
+            if let Some(lbl) = action_lbl {
+                let btn_r = Rect::new(bounds.right() - 66, y + 6, 62, 24);
+                painter.fill_rounded_rect(btn_r, 6.0, c.surface.control, Some(c.border.subtle));
+                painter.draw_text(
+                    btn_r.x + 12,
+                    btn_r.y + 6,
+                    lbl,
+                    c.text.primary,
+                    FontFace::Sans,
+                    10.5,
+                    Some(48),
+                );
+            }
+            y += 42;
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        if let UiEvent::PointerDown { pos, .. } = event {
+            let mut st = self.shared.borrow_mut();
+            let ids: Vec<(u64, JobStatus)> = st
+                .transfers
+                .records
+                .iter()
+                .take(5)
+                .map(|r| (r.id, r.status))
+                .collect();
+            let mut y = ctx.bounds.y + 2;
+            for (jid, status) in ids {
+                let btn_r = Rect::new(ctx.bounds.right() - 66, y + 6, 62, 24);
+                if btn_r.contains(*pos) {
+                    match status {
+                        JobStatus::Queued | JobStatus::Running => {
+                            st.transfers.cancel(jid);
+                        }
+                        JobStatus::Failed | JobStatus::Cancelled => {
+                            st.transfers.retry(jid);
+                        }
+                        JobStatus::Completed => {}
+                    }
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
+                y += 42;
+            }
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::List,
+            "Active Transfers",
+            bounds,
+        ))
     }
 }

@@ -178,6 +178,10 @@ build_app_pkg() {
     install -m 0755 "$bin" "$pkg_root/usr/bin/$pkg"
     install -m 0644 "$ROOT/packaging/linux/applications/$desktop_file" \
         "$pkg_root/usr/share/applications/$desktop_file"
+    if [[ "$pkg" == "dl-files" ]]; then
+        printf 'Recommends: udisks2, policykit-1, 7zip | p7zip-full, bzip2, xz-utils, zstd\n' >> "$pkg_root/DEBIAN/control"
+        printf 'Suggests: unrar-free, libarchive-tools, genisoimage, poppler-utils, ffmpeg\n' >> "$pkg_root/DEBIAN/control"
+    fi
     if [[ "$pkg" == "dl-edit" || "$pkg" == "dl-files" ]]; then
         cat > "$pkg_root/DEBIAN/postinst" <<'EOF'
 #!/bin/sh

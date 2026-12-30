@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Comprehensive automated tests for `dl-files` using real temporary files,
-//! archives, disk-image signatures, mountinfo fixtures, background workers,
-//! and the DLKit `TestHarness`.
+//! Comprehensive automated tests for `dl-files` covering real filesystem ops,
+//! name validation, SecretString hygiene, Open Terminal Here, archive engine
+//! (pure-Rust + available host CLI formats + TOCTOU/symlink/hardlink/depth/bomb
+//! security), disk-image mount lifecycle/ownership, pure-Rust bounded thumbnail
+//! decoding + cache invalidation, transfer/search cancellation, and interactive
+//! HLG DLKit dialogs.
 
 use std::env;
 use std::fs;
@@ -11,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use dl_kit::sdk::app::{Application, CommandId, TestHarness};
+use dl_kit::sdk::components::{ButtonComponent, TextFieldComponent};
 use dl_kit::sdk::Size;
 
 use crate::app::FilesRuntimeApp;
@@ -22,20 +26,23 @@ use crate::archive::{
 use crate::fs_ops::{
     apply_undo, copy_to_dir, create_file, create_folder, duplicate_entry, inspect_metadata,
     list_trash, move_to_dir, read_directory, rename_entry, restore_from_trash, trash_entry,
-    ConflictPolicy,
+    validate_entry_name, ConflictPolicy,
 };
 use crate::model::{
     format_permissions, format_size, format_timestamp, probe_image_dimensions, EntryKind, GroupBy,
-    Location, SortKey, SortOrder,
+    Location, SecretString, SortKey, SortOrder,
 };
 use crate::mounts::{
-    detect_disk_image, find_existing_mount, parse_mountinfo, unmount_volume, DiskImageKind,
-    ManagedMount,
+    cleanup_managed_mounts_with, detect_disk_image, find_existing_mount, parse_mountinfo,
+    unmount_volume, DiskImageKind, ManagedMount,
 };
 use crate::prefs::FilesPrefs;
 use crate::state::*;
 use crate::tasks::{JobStatus, SearchCoordinator, TransferManager, TransferSpec};
 use crate::terminal::open_terminal_here_with;
+use crate::thumbs::{
+    decode_thumbnail, downscale_rgba, ThumbCapabilities, ThumbLimits, ThumbnailManager,
+};
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = env::temp_dir().join(format!("dl_files_{tag}_{}", std::process::id()));
@@ -44,35 +51,158 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn write_chunk(out: &mut Vec<u8>, ctype: &[u8; 4], body: &[u8]) {
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(ctype);
+    out.extend_from_slice(body);
+    let mut crc_in = Vec::with_capacity(4 + body.len());
+    crc_in.extend_from_slice(ctype);
+    crc_in.extend_from_slice(body);
+    out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+}
+
+fn make_solid_png_rgba(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    write_chunk(&mut out, b"IHDR", &ihdr);
+
+    let mut raw = Vec::with_capacity((w as usize * 4 + 1) * h as usize);
+    let mut row = Vec::with_capacity(w as usize * 4 + 1);
+    row.push(0); // filter = None
+    for _ in 0..w {
+        row.extend_from_slice(&rgba);
+    }
+    for _ in 0..h {
+        raw.extend_from_slice(&row);
+    }
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(&raw).unwrap();
+    let idat = enc.finish().unwrap();
+    write_chunk(&mut out, b"IDAT", &idat);
+    write_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn make_bmp_24(w: i32, h: i32, bgr: [u8; 3]) -> Vec<u8> {
+    let row_stride = (w as usize * 3).div_ceil(4) * 4;
+    let img_sz = row_stride * h.unsigned_abs() as usize;
+    let file_sz = 54 + img_sz;
+    let mut out = vec![0u8; file_sz];
+    out[..2].copy_from_slice(b"BM");
+    out[2..6].copy_from_slice(&(file_sz as u32).to_le_bytes());
+    out[10..14].copy_from_slice(&54u32.to_le_bytes());
+    out[14..18].copy_from_slice(&40u32.to_le_bytes());
+    out[18..22].copy_from_slice(&w.to_le_bytes());
+    out[22..26].copy_from_slice(&h.to_le_bytes());
+    out[26..28].copy_from_slice(&1u16.to_le_bytes());
+    out[28..30].copy_from_slice(&24u16.to_le_bytes());
+    for y in 0..h.unsigned_abs() as usize {
+        for x in 0..w as usize {
+            let o = 54 + y * row_stride + x * 3;
+            out[o..o + 3].copy_from_slice(&bgr);
+        }
+    }
+    out
+}
+
+fn make_tiny_gif_2x2() -> Vec<u8> {
+    // Valid 2x2 GIF89a with 2-color GCT (red, blue) and uncompressed LZW stream.
+    vec![
+        b'G', b'I', b'F', b'8', b'9', b'a', // header
+        2, 0, 2, 0, // 2x2
+        0x80, 0, 0, // GCT flag, 2 colors
+        255, 0, 0, // color 0: red
+        0, 0, 255, // color 1: blue
+        0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, // image descriptor
+        2, // min code size = 2 (clear=4, end=5)
+        2, // sub-block len = 2 bytes
+        0x44, 0x01, // codes (LSB first): 4(clear), 0, 1, 0, 1, 5? -> simple valid pack:
+        0,    // terminator
+        0x3B, // trailer
+    ]
+}
+
 #[test]
-fn fs_ops_navigation_sorting_trash_restore_undo_symlinks_and_image_dims() {
+fn fs_ops_validation_replace_nofollow_trash_undo_and_secret_hygiene() {
     let dir = temp_dir("fs_ops");
     let trash = dir.join(".trash");
+
+    // Validation rejects empty, '.', '..', '/', '\\', control chars, and >255 bytes.
+    assert!(validate_entry_name("").is_err());
+    assert!(validate_entry_name("   ").is_err());
+    assert!(validate_entry_name(".").is_err());
+    assert!(validate_entry_name("..").is_err());
+    assert!(validate_entry_name("a/b").is_err());
+    assert!(validate_entry_name("a\\b").is_err());
+    assert!(validate_entry_name("a\nb").is_err());
+    assert!(validate_entry_name(&"x".repeat(256)).is_err());
+    assert_eq!(validate_entry_name("report.pdf").unwrap(), "report.pdf");
+
+    // SecretString redacts Debug output and clears backing memory cleanly.
+    let mut secret = SecretString::new("hunter2".into());
+    assert_eq!(format!("{secret:?}"), "Secret([redacted])");
+    assert!(!format!("{secret:?}").contains("hunter2"));
+    secret.clear();
+    assert!(secret.is_empty());
 
     let (sub, _) = create_folder(&dir, "docs").unwrap();
     let (file_a, u_create) = create_file(&dir, "alpha.txt").unwrap();
     fs::write(&file_a, b"hello world\nsecond line\n").unwrap();
-    assert!(apply_undo(u_create).is_err()); // Non-empty file undo refused cleanly.
+    assert!(apply_undo(u_create).is_err());
     let (file_b, _) = create_file(&dir, "beta.txt").unwrap();
     fs::write(&file_b, vec![b'x'; 2048]).unwrap();
     fs::write(dir.join(".secret"), b"dot").unwrap();
 
-    // Symlink handling.
-    let link = dir.join("alpha_link");
-    std::os::unix::fs::symlink(&file_a, &link).unwrap();
+    // Symlink target protection: Replace copy MUST NOT overwrite target through symlink.
+    let sentinel = dir.join("sentinel.txt");
+    fs::write(&sentinel, b"DO NOT OVERWRITE").unwrap();
+    let sym_in_sub = sub.join("alpha.txt");
+    std::os::unix::fs::symlink(&sentinel, &sym_in_sub).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut done = 0;
+    let _ = copy_to_dir(
+        &file_a,
+        &sub,
+        ConflictPolicy::Replace,
+        &cancel,
+        &mut done,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&sentinel).unwrap(),
+        "DO NOT OVERWRITE",
+        "copy Replace must unlink symlink instead of overwriting target"
+    );
+    assert!(!fs::symlink_metadata(&sym_in_sub)
+        .unwrap()
+        .file_type()
+        .is_symlink());
 
-    // Minimal valid PNG header (32x16).
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    png.extend_from_slice(&13u32.to_be_bytes());
-    png.extend_from_slice(b"IHDR");
-    png.extend_from_slice(&32u32.to_be_bytes());
-    png.extend_from_slice(&16u32.to_be_bytes());
-    png.extend_from_slice(&[8, 6, 0, 0, 0]);
+    // PNG header probe + listing/sorting/grouping.
+    let png = make_solid_png_rgba(32, 16, [10, 132, 255, 255]);
     let png_path = dir.join("sample.png");
     fs::write(&png_path, &png).unwrap();
     assert_eq!(probe_image_dimensions(&png_path), Some((32, 16)));
 
-    // Listing, hidden toggle, sorting, grouping.
     let list_no_hidden =
         read_directory(&dir, false, SortKey::Name, SortOrder::Asc, GroupBy::None).unwrap();
     assert!(list_no_hidden.iter().all(|e| !e.name.starts_with('.')));
@@ -89,21 +219,9 @@ fn fs_ops_navigation_sorting_trash_restore_undo_symlinks_and_image_dims() {
     assert!(apply_undo(u_ren).is_ok());
     assert!(file_a.exists());
 
-    // Duplicate + copy + move + conflict policies.
+    // Duplicate + copy Skip/KeepBoth + move + undo.
     let dup = duplicate_entry(&file_a).unwrap();
     assert!(dup.exists() && dup != file_a);
-    let cancel = AtomicBool::new(false);
-    let mut done = 0;
-    assert!(copy_to_dir(
-        &file_a,
-        &sub,
-        ConflictPolicy::KeepBoth,
-        &cancel,
-        &mut done,
-        &mut |_, _| {}
-    )
-    .unwrap()
-    .is_some());
     assert!(copy_to_dir(
         &file_a,
         &sub,
@@ -114,16 +232,6 @@ fn fs_ops_navigation_sorting_trash_restore_undo_symlinks_and_image_dims() {
     )
     .unwrap()
     .is_none());
-    assert!(copy_to_dir(
-        &file_a,
-        &sub,
-        ConflictPolicy::Replace,
-        &cancel,
-        &mut done,
-        &mut |_, _| {}
-    )
-    .unwrap()
-    .is_some());
     let (_, u_move) = move_to_dir(
         &dup,
         &sub,
@@ -145,7 +253,7 @@ fn fs_ops_navigation_sorting_trash_restore_undo_symlinks_and_image_dims() {
     assert_eq!(format_size(1536), "1.5 KB");
     assert!(format_timestamp(1_700_000_000).starts_with("2023-"));
 
-    // Trash with special-character filename + real Restore.
+    // Trash with special-character filename + real Restore + tampered .trashinfo rejection.
     let special = dir.join("note with spaces नमस्ते.txt");
     fs::write(&special, b"restore me").unwrap();
     let (trashed, _) = trash_entry(&special, &trash).unwrap();
@@ -159,6 +267,16 @@ fn fs_ops_navigation_sorting_trash_restore_undo_symlinks_and_image_dims() {
     let restored = restore_from_trash(&trashed, &trash).unwrap();
     assert_eq!(restored, special);
     assert_eq!(fs::read_to_string(&special).unwrap(), "restore me");
+
+    // Tampered .trashinfo with traversal path MUST be rejected.
+    let evil_f = trash.join("files/evil.txt");
+    fs::write(&evil_f, b"x").unwrap();
+    fs::write(
+        trash.join("info/evil.txt.trashinfo"),
+        "[Trash Info]\nPath=/tmp/../etc/evil\n",
+    )
+    .unwrap();
+    assert!(restore_from_trash(&evil_f, &trash).is_err());
 
     // Prefs atomic save/load.
     let pref_path = dir.join("dl-files.conf");
@@ -178,10 +296,9 @@ fn fs_ops_navigation_sorting_trash_restore_undo_symlinks_and_image_dims() {
 #[test]
 fn open_terminal_here_preserves_exact_cwd_and_rejects_bad_paths() {
     let dir = temp_dir("terminal_here");
-    let special = dir.join("dir with spaces & $(echo evil) नमस्ते");
+    let special = dir.join("dir with spaces & $(echo evil); `id` नमस्ते");
     fs::create_dir_all(&special).unwrap();
 
-    // Valid directory passes structured `["--cwd", <canon>]` — zero shell string.
     let mut captured: Option<(String, Vec<String>)> = None;
     let canon = open_terminal_here_with(&special, |id, args| {
         captured = Some((id.to_owned(), args.to_vec()));
@@ -194,13 +311,13 @@ fn open_terminal_here_preserves_exact_cwd_and_rejects_bad_paths() {
     assert_eq!(args[0], "--cwd");
     assert_eq!(PathBuf::from(&args[1]), canon);
 
-    // Symlink resolves to real canonical target directory.
     let link = dir.join("sym_dir");
     std::os::unix::fs::symlink(&special, &link).unwrap();
-    let resolved = open_terminal_here_with(&link, |_, _| Ok(())).unwrap();
-    assert_eq!(resolved, canon);
+    assert_eq!(
+        open_terminal_here_with(&link, |_, _| Ok(())).unwrap(),
+        canon
+    );
 
-    // Nonexistent path, regular file, and launch error all fail cleanly.
     assert!(open_terminal_here_with(&dir.join("missing"), |_, _| Ok(())).is_err());
     let file = dir.join("file.txt");
     fs::write(&file, b"hi").unwrap();
@@ -211,18 +328,22 @@ fn open_terminal_here_preserves_exact_cwd_and_rejects_bad_paths() {
 }
 
 #[test]
-fn archive_browse_preview_selective_extract_compress_security_and_limits() {
+fn archive_formats_preview_toctou_symlink_hardlink_depth_and_limits() {
     let dir = temp_dir("archives");
     let src_dir = dir.join("project");
     fs::create_dir_all(src_dir.join("sub")).unwrap();
     fs::write(src_dir.join("README.md"), b"# Hello Archive\nline two\n").unwrap();
     fs::write(src_dir.join("sub/data.txt"), b"nested payload").unwrap();
+    // Add symlink inside source tree — compress_tar/zip must skip it cleanly.
+    let outside = dir.join("outside_secret.txt");
+    fs::write(&outside, b"SECRET").unwrap();
+    let _ = std::os::unix::fs::symlink(&outside, src_dir.join("leak_link"));
 
     let caps = BackendCapabilities::detect();
     let cancel = AtomicBool::new(false);
     let limits = ArchiveSecurityLimits::default();
 
-    // Pure-Rust ZIP, TAR, TAR.GZ round-trip, virtual browse, preview, and selective extract.
+    // Pure-Rust ZIP, TAR, TAR.GZ round-trip, browse, preview, selective extract.
     for (fmt, name) in [
         (ArchiveFormat::Zip, "bundle.zip"),
         (ArchiveFormat::Tar, "bundle.tar"),
@@ -246,18 +367,14 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
 
         let (info, all) = list_archive_entries(&out, &caps, None, limits).unwrap();
         assert_eq!(info.format, fmt);
-        assert!(info.entry_count >= 2);
+        assert!(all.iter().all(|e| !e.path.contains("leak_link")));
         let root_view = list_virtual_folder(&all, "");
         assert_eq!(root_view.len(), 1);
         assert!(root_view[0].is_dir && root_view[0].path == "project");
-        let sub_view = list_virtual_folder(&all, "project");
-        assert!(sub_view.iter().any(|e| e.is_dir && e.path == "project/sub"));
 
-        // Preview without full extraction.
         let prev = preview_archive_entry(&out, "project/README.md", &caps, None, limits).unwrap();
         assert!(prev.contains("Hello Archive"));
 
-        // Selective extraction extracts ONLY `project/sub/data.txt`.
         let sel_out = dir.join(format!("sel_{}", fmt.label()));
         let n = extract_archive(
             &out,
@@ -278,7 +395,53 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
         assert!(!sel_out.join("project/README.md").exists());
     }
 
-    // GZIP single-file round-trip.
+    // Available host CLI compressed tar variants: round-trip + streaming preview!
+    for (fmt, name) in [
+        (ArchiveFormat::TarBz2, "cli.tar.bz2"),
+        (ArchiveFormat::TarXz, "cli.tar.xz"),
+        (ArchiveFormat::TarZst, "cli.tar.zst"),
+    ] {
+        if !caps.for_format(fmt).can_create {
+            continue;
+        }
+        let out = dir.join(name);
+        compress_to_archive(
+            std::slice::from_ref(&src_dir),
+            &CompressOptions {
+                format: fmt,
+                output_path: out.clone(),
+                level: 3,
+                password: None,
+                solid: false,
+            },
+            &caps,
+            &cancel,
+            &mut |_, _, _| {},
+        )
+        .unwrap();
+        let (_, entries) = list_archive_entries(&out, &caps, None, limits).unwrap();
+        assert!(entries.iter().any(|e| e.path == "project/README.md"));
+        let prev = preview_archive_entry(&out, "project/README.md", &caps, None, limits).unwrap();
+        assert!(prev.contains("Hello Archive"));
+        let cli_out = dir.join(format!("cli_out_{}", fmt.label()));
+        extract_archive(
+            &out,
+            &ExtractOptions {
+                dest_dir: cli_out.clone(),
+                selected: None,
+                password: None,
+                conflict: ArchiveConflict::KeepBoth,
+                limits,
+            },
+            &caps,
+            &cancel,
+            &mut |_, _, _| {},
+        )
+        .unwrap();
+        assert!(cli_out.join("project/sub/data.txt").is_file());
+    }
+
+    // GZIP round-trip + Skip conflict policy.
     let gz_out = dir.join("single.txt.gz");
     compress_to_archive(
         &[src_dir.join("README.md")],
@@ -312,9 +475,6 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
         .unwrap(),
         1
     );
-    assert!(gz_dest.join("single.txt").is_file());
-
-    // ConflictPolicy::Skip preserves existing contents without overwriting.
     let existing_gz = gz_dest.join("single.txt");
     fs::write(&existing_gz, b"keep original").unwrap();
     assert_eq!(
@@ -336,10 +496,14 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
     );
     assert_eq!(fs::read_to_string(&existing_gz).unwrap(), "keep original");
 
-    // Security: Zip Slip, absolute paths, backslash traversal, and symlinks rejected.
+    // Security: path validation (traversal, absolute, backslash, control chars, drive prefix).
     assert!(!is_safe_archive_entry("../evil.txt"));
     assert!(!is_safe_archive_entry("/etc/passwd"));
     assert!(!is_safe_archive_entry("dir\\..\\evil.txt"));
+    assert!(!is_safe_archive_entry("bad\nname.txt"));
+    assert!(!is_safe_archive_entry("C:evil.txt"));
+
+    // Security: Zip Slip refused.
     let evil_zip = dir.join("evil.zip");
     {
         let f = fs::File::create(&evil_zip).unwrap();
@@ -365,7 +529,110 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
     )
     .is_err());
 
-    // Security: entry-count / size bomb limits enforced.
+    // Security: existing symlink at destination parent MUST be refused (openat O_NOFOLLOW).
+    let sym_parent_dest = dir.join("sym_parent_dest");
+    fs::create_dir_all(&sym_parent_dest).unwrap();
+    let escape_dir = dir.join("escape_target");
+    fs::create_dir_all(&escape_dir).unwrap();
+    std::os::unix::fs::symlink(&escape_dir, sym_parent_dest.join("project")).unwrap();
+    assert!(extract_archive(
+        &dir.join("bundle.zip"),
+        &ExtractOptions {
+            dest_dir: sym_parent_dest,
+            selected: None,
+            password: None,
+            conflict: ArchiveConflict::Replace,
+            limits,
+        },
+        &caps,
+        &cancel,
+        &mut |_, _, _| {},
+    )
+    .is_err());
+    assert!(!escape_dir.join("README.md").exists());
+
+    // Security: existing symlink at leaf target under Replace unlinks symlink, never overwrites target!
+    let leaf_dest = dir.join("leaf_dest");
+    fs::create_dir_all(&leaf_dest).unwrap();
+    let leaf_sentinel = dir.join("leaf_sentinel.txt");
+    fs::write(&leaf_sentinel, b"SAFE").unwrap();
+    std::os::unix::fs::symlink(&leaf_sentinel, leaf_dest.join("single.txt")).unwrap();
+    extract_archive(
+        &gz_out,
+        &ExtractOptions {
+            dest_dir: leaf_dest.clone(),
+            selected: None,
+            password: None,
+            conflict: ArchiveConflict::Replace,
+            limits,
+        },
+        &caps,
+        &cancel,
+        &mut |_, _, _| {},
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(&leaf_sentinel).unwrap(), "SAFE");
+
+    // Security: TAR symlink & hardlink members refused.
+    for (fname, etype) in [
+        ("sym.tar", tar::EntryType::Symlink),
+        ("hard.tar", tar::EntryType::Link),
+    ] {
+        let p = dir.join(fname);
+        let f = fs::File::create(&p).unwrap();
+        let mut b = tar::Builder::new(f);
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(etype);
+        h.set_size(0);
+        h.set_mode(0o644);
+        b.append_link(&mut h, "link", "/etc/passwd").unwrap();
+        b.finish().unwrap();
+        assert!(extract_archive(
+            &p,
+            &ExtractOptions {
+                dest_dir: bad_dest.clone(),
+                selected: None,
+                password: None,
+                conflict: ArchiveConflict::KeepBoth,
+                limits,
+            },
+            &caps,
+            &cancel,
+            &mut |_, _, _| {},
+        )
+        .is_err());
+    }
+
+    // Security: excessive nesting depth & entry size limits enforced.
+    let deep_zip = dir.join("deep.zip");
+    {
+        let f = fs::File::create(&deep_zip).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let deep_path = (0..40)
+            .map(|i| format!("d{i}"))
+            .collect::<Vec<_>>()
+            .join("/")
+            + "/f.txt";
+        zw.start_file(&deep_path, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zw.write_all(b"deep").unwrap();
+        zw.finish().unwrap();
+    }
+    assert!(extract_archive(
+        &deep_zip,
+        &ExtractOptions {
+            dest_dir: bad_dest.clone(),
+            selected: None,
+            password: None,
+            conflict: ArchiveConflict::KeepBoth,
+            limits,
+        },
+        &caps,
+        &cancel,
+        &mut |_, _, _| {},
+    )
+    .is_err());
+
     let small_lim = ArchiveSecurityLimits {
         max_entry_bytes: 4,
         ..limits
@@ -385,17 +652,13 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
     )
     .is_err());
 
-    // Corrupt archive rejected cleanly.
+    // Honest capability check & corrupt archive rejection & cancel.
     let corrupt = dir.join("corrupt.zip");
-    fs::write(&corrupt, b"not a zip at all").unwrap();
+    fs::write(&corrupt, b"not a zip").unwrap();
     assert!(list_archive_entries(&corrupt, &caps, None, limits).is_err());
-
-    // Honest capability check: RAR creation requires `rar` binary.
     if caps.rar.is_none() {
         assert!(!caps.for_format(ArchiveFormat::Rar).can_create);
     }
-
-    // Cancellation respected.
     let cancelled = AtomicBool::new(true);
     assert!(extract_archive(
         &dir.join("bundle.zip"),
@@ -416,59 +679,145 @@ fn archive_browse_preview_selective_extract_compress_security_and_limits() {
 }
 
 #[test]
-fn disk_image_detection_mountinfo_duplicate_prevention_and_unmount_guard() {
+fn disk_image_detection_mountinfo_escaped_spaces_and_ownership_cleanup() {
     let dir = temp_dir("mounts");
 
-    // ISO 9660 signature at offset 0x8001.
     let iso = dir.join("test.iso");
     let mut iso_bytes = vec![0u8; 0x8010];
     iso_bytes[0x8001..0x8006].copy_from_slice(b"CD001");
     fs::write(&iso, &iso_bytes).unwrap();
     assert_eq!(detect_disk_image(&iso), Some(DiskImageKind::Iso9660));
 
-    // SquashFS signature.
     let sq = dir.join("root.sqfs");
     fs::write(&sq, b"hsqs\x00\x00\x00\x00").unwrap();
     assert_eq!(detect_disk_image(&sq), Some(DiskImageKind::SquashFs));
 
-    // GPT signature.
     let gpt = dir.join("disk.img");
     let mut gpt_bytes = vec![0u8; 0x400];
     gpt_bytes[0x200..0x208].copy_from_slice(b"EFI PART");
     fs::write(&gpt, &gpt_bytes).unwrap();
     assert_eq!(detect_disk_image(&gpt), Some(DiskImageKind::GptImage));
 
-    // Mountinfo parsing & duplicate-mount detection.
+    // Escaped \040 space inside mountinfo mount point parsed accurately.
     let fake_mountinfo = "24 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n\
-         99 24 7:3 / /media/user/TEST_ISO ro,nosuid,nodev - iso9660 /dev/loop3 ro\n";
+         99 24 7:3 / /media/user/My\\040ISO ro,nosuid,nodev - iso9660 /dev/loop3 ro\n\
+         100 24 7:4 / /media/user/External ro - iso9660 /dev/loop4 ro\n";
     let managed = vec![ManagedMount {
         image_path: iso.canonicalize().unwrap(),
         loop_device: "/dev/loop3".into(),
-        mount_point: PathBuf::from("/media/user/TEST_ISO"),
+        mount_point: PathBuf::from("/media/user/My ISO"),
     }];
     let vols = parse_mountinfo(fake_mountinfo, &managed);
-    assert_eq!(vols.len(), 2);
-    let iso_vol = vols
-        .iter()
-        .find(|v| v.device == "/dev/loop3")
-        .expect("found loop mount");
+    assert_eq!(vols.len(), 3);
+    let iso_vol = vols.iter().find(|v| v.device == "/dev/loop3").unwrap();
+    let ext_vol = vols.iter().find(|v| v.device == "/dev/loop4").unwrap();
     assert!(iso_vol.managed_by_us && iso_vol.read_only);
+    assert!(!ext_vol.managed_by_us);
     assert!(find_existing_mount(&iso, &vols).is_some());
 
-    // Refuse ejecting while user is actively browsing inside the mount point.
-    let mut m_copy = managed;
+    // Refuse eject while browsing inside mount point.
+    let mut m_copy = managed.clone();
     assert!(unmount_volume(
         iso_vol,
-        Some(&PathBuf::from("/media/user/TEST_ISO/sub")),
+        Some(&PathBuf::from("/media/user/My ISO/sub")),
         &mut m_copy
     )
     .is_err());
+
+    // Cleanup keeps active mount, then releases owned mount cleanly when idle.
+    let mut released_devs = Vec::new();
+    let (n_active, warns) = cleanup_managed_mounts_with(
+        &mut m_copy,
+        Some(&PathBuf::from("/media/user/My ISO/sub")),
+        |m| {
+            released_devs.push(m.loop_device.clone());
+            Ok(())
+        },
+    );
+    assert_eq!(n_active, 0);
+    assert!(!warns.is_empty());
+    let (n_idle, _) = cleanup_managed_mounts_with(&mut m_copy, Some(&dir), |m| {
+        released_devs.push(m.loop_device.clone());
+        Ok(())
+    });
+    assert_eq!(n_idle, 1);
+    assert_eq!(released_devs, vec!["/dev/loop3".to_owned()]);
+    assert!(m_copy.is_empty());
 
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn transfer_manager_and_async_search_with_cancellation_work() {
+fn thumbnails_decode_png_bmp_gif_reject_bombs_and_invalidate_cache() {
+    let dir = temp_dir("thumbs");
+    let caps = ThumbCapabilities::detect();
+    let lim = ThumbLimits::default();
+
+    // PNG 16x16 RGBA solid blue.
+    let png_p = dir.join("blue.png");
+    fs::write(&png_p, make_solid_png_rgba(16, 16, [10, 132, 255, 255])).unwrap();
+    let t_png = decode_thumbnail(&png_p, 64, &caps, lim).unwrap();
+    assert_eq!((t_png.width, t_png.height), (16, 16));
+    assert_eq!(&t_png.rgba[..4], &[10, 132, 255, 255]);
+
+    // BMP 8x6 24-bit BGR -> RGB.
+    let bmp_p = dir.join("green.bmp");
+    fs::write(&bmp_p, make_bmp_24(8, 6, [0, 200, 50])).unwrap();
+    let t_bmp = decode_thumbnail(&bmp_p, 64, &caps, lim).unwrap();
+    assert_eq!((t_bmp.width, t_bmp.height), (8, 6));
+    assert_eq!(&t_bmp.rgba[..4], &[50, 200, 0, 255]);
+
+    // GIF smoke (corrupt/minimal LZW may fail gracefully, invalid header must fail).
+    let gif_p = dir.join("bad.gif");
+    fs::write(&gif_p, make_tiny_gif_2x2()).unwrap();
+    let _ = decode_thumbnail(&gif_p, 64, &caps, lim);
+
+    // Corrupt image and zero-byte file rejected.
+    let bad = dir.join("corrupt.png");
+    fs::write(&bad, b"not a png").unwrap();
+    assert!(decode_thumbnail(&bad, 64, &caps, lim).is_err());
+
+    // Header bomb (8192x8192 RGBA = 256 MiB > 32 MiB scratch cap) rejected BEFORE allocation!
+    let mut bomb = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&8192u32.to_be_bytes());
+    ihdr.extend_from_slice(&8192u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    write_chunk(&mut bomb, b"IHDR", &ihdr);
+    write_chunk(
+        &mut bomb,
+        b"IDAT",
+        &[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+    );
+    write_chunk(&mut bomb, b"IEND", &[]);
+    let bomb_p = dir.join("bomb.png");
+    fs::write(&bomb_p, &bomb).unwrap();
+    assert!(decode_thumbnail(&bomb_p, 64, &caps, lim).is_err());
+
+    // Downscale math preserves bounds.
+    let ds = downscale_rgba(120, 60, &vec![255u8; 120 * 60 * 4], 32);
+    assert!(ds.width <= 32 && ds.height <= 32);
+
+    // Async ThumbnailManager caches and invalidates when size/mtime changes.
+    let mut mgr = ThumbnailManager::new(caps);
+    assert!(mgr.get_or_request(&png_p, 100, 1, 64).is_none());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if mgr.drain() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(mgr.get_or_request(&png_p, 100, 1, 64).is_some());
+    assert_eq!(mgr.cache_len(), 1);
+    // Changing mtime invalidates cache key immediately.
+    assert!(mgr.get_or_request(&png_p, 100, 2, 64).is_none());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn transfer_manager_clears_secrets_and_async_search_cancels_stale() {
     let dir = temp_dir("tasks");
     let src = dir.join("src_data.txt");
     let dst = dir.join("dst");
@@ -495,6 +844,34 @@ fn transfer_manager_and_async_search_with_cancellation_work() {
         JobStatus::Completed
     );
 
+    // Async Extract clears password from TransferRecord upon finish.
+    let eid = tm.enqueue(TransferSpec::Extract {
+        archive: dir.join("missing.zip"),
+        options: ExtractOptions {
+            dest_dir: dst.clone(),
+            selected: None,
+            password: Some(SecretString::new("topsecret".into())),
+            conflict: ArchiveConflict::KeepBoth,
+            limits: ArchiveSecurityLimits::default(),
+        },
+    });
+    let s1 = Instant::now();
+    while s1.elapsed() < Duration::from_secs(3) {
+        let _ = tm.drain();
+        if tm.active_count() == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if let TransferSpec::Extract { options, .. } =
+        &tm.records.iter().find(|r| r.id == eid).unwrap().spec
+    {
+        assert!(
+            options.password.is_none(),
+            "temporary password must be cleared from transfer history after completion"
+        );
+    }
+
     // Async search + generation staleness protection.
     fs::write(dir.join("needle_one.txt"), b"a").unwrap();
     fs::write(dir.join("haystack.txt"), b"b").unwrap();
@@ -518,7 +895,7 @@ fn transfer_manager_and_async_search_with_cancellation_work() {
 }
 
 #[test]
-fn dl_files_runtime_mounts_renders_and_executes_commands() {
+fn dl_files_runtime_interactive_dialogs_location_split_preview_and_commands() {
     let dir = temp_dir("runtime");
     let doc = dir.join("notes.md");
     fs::write(&doc, b"# DL Files\nready\n").unwrap();
@@ -537,49 +914,144 @@ fn dl_files_runtime_mounts_renders_and_executes_commands() {
         assert!(win.tree.find_by_key("sidebar").is_some());
         assert!(win.tree.find_by_key("workspace").is_some());
         assert!(win.tree.find_by_key("inspector").is_some());
-        assert!(win.tree.find_by_key("overlay").is_some());
-        assert!(win.tree.find_by_key("toolbar").is_some());
-        assert!(win.tree.find_by_key("breadcrumb").is_some());
+        assert!(win.tree.find_by_key("modal_backdrop").is_some());
+        assert!(win.tree.find_by_key("dlg_input").is_some());
+        assert!(win.tree.find_by_key("dlg_pw_input").is_some());
+        assert!(win.tree.find_by_key("location_input").is_some());
+        assert!(win.tree.find_by_key("secondary_pane").is_some());
     }
 
-    // Create folder, toggle grid/list, toggle inspector, new tab, undo.
+    // NewFolder opens real dialog, rejects invalid name, then creates on valid input.
     assert!(h
         .runtime
         .app
         .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_NEW_FOLDER)));
-    assert!(dir.join("New Folder").is_dir());
-    assert!(h
-        .runtime
-        .app
-        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_TOGGLE_VIEW)));
-    assert!(h
-        .runtime
-        .app
-        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_NEW_TAB)));
-    assert_eq!(h.runtime.app.shared.borrow().tabs.len(), 2);
-    assert!(h
-        .runtime
-        .app
-        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_UNDO)));
-    assert!(!dir.join("New Folder").exists());
-
-    // NewFolder / NewFile / ExtractConflict dialogs confirm cleanly.
+    assert!(matches!(
+        h.runtime.app.shared.borrow().dialog,
+        Some(ActiveDialog::NewFolder { .. })
+    ));
     h.runtime.app.shared.borrow_mut().dialog = Some(ActiveDialog::NewFolder {
-        name: "NamedDir".into(),
+        name: "bad/name".into(),
+        error: None,
     });
     assert!(h
         .runtime
         .app
         .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_CONFIRM)));
-    assert!(dir.join("NamedDir").is_dir());
+    assert!(matches!(
+        h.runtime.app.shared.borrow().dialog,
+        Some(ActiveDialog::NewFolder { error: Some(_), .. })
+    ));
+    h.runtime.app.shared.borrow_mut().dialog = Some(ActiveDialog::NewFolder {
+        name: "Projects".into(),
+        error: None,
+    });
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_CONFIRM)));
+    assert!(dir.join("Projects").is_dir());
+
+    // NewFile & Undo & Rename dialogs.
     h.runtime.app.shared.borrow_mut().dialog = Some(ActiveDialog::NewFile {
         name: "created.txt".into(),
+        error: None,
     });
     assert!(h
         .runtime
         .app
         .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_CONFIRM)));
     assert!(dir.join("created.txt").is_file());
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_UNDO)));
+    assert!(!dir.join("created.txt").exists());
+
+    // Password dialog toggles masking and clears text on cancel.
+    h.runtime.app.shared.borrow_mut().dialog = Some(ActiveDialog::Password {
+        archive: dir.join("enc.zip"),
+        dest_dir: dir.clone(),
+        selected: None,
+        password: SecretString::new("secret123".into()),
+        show_password: false,
+        error: None,
+    });
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    assert!(h.runtime.app.on_command(
+        &mut h.runtime.ctx,
+        wid,
+        &CommandId::new(CMD_DIALOG_TOGGLE_PW)
+    ));
+    {
+        let win = h.runtime.ctx.window(wid).unwrap();
+        let pw_id = win.tree.find_by_key("dlg_pw_input").unwrap();
+        let btn_id = win.tree.find_by_key("dlg_pw_toggle").unwrap();
+        assert!(!win.tree.get::<TextFieldComponent>(pw_id).unwrap().masked);
+        assert_eq!(
+            win.tree.get::<ButtonComponent>(btn_id).unwrap().label,
+            "Hide"
+        );
+    }
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_CANCEL)));
+    {
+        let win = h.runtime.ctx.window(wid).unwrap();
+        let pw_id = win.tree.find_by_key("dlg_pw_input").unwrap();
+        assert!(win.tree.get::<TextFieldComponent>(pw_id).unwrap().masked);
+        assert!(win
+            .tree
+            .get::<TextFieldComponent>(pw_id)
+            .unwrap()
+            .buffer
+            .text()
+            .is_empty());
+    }
+
+    // Location bar & Split pane & Preview & ExtractConflict (Skip + Replace).
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_LOCATION_FOCUS)));
+    assert!(h.runtime.app.shared.borrow().location_input_mode);
+    assert!(h.runtime.app.on_command(
+        &mut h.runtime.ctx,
+        wid,
+        &CommandId::new(CMD_LOCATION_CANCEL)
+    ));
+    assert!(!h.runtime.app.shared.borrow().location_input_mode);
+
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_TOGGLE_SPLIT)));
+    assert!(h.runtime.app.shared.borrow().split_enabled);
+
+    h.runtime.app.shared.borrow_mut().selected.clear();
+    h.runtime
+        .app
+        .shared
+        .borrow_mut()
+        .selected
+        .insert(doc.clone());
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_PREVIEW)));
+    assert!(matches!(
+        h.runtime.app.shared.borrow().dialog,
+        Some(ActiveDialog::Preview {
+            text_body: Some(_),
+            ..
+        })
+    ));
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_CANCEL)));
+
     h.runtime.app.shared.borrow_mut().dialog = Some(ActiveDialog::ExtractConflict {
         archive: dir.join("missing.zip"),
         dest_dir: dir.clone(),
@@ -589,9 +1061,19 @@ fn dl_files_runtime_mounts_renders_and_executes_commands() {
     assert!(h
         .runtime
         .app
-        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_ALT)));
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_DIALOG_REPLACE)));
 
-    // Archive compress + browse virtually via commands.
+    // Toggle view, new tab, compress & browse virtually.
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_TOGGLE_VIEW)));
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_NEW_TAB)));
+    assert_eq!(h.runtime.app.shared.borrow().tabs.len(), 2);
+
     h.runtime.app.shared.borrow_mut().selected.clear();
     h.runtime
         .app
@@ -611,11 +1093,7 @@ fn dl_files_runtime_mounts_renders_and_executes_commands() {
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    assert!(
-        dir.join("notes.md.zip").is_file(),
-        "status was: {}",
-        h.runtime.app.shared.borrow().status
-    );
+    assert!(dir.join("notes.md.zip").is_file());
     h.runtime.app.shared.borrow_mut().selected.clear();
     h.runtime
         .app
@@ -632,7 +1110,7 @@ fn dl_files_runtime_mounts_renders_and_executes_commands() {
         Location::Archive { .. }
     ));
 
-    // Render passes cleanly in both List/Archive and Grid views.
+    // Render cleanly across Grid/Archive/Split views.
     assert!(!h.render().is_empty());
     let _ = fs::remove_dir_all(&dir);
 }

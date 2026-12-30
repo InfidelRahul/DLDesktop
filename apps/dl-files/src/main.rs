@@ -8,9 +8,11 @@ mod fs_ops;
 mod model;
 mod mounts;
 mod prefs;
+mod safe_fs;
 mod state;
 mod tasks;
 mod terminal;
+mod thumbs;
 mod views;
 
 #[cfg(test)]
