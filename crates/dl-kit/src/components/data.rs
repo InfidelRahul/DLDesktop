@@ -54,7 +54,11 @@ impl Component for ListItemComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w, env.min_hit_target().max(42))
+        let lt = env.resolved_theme().recipes.list_table;
+        MeasureResult::new(
+            constraints.max_w,
+            env.min_hit_target().max(lt.row_height_px),
+        )
     }
 
     fn paint(
@@ -65,15 +69,22 @@ impl Component for ListItemComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let lt = theme.recipes().list_table;
         let bg = if self.selected {
             theme.resolved.colors.accent.primary.with_alpha(52)
         } else {
             theme.control_bg
         };
-        painter.fill_rounded_rect(bounds, 10.0, bg, Some(theme.divider));
+        painter.fill_rounded_rect(
+            bounds,
+            theme.resolved.radii.control,
+            bg,
+            Some(theme.divider),
+        );
         let key_w = (bounds.width * 36 / 100).clamp(96, 180);
+        let pad_x = lt.cell_pad_x_px as i32;
         painter.draw_text_vcentered(
-            Rect::new(bounds.x + 14, bounds.y, key_w, bounds.height),
+            Rect::new(bounds.x + pad_x, bounds.y, key_w, bounds.height),
             &self.title,
             theme.resolved.colors.text.secondary,
             FontFace::SansBold,
@@ -564,9 +575,11 @@ impl Component for EmptyStateComponent {
         _: NodeInteraction,
         env: &Environment,
     ) {
+        let sv = painter.theme().recipes().state_view;
+        let ic = sv.icon_size_px;
         let cx = bounds.x + bounds.width as i32 / 2;
         painter.draw_icon(
-            Rect::new(cx - 18, bounds.y + 16, 36, 36),
+            Rect::new(cx - ic as i32 / 2, bounds.y + 16, ic, ic),
             self.icon,
             IconVariant::Outline,
             painter.theme().resolved.colors.text.tertiary,

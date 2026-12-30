@@ -503,11 +503,15 @@ impl Component for ChipComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let chip_r = env.resolved_theme().recipes.chip;
         let tw = dl_ui::FontAtlas::for_face(FontFace::Sans)
             .measure_width(&self.label, env.type_scale().label)
             .ceil() as u32;
         let close_w = if self.closable { 20 } else { 0 };
-        let sz = constraints.clamp(tw + close_w + 22, env.min_hit_target().max(32));
+        let sz = constraints.clamp(
+            tw + close_w + chip_r.pad_x_px.saturating_mul(2),
+            env.min_hit_target().max(chip_r.height_px),
+        );
         MeasureResult::new(sz.width, sz.height)
     }
 

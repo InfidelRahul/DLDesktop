@@ -38,7 +38,13 @@ impl Component for TitleBarComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w, env.min_hit_target().clamp(36, 48))
+        let wc_r = env.resolved_theme().recipes.window_chrome;
+        MeasureResult::new(
+            constraints.max_w,
+            env.min_hit_target()
+                .max(wc_r.titlebar_height_px)
+                .clamp(36, 48),
+        )
     }
 
     fn paint(
@@ -274,9 +280,10 @@ impl Component for DockItemComponent {
         &mut self,
         _: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(56, 60)
+        let dock_r = env.resolved_theme().recipes.dock_item;
+        MeasureResult::new(dock_r.tile_size_px + 8, dock_r.tile_size_px + 12)
     }
 
     fn paint(
@@ -286,19 +293,22 @@ impl Component for DockItemComponent {
         state: NodeInteraction,
         _: &Environment,
     ) {
+        let dock_r = painter.theme().recipes().dock_item;
+        let icon_sz = dock_r.icon_size_px;
         let lift = if state.hovered { -4 } else { 0 };
         let icon_r = Rect::new(
-            bounds.x + (bounds.width as i32 - 44) / 2,
+            bounds.x + (bounds.width as i32 - icon_sz as i32) / 2,
             bounds.y + 4 + lift,
-            44,
-            44,
+            icon_sz,
+            icon_sz,
         );
         painter.draw_app_icon(icon_r, self.icon_id);
         if self.running {
+            let dot_w = (dock_r.indicator_size_px.saturating_mul(3)).max(12);
             let pill = Rect::new(
-                bounds.x + (bounds.width as i32 - 14) / 2,
+                bounds.x + (bounds.width as i32 - dot_w as i32) / 2,
                 bounds.bottom() - 5,
-                14,
+                dot_w,
                 3,
             );
             painter.fill_rounded_rect(

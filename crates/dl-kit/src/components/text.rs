@@ -314,7 +314,13 @@ impl Component for TextFieldComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let h = env.min_hit_target().max(40)
+        let recipes = env.resolved_theme().recipes;
+        let base_h = if self.is_search {
+            recipes.search_field.height_px
+        } else {
+            recipes.input.height_px
+        };
+        let h = env.min_hit_target().max(base_h)
             + if matches!(self.validation, ValidationState::Valid) {
                 0
             } else {
@@ -345,13 +351,18 @@ impl Component for TextFieldComponent {
             ValidationState::Valid if state.focused => Some(theme.resolved.colors.accent.primary),
             ValidationState::Valid => Some(theme.divider),
         };
-        painter.fill_rounded_rect(
-            box_r,
-            RadiusScale::DEFAULT.control,
-            theme.control_bg,
-            border,
-        );
-        let mut x = box_r.x + 12;
+        let rad = if self.is_search {
+            (box_h as f32 * 0.5).min(theme.recipes().search_field.radius_px)
+        } else {
+            theme.recipes().input.radius_px
+        };
+        painter.fill_rounded_rect(box_r, rad, theme.control_bg, border);
+        let pad_x = if self.is_search {
+            theme.recipes().search_field.pad_x_px
+        } else {
+            theme.recipes().input.pad_x_px
+        } as i32;
+        let mut x = box_r.x + pad_x;
         if self.is_search {
             painter.draw_icon(
                 Rect::new(x, box_r.y + (box_h as i32 - 14) / 2, 14, 14),

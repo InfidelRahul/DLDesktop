@@ -74,16 +74,17 @@ impl Component for MenuViewComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
+        let menu_r = env.resolved_theme().recipes.menu;
         let h: u32 = self
             .entries
             .iter()
             .map(|e| {
                 if matches!(e, ResolvedMenuEntry::Separator) {
-                    9
+                    menu_r.separator_pad_y_px.saturating_mul(2) + 1
                 } else {
-                    34
+                    menu_r.item_height_px.clamp(32, 44)
                 }
             })
             .sum::<u32>()
@@ -99,21 +100,29 @@ impl Component for MenuViewComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        painter.draw_material(
+        let menu_r = theme.recipes().menu;
+        painter.draw_material_role(
             bounds,
-            RadiusScale::DEFAULT.menu,
-            MaterialClass::Floating,
-            ElevationToken::HIGH,
+            menu_r.surface.radius_px,
+            menu_r.surface.role,
+            menu_r.surface.elevation,
         );
         let mut y = bounds.y + 6;
+        let row_h = menu_r.item_height_px.clamp(32, 44);
         for (idx, entry) in self.entries.iter().enumerate() {
             match entry {
                 ResolvedMenuEntry::Separator => {
+                    let sep_pad = menu_r.separator_pad_y_px as i32;
                     painter.fill_rect(
-                        Rect::new(bounds.x + 10, y + 4, bounds.width.saturating_sub(20), 1),
+                        Rect::new(
+                            bounds.x + 10,
+                            y + sep_pad,
+                            bounds.width.saturating_sub(20),
+                            1,
+                        ),
                         theme.divider,
                     );
-                    y += 9;
+                    y += sep_pad * 2 + 1;
                 }
                 ResolvedMenuEntry::Action {
                     label,
@@ -123,7 +132,12 @@ impl Component for MenuViewComponent {
                     checked,
                     ..
                 } => {
-                    let row = Rect::new(bounds.x + 6, y, bounds.width.saturating_sub(12), 32);
+                    let row = Rect::new(
+                        bounds.x + 6,
+                        y,
+                        bounds.width.saturating_sub(12),
+                        row_h.saturating_sub(2),
+                    );
                     if self.hovered_index == Some(idx) && *enabled {
                         painter.fill_rounded_rect(
                             row,
@@ -179,10 +193,15 @@ impl Component for MenuViewComponent {
                             10.5,
                         );
                     }
-                    y += 34;
+                    y += row_h as i32;
                 }
                 ResolvedMenuEntry::Submenu { title, icon, .. } => {
-                    let row = Rect::new(bounds.x + 6, y, bounds.width.saturating_sub(12), 32);
+                    let row = Rect::new(
+                        bounds.x + 6,
+                        y,
+                        bounds.width.saturating_sub(12),
+                        row_h.saturating_sub(2),
+                    );
                     let mut x = row.x + 10;
                     if let Some(ic) = icon {
                         painter.draw_icon(
@@ -206,7 +225,7 @@ impl Component for MenuViewComponent {
                         IconVariant::Outline,
                         theme.resolved.colors.text.secondary,
                     );
-                    y += 34;
+                    y += row_h as i32;
                 }
             }
         }
@@ -331,8 +350,18 @@ impl Component for DialogComponent {
         MeasureResult::new(constraints.max_w, constraints.max_h)
     }
 
-    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
-        let w = self.dialog_size.0.min(bounds.width.saturating_sub(32));
+    fn arrange(
+        &mut self,
+        bounds: Rect,
+        children: &[MeasureResult],
+        env: &Environment,
+    ) -> Vec<Rect> {
+        let dlg_max = env.resolved_theme().recipes.dialog.max_width_px;
+        let w = self
+            .dialog_size
+            .0
+            .min(dlg_max)
+            .min(bounds.width.saturating_sub(32));
         let h = self.dialog_size.1.min(bounds.height.saturating_sub(32));
         let card = Rect::new(
             bounds.x + (bounds.width as i32 - w as i32) / 2,
@@ -373,7 +402,12 @@ impl Component for DialogComponent {
         env: &Environment,
     ) {
         painter.fill_rect(bounds, ColorRgba::rgba(6, 8, 16, 130));
-        let w = self.dialog_size.0.min(bounds.width.saturating_sub(32));
+        let dlg_max = env.resolved_theme().recipes.dialog.max_width_px;
+        let w = self
+            .dialog_size
+            .0
+            .min(dlg_max)
+            .min(bounds.width.saturating_sub(32));
         let h = self.dialog_size.1.min(bounds.height.saturating_sub(32));
         let card = Rect::new(
             bounds.x + (bounds.width as i32 - w as i32) / 2,
@@ -656,9 +690,14 @@ impl Component for ToastHostComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(320u32.min(constraints.max_w), self.items.len() as u32 * 64)
+        let tr = env.resolved_theme().recipes.toast;
+        let row_h = 56 + tr.gap_px;
+        MeasureResult::new(
+            tr.max_width_px.min(constraints.max_w),
+            self.items.len() as u32 * row_h,
+        )
     }
 
     fn paint(
@@ -668,13 +707,20 @@ impl Component for ToastHostComponent {
         _: NodeInteraction,
         env: &Environment,
     ) {
+        let tr = painter.theme().recipes().toast;
+        let row_h = 56 + tr.gap_px;
         for (i, item) in self.items.iter().enumerate() {
-            let r = Rect::new(bounds.x, bounds.y + i as i32 * 64, bounds.width, 56);
-            painter.draw_material(
+            let r = Rect::new(
+                bounds.x,
+                bounds.y + i as i32 * row_h as i32,
+                bounds.width,
+                56,
+            );
+            painter.draw_material_role(
                 r,
-                RadiusScale::DEFAULT.card,
-                MaterialClass::Floating,
-                ElevationToken::HIGH,
+                tr.surface.radius_px,
+                tr.surface.role,
+                tr.surface.elevation,
             );
             painter.draw_text(
                 r.x + 14,

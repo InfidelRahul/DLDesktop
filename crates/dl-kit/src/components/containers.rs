@@ -1164,10 +1164,11 @@ impl Component for InspectorPanelComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
+        let insp = env.resolved_theme().recipes.inspector;
         let h = 40 + (self.rows.len() as u32) * 30;
-        let sz = constraints.clamp(constraints.max_w.min(280), h);
+        let sz = constraints.clamp(constraints.max_w.min(insp.width_px.max(200)), h);
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -1179,11 +1180,12 @@ impl Component for InspectorPanelComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        painter.draw_material(
+        let insp = theme.recipes().inspector;
+        painter.draw_material_role(
             bounds,
-            RadiusScale::DEFAULT.panel,
-            MaterialClass::Frosted,
-            ElevationToken::LOW,
+            insp.surface.radius_px,
+            insp.surface.role,
+            insp.surface.elevation,
         );
         painter.draw_text(
             bounds.x + 14,

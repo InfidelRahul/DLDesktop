@@ -611,3 +611,106 @@ fn component_tree_enforces_structural_integrity_and_atomic_updates() {
     deep.layout(Size::new(300, 300));
     assert_eq!(deep.node_count(), 101);
 }
+
+#[test]
+fn component_recipes_drive_density_theme_contrast_and_rendered_output() {
+    use dl_kit::sdk::prelude::*;
+    use dl_kit::sdk::{ButtonVariant, FallbackMode, IconName, NavEntry, ToastItem};
+
+    let render_btn_and_nav = |env: Environment| -> (Rect, Rect, Vec<u8>) {
+        let mut tree = ComponentTree::new(env);
+        let root = tree.insert(StackComponent::column(8).padding(dl_kit::sdk::InsetsPx::all(8)));
+        let btn = tree.insert(
+            ButtonComponent::new("Apply")
+                .variant(ButtonVariant::Primary)
+                .icon(IconName::Check),
+        );
+        let nav = tree.insert(SidebarNavComponent::new(
+            vec![NavEntry {
+                id: 1,
+                label: "General".into(),
+                icon: IconName::Settings,
+                badge: 0,
+            }],
+            1,
+        ));
+        let toast = tree.insert(ToastHostComponent {
+            items: vec![ToastItem {
+                id: 1,
+                title: "Saved".into(),
+                body: "Recipe applied".into(),
+                remaining_ms: 2000,
+            }],
+        });
+        tree.try_set_children(root, vec![btn, nav, toast]).unwrap();
+        tree.try_set_root(root).unwrap();
+        tree.layout(Size::new(360, 260));
+        let btn_b = tree.bounds(btn).unwrap();
+        let nav_b = tree.bounds(nav).unwrap();
+        let theme = env.to_kit_theme();
+        let mut canvas = dl_ui::Canvas::new(360, 260, dl_ui::PixelFormat::Argb8888);
+        let mut painter = Painter::new(&mut canvas, &theme, None, None);
+        painter.clear(theme.resolved.colors.surface.canvas);
+        tree.paint(&mut painter);
+        (btn_b, nav_b, canvas.as_bytes().to_vec())
+    };
+
+    let ptr_env = Environment {
+        touch_first: false,
+        ..Environment::default()
+    };
+    let touch_env = Environment {
+        touch_first: true,
+        ..Environment::default()
+    };
+    let light_env = Environment {
+        theme_mode: ThemeMode::Light,
+        accent: AccentColor::Teal,
+        touch_first: false,
+        ..Environment::default()
+    };
+    let hc_env = Environment {
+        high_contrast: true,
+        material_policy: dl_core::MaterialPolicy {
+            quality: dl_core::MaterialQuality::Solid,
+            reduced_motion: true,
+            high_contrast: true,
+        },
+        touch_first: false,
+        ..Environment::default()
+    };
+
+    let (btn_ptr, nav_ptr, px_ptr) = render_btn_and_nav(ptr_env);
+    let (btn_touch, nav_touch, px_touch) = render_btn_and_nav(touch_env);
+    let (_, _, px_light) = render_btn_and_nav(light_env);
+    let (_, _, px_hc) = render_btn_and_nav(hc_env);
+
+    // Density recipes must change actual component dimensions.
+    assert!(
+        btn_touch.height > btn_ptr.height,
+        "TouchFirst button ({}) must be taller than PointerFirst ({})",
+        btn_touch.height,
+        btn_ptr.height
+    );
+    assert!(
+        nav_touch.height > nav_ptr.height,
+        "TouchFirst sidebar nav ({}) must be taller than PointerFirst ({})",
+        nav_touch.height,
+        nav_ptr.height
+    );
+    assert_eq!(
+        btn_ptr.height,
+        ptr_env.resolved_theme().recipes.button.min_height_px
+    );
+    assert_eq!(
+        hc_env
+            .resolved_theme()
+            .material(MaterialRole::Modal)
+            .fallback,
+        FallbackMode::SolidHighContrast
+    );
+    // Light/accent, density, and high-contrast must produce distinct rendered frames.
+    assert_ne!(px_ptr, px_touch);
+    assert_ne!(px_ptr, px_light);
+    assert_ne!(px_ptr, px_hc);
+}

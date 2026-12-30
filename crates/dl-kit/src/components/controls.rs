@@ -98,6 +98,7 @@ impl Component for ButtonComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let recipes = env.resolved_theme().recipes;
         let px = env.text_base_px;
         let text_w = dl_ui::FontAtlas::for_face(FontFace::SansBold)
             .measure_width(&self.label, px)
@@ -106,14 +107,18 @@ impl Component for ButtonComponent {
             if self.label.is_empty() {
                 20
             } else {
-                22
+                16 + recipes.button.icon_gap_px
             }
         } else {
             0
         };
-        let pad_x = if self.label.is_empty() { 20 } else { 28 };
+        let pad_x = if self.label.is_empty() {
+            recipes.button.pad_x_px
+        } else {
+            recipes.button.pad_x_px.saturating_mul(2)
+        };
         let w = (text_w + icon_w + pad_x).max(env.min_hit_target());
-        let h = env.min_hit_target().max(36);
+        let h = env.min_hit_target().max(recipes.button.min_height_px);
         let sz = constraints.clamp(w, h);
         MeasureResult::with_baseline(sz.width, sz.height, sz.height / 2 + 4)
     }
@@ -175,8 +180,9 @@ impl Component for ButtonComponent {
         } else {
             fg
         };
+        let btn_r = theme.recipes().button;
         if bg.a > 0 || border.is_some() {
-            painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, bg, border);
+            painter.fill_rounded_rect(bounds, btn_r.radius_px, bg, border);
         }
         let text = if self.loading {
             "Loading..."
@@ -192,18 +198,21 @@ impl Component for ButtonComponent {
             FontFace::Sans
         };
         if let Some(ic) = self.icon.filter(|_| !self.loading) {
-            let id = 16u32;
+            let id = theme.resolved.icons.sm;
             let iy = bounds.y + ((bounds.height.saturating_sub(id)) / 2) as i32;
             if text.is_empty() {
                 let ix = bounds.x + ((bounds.width.saturating_sub(id)) / 2) as i32;
                 painter.draw_icon(Rect::new(ix, iy, id, id), ic, IconVariant::Outline, fg);
             } else {
-                let ix = bounds.x + 12;
+                let ix = bounds.x + btn_r.pad_x_px.min(12) as i32;
                 painter.draw_icon(Rect::new(ix, iy, id, id), ic, IconVariant::Outline, fg);
+                let gap = btn_r.icon_gap_px as i32;
                 let tr = Rect::new(
-                    ix + id as i32 + 7,
+                    ix + id as i32 + gap,
                     bounds.y,
-                    bounds.width.saturating_sub(id + 26),
+                    bounds
+                        .width
+                        .saturating_sub(id + btn_r.pad_x_px.min(12) + btn_r.icon_gap_px + 7),
                     bounds.height,
                 );
                 painter.draw_text_vcentered(tr, text, fg, face, env.text_base_px);
@@ -287,10 +296,14 @@ impl Component for SplitButtonComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let btn_r = env.resolved_theme().recipes.button;
         let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold)
             .measure_width(&self.label, env.text_base_px)
             .ceil() as u32;
-        let sz = constraints.clamp((tw + 62).max(96), env.min_hit_target().max(36));
+        let sz = constraints.clamp(
+            (tw + btn_r.pad_x_px.saturating_mul(2) + 34).max(96),
+            env.min_hit_target().max(btn_r.min_height_px),
+        );
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -455,10 +468,11 @@ impl Component for SwitchComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let tg = env.resolved_theme().recipes.toggle;
         let h = if self.description.is_some() {
-            52
+            52.max(tg.min_hit_target_px)
         } else {
-            env.min_hit_target().max(40)
+            env.min_hit_target().max(tg.switch_height_px)
         };
         let w = constraints.max_w.clamp(160, 480);
         let sz = constraints.clamp(w, h);
@@ -473,8 +487,9 @@ impl Component for SwitchComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        let sw_w = 44u32;
-        let sw_h = 24u32;
+        let tg = theme.recipes().toggle;
+        let sw_w = tg.switch_width_px;
+        let sw_h = tg.switch_height_px;
         let sw_x = if env.direction.is_rtl() {
             bounds.x
         } else {
@@ -622,10 +637,14 @@ impl Component for CheckboxComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let tg = env.resolved_theme().recipes.toggle;
         let tw = dl_ui::FontAtlas::for_face(FontFace::Sans)
             .measure_width(&self.label, env.text_base_px)
             .ceil() as u32;
-        let sz = constraints.clamp(tw + 38, env.min_hit_target().max(32));
+        let sz = constraints.clamp(
+            tw + tg.checkbox_size_px + 18,
+            env.min_hit_target().max(tg.checkbox_size_px + 8),
+        );
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -637,7 +656,8 @@ impl Component for CheckboxComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        let d = 20u32;
+        let tg = theme.recipes().toggle;
+        let d = tg.checkbox_size_px;
         let bx = bounds.x + 2;
         let by = bounds.y + (bounds.height as i32 - d as i32) / 2;
         let active = !matches!(self.state, CheckState::Unchecked);
@@ -648,7 +668,7 @@ impl Component for CheckboxComponent {
         };
         painter.fill_rounded_rect(
             Rect::new(bx, by, d, d),
-            6.0,
+            tg.checkbox_radius_px,
             fill,
             if active { None } else { Some(theme.divider) },
         );
@@ -948,11 +968,11 @@ impl Component for SliderComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        let th = 4u32;
+        let th = theme.recipes().toggle.slider_track_h_px;
         let ty = bounds.y + (bounds.height as i32 - th as i32) / 2;
         painter.fill_rounded_rect(
             Rect::new(bounds.x, ty, bounds.width, th),
-            2.0,
+            th as f32 * 0.5,
             theme.track_off,
             None,
         );
@@ -960,7 +980,7 @@ impl Component for SliderComponent {
         if fw > 0 {
             painter.fill_rounded_rect(
                 Rect::new(bounds.x, ty, fw, th),
-                2.0,
+                th as f32 * 0.5,
                 theme.resolved.colors.accent.primary,
                 None,
             );

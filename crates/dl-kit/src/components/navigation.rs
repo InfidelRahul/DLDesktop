@@ -60,7 +60,8 @@ impl Component for TabBarComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w, env.min_hit_target().max(38))
+        let tab_r = env.resolved_theme().recipes.tab;
+        MeasureResult::new(constraints.max_w, env.min_hit_target().max(tab_r.height_px))
     }
 
     fn paint(
@@ -71,7 +72,13 @@ impl Component for TabBarComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, Some(theme.divider));
+        let tab_r = theme.recipes().tab;
+        painter.fill_rounded_rect(
+            bounds,
+            tab_r.radius_px,
+            theme.control_bg,
+            Some(theme.divider),
+        );
         if self.tabs.is_empty() {
             return;
         }
@@ -85,7 +92,12 @@ impl Component for TabBarComponent {
             );
             let active = i == self.active;
             if active {
-                painter.fill_rounded_rect(r, 7.0, theme.resolved.colors.accent.primary, None);
+                painter.fill_rounded_rect(
+                    r,
+                    (tab_r.radius_px - 2.0).max(4.0),
+                    theme.resolved.colors.accent.primary,
+                    None,
+                );
             }
             painter.draw_text_centered(
                 r,
@@ -197,8 +209,9 @@ impl Component for SidebarNavComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let nav_r = env.resolved_theme().recipes.nav_entry;
         let w = if self.rail_mode { 64 } else { 200 };
-        let h = self.items.len() as u32 * env.min_hit_target().max(40) + 12;
+        let h = self.items.len() as u32 * env.min_hit_target().max(nav_r.height_px) + 12;
         MeasureResult::new(w.min(constraints.max_w), h.min(constraints.max_h))
     }
 
@@ -210,7 +223,8 @@ impl Component for SidebarNavComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        let row_h = env.min_hit_target().max(40);
+        let nav_r = theme.recipes().nav_entry;
+        let row_h = env.min_hit_target().max(nav_r.height_px);
         for (i, item) in self.items.iter().enumerate() {
             let r = Rect::new(
                 bounds.x + 6,
@@ -222,7 +236,7 @@ impl Component for SidebarNavComponent {
             if active {
                 painter.fill_rounded_rect(
                     r,
-                    RadiusScale::DEFAULT.control,
+                    nav_r.radius_px,
                     theme.resolved.colors.accent.primary,
                     None,
                 );
@@ -233,26 +247,40 @@ impl Component for SidebarNavComponent {
                 theme.resolved.colors.text.primary
             };
             if self.rail_mode {
+                let ic_sz = nav_r.icon_size_px.min(20);
                 painter.draw_icon(
                     Rect::new(
-                        r.x + (r.width as i32 - 18) / 2,
-                        r.y + (r.height as i32 - 18) / 2,
-                        18,
-                        18,
+                        r.x + (r.width as i32 - ic_sz as i32) / 2,
+                        r.y + (r.height as i32 - ic_sz as i32) / 2,
+                        ic_sz,
+                        ic_sz,
                     ),
                     item.icon,
                     IconVariant::Outline,
                     fg,
                 );
             } else {
+                let ic_sz = nav_r.icon_size_px.min(18);
+                let pad_x = nav_r.pad_x_px.min(12) as i32;
                 painter.draw_icon(
-                    Rect::new(r.x + 10, r.y + (r.height as i32 - 16) / 2, 16, 16),
+                    Rect::new(
+                        r.x + pad_x,
+                        r.y + (r.height as i32 - ic_sz as i32) / 2,
+                        ic_sz,
+                        ic_sz,
+                    ),
                     item.icon,
                     IconVariant::Outline,
                     fg,
                 );
+                let text_x = r.x + pad_x + ic_sz as i32 + nav_r.icon_gap_px as i32;
                 painter.draw_text_vcentered(
-                    Rect::new(r.x + 34, r.y, r.width.saturating_sub(62), r.height),
+                    Rect::new(
+                        text_x,
+                        r.y,
+                        r.width.saturating_sub((text_x - r.x) as u32 + 28),
+                        r.height,
+                    ),
                     &item.label,
                     fg,
                     if active {
@@ -440,7 +468,8 @@ impl Component for ToolbarComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w, env.min_hit_target().max(44))
+        let tb_r = env.resolved_theme().recipes.toolbar;
+        MeasureResult::new(constraints.max_w, env.min_hit_target().max(tb_r.height_px))
     }
 
     fn paint(
@@ -451,8 +480,14 @@ impl Component for ToolbarComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, Some(theme.divider));
-        let mut x = bounds.x + 8;
+        let tb_r = theme.recipes().toolbar;
+        painter.fill_rounded_rect(
+            bounds,
+            theme.resolved.radii.control,
+            theme.control_bg,
+            Some(theme.divider),
+        );
+        let mut x = bounds.x + tb_r.pad_x_px.min(12) as i32;
         for act in &self.actions {
             let w = (FontAtlas::for_face(FontFace::Sans)
                 .measure_width(&act.label, env.text_base_px)
@@ -626,21 +661,31 @@ impl Component for NavDrawerComponent {
     fn measure(
         &mut self,
         constraints: LayoutConstraints,
-        _: &[MeasureResult],
+        children: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(
-            if self.open {
-                self.width_px.min(constraints.max_w)
-            } else {
-                0
-            },
-            constraints.max_h,
-        )
+        if !self.open {
+            return MeasureResult::new(0, 0);
+        }
+        let ch = children
+            .iter()
+            .map(|c| c.size.height)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(24)
+            .max(56);
+        let sz = constraints.clamp(self.width_px.min(constraints.max_w), ch);
+        MeasureResult::new(sz.width, sz.height)
     }
 
     fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
-        vec![bounds; children.len()]
+        let inner = Rect::new(
+            bounds.x + 12,
+            bounds.y + 12,
+            bounds.width.saturating_sub(24),
+            bounds.height.saturating_sub(24),
+        );
+        vec![inner; children.len()]
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {

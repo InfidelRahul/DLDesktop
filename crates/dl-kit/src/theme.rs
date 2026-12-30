@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Horizon Glass theme adapter backed directly by `dl_design::ResolvedTheme`.
+//! Horizon Glass theme snapshot backed strictly by `dl_design::ResolvedTheme`.
+//!
+//! `resolved` is the single authoritative visual snapshot. Cached convenience
+//! fields (`mode`, `material_policy`, `glass_opacity_pct`, `surface_card`,
+//! `surface_elevated`, `control_bg`, `control_hover`, `divider`, `track_off`,
+//! `scale`) are populated exclusively from `resolved` inside `from_resolved()`
+//! and refreshed atomically whenever `with_glass_opacity()` re-resolves via
+//! `ThemeResolver` so derived state can never drift out of sync.
 
 use dl_core::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode};
-use dl_design::{AppearancePreference, DensityMode, DesignSystem, MaterialRole, ResolvedTheme};
+use dl_design::{
+    AppearancePreference, ComponentRecipes, DensityMode, DesignSystem, MaterialRole, ResolvedTheme,
+};
 use dl_graphics::{MaterialClass, MaterialParams, MaterialStyle};
 
 #[derive(Clone, Copy, Debug)]
@@ -61,12 +70,30 @@ impl KitTheme {
         Self::from_resolved(resolved)
     }
 
-    pub fn with_glass_opacity(mut self, opacity_pct: u8) -> Self {
-        self.glass_opacity_pct = opacity_pct.clamp(10, 100);
-        self.resolved.glass_opacity_pct = self.glass_opacity_pct;
-        self.surface_card = self.resolved.material(MaterialRole::Card).params;
-        self.surface_elevated = self.resolved.material(MaterialRole::Floating).params;
-        self
+    /// Re-derives the entire immutable snapshot with a clamped glass opacity.
+    pub fn with_glass_opacity(self, opacity_pct: u8) -> Self {
+        let mut resolved = self.resolved;
+        resolved.glass_opacity_pct = opacity_pct.clamp(10, 100);
+        Self::from_resolved(resolved)
+    }
+
+    /// Authoritative component recipes from `ResolvedTheme`.
+    pub const fn recipes(&self) -> &ComponentRecipes {
+        &self.resolved.recipes
+    }
+
+    /// Returns true if cached convenience fields match `self.resolved` identically.
+    pub fn is_consistent(&self) -> bool {
+        self.mode == self.resolved.mode
+            && self.material_policy == self.resolved.material_policy
+            && self.glass_opacity_pct == self.resolved.glass_opacity_pct
+            && self.control_bg == self.resolved.colors.surface.control
+            && self.control_hover == self.resolved.colors.interaction.hover
+            && self.divider == self.resolved.colors.border.separator
+            && self.track_off == self.resolved.colors.surface.track_off
+            && self.scale == self.resolved.scale
+            && self.surface_card == self.resolved.material(MaterialRole::Card).params
+            && self.surface_elevated == self.resolved.material(MaterialRole::Floating).params
     }
 
     /// Resolves any `MaterialClass` against this theme's live policy and opacity.
@@ -78,14 +105,35 @@ impl KitTheme {
     pub fn resolve_style(&self, class: MaterialClass) -> MaterialStyle {
         MaterialStyle::resolve(
             class,
-            self.mode,
-            self.glass_opacity_pct,
-            self.material_policy,
+            self.resolved.mode,
+            self.resolved.glass_opacity_pct,
+            self.resolved.material_policy,
         )
     }
 
     /// Resolves a semantic `dl_design::MaterialRole` against this theme.
     pub fn resolve_role(&self, role: MaterialRole) -> MaterialStyle {
-        role.resolve_style(self.mode, self.glass_opacity_pct, self.material_policy)
+        role.resolve_style(
+            self.resolved.mode,
+            self.resolved.glass_opacity_pct,
+            self.resolved.material_policy,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kit_theme_snapshot_stays_strictly_consistent_with_resolved() {
+        let base = DesignSystem::default().resolve();
+        let theme = KitTheme::from_resolved(base);
+        assert!(theme.is_consistent());
+        let adjusted = theme.with_glass_opacity(42);
+        assert_eq!(adjusted.glass_opacity_pct, 42);
+        assert_eq!(adjusted.resolved.glass_opacity_pct, 42);
+        assert!(adjusted.is_consistent());
+        assert_eq!(adjusted.recipes().button, base.recipes.button);
     }
 }
