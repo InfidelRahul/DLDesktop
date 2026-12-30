@@ -52,4 +52,4 @@ Total verified mappings: **47**
 | `TitleBarComponent` | `crates/dl-kit/src/components/window_chrome.rs` | `recipes.window_chrome` | `dl-gallery:materials-dark-desktop` |
 | `WorkspaceSelectorComponent` | `crates/dl-kit/src/components/window_chrome.rs` | `recipes.tab` | `t3_6_specialized_components_handle_input_and_emit_a11y` |
 | `DockItemComponent` | `crates/dl-kit/src/components/window_chrome.rs` | `recipes.dock_item` | `dl-gallery:materials-dark-desktop` |
-| `GlassSurface` | `crates/dl-kit/src/components/glass.rs` | `active_material_recipe` | `all_glass_primitives_render_across_modes_and_fallbacks` |
+| `GlassSurface` | `crates/dl-kit/src/components/glass.rs` | `recipes.card..notification` | `all_glass_primitives_render_across_modes_and_fallbacks` |

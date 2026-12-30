@@ -71,7 +71,13 @@ jobs:
         run: cargo test --workspace --no-default-features
       - name: SDK minimal facade example tests
         run: cargo test --manifest-path sdk/examples/dl-sdk-minimal/Cargo.toml
-      - name: SDK Gallery smoke & equivalence check
+      - name: Migrated public SDK examples
+        run: |
+          for ex in dl-declarative-counter dlkit-commands dlkit-editor dlkit-form dlkit-multiwindow dlkit-touch; do
+            cargo run --manifest-path "sdk/examples/$ex/Cargo.toml"
+          done
+          cargo check --manifest-path sdk/examples/dlkit-hello/Cargo.toml
+      - name: SDK Gallery smoke, structural & equivalence check
         run: cargo run --manifest-path sdk/examples/dl-gallery/Cargo.toml -- --no-write
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings

@@ -57,24 +57,27 @@ DLDesktop packages target standard Linux FHS locations (`/usr/bin`, `/usr/share/
 
 ## 4. SDK Separation Enforcement & Narrow Exceptions
 
-`scripts/check-architecture-boundaries.sh` + `scripts/check_arch_rust.py` enforce 12 distinct rules (`rule-1` through `rule-12`, self-tested by `scripts/test-architecture-boundaries.sh` with 20 negative fixtures incl. 6 individual component recipe disconnects + 12 positive fixtures):
+`scripts/check-architecture-boundaries.sh` + `scripts/check_arch_rust.py` enforce 12 distinct rules (`rule-1` through `rule-12`, self-tested by `scripts/test-architecture-boundaries.sh` with 25 negative fixtures incl. 6 individual component recipe disconnects, static `GlassSurface` padding, missing `test_ref`, placeholder `fn semantics()`, and public SDK example bypasses + 13 positive fixtures):
 - `rule-1`: Acyclic crate & app dependency direction (via `cargo metadata --no-deps --format-version 1`).
 - `rule-2`: Design-system ownership (apps never depend on `dl-design` or import `dl_design::*` internals).
 - `rule-3`: No app/scene global theme resolution (`DesignSystem::default().resolve()` / `ThemeResolver::resolve(`).
 - `rule-4`: No duplicated global palette (`ColorRgba::rgb/rgba` outside `dl-design/src/palette.rs`).
 - `rule-5`: No duplicated shared scales or `ComponentRecipes` definitions outside `dl-design`.
 - `rule-6`: No app/shell-level generic component recreation.
-- `rule-7`: Per-component canonical `ComponentRecipes` consumption inside each of the `47` mapped `impl Component` blocks (Rust-aware parser; see [COMPONENT_RECIPES.md](COMPONENT_RECIPES.md)).
-- `rule-8`: SDK facade usage for ordinary app UI (`dl_kit::sdk::*`; rejects direct `dl_kit::{components,runtime,layout,icon_system,overlays,data,a11y,...}`, `dl_core::tokens`, `BootstrapIcon`, or raw `dl_ui::FontFace` outside `dl-terminal/src/render.rs`).
+- `rule-7`: Per-component canonical `ComponentRecipes` consumption inside each of the `47` mapped `impl Component` blocks, dynamic `GlassSurface` recipe padding (rejects static `MaterialRecipe::for_role` padding initializers), and verified `test-refs` matching real Rust test functions or `dl-gallery` baseline keys (see [COMPONENT_RECIPES.md](COMPONENT_RECIPES.md)).
+- `rule-8`: SDK facade usage for ordinary app UI and the 8 public SDK examples (`dl-sdk-minimal`, `dl-declarative-counter`, `dlkit-hello`, `dlkit-commands`, `dlkit-editor`, `dlkit-form`, `dlkit-multiwindow`, `dlkit-touch`), rejecting direct internal `dl_kit` modules, `dl-core`/`dl-design`/`dl-ui`/`dl-graphics` deps in public examples, `BootstrapIcon`, or raw `dl_ui::FontFace` outside `dl-terminal/src/render.rs`.
 - `rule-9`: No new legacy immediate-mode UI (`draw_*`, `draw_bootstrap_compat`, `DesignTokens`, `KitTheme.tokens.<field>`).
 - `rule-10`: No app/shell-owned shared material rendering (`fill_rounded_rect_gradient/shadow`, raw `dl_ui::Canvas` in non-exempt apps).
 - `rule-11`: Platform separation (zero Android SDK/NDK/JNI/`AHardwareBuffer`/`EGLImageKHR`/`libandroid.so` leakage inside `crates/` or `apps/`).
-- `rule-12`: Accessibility ownership (interactive non-container `Component` impls in `dl-kit/src/components/*.rs` implement `fn semantics()`).
+- `rule-12`: Accessibility ownership (interactive non-container `Component` impls in `dl-kit/src/components/*.rs` implement non-placeholder `fn semantics()` returning `A11yNode`).
 - Documented narrow exceptions:
   - `crates/dl-core/src/{tokens,layout}.rs`, `crates/dl-design/src/system.rs::legacy_tokens`, `crates/dl-shell/src/state.rs::tokens`: `#[deprecated]` adapters retained strictly for sibling `DroidLinux` compatibility.
   - `apps/dl-terminal/src/{config,emulator,render}.rs`: intentional VT/ANSI/xterm 16/256/truecolor terminal palette math and monospace cell glyph rasterization (`dl_ui::FontFace` in `render.rs`, NOT window/tab/search/menu chrome).
   - `apps/dl-terminal/src/main.rs`: domain terminal pane/workspace rendering over active `painter.theme().resolved.colors` (ordinary header/tabs/search/menu chrome uses retained `DLKit` components + Horizon Glass `IconName`).
   - `apps/dl-monitor/Cargo.toml`: read-only `dl-graphics` dependency solely for `GpuDiagnosticsReport` telemetry.
+  - Advanced/internal SDK examples: `sdk/examples/dl-hybrid-app` (custom `Painter` escape hatch), `sdk/examples/dlkit-custom` (custom `Component` escape hatch), and `sdk/examples/dl-gallery` (internal framework validation tool).
+
+> **Visual Styling Note:** Horizon Lumens Glass visual styling is deferred to the subsequent visual phase. All current structural, measurement, layout/hit-test parity, recipe propagation, responsive, input, and accessibility contracts are style-agnostic.
 
 ## 5. Graphics & Zero-Copy Constraints
 
