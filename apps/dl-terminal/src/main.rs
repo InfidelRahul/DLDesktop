@@ -2055,12 +2055,65 @@ impl Application for TerminalRuntimeApp {
     }
 }
 
+fn parse_terminal_cwd_args<I, S>(args: I) -> Result<Option<PathBuf>, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    let mut cwd: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < items.len() {
+        let arg = &items[i];
+        let raw_dir = if let Some(val) = arg.strip_prefix("--cwd=") {
+            i += 1;
+            val
+        } else if let Some(val) = arg.strip_prefix("--working-directory=") {
+            i += 1;
+            val
+        } else if arg == "--cwd" || arg == "--working-directory" {
+            let Some(val) = items.get(i + 1) else {
+                return Err(format!("missing directory path for {arg}"));
+            };
+            i += 2;
+            val.as_str()
+        } else {
+            return Err(format!("unknown option: {arg}"));
+        };
+        if raw_dir.is_empty() || raw_dir.contains('\0') {
+            return Err("invalid working directory path".into());
+        }
+        let path = PathBuf::from(raw_dir);
+        let canon = path
+            .canonicalize()
+            .map_err(|e| format!("working directory {}: {e}", path.display()))?;
+        if !canon.is_dir() {
+            return Err(format!(
+                "working directory is not a directory: {}",
+                canon.display()
+            ));
+        }
+        cwd = Some(canon);
+    }
+    Ok(cwd)
+}
+
 fn main() {
+    let cwd_override = match parse_terminal_cwd_args(env::args().skip(1)) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("dl-terminal: {err}");
+            std::process::exit(2);
+        }
+    };
     let cfg_dir = config::config_dir();
     if let Err(err) = LoadedSettings::ensure_defaults(&cfg_dir) {
         eprintln!("dl-terminal: warning: could not initialize default config: {err}");
     }
-    let settings = LoadedSettings::load_from(&cfg_dir);
+    let mut settings = LoadedSettings::load_from(&cfg_dir);
+    if let Some(dir) = cwd_override {
+        settings.profile.working_directory = dir.to_string_lossy().into_owned();
+    }
     let state = match TerminalState::new(settings) {
         Ok(s) => s,
         Err(err) => {
@@ -2194,5 +2247,34 @@ mod tests {
             wid,
             &CommandId::new("terminal.new_tab")
         ));
+    }
+
+    #[test]
+    fn parses_structured_cwd_cli_args_with_spaces_unicode_and_leading_dash() {
+        let base = env::temp_dir().join(format!("dl_term_cwd_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let special = base.join("-folder with spaces नमस्ते");
+        fs::create_dir_all(&special).unwrap();
+
+        let parsed = parse_terminal_cwd_args(["--cwd", special.to_str().unwrap()])
+            .unwrap()
+            .expect("cwd parsed");
+        assert_eq!(parsed, special.canonicalize().unwrap());
+
+        let parsed_eq =
+            parse_terminal_cwd_args([format!("--working-directory={}", special.display())])
+                .unwrap()
+                .expect("cwd parsed via =");
+        assert_eq!(parsed_eq, special.canonicalize().unwrap());
+
+        let fpath = base.join("not_a_dir.txt");
+        fs::write(&fpath, b"x").unwrap();
+        assert!(parse_terminal_cwd_args(["--cwd", fpath.to_str().unwrap()]).is_err());
+        assert!(parse_terminal_cwd_args(["--cwd"]).is_err());
+        assert!(parse_terminal_cwd_args(["--cwd", "/nonexistent_dl_term_dir_xyz"]).is_err());
+        assert!(parse_terminal_cwd_args(["--unknown-flag"]).is_err());
+        assert_eq!(parse_terminal_cwd_args(Vec::<&str>::new()).unwrap(), None);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
