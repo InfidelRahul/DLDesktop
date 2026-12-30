@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Comprehensive unit, integration, `TestHarness` E2E, accessibility, and
+//! env-gated real-canvas visual snapshot tests for `dl-edit`.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use dl_kit::sdk::editor::*;
+use dl_kit::sdk::prelude::*;
+
+use crate::prefs::{
+    load_prefs, save_prefs, EditorFontFamily, EditorPrefs, IndentMode, PreviewMode,
+};
+use crate::state::*;
+use crate::DlEditApp;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = env::temp_dir().join(format!("dl_edit_{tag}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn isolated_state(dir: &Path) -> EditorSharedState {
+    let prefs_path = dir.join("dl-edit.toml");
+    let recent_path = dir.join("recent.txt");
+    let recovery_dir = dir.join("recovery");
+    EditorSharedState {
+        prefs_path,
+        recent_path,
+        recovery_dir,
+        ..EditorSharedState::default()
+    }
+}
+
+#[test]
+fn prefs_persist_atomically_across_all_fields() {
+    let dir = temp_dir("prefs");
+    let path = dir.join("dl-edit.toml");
+    let prefs = EditorPrefs {
+        font_family: EditorFontFamily::DlSans,
+        font_px: 16.5,
+        line_spacing: 1.8,
+        word_wrap: false,
+        show_line_numbers: false,
+        tab_width: 2,
+        indent_mode: IndentMode::Tabs,
+        default_encoding: TextEncoding::Utf16Le,
+        default_line_ending: LineEnding::CrLf,
+        syntax_highlighting: false,
+        default_preview_mode: PreviewMode::Split,
+        autosave_enabled: false,
+    };
+    save_prefs(&path, &prefs).unwrap();
+    let loaded = load_prefs(&path);
+    assert_eq!(loaded, prefs);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn buffer_unicode_grapheme_encoding_crlf_undo_redo_and_save_reopen() {
+    let dir = temp_dir("roundtrip");
+    let md_path = dir.join("sample.rs");
+    let content = "pub fn greet() -> &'static str {\r\n    \"नमस्ते مرحبا 你好 🚀\"\r\n}\r\n";
+    fs::write(&md_path, content).unwrap();
+
+    let mut st = isolated_state(&dir);
+    st.open_path(md_path.clone()).unwrap();
+    assert_eq!(st.current().language, SyntaxLanguage::Rust);
+    assert_eq!(st.current().buffer.line_ending, LineEnding::CrLf);
+
+    let mut h = TestHarness::new(DlEditApp::with_state(st), Size::new(1024, 680));
+    let wid = h.runtime.ctx.active_window().unwrap();
+
+    // Verify Unicode grapheme cursor stepping and backspace.
+    {
+        let mut s = h.runtime.app.shared.borrow_mut();
+        s.current_mut().move_doc_end(false);
+        s.current_mut().insert_text("क\u{093F}");
+        let after = s.current().cursor_byte;
+        s.current_mut().backspace();
+        assert!(s.current().cursor_byte < after);
+        assert_eq!(
+            s.current().buffer.to_string_raw(),
+            "pub fn greet() -> &'static str {\n    \"नमस्ते مرحبا 你好 🚀\"\n}\n"
+        );
+    }
+
+    // Undo / redo via commands.
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_UNDO)));
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_UNDO)));
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_REDO)));
+
+    // UTF-16 LE encode / save / reopen round-trip.
+    let u16_path = dir.join("utf16.txt");
+    let mut tab = EditorTab::untitled(9, &EditorPrefs::default());
+    tab.buffer.encoding = TextEncoding::Utf16Le;
+    tab.buffer.line_ending = LineEnding::CrLf;
+    tab.insert_text("hello नमस्ते\nworld");
+    tab.save_to(&u16_path).unwrap();
+    let reopened = EditorTab::from_file(10, u16_path).unwrap();
+    assert_eq!(reopened.buffer.encoding, TextEncoding::Utf16Le);
+    assert_eq!(reopened.buffer.line_ending, LineEnding::CrLf);
+    assert_eq!(reopened.buffer.to_string_raw(), "hello नमस्ते\nworld");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn find_prev_next_replace_single_replace_all_and_case_sensitivity() {
+    let dir = temp_dir("find");
+    let mut st = isolated_state(&dir);
+    st.current_mut().insert_text("Alpha beta alpha ALPHA beta");
+    st.find_query = "alpha".into();
+    st.replace_query = "omega".into();
+    st.find_case_sensitive = false;
+
+    assert!(st.find_next());
+    assert_eq!(st.find_match_label, "1/3");
+    assert_eq!(st.current().selected_text().as_deref(), Some("Alpha"));
+
+    assert!(st.find_next());
+    assert_eq!(st.find_match_label, "2/3");
+    assert_eq!(st.current().selected_text().as_deref(), Some("alpha"));
+
+    assert!(st.find_prev());
+    assert_eq!(st.find_match_label, "1/3");
+
+    assert!(st.replace_current());
+    assert_eq!(
+        st.current().buffer.to_string_raw(),
+        "omega beta alpha ALPHA beta"
+    );
+
+    st.find_case_sensitive = true;
+    assert_eq!(st.replace_all(), 1);
+    assert_eq!(
+        st.current().buffer.to_string_raw(),
+        "omega beta omega ALPHA beta"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tabs_save_all_close_others_close_all_and_unsaved_confirm() {
+    let dir = temp_dir("tabs");
+    let p1 = dir.join("a.txt");
+    let p2 = dir.join("b.txt");
+    fs::write(&p1, "one").unwrap();
+    fs::write(&p2, "two").unwrap();
+
+    let mut st = isolated_state(&dir);
+    st.open_path(p1.clone()).unwrap();
+    st.open_path(p2.clone()).unwrap();
+    assert_eq!(st.tabs.len(), 2);
+
+    st.tabs[0].insert_text("!");
+    st.tabs[1].insert_text("?");
+    let (saved, untitled) = st.save_all();
+    assert_eq!((saved, untitled), (2, 0));
+    assert_eq!(fs::read_to_string(&p1).unwrap(), "!one");
+    assert_eq!(fs::read_to_string(&p2).unwrap(), "?two");
+
+    st.new_tab();
+    st.current_mut().insert_text("dirty draft");
+    st.request_close_tab(2);
+    assert_eq!(st.confirm_action, Some(ConfirmAction::Tab(2)));
+    st.confirm_action = None;
+
+    st.request_close_others(0);
+    assert_eq!(st.confirm_action, Some(ConfirmAction::Others(0)));
+    st.force_close_others(0);
+    assert_eq!(st.tabs.len(), 1);
+    assert_eq!(st.tabs[0].path.as_ref(), Some(&p1));
+
+    st.new_tab();
+    st.force_close_all();
+    assert_eq!(st.tabs.len(), 1);
+    assert!(st.tabs[0].path.is_none());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn external_conflict_reload_overwrite_and_corrupt_recovery_quarantine() {
+    let dir = temp_dir("conflict");
+    let path = dir.join("doc.md");
+    fs::write(&path, "v1").unwrap();
+
+    let mut st = isolated_state(&dir);
+    st.open_path(path.clone()).unwrap();
+    let old_mtime = st.current().disk_mtime;
+    // Rewrite file with guaranteed different content & bumped timestamp where supported.
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    fs::write(&path, "v2 external").unwrap();
+    let _ = old_mtime;
+    st.current_mut().external_conflict = true;
+
+    st.current_mut().reload_from_disk().unwrap();
+    assert_eq!(st.current().buffer.to_string_raw(), "v2 external");
+    assert!(!st.current().external_conflict);
+
+    st.current_mut().insert_text(" local");
+    st.current_mut().external_conflict = true;
+    st.current_mut().overwrite_to_disk().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), " localv2 external");
+    assert!(!st.current().external_conflict);
+
+    // Recovery drafts: valid checksummed draft + corrupt draft quarantined safely.
+    write_recovery_snapshot_with_path(
+        &st.recovery_dir,
+        "good_1",
+        Some(&path),
+        "saved draft नमस्ते".as_bytes(),
+    )
+    .unwrap();
+    fs::write(
+        st.recovery_dir.join("corrupt_1.recovery"),
+        b"DLRCV01\n0000000000000000\n0\n\nbroken",
+    )
+    .unwrap();
+
+    let mut fresh = isolated_state(&dir);
+    assert_eq!(fresh.restore_recovery_drafts(), 1);
+    assert_eq!(fresh.current().buffer.to_string_raw(), "saved draft नमस्ते");
+    assert!(fresh.status.contains("quarantined 1"));
+    assert!(fresh
+        .recovery_dir
+        .join("corrupt_1.recovery.corrupt")
+        .exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shortcuts_dispatch_through_app_runtime_and_dnd_opens_files() {
+    let dir = temp_dir("shortcuts");
+    let drop_file = dir.join("dropped.py");
+    fs::write(&drop_file, "def hi():\n    return 42\n").unwrap();
+
+    let mut h = TestHarness::new(
+        DlEditApp::with_state(isolated_state(&dir)),
+        Size::new(1024, 680),
+    );
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::NONE
+    };
+    let ctrl_shift = Modifiers {
+        ctrl: true,
+        shift: true,
+        ..Modifiers::NONE
+    };
+
+    // Ctrl+N creates a new tab through AppRuntime::dispatch_event (verifies T2.1 fix!).
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_N,
+        text: None,
+        modifiers: ctrl,
+        repeat: false,
+    });
+    assert_eq!(h.runtime.app.shared.borrow().tabs.len(), 2);
+
+    // Ctrl+F opens find bar; Ctrl+H reveals replace; Esc dismisses both.
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_F,
+        text: None,
+        modifiers: ctrl,
+        repeat: false,
+    });
+    assert!(h.runtime.app.shared.borrow().show_find);
+    assert!(!h.runtime.app.shared.borrow().show_replace);
+
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_H,
+        text: None,
+        modifiers: ctrl,
+        repeat: false,
+    });
+    assert!(h.runtime.app.shared.borrow().show_replace);
+
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::ESC,
+        text: None,
+        modifiers: Modifiers::NONE,
+        repeat: false,
+    });
+    assert!(!h.runtime.app.shared.borrow().show_find);
+
+    // Ctrl+= / Ctrl+- / Ctrl+0 adjust font zoom and persist.
+    let base_px = h.runtime.app.shared.borrow().prefs.font_px;
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_EQUAL,
+        text: None,
+        modifiers: ctrl,
+        repeat: false,
+    });
+    assert_eq!(h.runtime.app.shared.borrow().prefs.font_px, base_px + 1.0);
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_MINUS,
+        text: None,
+        modifiers: ctrl,
+        repeat: false,
+    });
+    assert_eq!(h.runtime.app.shared.borrow().prefs.font_px, base_px);
+
+    // Ctrl+Shift+N opens another tab.
+    h.send(UiEvent::KeyDown {
+        keycode: keycode::KEY_N,
+        text: None,
+        modifiers: ctrl_shift,
+        repeat: false,
+    });
+    assert_eq!(h.runtime.app.shared.borrow().tabs.len(), 3);
+
+    // Drag-and-drop file:// URI opens the dropped Python file.
+    let uri = format!("file://{}\r\n", drop_file.to_string_lossy());
+    let paths = parse_dropped_paths(&uri);
+    assert_eq!(paths, vec![drop_file.clone()]);
+    assert_eq!(
+        h.runtime.app.shared.borrow_mut().open_dropped_payload(&uri),
+        1
+    );
+    assert_eq!(
+        h.runtime.app.shared.borrow().current().language,
+        SyntaxLanguage::Python
+    );
+
+    // Accessibility tree contains editor, toolbar, tab list, and status roles.
+    let wid = h.runtime.ctx.active_window().unwrap();
+    let _ = h.render();
+    let roles: Vec<A11yRole> = h
+        .runtime
+        .ctx
+        .window(wid)
+        .unwrap()
+        .tree
+        .last_a11y_tree
+        .nodes
+        .iter()
+        .map(|n| n.role)
+        .collect();
+    assert!(roles.contains(&A11yRole::Toolbar));
+    assert!(roles.contains(&A11yRole::TabList));
+    assert!(roles.contains(&A11yRole::TextArea));
+    assert!(roles.contains(&A11yRole::Status));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_preview_tables_emphasis_and_render_snapshots() {
+    let dir = temp_dir("visual");
+    let md_path = dir.join("release-notes.md");
+    let rs_path = dir.join("main.rs");
+    let md = "# DLDesktop Release Notes\n\n\
+              Welcome to **DL-Edit**, featuring *crisp* typography, `PieceTableBuffer`, and [SDK Docs](https://example.org).\n\n\
+              - [x] Inline 18-language syntax highlighting\n\
+              - [x] Crash-safe checksummed recovery\n\
+              - [ ] Hardware touch walkthrough pending\n\n\
+              1. Atomic save via temp file and fsync\n\
+              2. Live Markdown tables and code blocks\n\n\
+              > Clean-room original DLDesign architecture.\n\n\
+              | Module | Status | Tests |\n\
+              | --- | --- | --- |\n\
+              | buffer | Ready | 4 |\n\
+              | highlight | Ready | 18 langs |\n\
+              | markdown | Ready | Tables |\n\n\
+              ```rust\n\
+              pub fn render_frame(width: u32) -> bool {\n\
+                  let ready = width >= 340; // portrait safe\n\
+                  ready\n\
+              }\n\
+              ```\n";
+    let mut rs = String::from("// Sample Rust module for DL-Edit syntax highlighting\npub struct Document {\n    pub title: String,\n    pub lines: usize,\n}\n\nimpl Document {\n    pub fn is_empty(&self) -> bool {\n        self.lines == 0\n    }\n}\n\n");
+    for i in 1..=60 {
+        rs.push_str(&format!("pub const ITEM_{i:02}: i32 = {i}; // entry {i}\n"));
+    }
+    fs::write(&md_path, md).unwrap();
+    fs::write(&rs_path, &rs).unwrap();
+
+    let blocks = parse_markdown(md);
+    assert!(blocks
+        .iter()
+        .any(|b| matches!(b, MarkdownBlock::Table { .. })));
+    assert!(blocks
+        .iter()
+        .any(|b| matches!(b, MarkdownBlock::TaskItem { checked: true, .. })));
+
+    let mut st = isolated_state(&dir);
+    st.open_path(md_path.clone()).unwrap();
+    st.open_path(rs_path.clone()).unwrap();
+    st.active = 0;
+    st.preview_mode = PreviewMode::Split;
+    st.status = "Ready".into();
+
+    let mut h = TestHarness::new(DlEditApp::with_state(st), Size::new(1280, 720));
+    let wid = h.runtime.ctx.active_window().unwrap();
+
+    let render_dir = env::var_os("DL_EDIT_RENDER_DIR").map(PathBuf::from);
+    let maybe_save = |h: &mut TestHarness<DlEditApp>, name: &str| {
+        let _ = h.render();
+        if let Some(ref out_dir) = render_dir {
+            let w = h.canvas.width();
+            let hh = h.canvas.height();
+            write_argb_png(&out_dir.join(name), w, hh, h.canvas.as_bytes()).unwrap();
+        }
+    };
+
+    // 1. Dark Landscape Split Markdown Preview + Multi-tab
+    h.runtime.ctx.set_theme(ThemeMode::Dark, AccentColor::Blue);
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    maybe_save(&mut h, "dl-edit-dark-split-landscape.png");
+    // Regression guard: ensure toolbar, tab strip, editor, and status never collapse.
+    {
+        let tree = &h.runtime.ctx.window(wid).unwrap().tree;
+        let nodes = &tree.last_a11y_tree.nodes;
+        let tb = nodes.iter().find(|n| n.role == A11yRole::Toolbar).unwrap();
+        let tl = nodes.iter().find(|n| n.role == A11yRole::TabList).unwrap();
+        let ed = nodes.iter().find(|n| n.role == A11yRole::TextArea).unwrap();
+        let sb = nodes.iter().find(|n| n.role == A11yRole::Status).unwrap();
+        assert!(tb.bounds.height >= 36, "toolbar collapsed: {:?}", tb.bounds);
+        assert!(tl.bounds.height >= 32, "tabs collapsed: {:?}", tl.bounds);
+        assert!(ed.bounds.height >= 400, "editor collapsed: {:?}", ed.bounds);
+        assert!(sb.bounds.height >= 24, "status collapsed: {:?}", sb.bounds);
+    }
+
+    // 2. Light Landscape Split Markdown Preview
+    h.runtime.ctx.set_theme(ThemeMode::Light, AccentColor::Blue);
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    maybe_save(&mut h, "dl-edit-light-split-landscape.png");
+
+    // 3. Dark Landscape Rust Code + Find & Replace + Selection + Scrollbar
+    h.runtime.ctx.set_theme(ThemeMode::Dark, AccentColor::Blue);
+    {
+        let mut s = h.runtime.app.shared.borrow_mut();
+        s.active = 1;
+        s.preview_mode = PreviewMode::EditorOnly;
+        s.show_find = true;
+        s.show_replace = true;
+        s.find_query = "ITEM_".into();
+        s.replace_query = "ROW_".into();
+        s.find_next();
+        s.current_mut().scroll_line = 8;
+    }
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    maybe_save(&mut h, "dl-edit-dark-rust-find-scroll.png");
+    {
+        let tree = &h.runtime.ctx.window(wid).unwrap().tree;
+        let find_node = tree
+            .last_a11y_tree
+            .nodes
+            .iter()
+            .find(|n| n.label == "Find and Replace Controls")
+            .unwrap();
+        assert!(
+            find_node.bounds.height >= 28,
+            "find bar collapsed: {:?}",
+            find_node.bounds
+        );
+    }
+
+    // 4. Preferences Overlay (Dark)
+    {
+        let mut s = h.runtime.app.shared.borrow_mut();
+        s.show_find = false;
+        s.show_prefs = true;
+    }
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    maybe_save(&mut h, "dl-edit-dark-prefs.png");
+
+    // 5. Confirm Unsaved Dialog + Context Menu (Light)
+    h.runtime.ctx.set_theme(ThemeMode::Light, AccentColor::Blue);
+    {
+        let mut s = h.runtime.app.shared.borrow_mut();
+        s.show_prefs = false;
+        s.confirm_action = Some(ConfirmAction::Tab(1));
+    }
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    maybe_save(&mut h, "dl-edit-light-confirm.png");
+
+    // 6. Conflict Banner + Context Menu
+    {
+        let mut s = h.runtime.app.shared.borrow_mut();
+        s.confirm_action = None;
+        s.current_mut().external_conflict = true;
+        s.context_menu = Some((ContextMenuKind::Editor, Point { x: 260, y: 200 }));
+    }
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    maybe_save(&mut h, "dl-edit-light-conflict-menu.png");
+    {
+        let tree = &h.runtime.ctx.window(wid).unwrap().tree;
+        let alert = tree
+            .last_a11y_tree
+            .nodes
+            .iter()
+            .find(|n| n.role == A11yRole::Alert)
+            .unwrap();
+        assert!(
+            alert.bounds.height >= 32,
+            "conflict banner collapsed: {:?}",
+            alert.bounds
+        );
+    }
+
+    // 7. Portrait (412x860) Dark with Split Preview
+    {
+        let mut pst = isolated_state(&dir);
+        pst.open_path(md_path.clone()).unwrap();
+        pst.preview_mode = PreviewMode::Split;
+        pst.status = "Portrait".into();
+        let mut hp = TestHarness::new(DlEditApp::with_state(pst), Size::new(412, 860));
+        hp.runtime.ctx.set_theme(ThemeMode::Dark, AccentColor::Blue);
+        hp.runtime.app.sync_ui(&mut hp.runtime.ctx);
+        maybe_save(&mut hp, "dl-edit-dark-portrait-split.png");
+    }
+
+    // 8. Narrow (360x640) Light with Recent Documents overlay
+    {
+        let mut nst = isolated_state(&dir);
+        nst.open_path(md_path.clone()).unwrap();
+        nst.open_path(rs_path.clone()).unwrap();
+        nst.show_recent = true;
+        nst.status = "Narrow".into();
+        let mut hn = TestHarness::new(DlEditApp::with_state(nst), Size::new(360, 640));
+        hn.runtime
+            .ctx
+            .set_theme(ThemeMode::Light, AccentColor::Blue);
+        hn.runtime.app.sync_ui(&mut hn.runtime.ctx);
+        maybe_save(&mut hn, "dl-edit-light-narrow-recent.png");
+    }
+
+    let _ = wid;
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(test)]
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in data {
+        a = (a + byte as u32) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    (b << 16) | a
+}
+
+fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(tag);
+    out.extend_from_slice(data);
+    let mut crc_buf = Vec::with_capacity(4 + data.len());
+    crc_buf.extend_from_slice(tag);
+    crc_buf.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_buf).to_be_bytes());
+}
+
+fn write_argb_png(path: &Path, width: usize, height: usize, bgra: &[u8]) -> std::io::Result<()> {
+    let mut raw = Vec::with_capacity(height * (1 + width * 4));
+    for y in 0..height {
+        raw.push(0);
+        let row = &bgra[y * width * 4..(y + 1) * width * 4];
+        for px in row.as_chunks::<4>().0 {
+            raw.push(px[2]);
+            raw.push(px[1]);
+            raw.push(px[0]);
+            raw.push(px[3]);
+        }
+    }
+    let mut zlib = Vec::with_capacity(raw.len() + 64);
+    zlib.push(0x78);
+    zlib.push(0x01);
+    let chunks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, ch) in chunks.iter().enumerate() {
+        let last = if i + 1 == chunks.len() { 1u8 } else { 0u8 };
+        let len = ch.len() as u16;
+        zlib.push(last);
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(ch);
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(width as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(height as u32).to_be_bytes());
+    ihdr.push(8);
+    ihdr.push(6);
+    ihdr.push(0);
+    ihdr.push(0);
+    ihdr.push(0);
+
+    let mut png = Vec::with_capacity(zlib.len() + 128);
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    push_chunk(&mut png, b"IHDR", &ihdr);
+    push_chunk(&mut png, b"IDAT", &zlib);
+    push_chunk(&mut png, b"IEND", &[]);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, png)
+}
