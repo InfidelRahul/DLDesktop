@@ -8,5 +8,4 @@ license = "MIT OR Apache-2.0"
 [workspace]
 
 [dependencies]
-dl-core = { path = "../../../crates/dl-core" }
-dl-kit = { path = "../../../crates/dl-kit" }
+dl-kit = { path = "../../../crates/dl-kit", default-features = false }

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Declarative UI example built with `dl_kit::declarative` atop the single
-//! authoritative `dl_kit::runtime::ComponentTree`.
+//! Declarative UI example built with `dl_kit::sdk::declarative` atop the single
+//! authoritative `dl_kit::sdk::app::ComponentTree`.
 
-use dl_core::{Size, ThemeMode};
-use dl_kit::declarative::{
+use dl_kit::sdk::app::{ComponentTree, Environment, State, UiNode};
+use dl_kit::sdk::declarative::{
     for_each, heading, primary_button, run_preview, text, toggle_switch, v_stack, when,
     EnvironmentValues, PreviewConfig, View, ViewContext, ViewHost,
 };
-use dl_kit::runtime::{ComponentTree, Environment, State, UiNode};
+use dl_kit::sdk::geometry::Size;
+use dl_kit::sdk::theme::ThemeMode;
 
 struct CounterView {
     count: State<i32>,
@@ -35,7 +36,11 @@ impl View for CounterView {
             ),
         ];
         if show {
-            children.extend(for_each(&list, |s| format!("item-{s}"), |s| text(s.clone())));
+            children.extend(for_each(
+                &list,
+                |s| format!("item-{s}"),
+                |s| text(s.clone()),
+            ));
         }
         v_stack(10, children).key("root")
     }

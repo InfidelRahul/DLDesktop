@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Multi-window DLKit application demonstrating independent window scenes.
 
-use dl_core::Size;
-use dl_kit::components::*;
-use dl_kit::layout::InsetsPx;
-use dl_kit::runtime::*;
+use dl_kit::sdk::prelude::*;
 
 struct MultiWindowApp;
 
@@ -18,7 +15,9 @@ impl Application for MultiWindowApp {
                 ..WindowOptions::default()
             });
             if let Some(win) = ctx.window_mut(wid) {
-                let root = win.tree.insert(StackComponent::column(12).padding(InsetsPx::all(18)));
+                let root = win
+                    .tree
+                    .insert(StackComponent::column(12).padding(InsetsPx::all(18)));
                 let label = win.tree.insert(LabelComponent::heading(title, 18.0));
                 win.tree.add_child(root, label);
                 win.set_root(root);

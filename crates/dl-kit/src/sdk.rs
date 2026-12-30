@@ -107,7 +107,7 @@ pub mod icons {
 
 /// Dialog, menu, toast, and input model types.
 pub mod overlays {
-    pub use crate::controls::ButtonVariant;
+    pub use crate::controls::{ButtonVariant, CheckState};
     pub use crate::data::{SortOrder, TableColumn};
     pub use crate::inputs::{DateValue, TimeValue, ValidationState};
     pub use crate::overlays::{DialogKind, MenuItem, ToastItem};
@@ -161,7 +161,7 @@ pub use crate::components::{
     ToolbarAction, ToolbarComponent, TooltipComponent, TreeViewComponent,
     WorkspaceSelectorComponent, ZStackComponent,
 };
-pub use crate::controls::ButtonVariant;
+pub use crate::controls::{ButtonVariant, CheckState};
 pub use crate::data::{SortOrder, TableColumn};
 pub use crate::icon_system::{AppIconId, IconName, IconVariant};
 pub use crate::inputs::{DateValue, TimeValue, ValidationState};
