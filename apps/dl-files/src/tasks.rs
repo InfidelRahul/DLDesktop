@@ -256,6 +256,18 @@ impl TransferManager {
                     cancelled,
                 } => {
                     self.active_cancels.retain(|(jid, _)| *jid != id);
+                    // Clear any temporary password immediately once operation completes.
+                    if let Some(rec) = self.records.iter_mut().find(|r| r.id == id) {
+                        match &mut rec.spec {
+                            TransferSpec::Extract { options, .. } => {
+                                options.password = None;
+                            }
+                            TransferSpec::Compress { options, .. } => {
+                                options.password = None;
+                            }
+                            _ => {}
+                        }
+                    }
                     match outcome {
                         Ok(JobPayload::Summary(msg, undos)) => {
                             if let Some(rec) = self.records.iter_mut().find(|r| r.id == id) {

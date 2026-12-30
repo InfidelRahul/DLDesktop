@@ -27,7 +27,21 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use crate::model::SecretString;
+use crate::safe_fs::DirFd;
+
+static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct StagingGuard(PathBuf);
+
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArchiveFormat {
@@ -492,6 +506,7 @@ impl BackendCapabilities {
 #[derive(Clone, Copy, Debug)]
 pub struct ArchiveSecurityLimits {
     pub max_entries: usize,
+    pub max_depth: usize,
     pub max_entry_bytes: u64,
     pub max_total_bytes: u64,
     pub max_ratio: u64,
@@ -502,6 +517,7 @@ impl Default for ArchiveSecurityLimits {
     fn default() -> Self {
         Self {
             max_entries: 10_000,
+            max_depth: 32,
             max_entry_bytes: 512 * 1024 * 1024,
             max_total_bytes: 2 * 1024 * 1024 * 1024,
             max_ratio: 100,
@@ -544,7 +560,7 @@ pub struct ExtractOptions {
     pub dest_dir: PathBuf,
     /// If `Some`, extracts only entries matching these archive paths (or folder prefixes).
     pub selected: Option<Vec<String>>,
-    pub password: Option<String>,
+    pub password: Option<SecretString>,
     pub conflict: ConflictPolicy,
     pub limits: ArchiveSecurityLimits,
 }
@@ -555,7 +571,7 @@ pub struct CompressOptions {
     pub output_path: PathBuf,
     /// Compression level `0..=9` (honored only when format/backend supports it).
     pub level: u8,
-    pub password: Option<String>,
+    pub password: Option<SecretString>,
     pub solid: bool,
 }
 
@@ -566,7 +582,12 @@ pub fn is_safe_archive_entry(entry: &str) -> bool {
         || entry.starts_with('\\')
         || entry.contains('\0')
         || entry.contains('\\')
+        || entry.chars().any(char::is_control)
     {
+        return false;
+    }
+    let bytes = entry.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
     !Path::new(entry).components().any(|c| {
@@ -575,6 +596,17 @@ pub fn is_safe_archive_entry(entry: &str) -> bool {
             Component::ParentDir | Component::RootDir | Component::Prefix(_)
         )
     })
+}
+
+fn check_depth(clean: &str, limits: &ArchiveSecurityLimits) -> Result<(), String> {
+    let depth = clean.split('/').filter(|s| !s.is_empty()).count();
+    if depth > limits.max_depth {
+        return Err(format!(
+            "Refusing archive member exceeding maximum nesting depth ({})",
+            limits.max_depth
+        ));
+    }
+    Ok(())
 }
 
 fn normalize_inner_path(raw: &str) -> String {
@@ -610,11 +642,34 @@ fn check_ratio(
     Ok(())
 }
 
-fn resolve_safe_dest(
-    dest_root_canon: &Path,
+fn unique_name_in_dir(dir_fd: &DirFd, fname: &str) -> String {
+    if !dir_fd.exists_nofollow(fname) {
+        return fname.to_owned();
+    }
+    let p = Path::new(fname);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(fname);
+    let ext = p.extension().and_then(|s| s.to_str());
+    for n in 2..=9999 {
+        let cand = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} ({n}).{e}"),
+            _ => format!("{stem} ({n})"),
+        };
+        if !dir_fd.exists_nofollow(&cand) {
+            return cand;
+        }
+    }
+    format!("{fname}_{}", NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Resolves and opens the parent directory FD relative to `dest_fd` without
+/// following any symlink component at any depth (defeats TOCTOU races).
+fn open_safe_target(
+    dest_fd: &DirFd,
     rel: &str,
+    is_dir: bool,
     policy: ConflictPolicy,
-) -> Result<Option<PathBuf>, String> {
+    limits: &ArchiveSecurityLimits,
+) -> Result<Option<(DirFd, String)>, String> {
     if !is_safe_archive_entry(rel) {
         return Err(format!("Refusing unsafe archive member: {rel}"));
     }
@@ -622,38 +677,173 @@ fn resolve_safe_dest(
     if clean.is_empty() {
         return Ok(None);
     }
-    let mut out = dest_root_canon.join(&clean);
-    if !out.starts_with(dest_root_canon) {
-        return Err(format!("Refusing path escaping extraction root: {rel}"));
-    }
-    // Reject traversing through an existing symlink inside dest_root.
-    let mut cur = dest_root_canon.to_path_buf();
-    let comps: Vec<_> = Path::new(&clean).components().collect();
-    for (i, c) in comps.iter().enumerate() {
-        cur.push(c);
-        if i + 1 < comps.len() {
-            if let Ok(m) = fs::symlink_metadata(&cur) {
-                if m.file_type().is_symlink() {
-                    return Err(format!(
-                        "Refusing extraction through symlink: {}",
-                        cur.display()
-                    ));
-                }
-            }
+    check_depth(&clean, limits)?;
+    if is_dir {
+        let mut cur = dest_fd
+            .open_or_create_subdir(clean.split('/').next().unwrap_or(&clean))
+            .map_err(|e| format!("mkdir {clean}: {e}"))?;
+        for seg in clean.split('/').skip(1).filter(|s| !s.is_empty()) {
+            cur = cur
+                .open_or_create_subdir(seg)
+                .map_err(|e| format!("mkdir {seg}: {e}"))?;
         }
+        return Ok(Some((cur, String::new())));
     }
-    if fs::symlink_metadata(&out).is_ok() {
+    let (parent_fd, fname) = dest_fd
+        .open_parent_nofollow_create(Path::new(&clean))
+        .map_err(|e| format!("Refusing unsafe archive path ({rel}): {e}"))?;
+    let final_name = if parent_fd.exists_nofollow(&fname) {
         match policy {
             ConflictPolicy::Skip => return Ok(None),
-            ConflictPolicy::KeepBoth => {
-                let parent = out.parent().unwrap_or(dest_root_canon);
-                let fname = out.file_name().and_then(|s| s.to_str()).unwrap_or("file");
-                out = crate::fs_ops::unique_dest(parent, fname);
-            }
-            ConflictPolicy::Replace => {}
+            ConflictPolicy::KeepBoth => unique_name_in_dir(&parent_fd, &fname),
+            ConflictPolicy::Replace => fname,
+        }
+    } else {
+        fname
+    };
+    Ok(Some((parent_fd, final_name)))
+}
+
+fn create_staging_dir(dest_canon: &Path) -> Result<StagingGuard, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let parent = dest_canon.parent().unwrap_or(dest_canon);
+    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = format!(".dl_extract_stage_{}_{seq}", std::process::id());
+    let path = parent.join(&name);
+    let mut b = fs::DirBuilder::new();
+    b.mode(0o700);
+    if b.create(&path).is_err() {
+        // Fall back inside dest_canon when parent directory is read-only.
+        let inner = dest_canon.join(&name);
+        let mut b2 = fs::DirBuilder::new();
+        b2.mode(0o700);
+        b2.create(&inner)
+            .map_err(|e| format!("create extraction staging dir: {e}"))?;
+        return Ok(StagingGuard(inner));
+    }
+    Ok(StagingGuard(path))
+}
+
+fn wait_child_cancellable(
+    child: &mut std::process::Child,
+    cancel: &AtomicBool,
+    label: &str,
+) -> Result<std::process::ExitStatus, String> {
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Extraction cancelled".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("{label} wait failed: {e}")),
         }
     }
-    Ok(Some(out))
+}
+
+/// Validates a staged extraction tree contains zero symlinks, special files,
+/// excessive depth/entry-count/bytes, then safely moves regular files into
+/// `dest_fd` using `openat`/`O_NOFOLLOW`.
+fn commit_staged_tree(
+    stage_root: &Path,
+    dest_fd: &DirFd,
+    opts: &ExtractOptions,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<usize, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut stack = vec![(stage_root.to_path_buf(), 0usize)];
+    let mut total_bytes = 0u64;
+    while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Extraction cancelled".into());
+        }
+        if depth > opts.limits.max_depth {
+            return Err(format!(
+                "Refusing staged archive exceeding maximum depth ({})",
+                opts.limits.max_depth
+            ));
+        }
+        let rd = fs::read_dir(&dir).map_err(|e| format!("read staging dir: {e}"))?;
+        for entry in rd {
+            let e = entry.map_err(|err| format!("staging entry: {err}"))?;
+            let p = e.path();
+            let meta = fs::symlink_metadata(&p).map_err(|err| format!("stat staged: {err}"))?;
+            let ft = meta.file_type();
+            if ft.is_symlink() {
+                return Err("Refusing symlink created during archive extraction".into());
+            }
+            if ft.is_dir() {
+                dirs.push(p.clone());
+                stack.push((p, depth + 1));
+            } else if ft.is_file() {
+                use std::os::unix::fs::MetadataExt;
+                if meta.nlink() > 1 {
+                    return Err("Refusing hardlink created during archive extraction".into());
+                }
+                if meta.len() > opts.limits.max_entry_bytes {
+                    return Err("Extracted member exceeds maximum file size".into());
+                }
+                total_bytes = total_bytes
+                    .checked_add(meta.len())
+                    .ok_or("Total extracted size overflow")?;
+                if total_bytes > opts.limits.max_total_bytes {
+                    return Err("Archive exceeds total extracted size limit".into());
+                }
+                files.push(p);
+            } else {
+                return Err("Refusing special device/FIFO created during extraction".into());
+            }
+            if files.len() + dirs.len() > opts.limits.max_entries {
+                return Err(format!(
+                    "Archive exceeds maximum entry count ({})",
+                    opts.limits.max_entries
+                ));
+            }
+        }
+    }
+    let total = files.len() + dirs.len();
+    let mut moved = 0usize;
+    for d in &dirs {
+        let rel = d
+            .strip_prefix(stage_root)
+            .map_err(|_| "invalid staged dir")?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if open_safe_target(dest_fd, &rel, true, opts.conflict, &opts.limits)?.is_some() {
+            moved += 1;
+        }
+    }
+    for f in &files {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Extraction cancelled".into());
+        }
+        let rel = f
+            .strip_prefix(stage_root)
+            .map_err(|_| "invalid staged file")?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Some((parent_fd, fname)) =
+            open_safe_target(dest_fd, &rel, false, opts.conflict, &opts.limits)?
+        else {
+            continue;
+        };
+        let mut src_f = File::open(f).map_err(|e| format!("open staged file: {e}"))?;
+        let mut dst_f = parent_fd
+            .create_file_nofollow(&fname, opts.conflict == ConflictPolicy::Replace, 0o644)
+            .map_err(|e| format!("create output {rel}: {e}"))?;
+        if let Err(e) = io::copy(&mut src_f, &mut dst_f) {
+            drop(dst_f);
+            let _ = parent_fd.unlink_nofollow(&fname);
+            return Err(format!("commit staged file {rel}: {e}"));
+        }
+        moved += 1;
+        on_progress(moved, total, &rel);
+    }
+    Ok(moved)
 }
 
 fn entry_selected(entry_path: &str, selected: Option<&[String]>) -> bool {
@@ -845,16 +1035,63 @@ pub fn preview_archive_entry(
         ArchiveFormat::Zip => {
             let f = File::open(archive).map_err(|e| format!("open zip: {e}"))?;
             let mut z = zip::ZipArchive::new(f).map_err(|e| format!("invalid zip: {e}"))?;
+            let mut is_enc = false;
             for i in 0..z.len() {
-                let e = z.by_index(i).map_err(|err| format!("zip entry: {err}"))?;
+                let e = z
+                    .by_index_raw(i)
+                    .map_err(|err| format!("zip entry: {err}"))?;
                 if normalize_inner_path(e.name()) == target {
-                    if e.encrypted() {
-                        return Err("Encrypted ZIP entry; password required".into());
-                    }
-                    e.take(limits.max_preview_bytes as u64)
-                        .read_to_end(&mut buf)
-                        .map_err(|err| format!("read zip entry: {err}"))?;
+                    is_enc = e.encrypted();
                     break;
+                }
+            }
+            if is_enc {
+                let Some(pw) = password.filter(|s| !s.is_empty()) else {
+                    return Err("Encrypted ZIP entry; password required".into());
+                };
+                if let Some(ref sz) = caps.seven_zip {
+                    let mut cmd = Command::new(sz);
+                    cmd.arg("x")
+                        .arg("-so")
+                        .arg(format!("-p{pw}"))
+                        .arg("--")
+                        .arg(archive)
+                        .arg(&target);
+                    let out = cmd
+                        .output()
+                        .map_err(|e| format!("7z preview failed: {e}"))?;
+                    if !out.status.success() {
+                        return Err("Incorrect password or 7z preview failed".into());
+                    }
+                    buf = out.stdout;
+                    buf.truncate(limits.max_preview_bytes);
+                } else if let Some(ref unzip) = caps.unzip {
+                    let out = Command::new(unzip)
+                        .arg("-p")
+                        .arg("-P")
+                        .arg(pw)
+                        .arg("--")
+                        .arg(archive)
+                        .arg(&target)
+                        .output()
+                        .map_err(|e| format!("unzip preview failed: {e}"))?;
+                    if !out.status.success() {
+                        return Err("Incorrect password or unzip preview failed".into());
+                    }
+                    buf = out.stdout;
+                    buf.truncate(limits.max_preview_bytes);
+                } else {
+                    return Err("Encrypted ZIP preview requires 7z or unzip".into());
+                }
+            } else {
+                for i in 0..z.len() {
+                    let e = z.by_index(i).map_err(|err| format!("zip entry: {err}"))?;
+                    if normalize_inner_path(e.name()) == target {
+                        e.take(limits.max_preview_bytes as u64)
+                            .read_to_end(&mut buf)
+                            .map_err(|err| format!("read zip entry: {err}"))?;
+                        break;
+                    }
                 }
             }
         }
@@ -894,15 +1131,74 @@ pub fn preview_archive_entry(
                 .read_to_end(&mut buf)
                 .map_err(|e| format!("read gzip: {e}"))?;
         }
+        ArchiveFormat::Bzip2 | ArchiveFormat::Xz | ArchiveFormat::Zstd | ArchiveFormat::Lzma => {
+            let bin = match fmt {
+                ArchiveFormat::Bzip2 => caps.bzip2.as_ref(),
+                ArchiveFormat::Xz => caps.xz.as_ref(),
+                ArchiveFormat::Zstd => caps.zstd.as_ref(),
+                ArchiveFormat::Lzma => caps.lzma.as_ref(),
+                _ => None,
+            }
+            .ok_or_else(|| format!("Preview unavailable for {}", fmt.label()))?;
+            let mut child = Command::new(bin)
+                .arg("-dc")
+                .arg("--")
+                .arg(archive)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| format!("preview spawn failed: {e}"))?;
+            if let Some(stdout) = child.stdout.take() {
+                let _ = stdout
+                    .take(limits.max_preview_bytes as u64)
+                    .read_to_end(&mut buf);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        ArchiveFormat::TarBz2
+        | ArchiveFormat::TarXz
+        | ArchiveFormat::TarZst
+        | ArchiveFormat::TarLzma => {
+            let tar_bin = caps
+                .tar
+                .as_ref()
+                .ok_or_else(|| format!("Preview unavailable for {}", fmt.label()))?;
+            let entries = list_via_tar(tar_bin, archive, limits)?;
+            let found = entries
+                .iter()
+                .find(|e| normalize_inner_path(&e.path) == target)
+                .ok_or("Archive entry not found")?;
+            if found.is_dir {
+                return Err("Cannot preview a directory".into());
+            }
+            let mut child = Command::new(tar_bin)
+                .arg("-xOf")
+                .arg(archive)
+                .arg("--")
+                .arg(&target)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|e| format!("tar preview spawn failed: {e}"))?;
+            if let Some(stdout) = child.stdout.take() {
+                let _ = stdout
+                    .take(limits.max_preview_bytes as u64)
+                    .read_to_end(&mut buf);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         ArchiveFormat::SevenZip | ArchiveFormat::Rar | ArchiveFormat::Iso => {
             if let Some(ref sz) = caps.seven_zip {
                 let mut cmd = Command::new(sz);
-                cmd.arg("x").arg("-so").arg(archive).arg(&target);
+                cmd.arg("x").arg("-so");
                 if let Some(pw) = password {
                     cmd.arg(format!("-p{pw}"));
                 } else {
                     cmd.arg("-p");
                 }
+                cmd.arg("--").arg(archive).arg(&target);
                 let out = cmd
                     .output()
                     .map_err(|e| format!("7z preview failed: {e}"))?;
@@ -914,11 +1210,27 @@ pub fn preview_archive_entry(
                 }
                 buf = out.stdout;
                 buf.truncate(limits.max_preview_bytes);
+            } else if let (ArchiveFormat::Rar, Some(ref unrar)) = (fmt, &caps.unrar) {
+                let mut cmd = Command::new(unrar);
+                cmd.arg("p").arg("-inul");
+                if let Some(pw) = password {
+                    cmd.arg(format!("-p{pw}"));
+                } else {
+                    cmd.arg("-p-");
+                }
+                cmd.arg("--").arg(archive).arg(&target);
+                let out = cmd
+                    .output()
+                    .map_err(|e| format!("unrar preview failed: {e}"))?;
+                if !out.status.success() {
+                    return Err("unrar preview failed or password required".into());
+                }
+                buf = out.stdout;
+                buf.truncate(limits.max_preview_bytes);
             } else {
                 return Err(format!("Preview unavailable for {}", fmt.label()));
             }
         }
-        _ => return Err(format!("Preview unavailable for {}", fmt.label())),
     }
     if buf.is_empty() || buf.contains(&0) {
         return Err("Binary or empty archive member (no text preview)".into());
@@ -1018,7 +1330,7 @@ fn list_via_tar(
     limits: ArchiveSecurityLimits,
 ) -> Result<Vec<ArchiveEntry>, String> {
     let out = Command::new(bin)
-        .arg("-tf")
+        .arg("-tvf")
         .arg(archive)
         .output()
         .map_err(|e| format!("tar list failed: {e}"))?;
@@ -1029,8 +1341,9 @@ fn list_via_tar(
         ));
     }
     let mut entries = Vec::new();
+    let mut total_size = 0u64;
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if line.is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
         if entries.len() >= limits.max_entries {
@@ -1039,13 +1352,53 @@ fn list_via_tar(
                 limits.max_entries
             ));
         }
-        if !is_safe_archive_entry(line) {
-            return Err(format!("Refusing unsafe archive member: {line}"));
+        let type_ch = line.chars().next().unwrap_or('-');
+        if matches!(type_ch, 'l' | 'h' | 'b' | 'c' | 'p' | 's') {
+            return Err(
+                "Refusing symlink, hardlink, or special device member in tar archive".into(),
+            );
+        }
+        let cols: Vec<&str> = line.split_whitespace().take(6).collect();
+        let (size_bytes, raw_name) = if cols.len() >= 6 {
+            let sz = cols[2].parse::<u64>().unwrap_or(0);
+            let name_part = line
+                .split_once(cols[4])
+                .map(|(_, rest)| rest.trim_start())
+                .unwrap_or(cols[5]);
+            (sz, name_part)
+        } else {
+            (0, line.trim())
+        };
+        let path_part = raw_name.split(" -> ").next().unwrap_or(raw_name).trim();
+        let path_part = path_part
+            .split(" link to ")
+            .next()
+            .unwrap_or(path_part)
+            .trim();
+        if path_part.is_empty() {
+            continue;
+        }
+        if !is_safe_archive_entry(path_part) {
+            return Err(format!("Refusing unsafe archive member: {path_part}"));
+        }
+        let clean = normalize_inner_path(path_part);
+        check_depth(&clean, &limits)?;
+        if size_bytes > limits.max_entry_bytes {
+            return Err(format!(
+                "Archive member exceeds maximum allowed file size ({} bytes)",
+                limits.max_entry_bytes
+            ));
+        }
+        total_size = total_size
+            .checked_add(size_bytes)
+            .ok_or("Total archive size overflow")?;
+        if total_size > limits.max_total_bytes {
+            return Err("Archive exceeds total extracted size limit".into());
         }
         entries.push(ArchiveEntry {
-            path: normalize_inner_path(line),
-            is_dir: line.ends_with('/'),
-            size_bytes: 0,
+            path: clean,
+            is_dir: type_ch == 'd' || path_part.ends_with('/'),
+            size_bytes,
             compressed_bytes: 0,
             encrypted: false,
         });
@@ -1060,12 +1413,13 @@ fn list_via_7z(
     limits: ArchiveSecurityLimits,
 ) -> Result<Vec<ArchiveEntry>, String> {
     let mut cmd = Command::new(bin);
-    cmd.arg("l").arg("-slt").arg(archive);
+    cmd.arg("l").arg("-slt");
     if let Some(pw) = password {
         cmd.arg(format!("-p{pw}"));
     } else {
         cmd.arg("-p");
     }
+    cmd.arg("--").arg(archive);
     let out = cmd.output().map_err(|e| format!("7z list failed: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1080,6 +1434,7 @@ fn list_via_7z(
     let mut cur_size = 0u64;
     let mut cur_packed = 0u64;
     let mut cur_enc = false;
+    let mut cur_link = false;
     let text = String::from_utf8_lossy(&out.stdout);
     let mut in_entries = false;
     let flush = |entries: &mut Vec<ArchiveEntry>,
@@ -1087,12 +1442,18 @@ fn list_via_7z(
                  cur_dir: &mut bool,
                  cur_size: &mut u64,
                  cur_packed: &mut u64,
-                 cur_enc: &mut bool|
+                 cur_enc: &mut bool,
+                 cur_link: &mut bool|
      -> Result<(), String> {
         if let Some(p) = cur_path.take() {
+            if *cur_link {
+                return Err(format!("Refusing symlink archive member: {p}"));
+            }
             if !is_safe_archive_entry(&p) {
                 return Err(format!("Refusing unsafe archive member: {p}"));
             }
+            let clean = normalize_inner_path(&p);
+            check_depth(&clean, &limits)?;
             if entries.len() >= limits.max_entries {
                 return Err(format!(
                     "Archive exceeds maximum entry count ({})",
@@ -1100,7 +1461,7 @@ fn list_via_7z(
                 ));
             }
             entries.push(ArchiveEntry {
-                path: normalize_inner_path(&p),
+                path: clean,
                 is_dir: *cur_dir,
                 size_bytes: *cur_size,
                 compressed_bytes: *cur_packed,
@@ -1110,6 +1471,7 @@ fn list_via_7z(
             *cur_size = 0;
             *cur_packed = 0;
             *cur_enc = false;
+            *cur_link = false;
         }
         Ok(())
     };
@@ -1129,6 +1491,7 @@ fn list_via_7z(
                 &mut cur_size,
                 &mut cur_packed,
                 &mut cur_enc,
+                &mut cur_link,
             )?;
             continue;
         }
@@ -1139,6 +1502,17 @@ fn list_via_7z(
         } else if let Some(v) = line.strip_prefix("Attributes = ") {
             if v.starts_with('D') {
                 cur_dir = true;
+            }
+            if v.contains('l') {
+                cur_link = true;
+            }
+        } else if let Some(v) = line.strip_prefix("Mode = ") {
+            if v.trim_start().starts_with('l') {
+                cur_link = true;
+            }
+        } else if let Some(v) = line.strip_prefix("Symbolic Link = ") {
+            if !v.trim().is_empty() {
+                cur_link = true;
             }
         } else if let Some(v) = line.strip_prefix("Size = ") {
             cur_size = v.trim().parse().unwrap_or(0);
@@ -1155,6 +1529,7 @@ fn list_via_7z(
         &mut cur_size,
         &mut cur_packed,
         &mut cur_enc,
+        &mut cur_link,
     )?;
     Ok(entries)
 }
@@ -1316,17 +1691,28 @@ pub fn extract_archive(
         .canonicalize()
         .map_err(|e| format!("Canonicalize extraction directory: {e}"))?;
 
+    let dest_fd =
+        DirFd::open_root(&dest_canon).map_err(|e| format!("Open extraction root fd: {e}"))?;
+
     match fmt {
-        ArchiveFormat::Zip => extract_zip(archive, &dest_canon, opts, cancel, on_progress),
+        ArchiveFormat::Zip => extract_zip(
+            archive,
+            &dest_canon,
+            &dest_fd,
+            opts,
+            caps,
+            cancel,
+            on_progress,
+        ),
         ArchiveFormat::Tar => {
             let f = File::open(archive).map_err(|e| format!("open tar: {e}"))?;
-            extract_tar_reader(f, &dest_canon, opts, cancel, on_progress)
+            extract_tar_reader(f, &dest_fd, opts, cancel, on_progress)
         }
         ArchiveFormat::TarGz => {
             let f = File::open(archive).map_err(|e| format!("open tar.gz: {e}"))?;
             extract_tar_reader(
                 flate2::read::GzDecoder::new(f),
-                &dest_canon,
+                &dest_fd,
                 opts,
                 cancel,
                 on_progress,
@@ -1335,10 +1721,14 @@ pub fn extract_archive(
         ArchiveFormat::Gzip => {
             let f = File::open(archive).map_err(|e| format!("open gzip: {e}"))?;
             let out_name = single_stream_output_name(archive);
-            let Some(out_path) = resolve_safe_dest(&dest_canon, &out_name, opts.conflict)? else {
+            let Some((parent_fd, fname)) =
+                open_safe_target(&dest_fd, &out_name, false, opts.conflict, &opts.limits)?
+            else {
                 return Ok(0);
             };
-            let mut out = File::create(&out_path).map_err(|e| format!("create output: {e}"))?;
+            let mut out = parent_fd
+                .create_file_nofollow(&fname, opts.conflict == ConflictPolicy::Replace, 0o644)
+                .map_err(|e| format!("create output: {e}"))?;
             let mut total = 0u64;
             if let Err(e) = copy_bounded(
                 flate2::read::GzDecoder::new(f),
@@ -1349,10 +1739,10 @@ pub fn extract_archive(
                 cancel,
             ) {
                 drop(out);
-                let _ = fs::remove_file(&out_path);
+                let _ = parent_fd.unlink_nofollow(&fname);
                 return Err(e);
             }
-            on_progress(1, 1, &out_name);
+            on_progress(1, 1, &fname);
             Ok(1)
         }
         ArchiveFormat::TarBz2
@@ -1364,18 +1754,50 @@ pub fn extract_archive(
                 .as_ref()
                 .or(caps.bsdtar.as_ref())
                 .ok_or("tar backend missing")?;
-            extract_via_tar(bin, archive, &dest_canon, opts, cancel, on_progress)
+            extract_via_tar(
+                bin,
+                archive,
+                &dest_canon,
+                &dest_fd,
+                opts,
+                cancel,
+                on_progress,
+            )
         }
         ArchiveFormat::Bzip2 | ArchiveFormat::Xz | ArchiveFormat::Zstd | ArchiveFormat::Lzma => {
-            extract_single_stream_cli(fmt, archive, &dest_canon, opts, caps, cancel, on_progress)
+            extract_single_stream_cli(fmt, archive, &dest_fd, opts, caps, cancel, on_progress)
         }
         ArchiveFormat::SevenZip | ArchiveFormat::Rar | ArchiveFormat::Iso => {
             if let Some(ref sz) = caps.seven_zip {
-                extract_via_7z(sz, archive, &dest_canon, opts, cancel, on_progress)
+                extract_via_7z(
+                    sz,
+                    archive,
+                    &dest_canon,
+                    &dest_fd,
+                    opts,
+                    cancel,
+                    on_progress,
+                )
             } else if let (ArchiveFormat::Rar, Some(ref unrar)) = (fmt, &caps.unrar) {
-                extract_via_unrar(unrar, archive, &dest_canon, opts, cancel, on_progress)
+                extract_via_unrar(
+                    unrar,
+                    archive,
+                    &dest_canon,
+                    &dest_fd,
+                    opts,
+                    cancel,
+                    on_progress,
+                )
             } else if let Some(ref bsdtar) = caps.bsdtar {
-                extract_via_tar(bsdtar, archive, &dest_canon, opts, cancel, on_progress)
+                extract_via_tar(
+                    bsdtar,
+                    archive,
+                    &dest_canon,
+                    &dest_fd,
+                    opts,
+                    cancel,
+                    on_progress,
+                )
             } else {
                 Err(format!(
                     "No extraction backend installed for {}",
@@ -1386,10 +1808,56 @@ pub fn extract_archive(
     }
 }
 
+fn extract_via_unzip(
+    bin: &Path,
+    archive: &Path,
+    dest_canon: &Path,
+    dest_fd: &DirFd,
+    opts: &ExtractOptions,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<usize, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Extraction cancelled".into());
+    }
+    let stage = create_staging_dir(dest_canon)?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("-o");
+    if let Some(ref pw) = opts.password {
+        cmd.arg("-P").arg(pw.as_str());
+    }
+    cmd.arg("--").arg(archive);
+    if let Some(ref sel) = opts.selected {
+        for s in sel {
+            cmd.arg(normalize_inner_path(s));
+        }
+    }
+    cmd.arg("-d").arg(&stage.0);
+    let mut child = cmd
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("unzip extract failed: {e}"))?;
+    let status = wait_child_cancellable(&mut child, cancel, "unzip")?;
+    if !status.success() {
+        let mut err_s = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_s);
+        }
+        if err_s.to_ascii_lowercase().contains("password") {
+            return Err("Incorrect archive password".into());
+        }
+        return Err(format!("unzip extract failed: {}", err_s.trim()));
+    }
+    commit_staged_tree(&stage.0, dest_fd, opts, cancel, on_progress)
+}
+
 fn extract_zip(
     archive: &Path,
     dest_canon: &Path,
+    dest_fd: &DirFd,
     opts: &ExtractOptions,
+    caps: &BackendCapabilities,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Result<usize, String> {
@@ -1401,6 +1869,38 @@ fn extract_zip(
             opts.limits.max_entries
         ));
     }
+    let mut has_encrypted = false;
+    for i in 0..z.len() {
+        let raw = z.by_index_raw(i).map_err(|e| format!("zip entry: {e}"))?;
+        if !entry_selected(raw.name(), opts.selected.as_deref()) {
+            continue;
+        }
+        if raw.encrypted() {
+            has_encrypted = true;
+            break;
+        }
+    }
+    if has_encrypted {
+        if opts.password.as_ref().is_none_or(SecretString::is_empty) {
+            return Err("Password required to extract encrypted ZIP archive".into());
+        }
+        if let Some(ref sz) = caps.seven_zip {
+            return extract_via_7z(sz, archive, dest_canon, dest_fd, opts, cancel, on_progress);
+        }
+        if let Some(ref unzip) = caps.unzip {
+            return extract_via_unzip(
+                unzip,
+                archive,
+                dest_canon,
+                dest_fd,
+                opts,
+                cancel,
+                on_progress,
+            );
+        }
+        return Err("Encrypted ZIP archive: install 7z or unzip to extract with password".into());
+    }
+
     let total_entries = z.len();
     let mut total_bytes = 0u64;
     let mut extracted = 0usize;
@@ -1413,28 +1913,23 @@ fn extract_zip(
         if !entry_selected(&name, opts.selected.as_deref()) {
             continue;
         }
-        if entry.encrypted() {
-            return Err(
-                "Encrypted ZIP archive: install 7z or unzip to extract with password".into(),
-            );
-        }
         if let Some(mode) = entry.unix_mode() {
             if (mode & 0o170000) == 0o120000 {
                 return Err(format!("Refusing symlink zip member: {name}"));
             }
         }
-        check_ratio(entry.compressed_size(), entry.size(), &opts.limits)?;
-        let Some(out_path) = resolve_safe_dest(dest_canon, &name, opts.conflict)? else {
+        let compressed_sz = entry.compressed_size();
+        check_ratio(compressed_sz, entry.size(), &opts.limits)?;
+        let Some((parent_fd, fname)) =
+            open_safe_target(dest_fd, &name, entry.is_dir(), opts.conflict, &opts.limits)?
+        else {
             continue;
         };
-        if entry.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|e| format!("mkdir zip dir: {e}"))?;
-        } else {
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("mkdir zip parent: {e}"))?;
-            }
-            let mut out = File::create(&out_path).map_err(|e| format!("create zip out: {e}"))?;
-            if let Err(e) = copy_bounded(
+        if !entry.is_dir() {
+            let mut out = parent_fd
+                .create_file_nofollow(&fname, opts.conflict == ConflictPolicy::Replace, 0o644)
+                .map_err(|e| format!("create zip out: {e}"))?;
+            let written = match copy_bounded(
                 &mut entry,
                 &mut out,
                 opts.limits.max_entry_bytes,
@@ -1442,8 +1937,16 @@ fn extract_zip(
                 opts.limits.max_total_bytes,
                 cancel,
             ) {
+                Ok(w) => w,
+                Err(e) => {
+                    drop(out);
+                    let _ = parent_fd.unlink_nofollow(&fname);
+                    return Err(e);
+                }
+            };
+            if let Err(e) = check_ratio(compressed_sz, written, &opts.limits) {
                 drop(out);
-                let _ = fs::remove_file(&out_path);
+                let _ = parent_fd.unlink_nofollow(&fname);
                 return Err(e);
             }
         }
@@ -1455,7 +1958,7 @@ fn extract_zip(
 
 fn extract_tar_reader<R: Read>(
     reader: R,
-    dest_canon: &Path,
+    dest_fd: &DirFd,
     opts: &ExtractOptions,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
@@ -1483,6 +1986,9 @@ fn extract_tar_reader<R: Read>(
         if etype.is_symlink() || etype.is_hard_link() {
             return Err("Refusing symlink or hardlink archive member".into());
         }
+        if !etype.is_dir() && !etype.is_file() {
+            return Err("Refusing special device or FIFO archive member".into());
+        }
         let rel = entry
             .path()
             .map_err(|e| format!("bad tar path: {e}"))?
@@ -1492,16 +1998,15 @@ fn extract_tar_reader<R: Read>(
             continue;
         }
         check_ratio(entry.size(), entry.size(), &opts.limits)?;
-        let Some(out_path) = resolve_safe_dest(dest_canon, &rel, opts.conflict)? else {
+        let Some((parent_fd, fname)) =
+            open_safe_target(dest_fd, &rel, etype.is_dir(), opts.conflict, &opts.limits)?
+        else {
             continue;
         };
-        if etype.is_dir() {
-            fs::create_dir_all(&out_path).map_err(|e| format!("mkdir tar dir: {e}"))?;
-        } else {
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("mkdir tar parent: {e}"))?;
-            }
-            let mut out = File::create(&out_path).map_err(|e| format!("create tar out: {e}"))?;
+        if !etype.is_dir() {
+            let mut out = parent_fd
+                .create_file_nofollow(&fname, opts.conflict == ConflictPolicy::Replace, 0o644)
+                .map_err(|e| format!("create tar out: {e}"))?;
             if let Err(e) = copy_bounded(
                 &mut entry,
                 &mut out,
@@ -1511,7 +2016,7 @@ fn extract_tar_reader<R: Read>(
                 cancel,
             ) {
                 drop(out);
-                let _ = fs::remove_file(&out_path);
+                let _ = parent_fd.unlink_nofollow(&fname);
                 return Err(e);
             }
         }
@@ -1525,6 +2030,7 @@ fn extract_via_tar(
     bin: &Path,
     archive: &Path,
     dest_canon: &Path,
+    dest_fd: &DirFd,
     opts: &ExtractOptions,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
@@ -1540,31 +2046,40 @@ fn extract_via_tar(
     if chosen.is_empty() {
         return Ok(0);
     }
+    let stage = create_staging_dir(dest_canon)?;
     let mut cmd = Command::new(bin);
-    cmd.arg("-xf").arg(archive).arg("-C").arg(dest_canon);
+    cmd.arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(&stage.0)
+        .arg("--no-same-owner")
+        .arg("--no-same-permissions");
     if opts.selected.is_some() {
         cmd.arg("--");
         for e in &chosen {
             cmd.arg(&e.path);
         }
     }
-    let out = cmd
-        .output()
+    let mut child = cmd
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("tar extract failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "tar extract failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+    let status = wait_child_cancellable(&mut child, cancel, "tar")?;
+    if !status.success() {
+        let mut err_s = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_s);
+        }
+        return Err(format!("tar extract failed: {}", err_s.trim()));
     }
-    on_progress(chosen.len(), entries.len(), "done");
-    Ok(chosen.len())
+    commit_staged_tree(&stage.0, dest_fd, opts, cancel, on_progress)
 }
 
 fn extract_single_stream_cli(
     fmt: ArchiveFormat,
     archive: &Path,
-    dest_canon: &Path,
+    dest_fd: &DirFd,
     opts: &ExtractOptions,
     caps: &BackendCapabilities,
     cancel: &AtomicBool,
@@ -1582,7 +2097,9 @@ fn extract_single_stream_cli(
     }
     .ok_or_else(|| format!("Backend missing for {}", fmt.label()))?;
     let out_name = single_stream_output_name(archive);
-    let Some(out_path) = resolve_safe_dest(dest_canon, &out_name, opts.conflict)? else {
+    let Some((parent_fd, fname)) =
+        open_safe_target(dest_fd, &out_name, false, opts.conflict, &opts.limits)?
+    else {
         return Ok(0);
     };
     let mut child = Command::new(bin)
@@ -1594,7 +2111,9 @@ fn extract_single_stream_cli(
         .spawn()
         .map_err(|e| format!("{} decompress failed: {e}", fmt.label()))?;
     let stdout = child.stdout.take().ok_or("missing stdout pipe")?;
-    let mut out = File::create(&out_path).map_err(|e| format!("create output: {e}"))?;
+    let mut out = parent_fd
+        .create_file_nofollow(&fname, opts.conflict == ConflictPolicy::Replace, 0o644)
+        .map_err(|e| format!("create output: {e}"))?;
     let mut total = 0u64;
     let res = copy_bounded(
         stdout,
@@ -1608,15 +2127,15 @@ fn extract_single_stream_cli(
         let _ = child.kill();
         let _ = child.wait();
         drop(out);
-        let _ = fs::remove_file(&out_path);
+        let _ = parent_fd.unlink_nofollow(&fname);
         return Err(e);
     }
     let status = child.wait().map_err(|e| format!("wait failed: {e}"))?;
     if !status.success() {
-        let _ = fs::remove_file(&out_path);
+        let _ = parent_fd.unlink_nofollow(&fname);
         return Err(format!("{} decompression failed ({status})", fmt.label()));
     }
-    on_progress(1, 1, &out_name);
+    on_progress(1, 1, &fname);
     Ok(1)
 }
 
@@ -1624,6 +2143,7 @@ fn extract_via_7z(
     bin: &Path,
     archive: &Path,
     dest_canon: &Path,
+    dest_fd: &DirFd,
     opts: &ExtractOptions,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
@@ -1631,8 +2151,8 @@ fn extract_via_7z(
     if cancel.load(Ordering::Acquire) {
         return Err("Extraction cancelled".into());
     }
-    let (_, entries) =
-        list_via_7z(bin, archive, opts.password.as_deref(), opts.limits).map(|e| ((), e))?;
+    let pw_str = opts.password.as_ref().map(SecretString::as_str);
+    let entries = list_via_7z(bin, archive, pw_str, opts.limits)?;
     let mut total_size = 0u64;
     for e in &entries {
         check_ratio(e.compressed_bytes, e.size_bytes, &opts.limits)?;
@@ -1641,49 +2161,46 @@ fn extract_via_7z(
             return Err("Archive exceeds total extracted size limit".into());
         }
     }
+    let stage = create_staging_dir(dest_canon)?;
     let mut cmd = Command::new(bin);
     cmd.arg("x").arg("-y");
-    if let Some(ref pw) = opts.password {
+    if let Some(pw) = pw_str {
         cmd.arg(format!("-p{pw}"));
     } else {
         cmd.arg("-p");
     }
-    match opts.conflict {
-        ConflictPolicy::Replace => {
-            cmd.arg("-aoa");
-        }
-        ConflictPolicy::Skip => {
-            cmd.arg("-aos");
-        }
-        ConflictPolicy::KeepBoth => {
-            cmd.arg("-aou");
-        }
-    }
-    cmd.arg(format!("-o{}", dest_canon.display())).arg(archive);
+    cmd.arg(format!("-o{}", stage.0.display()))
+        .arg("--")
+        .arg(archive);
     if let Some(ref sel) = opts.selected {
-        cmd.arg("--");
         for s in sel {
             cmd.arg(normalize_inner_path(s));
         }
     }
-    let out = cmd
-        .output()
+    let mut child = cmd
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("7z extract failed: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.to_ascii_lowercase().contains("wrong password") {
+    let status = wait_child_cancellable(&mut child, cancel, "7z")?;
+    if !status.success() {
+        let mut err_s = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_s);
+        }
+        if err_s.to_ascii_lowercase().contains("wrong password") {
             return Err("Incorrect archive password".into());
         }
-        return Err(format!("7z extract failed: {}", stderr.trim()));
+        return Err(format!("7z extract failed: {}", err_s.trim()));
     }
-    on_progress(entries.len(), entries.len(), "done");
-    Ok(entries.len())
+    commit_staged_tree(&stage.0, dest_fd, opts, cancel, on_progress)
 }
 
 fn extract_via_unrar(
     bin: &Path,
     archive: &Path,
     dest_canon: &Path,
+    dest_fd: &DirFd,
     opts: &ExtractOptions,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
@@ -1691,21 +2208,12 @@ fn extract_via_unrar(
     if cancel.load(Ordering::Acquire) {
         return Err("Extraction cancelled".into());
     }
-    let entries = list_via_unrar(bin, archive, opts.password.as_deref(), opts.limits)?;
+    let pw_str = opts.password.as_ref().map(SecretString::as_str);
+    let _ = list_via_unrar(bin, archive, pw_str, opts.limits)?;
+    let stage = create_staging_dir(dest_canon)?;
     let mut cmd = Command::new(bin);
     cmd.arg("x").arg("-y");
-    match opts.conflict {
-        ConflictPolicy::Replace => {
-            cmd.arg("-o+");
-        }
-        ConflictPolicy::Skip => {
-            cmd.arg("-o-");
-        }
-        ConflictPolicy::KeepBoth => {
-            cmd.arg("-or");
-        }
-    }
-    if let Some(ref pw) = opts.password {
+    if let Some(pw) = pw_str {
         cmd.arg(format!("-p{pw}"));
     } else {
         cmd.arg("-p-");
@@ -1716,18 +2224,21 @@ fn extract_via_unrar(
             cmd.arg(normalize_inner_path(s));
         }
     }
-    cmd.arg(dest_canon);
-    let out = cmd
-        .output()
+    cmd.arg(&stage.0);
+    let mut child = cmd
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("unrar extract failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "unrar failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+    let status = wait_child_cancellable(&mut child, cancel, "unrar")?;
+    if !status.success() {
+        let mut err_s = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_s);
+        }
+        return Err(format!("unrar failed: {}", err_s.trim()));
     }
-    on_progress(entries.len(), entries.len(), "done");
-    Ok(entries.len())
+    commit_staged_tree(&stage.0, dest_fd, opts, cancel, on_progress)
 }
 
 /// Compresses one or more real filesystem paths into `opts.output_path`.
@@ -1763,9 +2274,20 @@ pub fn compress_to_archive(
     {
         fs::create_dir_all(parent).map_err(|e| format!("create output dir: {e}"))?;
     }
+    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        ".{}.dl_part_{}_{seq}",
+        opts.output_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("archive"),
+        std::process::id()
+    );
     let tmp_path = opts
         .output_path
-        .with_extension(format!("dl_part_{}", std::process::id()));
+        .parent()
+        .map(|p| p.join(&tmp_name))
+        .unwrap_or_else(|| PathBuf::from(&tmp_name));
     let res = match opts.format {
         ArchiveFormat::Zip if opts.password.is_some() => {
             let sz = caps
@@ -1789,9 +2311,15 @@ pub fn compress_to_archive(
         ArchiveFormat::TarBz2
         | ArchiveFormat::TarXz
         | ArchiveFormat::TarZst
-        | ArchiveFormat::TarLzma => {
-            compress_via_tar(opts.format, sources, &tmp_path, caps, cancel, on_progress)
-        }
+        | ArchiveFormat::TarLzma => compress_via_tar(
+            opts.format,
+            sources,
+            &tmp_path,
+            opts.level,
+            caps,
+            cancel,
+            on_progress,
+        ),
         ArchiveFormat::Bzip2 | ArchiveFormat::Xz | ArchiveFormat::Zstd | ArchiveFormat::Lzma => {
             compress_single_cli(
                 opts.format,
@@ -1903,6 +2431,57 @@ fn compress_zip(
     Ok(count)
 }
 
+fn append_tar_sources_nofollow<W: Write>(
+    builder: &mut tar::Builder<W>,
+    sources: &[PathBuf],
+    cancel: &AtomicBool,
+    count: &mut usize,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<(), String> {
+    builder.follow_symlinks(false);
+    fn add_rec<W: Write>(
+        builder: &mut tar::Builder<W>,
+        base: &Path,
+        cur: &Path,
+        cancel: &AtomicBool,
+        count: &mut usize,
+        on_progress: &mut dyn FnMut(usize, usize, &str),
+    ) -> Result<(), String> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Compression cancelled".into());
+        }
+        let meta = fs::symlink_metadata(cur).map_err(|e| format!("stat: {e}"))?;
+        if meta.file_type().is_symlink() {
+            return Ok(());
+        }
+        let rel = cur.strip_prefix(base).unwrap_or(cur);
+        if meta.is_dir() {
+            builder
+                .append_dir(rel, cur)
+                .map_err(|e| format!("archive dir: {e}"))?;
+            *count += 1;
+            for e in fs::read_dir(cur)
+                .map_err(|e| format!("readdir: {e}"))?
+                .flatten()
+            {
+                add_rec(builder, base, &e.path(), cancel, count, on_progress)?;
+            }
+        } else if meta.is_file() {
+            builder
+                .append_path_with_name(cur, rel)
+                .map_err(|e| format!("archive file: {e}"))?;
+            *count += 1;
+            on_progress(*count, 0, &rel.to_string_lossy());
+        }
+        Ok(())
+    }
+    for src in sources {
+        let base = src.parent().unwrap_or(src);
+        add_rec(builder, base, src, cancel, count, on_progress)?;
+    }
+    Ok(())
+}
+
 fn compress_tar(
     sources: &[PathBuf],
     out_path: &Path,
@@ -1912,44 +2491,18 @@ fn compress_tar(
 ) -> Result<usize, String> {
     let file = File::create(out_path).map_err(|e| format!("create archive: {e}"))?;
     let mut count = 0usize;
-    fn append_sources<W: Write>(
-        builder: &mut tar::Builder<W>,
-        sources: &[PathBuf],
-        cancel: &AtomicBool,
-        count: &mut usize,
-        on_progress: &mut dyn FnMut(usize, usize, &str),
-    ) -> Result<(), String> {
-        for src in sources {
-            if cancel.load(Ordering::Acquire) {
-                return Err("Compression cancelled".into());
-            }
-            let root_name = src.file_name().ok_or("source has no filename")?;
-            if src.is_dir() {
-                builder
-                    .append_dir_all(root_name, src)
-                    .map_err(|e| format!("archive dir: {e}"))?;
-            } else {
-                builder
-                    .append_path_with_name(src, root_name)
-                    .map_err(|e| format!("archive file: {e}"))?;
-            }
-            *count += 1;
-            on_progress(*count, sources.len(), &root_name.to_string_lossy());
-        }
-        Ok(())
-    }
     if let Some(level) = gzip_level {
         let enc =
             flate2::write::GzEncoder::new(file, flate2::Compression::new(u32::from(level.min(9))));
         let mut builder = tar::Builder::new(enc);
-        append_sources(&mut builder, sources, cancel, &mut count, on_progress)?;
+        append_tar_sources_nofollow(&mut builder, sources, cancel, &mut count, on_progress)?;
         let enc = builder
             .into_inner()
             .map_err(|e| format!("finish tar: {e}"))?;
         enc.finish().map_err(|e| format!("finish gzip: {e}"))?;
     } else {
         let mut builder = tar::Builder::new(file);
-        append_sources(&mut builder, sources, cancel, &mut count, on_progress)?;
+        append_tar_sources_nofollow(&mut builder, sources, cancel, &mut count, on_progress)?;
         builder.finish().map_err(|e| format!("finish tar: {e}"))?;
     }
     Ok(count)
@@ -1982,6 +2535,7 @@ fn compress_via_tar(
     fmt: ArchiveFormat,
     sources: &[PathBuf],
     out_path: &Path,
+    level: u8,
     caps: &BackendCapabilities,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
@@ -1989,32 +2543,45 @@ fn compress_via_tar(
     if cancel.load(Ordering::Acquire) {
         return Err("Compression cancelled".into());
     }
-    let tar_bin = caps.tar.as_ref().ok_or("tar binary unavailable")?;
-    let comp_flag = match fmt {
-        ArchiveFormat::TarBz2 => "-j",
-        ArchiveFormat::TarXz => "-J",
-        ArchiveFormat::TarZst => "--zstd",
-        ArchiveFormat::TarLzma => "--lzma",
-        _ => return Err("Unsupported tar variant".into()),
+    let comp_bin = match fmt {
+        ArchiveFormat::TarBz2 => caps.bzip2.as_ref(),
+        ArchiveFormat::TarXz => caps.xz.as_ref(),
+        ArchiveFormat::TarZst => caps.zstd.as_ref(),
+        ArchiveFormat::TarLzma => caps.lzma.as_ref(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("Backend missing for {}", fmt.label()))?;
+    let out_file = File::create(out_path).map_err(|e| format!("create archive: {e}"))?;
+    let mut child = Command::new(comp_bin)
+        .arg(format!("-{}", level.clamp(1, 9)))
+        .arg("-c")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::from(out_file))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{} create failed: {e}", fmt.label()))?;
+    let mut count = 0usize;
+    let tar_res = {
+        let stdin = child.stdin.take().ok_or("missing compressor stdin")?;
+        let mut builder = tar::Builder::new(stdin);
+        let r = append_tar_sources_nofollow(&mut builder, sources, cancel, &mut count, on_progress);
+        let f = builder.finish().map_err(|e| format!("finish tar: {e}"));
+        r.and(f)
     };
-    let mut cmd = Command::new(tar_bin);
-    cmd.arg(comp_flag).arg("-cf").arg(out_path);
-    for src in sources {
-        if let (Some(parent), Some(name)) = (src.parent(), src.file_name()) {
-            cmd.arg("-C").arg(parent).arg(name);
+    if let Err(e) = tar_res {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    let status = wait_child_cancellable(&mut child, cancel, fmt.label())?;
+    if !status.success() {
+        let mut err_s = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_s);
         }
+        return Err(format!("{} create failed: {}", fmt.label(), err_s.trim()));
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("tar create failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "tar create failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    on_progress(sources.len(), sources.len(), fmt.label());
-    Ok(sources.len())
+    Ok(count)
 }
 
 fn compress_single_cli(
@@ -2043,20 +2610,24 @@ fn compress_single_cli(
         _ => None,
     }
     .ok_or_else(|| format!("Backend missing for {}", fmt.label()))?;
-    let mut cmd = Command::new(bin);
-    cmd.arg(format!("-{}", level.clamp(1, 9)))
+    let out_file = File::create(out_path).map_err(|e| format!("create compressed file: {e}"))?;
+    let mut child = Command::new(bin)
+        .arg(format!("-{}", level.clamp(1, 9)))
         .arg("-c")
         .arg("--")
-        .arg(src);
-    let out = cmd.output().map_err(|e| format!("compress failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "{} compress failed: {}",
-            fmt.label(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        .arg(src)
+        .stdout(std::process::Stdio::from(out_file))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("compress failed: {e}"))?;
+    let status = wait_child_cancellable(&mut child, cancel, fmt.label())?;
+    if !status.success() {
+        let mut err_s = String::new();
+        if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_s);
+        }
+        return Err(format!("{} compress failed: {}", fmt.label(), err_s.trim()));
     }
-    fs::write(out_path, &out.stdout).map_err(|e| format!("write compressed file: {e}"))?;
     on_progress(1, 1, fmt.label());
     Ok(1)
 }
@@ -2085,7 +2656,7 @@ fn compress_via_7z(
         cmd.arg("-ms=on");
     }
     if let Some(ref pw) = opts.password {
-        cmd.arg(format!("-p{pw}"));
+        cmd.arg(format!("-p{}", pw.as_str()));
         if opts.format == ArchiveFormat::SevenZip {
             cmd.arg("-mhe=on");
         }
@@ -2124,7 +2695,7 @@ fn compress_via_rar(
         cmd.arg("-s");
     }
     if let Some(ref pw) = opts.password {
-        cmd.arg(format!("-hp{pw}"));
+        cmd.arg(format!("-hp{}", pw.as_str()));
     }
     cmd.arg("--").arg(out_path);
     for s in sources {

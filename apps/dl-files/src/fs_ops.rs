@@ -148,12 +148,20 @@ pub fn list_paths_as_entries(
 }
 
 pub fn read_text_preview(path: &Path) -> Option<String> {
+    read_text_preview_bounded(path, MAX_PREVIEW_BYTES, 6)
+}
+
+pub fn read_full_text_preview(path: &Path, max_bytes: usize, max_lines: usize) -> Option<String> {
+    read_text_preview_bounded(path, max_bytes.min(64 * 1024), max_lines.min(400))
+}
+
+fn read_text_preview_bounded(path: &Path, max_bytes: usize, max_lines: usize) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() || meta.len() == 0 {
         return None;
     }
     let mut file = fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; MAX_PREVIEW_BYTES];
+    let mut buf = vec![0u8; max_bytes];
     let n = file.read(&mut buf).ok()?;
     let slice = &buf[..n];
     if slice.contains(&0) {
@@ -162,7 +170,7 @@ pub fn read_text_preview(path: &Path) -> Option<String> {
     let text = String::from_utf8_lossy(slice);
     let compact: String = text
         .lines()
-        .take(6)
+        .take(max_lines)
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n");
@@ -242,17 +250,42 @@ pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     direct
 }
 
-fn validate_entry_name(name: &str) -> Result<&str, String> {
+pub fn validate_entry_name(name: &str) -> Result<&str, String> {
     let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.contains('/')
-        || trimmed.contains('\0')
-    {
-        return Err("Invalid file or folder name".into());
+    if trimmed.is_empty() {
+        return Err("Name cannot be empty".into());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("Name cannot be '.' or '..'".into());
+    }
+    if trimmed.contains('/') || trimmed.contains('\\') {
+        return Err("Name cannot contain path separators ('/' or '\\')".into());
+    }
+    if trimmed.contains('\0') || trimmed.chars().any(char::is_control) {
+        return Err("Name cannot contain control characters".into());
+    }
+    if trimmed.len() > 255 {
+        return Err("Name cannot exceed 255 bytes".into());
     }
     Ok(trimmed)
+}
+
+pub fn validate_new_entry_name(parent: &Path, name: &str) -> Result<String, String> {
+    let valid = validate_entry_name(name)?;
+    if fs::symlink_metadata(parent.join(valid)).is_ok() {
+        return Err(format!("'{valid}' already exists in this folder"));
+    }
+    Ok(valid.to_owned())
+}
+
+pub fn validate_rename_target(target: &Path, new_name: &str) -> Result<String, String> {
+    let valid = validate_entry_name(new_name)?;
+    let parent = target.parent().ok_or("Item has no parent directory")?;
+    let dst = parent.join(valid);
+    if dst != target && fs::symlink_metadata(&dst).is_ok() {
+        return Err(format!("'{valid}' already exists in this folder"));
+    }
+    Ok(valid.to_owned())
 }
 
 pub fn create_folder(parent: &Path, name: &str) -> Result<(PathBuf, UndoAction), String> {
@@ -371,11 +404,9 @@ pub fn copy_entry_progress(
         return Err(format!("Unsupported special file: {}", src.display()));
     }
     let mut reader = fs::File::open(src).map_err(|e| format!("open {}: {e}", src.display()))?;
-    let mut writer = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(dst)
+    // Unlink any existing symlink/file at dst and open with O_CREAT|O_EXCL|O_NOFOLLOW
+    // so Replace never follows an existing symlink target.
+    let mut writer = crate::safe_fs::create_file_nofollow_abs(dst, true, 0o644)
         .map_err(|e| format!("create {}: {e}", dst.display()))?;
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -412,8 +443,14 @@ pub fn copy_to_dir(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .ok_or("Source has no filename")?;
-    if src.is_dir() && dest_dir.starts_with(src) {
-        return Err("Cannot copy a folder into itself".into());
+    if src.is_dir() {
+        let src_c = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
+        let dst_c = dest_dir
+            .canonicalize()
+            .unwrap_or_else(|_| dest_dir.to_path_buf());
+        if dst_c.starts_with(&src_c) {
+            return Err("Cannot copy a folder into itself".into());
+        }
     }
     let direct = dest_dir.join(&name);
     let dst = if fs::symlink_metadata(&direct).is_ok() {
@@ -447,8 +484,14 @@ pub fn move_to_dir(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .ok_or("Source has no filename")?;
-    if src.is_dir() && dest_dir.starts_with(src) {
-        return Err("Cannot move a folder into itself".into());
+    if src.is_dir() {
+        let src_c = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
+        let dst_c = dest_dir
+            .canonicalize()
+            .unwrap_or_else(|_| dest_dir.to_path_buf());
+        if dst_c.starts_with(&src_c) {
+            return Err("Cannot move a folder into itself".into());
+        }
     }
     let direct = dest_dir.join(&name);
     if direct == src {
@@ -618,6 +661,13 @@ pub fn restore_from_trash(trashed_file: &Path, trash_root: &Path) -> Result<Path
         .find_map(|l| l.strip_prefix("Path="))
         .map(|v| decode_trash_path(v.trim()))
         .ok_or("Trash metadata missing original Path")?;
+    if !original.is_absolute()
+        || original
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Refusing unsafe original path in Trash metadata".into());
+    }
     let parent = original
         .parent()
         .ok_or("Original path has no parent directory")?;
@@ -690,7 +740,12 @@ pub fn apply_undo(action: UndoAction) -> Result<String, String> {
             if let Some(p) = original.parent() {
                 fs::create_dir_all(p).map_err(|e| format!("Undo mkdir failed: {e}"))?;
             }
-            fs::rename(&trashed_file, &original).map_err(|e| format!("Undo Trash failed: {e}"))?;
+            if fs::rename(&trashed_file, &original).is_err() {
+                let cancel = AtomicBool::new(false);
+                let mut done = 0u64;
+                copy_entry_progress(&trashed_file, &original, &cancel, &mut done, &mut |_, _| {})?;
+                remove_entry_permanent(&trashed_file)?;
+            }
             let _ = fs::remove_file(&info_file);
             Ok(format!(
                 "Restored {}",

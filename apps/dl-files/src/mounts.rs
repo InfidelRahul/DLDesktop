@@ -296,10 +296,14 @@ pub fn mount_disk_image(
         .output()
         .map_err(|e| format!("udisksctl loop-setup failed: {e}"))?;
     if !setup.status.success() {
-        return Err(format!(
-            "Mount authorization or loop setup failed: {}",
-            String::from_utf8_lossy(&setup.stderr).trim()
-        ));
+        let stderr = String::from_utf8_lossy(&setup.stderr).trim().to_owned();
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("not authorized") || lower.contains("polkit") || lower.contains("auth") {
+            return Err(format!(
+                "Mount authorization denied (check that a PolicyKit authentication agent is running): {stderr}"
+            ));
+        }
+        return Err(format!("Loop setup failed: {stderr}"));
     }
     let loop_dev = parse_loop_device_from_udisks(&String::from_utf8_lossy(&setup.stdout))
         .ok_or("udisksctl did not report a loop device path")?;
@@ -383,4 +387,60 @@ pub fn unmount_volume(
     }
     managed.retain(|m| m.mount_point != vol.mount_point && m.loop_device != vol.device);
     Ok(())
+}
+
+/// Attempts to release ONLY mounts recorded in `managed` (owned by this session)
+/// that are not currently active. Skips external mounts and ignores busy errors
+/// cleanly during application shutdown.
+pub fn cleanup_managed_mounts_with<F>(
+    managed: &mut Vec<ManagedMount>,
+    active_dir: Option<&Path>,
+    mut unmount_fn: F,
+) -> (usize, Vec<String>)
+where
+    F: FnMut(&ManagedMount) -> Result<(), String>,
+{
+    let mut released = 0usize;
+    let mut warnings = Vec::new();
+    let snapshot = managed.clone();
+    for m in &snapshot {
+        if let Some(cur) = active_dir {
+            if cur.starts_with(&m.mount_point) {
+                warnings.push(format!(
+                    "Kept {} mounted (in use by active view)",
+                    m.mount_point.display()
+                ));
+                continue;
+            }
+        }
+        match unmount_fn(m) {
+            Ok(()) => {
+                managed.retain(|x| x.loop_device != m.loop_device);
+                released += 1;
+            }
+            Err(e) => warnings.push(format!(
+                "Could not release {} on exit: {e}",
+                m.mount_point.display()
+            )),
+        }
+    }
+    (released, warnings)
+}
+
+pub fn cleanup_managed_mounts(
+    managed: &mut Vec<ManagedMount>,
+    active_dir: Option<&Path>,
+) -> (usize, Vec<String>) {
+    let volumes = list_mounted_volumes(managed);
+    cleanup_managed_mounts_with(managed, active_dir, |m| {
+        let Some(vol) = volumes
+            .iter()
+            .find(|v| v.device == m.loop_device && v.mount_point == m.mount_point)
+        else {
+            // Already unmounted externally; safe to forget.
+            return Ok(());
+        };
+        let mut scratch = Vec::new();
+        unmount_volume(vol, None, &mut scratch)
+    })
 }

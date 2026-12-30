@@ -4,10 +4,56 @@
 //! helpers for `dl-files`.
 
 use std::env;
+use std::fmt;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{compiler_fence, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// In-memory secret wrapper that redacts `Debug` output and zeroes its backing
+/// buffer on `Drop` or explicit `clear()` (zero external dependencies).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SecretString(String);
+
+impl SecretString {
+    pub fn new(raw: String) -> Self {
+        Self(raw)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        let bytes = unsafe { self.0.as_bytes_mut() };
+        for b in bytes.iter_mut() {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        compiler_fence(Ordering::SeqCst);
+        self.0.clear();
+    }
+}
+
+impl fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            f.write_str("Secret(\"\")")
+        } else {
+            f.write_str("Secret([redacted])")
+        }
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
@@ -535,14 +581,45 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// Resolves standard XDG user folders (`Documents`, `Downloads`, `Pictures`, etc.).
+/// Resolves standard XDG user folders (`Documents`, `Downloads`, `Pictures`, etc.),
+/// honoring `$XDG_CONFIG_HOME/user-dirs.dirs` when configured.
 pub fn xdg_user_dir(label: &str) -> PathBuf {
     let home = home_dir();
-    let candidate = home.join(label);
-    if candidate.is_dir() {
-        return candidate;
+    let cfg_path = env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("user-dirs.dirs");
+    let key = match label {
+        "Desktop" => "XDG_DESKTOP_DIR",
+        "Documents" => "XDG_DOCUMENTS_DIR",
+        "Downloads" => "XDG_DOWNLOAD_DIR",
+        "Music" => "XDG_MUSIC_DIR",
+        "Pictures" => "XDG_PICTURES_DIR",
+        "Videos" => "XDG_VIDEOS_DIR",
+        _ => "",
+    };
+    if !key.is_empty() {
+        if let Ok(raw) = fs::read_to_string(&cfg_path) {
+            for line in raw.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix(key).and_then(|s| s.strip_prefix('=')) {
+                    let val = rest.trim().trim_matches('"');
+                    let expanded = if let Some(sub) = val.strip_prefix("$HOME/") {
+                        home.join(sub)
+                    } else if val == "$HOME" {
+                        home.clone()
+                    } else {
+                        PathBuf::from(val)
+                    };
+                    if expanded.is_dir() {
+                        return expanded;
+                    }
+                }
+            }
+        }
     }
-    candidate
+    home.join(label)
 }
 
 pub fn sort_entries(entries: &mut [DirEntryItem], key: SortKey, order: SortOrder, group: GroupBy) {
