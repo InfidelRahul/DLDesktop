@@ -1,0 +1,1792 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! `SettingsRuntimeApp`: complete 16-category Horizon Luminous Glass DLKit
+//! System Settings application backed by `~/.config/dl/appearance.toml`,
+//! `$DL_DISPLAY_BRIDGE_DIR` (with 15s auto-revert), and real `ServiceRegistry`
+//! Linux integrations.
+
+use std::cell::RefCell;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use dl_core::{DisplayPreset, DisplayScaleOverride, DockPosition, UiStyle};
+use dl_kit::sdk::app::{
+    mount_root, AppContext, Application, CommandDescriptor, CommandId, DirtyFlags, MenuBarModel,
+    MenuModel, MenuNode, NodeId, Shortcut, UiNode, WindowId, WindowOptions,
+};
+use dl_kit::sdk::components::*;
+use dl_kit::sdk::events::keycode;
+use dl_kit::sdk::icons::IconName;
+use dl_kit::sdk::layout::{InsetsPx, LayoutStyle, LengthSpec};
+use dl_kit::sdk::services::{FileDialogOptions, NotificationRequest};
+use dl_kit::sdk::{AccentColor, Size};
+
+use crate::display_bridge::{
+    load_hardware_modes, request_hardware_mode_switch, HardwareMode, PendingDisplayChange,
+};
+use crate::schema::{
+    load_settings, save_settings_atomic, DlSettings, FontFamilyPref, OrientationPref,
+    SettingsCategory, TitlebarSide, UiDensityPref, DOCK_SIZE_MAX, DOCK_SIZE_MIN, OPACITY_MAX,
+    OPACITY_MIN, TEXT_SIZE_MAX, TEXT_SIZE_MIN,
+};
+use crate::views::{
+    AccentSwatchesComponent, DesktopPreviewComponent, GlassPreviewTileComponent,
+    SettingsSidebarComponent, SettingsUiModel, ThemeModePillsComponent, WallpaperPickerComponent,
+    CMD_SYNC_UI, CMD_WALLPAPER_MORE,
+};
+
+pub const CMD_APPLY: &str = "settings.apply";
+pub const CMD_RESET: &str = "settings.reset";
+pub const CMD_TOGGLE_BLUR: &str = "settings.toggle_blur";
+pub const CMD_REFRESH_CAPS: &str = "settings.refresh_capabilities";
+pub const CMD_TOGGLE_WIFI: &str = "settings.toggle_wifi";
+pub const CMD_TOGGLE_BT: &str = "settings.toggle_bluetooth";
+pub const CMD_TOGGLE_MUTE: &str = "settings.toggle_mute";
+pub const CMD_TEST_NOTIFY: &str = "settings.test_notification";
+pub const CMD_DISPLAY_KEEP: &str = "settings.display_keep";
+pub const CMD_DISPLAY_REVERT: &str = "settings.display_revert";
+pub const CMD_FOCUS_SEARCH: &str = "settings.focus_search";
+pub const CMD_CLEAR_SEARCH: &str = "settings.clear_search";
+
+const TIMEOUT_OPTIONS: [u16; 7] = [0, 2, 5, 10, 15, 30, 60];
+
+pub struct SettingsCore {
+    pub config_dir: PathBuf,
+    pub settings: DlSettings,
+    pub status: String,
+    pub active_hw_mode: HardwareMode,
+    pub pending_display: Option<PendingDisplayChange>,
+    pub hw_modes: Vec<HardwareMode>,
+    pub pending_cmd: Option<String>,
+}
+
+impl SettingsCore {
+    pub fn new(config_dir: PathBuf) -> Self {
+        let settings = load_settings(&config_dir);
+        let active_hw_mode = HardwareMode {
+            width: 0,
+            height: 0,
+            refresh_hz: 60,
+        };
+        let hw_modes = load_hardware_modes(active_hw_mode);
+        Self {
+            config_dir,
+            settings,
+            status: "Live sync ready".into(),
+            active_hw_mode,
+            pending_display: None,
+            hw_modes,
+            pending_cmd: None,
+        }
+    }
+
+    pub fn save(&mut self, msg: &str) {
+        self.settings.validate();
+        self.status = match save_settings_atomic(&self.config_dir, &self.settings) {
+            Ok(()) => msg.into(),
+            Err(err) => err,
+        };
+    }
+
+    pub fn request_mode(&mut self, mode: HardwareMode) {
+        let prev_mode = self.active_hw_mode;
+        let prev_preset = self.settings.resolution_preset;
+        let prev_scale = self.settings.scale_override;
+        // Selecting a native hardware mode resets manual Retina scale to Auto so
+        // an earlier scale override never blocks resolution switching.
+        self.settings.resolution_preset = DisplayPreset::Standard720.id();
+        self.settings.scale_override = DisplayScaleOverride::Auto.id();
+        self.active_hw_mode = mode;
+        let requested_ok = request_hardware_mode_switch(mode);
+        self.pending_display = Some(PendingDisplayChange::start(
+            prev_mode,
+            prev_preset,
+            prev_scale,
+            mode,
+        ));
+        let msg = if requested_ok {
+            format!("Requested {} — reverting in 15s unless kept", mode.label())
+        } else {
+            format!(
+                "Mode {} saved (no active display bridge; reverting prompt ready)",
+                mode.label()
+            )
+        };
+        self.save(&msg);
+    }
+
+    pub fn keep_pending_display(&mut self) {
+        if let Some(p) = self.pending_display.take() {
+            self.save(&format!("Kept display mode {}", p.requested_mode.label()));
+        }
+    }
+
+    pub fn revert_pending_display(&mut self, reason: &str) {
+        if let Some(p) = self.pending_display.take() {
+            self.active_hw_mode = p.previous_mode;
+            self.settings.resolution_preset = p.previous_preset;
+            self.settings.scale_override = p.previous_scale;
+            if p.previous_mode.width >= 320 && p.previous_mode.height >= 240 {
+                let _ = request_hardware_mode_switch(p.previous_mode);
+            }
+            self.save(reason);
+        }
+    }
+}
+
+struct PageNodes {
+    appearance: NodeId,
+    desktop: NodeId,
+    dock: NodeId,
+    topbar: NodeId,
+    windows: NodeId,
+    display: NodeId,
+    input: NodeId,
+    gestures: NodeId,
+    notifications: NodeId,
+    sound: NodeId,
+    network: NodeId,
+    power: NodeId,
+    applications: NodeId,
+    users: NodeId,
+    accessibility: NodeId,
+    system: NodeId,
+}
+
+impl PageNodes {
+    fn id_for(&self, cat: SettingsCategory) -> NodeId {
+        match cat {
+            SettingsCategory::Appearance => self.appearance,
+            SettingsCategory::Desktop => self.desktop,
+            SettingsCategory::Dock => self.dock,
+            SettingsCategory::TopBar => self.topbar,
+            SettingsCategory::Windows => self.windows,
+            SettingsCategory::Display => self.display,
+            SettingsCategory::Input => self.input,
+            SettingsCategory::Gestures => self.gestures,
+            SettingsCategory::Notifications => self.notifications,
+            SettingsCategory::Sound => self.sound,
+            SettingsCategory::Network => self.network,
+            SettingsCategory::Power => self.power,
+            SettingsCategory::Applications => self.applications,
+            SettingsCategory::UsersSecurity => self.users,
+            SettingsCategory::Accessibility => self.accessibility,
+            SettingsCategory::System => self.system,
+        }
+    }
+}
+
+struct UiNodes {
+    search: NodeId,
+    sidebar: NodeId,
+    heading: NodeId,
+    subtitle: NodeId,
+    sync_note: NodeId,
+    revert_banner: NodeId,
+    revert_label: NodeId,
+    pages: PageNodes,
+    // Appearance controls
+    blur_switch: NodeId,
+    blur_slider: NodeId,
+    blur_label: NodeId,
+    opacity_slider: NodeId,
+    opacity_label: NodeId,
+    win_anim_sw: NodeId,
+    dock_anim_sw: NodeId,
+    panel_blur_sw: NodeId,
+    panel_blur_sw_topbar: NodeId,
+    win_anim_sw_windows: NodeId,
+    font_sel: NodeId,
+    text_size_slider: NodeId,
+    text_size_label: NodeId,
+    density_seg: NodeId,
+    // Desktop / Dock / Windows
+    ui_style_seg: NodeId,
+    ws_count_slider: NodeId,
+    ws_count_label: NodeId,
+    dock_pos_seg: NodeId,
+    dock_hide_sw: NodeId,
+    dock_size_slider: NodeId,
+    dock_size_label: NodeId,
+    dock_mag_sw: NodeId,
+    dock_ind_sw: NodeId,
+    focus_ptr_sw: NodeId,
+    tb_side_seg: NodeId,
+    // Display
+    scale_sel: NodeId,
+    orient_seg: NodeId,
+    display_info: NodeId,
+    // Notifications / Sound / Network / Power / Apps / Users / A11y / System
+    dnd_sw: NodeId,
+    sound_status: NodeId,
+    sound_mute_sw: NodeId,
+    sound_vol_slider: NodeId,
+    network_status: NodeId,
+    power_status: NodeId,
+    timeout_sel: NodeId,
+    apps_status: NodeId,
+    users_status: NodeId,
+    motion_sw: NodeId,
+    contrast_sw: NodeId,
+    a11y_status: NodeId,
+    system_info: NodeId,
+    // Footer
+    status: NodeId,
+}
+
+pub struct SettingsRuntimeApp {
+    pub core: Rc<RefCell<SettingsCore>>,
+    pub model: Rc<RefCell<SettingsUiModel>>,
+    window_id: Option<WindowId>,
+    nodes: Option<UiNodes>,
+}
+
+impl SettingsRuntimeApp {
+    pub fn new(config_dir: PathBuf) -> Self {
+        let core = SettingsCore::new(config_dir);
+        let model = SettingsUiModel {
+            theme_pref: core.settings.theme_pref,
+            accent: core.settings.accent,
+            wallpaper_id: core.settings.wallpaper_id,
+            blur_enabled: core.settings.blur_enabled,
+            glass_blur_pct: core.settings.glass_blur_pct,
+            glass_opacity_pct: core.settings.glass_opacity_pct,
+            dock_position: core.settings.dock_position,
+            dock_auto_hide: core.settings.dock_auto_hide,
+            selected_category: core.settings.last_category,
+            ..SettingsUiModel::default()
+        };
+        Self {
+            core: Rc::new(RefCell::new(core)),
+            model: Rc::new(RefCell::new(model)),
+            window_id: None,
+            nodes: None,
+        }
+    }
+
+    fn read_uid_summary() -> String {
+        let user = env::var("USER").unwrap_or_else(|_| "unknown".into());
+        let home = env::var("HOME").unwrap_or_else(|_| "/".into());
+        let uid = fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|raw| {
+                raw.lines()
+                    .find(|l| l.starts_with("Uid:"))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "?".into());
+        format!(
+            "User: {user} (UID {uid})\nHome: {home}\nSession sockets: $XDG_RUNTIME_DIR/dl (0700 dir, 0600 sockets, SO_PEERCRED UID isolation)\nAccount changes: managed via host passwd / polkit (GUI never runs as root)."
+        )
+    }
+
+    fn read_root_storage_summary() -> Option<String> {
+        let out = std::process::Command::new("df")
+            .args(["-Pk", "/"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text.lines().nth(1)?;
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 5 {
+            return None;
+        }
+        let total_kib = cols[1].parse::<f64>().ok()?;
+        let avail_kib = cols[3].parse::<f64>().ok()?;
+        Some(format!(
+            "Storage (/): {:.1} GiB free of {:.1} GiB ({} used)",
+            avail_kib / 1_048_576.0,
+            total_kib / 1_048_576.0,
+            cols[4]
+        ))
+    }
+
+    fn read_system_summary(ctx: &AppContext) -> String {
+        let info = ctx.services.system_info.snapshot().ok();
+        let mut lines = vec![
+            "DLDesktop v0.2.0 — Horizon Luminous Glass".into(),
+            "Toolkit: DLKit (original Rust UI framework) · Compositor: Smithay 0.7".into(),
+            "Typography: Inter & JetBrains Mono · Icons: Horizon Glass SVG Library".into(),
+            "License: MIT OR Apache-2.0 (clean-room independent implementation)".into(),
+        ];
+        if let Some(s) = info {
+            lines.push(format!("OS: {} ({})", s.os_name, s.arch));
+            lines.push(format!("Kernel: {}", s.kernel));
+            if !s.cpu_model.is_empty() {
+                lines.push(format!("CPU: {}", s.cpu_model));
+            }
+            if s.mem_total_mib > 0 {
+                lines.push(format!("Memory: {} MiB", s.mem_total_mib));
+            }
+        } else {
+            lines.push("Host SystemInfoService unavailable on this environment.".into());
+        }
+        if let Some(storage) = Self::read_root_storage_summary() {
+            lines.push(storage);
+        }
+        lines.join("\n")
+    }
+
+    pub fn sync_ui(&mut self, ctx: &mut AppContext) {
+        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
+            return;
+        };
+        let (s, status, active_mode, pending_disp) = {
+            let c = self.core.borrow();
+            (
+                c.settings.clone(),
+                c.status.clone(),
+                c.active_hw_mode,
+                c.pending_display.clone(),
+            )
+        };
+        // Keep shared UI model synchronized for custom painted components.
+        {
+            let mut m = self.model.borrow_mut();
+            m.theme_pref = s.theme_pref;
+            m.accent = s.accent;
+            m.wallpaper_id = s.wallpaper_id;
+            m.blur_enabled = s.blur_enabled;
+            m.glass_blur_pct = s.glass_blur_pct;
+            m.glass_opacity_pct = s.glass_opacity_pct;
+            m.dock_position = s.dock_position;
+            m.dock_auto_hide = s.dock_auto_hide;
+            m.selected_category = s.last_category;
+        }
+        let cat = s.last_category;
+        let sync_note = cat.sync_note(&ctx.services.capabilities);
+
+        let sound_txt = match ctx.services.audio.status() {
+            Ok(a) => format!(
+                "Volume: {}%  ·  Muted: {}  ·  Output: {}",
+                a.volume_pct,
+                if a.muted { "Yes" } else { "No" },
+                a.default_sink.as_deref().unwrap_or("default")
+            ),
+            Err(e) => format!("Audio service unavailable: {e}"),
+        };
+        let sound_vol_frac = ctx
+            .services
+            .audio
+            .status()
+            .map(|a| a.volume_pct as f32 / 100.0)
+            .unwrap_or(0.0);
+        let sound_muted = ctx
+            .services
+            .audio
+            .status()
+            .map(|a| a.muted)
+            .unwrap_or(false);
+
+        let net_txt = {
+            let wifi = match ctx.services.network.status() {
+                Ok(n) => format!(
+                    "Wi-Fi: {}  ·  Connected: {} ({})  ·  Devices: {}",
+                    if n.wifi_enabled { "On" } else { "Off" },
+                    if n.connected { "Yes" } else { "No" },
+                    n.active_connection.as_deref().unwrap_or("none"),
+                    n.device_count
+                ),
+                Err(e) => format!("Wi-Fi / NetworkManager unavailable: {e}"),
+            };
+            let bt = match ctx.services.bluetooth.status() {
+                Ok(b) => format!(
+                    "Bluetooth: {}  ·  Paired: {}",
+                    if b.powered { "On" } else { "Off" },
+                    b.paired_devices.len()
+                ),
+                Err(e) => format!("Bluetooth / BlueZ unavailable: {e}"),
+            };
+            format!("{wifi}\n{bt}")
+        };
+        let power_txt = match ctx.services.power.status() {
+            Ok(p) => format!(
+                "Source: {} ({})  ·  Level: {}  ·  Charging: {}",
+                p.supply_name,
+                if p.on_battery { "Battery" } else { "AC" },
+                p.percent
+                    .map(|v| format!("{v}%"))
+                    .unwrap_or_else(|| "n/a".into()),
+                if p.charging { "Yes" } else { "No" }
+            ),
+            Err(e) => format!("Power / UPower unavailable: {e}"),
+        };
+        let apps_txt = match ctx.services.autostart.list() {
+            Ok(list) if !list.is_empty() => {
+                let mut rows = vec![format!("Startup entries ({}):", list.len())];
+                for e in list.iter().take(8) {
+                    rows.push(format!(
+                        "• {} ({})",
+                        e.name,
+                        if e.enabled { "enabled" } else { "disabled" }
+                    ));
+                }
+                rows.join("\n")
+            }
+            Ok(_) => "No XDG autostart entries found.\nDefault apps: DL Files (directories/archives), DL-Edit (text/code), DL Terminal (--cwd).".into(),
+            Err(e) => format!("Autostart listing unavailable: {e}"),
+        };
+        let a11y_txt = format!(
+            "AT-SPI2 DBus bridge: {}",
+            if ctx.services.capabilities.at_spi_bus {
+                "connected"
+            } else {
+                "not detected on this host"
+            }
+        );
+        let disp_txt = format!(
+            "Active mode: {}  ·  Retina scale: {}  ·  Preset: {}",
+            active_mode.label(),
+            DisplayScaleOverride::from_id(s.scale_override).label(),
+            DisplayPreset::from_id(s.resolution_preset).label()
+        );
+        let users_txt = Self::read_uid_summary();
+        let sys_txt = Self::read_system_summary(ctx);
+
+        let timeout_idx = TIMEOUT_OPTIONS
+            .iter()
+            .position(|&m| m == s.screen_timeout_min)
+            .unwrap_or(3);
+
+        if let Some(win) = ctx.window_mut(wid) {
+            for c in SettingsCategory::ALL {
+                win.tree.set_visible(nodes.pages.id_for(c), c == cat);
+            }
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.heading,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = cat.label().into(),
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.subtitle,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = cat.subtitle().into(),
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.sync_note,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = sync_note,
+            );
+            win.tree
+                .set_visible(nodes.revert_banner, pending_disp.is_some());
+            if let Some(p) = pending_disp {
+                let _ = win.tree.update::<LabelComponent, _>(
+                    nodes.revert_label,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| {
+                        l.text = format!(
+                            "Keep display mode {}? Reverting in {:.0}s...",
+                            p.requested_mode.label(),
+                            p.remaining_secs.ceil()
+                        );
+                    },
+                );
+            }
+
+            let _ = win.tree.update::<SwitchComponent, _>(
+                nodes.blur_switch,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.checked = s.blur_enabled,
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.blur_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = s.glass_blur_pct as f32 / 100.0,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.blur_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Blur: {}%", s.glass_blur_pct),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.opacity_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| {
+                    c.value = (s.glass_opacity_pct as f32 - OPACITY_MIN as f32)
+                        / (OPACITY_MAX - OPACITY_MIN).max(1) as f32;
+                },
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.opacity_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Opacity: {}%", s.glass_opacity_pct),
+            );
+            for (nid, val) in [
+                (nodes.win_anim_sw, s.window_animations),
+                (nodes.win_anim_sw_windows, s.window_animations),
+                (nodes.dock_anim_sw, s.dock_animations),
+                (nodes.panel_blur_sw, s.blur_behind_panels),
+                (nodes.panel_blur_sw_topbar, s.blur_behind_panels),
+                (nodes.dock_hide_sw, s.dock_auto_hide),
+                (nodes.dock_mag_sw, s.dock_magnification),
+                (nodes.dock_ind_sw, s.dock_running_indicators),
+                (nodes.focus_ptr_sw, s.focus_follows_pointer),
+                (nodes.dnd_sw, s.dnd_enabled),
+                (nodes.sound_mute_sw, sound_muted),
+                (nodes.motion_sw, s.reduced_motion),
+                (nodes.contrast_sw, s.high_contrast),
+            ] {
+                let _ = win.tree.update::<SwitchComponent, _>(
+                    nid,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| c.checked = val,
+                );
+            }
+            let _ = win.tree.update::<SelectComponent, _>(
+                nodes.font_sel,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.selected = s.font_family.idx(),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.text_size_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| {
+                    c.value = (s.text_size_px as f32 - TEXT_SIZE_MIN as f32)
+                        / (TEXT_SIZE_MAX - TEXT_SIZE_MIN) as f32;
+                },
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.text_size_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Text Size: {}px", s.text_size_px),
+            );
+            let _ = win.tree.update::<SegmentedControlComponent, _>(
+                nodes.density_seg,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.active = s.ui_density.idx(),
+            );
+            let _ = win.tree.update::<SegmentedControlComponent, _>(
+                nodes.ui_style_seg,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.active = usize::from(s.ui_style == UiStyle::Mobile),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.ws_count_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = (s.workspace_count.saturating_sub(1) as f32 / 7.0).clamp(0.0, 1.0),
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.ws_count_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Workspaces: {}", s.workspace_count),
+            );
+            let _ = win.tree.update::<SegmentedControlComponent, _>(
+                nodes.dock_pos_seg,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.active = s.dock_position.to_u8() as usize,
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.dock_size_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| {
+                    c.value = (s.dock_size_px as f32 - DOCK_SIZE_MIN as f32)
+                        / (DOCK_SIZE_MAX - DOCK_SIZE_MIN) as f32;
+                },
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.dock_size_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Icon Size: {}px", s.dock_size_px),
+            );
+            let _ = win.tree.update::<SegmentedControlComponent, _>(
+                nodes.tb_side_seg,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.active = usize::from(s.titlebar_buttons_side == TitlebarSide::Right),
+            );
+            let _ = win.tree.update::<SelectComponent, _>(
+                nodes.scale_sel,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.selected = s.scale_override as usize,
+            );
+            let _ = win.tree.update::<SegmentedControlComponent, _>(
+                nodes.orient_seg,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.active = s.orientation_pref.idx(),
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.display_info,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = disp_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.sound_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = sound_txt,
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.sound_vol_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = sound_vol_frac,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.network_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = net_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.power_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = power_txt,
+            );
+            let _ = win.tree.update::<SelectComponent, _>(
+                nodes.timeout_sel,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.selected = timeout_idx,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.apps_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = apps_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.users_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = users_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.a11y_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = a11y_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.system_info,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = sys_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = status,
+            );
+            win.tree.mark_dirty(nodes.sidebar, DirtyFlags::PAINT);
+            win.mark_dirty();
+        }
+    }
+}
+
+impl Application for SettingsRuntimeApp {
+    fn on_startup(&mut self, ctx: &mut AppContext) {
+        for (id, title, cat, sc) in [
+            (CMD_APPLY, "Apply Changes", "Settings", None),
+            (CMD_RESET, "Reset to Defaults", "Settings", None),
+            (CMD_TOGGLE_BLUR, "Toggle Glass Blur", "Appearance", None),
+            (
+                CMD_REFRESH_CAPS,
+                "Refresh Capabilities",
+                "System",
+                Some(Shortcut::ctrl(keycode::KEY_R, "R")),
+            ),
+            (CMD_TOGGLE_WIFI, "Toggle Wi-Fi", "Network", None),
+            (CMD_TOGGLE_BT, "Toggle Bluetooth", "Network", None),
+            (CMD_TOGGLE_MUTE, "Toggle Mute", "Sound", None),
+            (CMD_TEST_NOTIFY, "Test Notification", "Notifications", None),
+            (
+                CMD_FOCUS_SEARCH,
+                "Search Settings",
+                "Settings",
+                Some(Shortcut::ctrl(keycode::KEY_F, "F")),
+            ),
+            (CMD_CLEAR_SEARCH, "Clear Search", "Settings", None),
+        ] {
+            let mut d = CommandDescriptor::new(id, title).category(cat);
+            if let Some(s) = sc {
+                d = d.shortcut(s);
+            }
+            ctx.commands.register_descriptor(d);
+        }
+
+        ctx.menu_bar = MenuBarModel::new()
+            .add_menu(
+                MenuModel::new("Settings")
+                    .push(MenuNode::action(CMD_APPLY))
+                    .push(MenuNode::action(CMD_TOGGLE_BLUR))
+                    .push(MenuNode::action(CMD_REFRESH_CAPS))
+                    .separator()
+                    .push(MenuNode::action(CMD_RESET)),
+            )
+            .add_menu(
+                MenuModel::new("System")
+                    .push(MenuNode::action(CMD_TOGGLE_WIFI))
+                    .push(MenuNode::action(CMD_TOGGLE_BT))
+                    .push(MenuNode::action(CMD_TOGGLE_MUTE))
+                    .push(MenuNode::action(CMD_TEST_NOTIFY)),
+            );
+
+        let wid = ctx.create_window(WindowOptions {
+            app_id: "org.dl.settings".into(),
+            title: "Settings".into(),
+            initial_size: Size::new(1080, 680),
+            min_size: Size::new(360, 320),
+            restore_key: Some("settings-main".into()),
+            ..WindowOptions::default()
+        });
+        self.window_id = Some(wid);
+
+        // Wire callbacks for custom HLG visual components.
+        {
+            let mut m = self.model.borrow_mut();
+            let c_cat = Rc::clone(&self.core);
+            m.on_select_category = Some(Box::new(move |cat| {
+                let mut core = c_cat.borrow_mut();
+                core.settings.last_category = cat;
+                core.save("Category saved");
+            }));
+            let c_th = Rc::clone(&self.core);
+            m.on_select_theme = Some(Box::new(move |pref| {
+                let mut core = c_th.borrow_mut();
+                core.settings.theme_pref = pref;
+                core.save("Theme updated live");
+            }));
+            let c_ac = Rc::clone(&self.core);
+            m.on_select_accent = Some(Box::new(move |ac: AccentColor| {
+                let mut core = c_ac.borrow_mut();
+                core.settings.accent = ac;
+                core.save("Accent updated live");
+            }));
+            let c_wp = Rc::clone(&self.core);
+            m.on_select_wallpaper = Some(Box::new(move |id| {
+                let mut core = c_wp.borrow_mut();
+                core.settings.wallpaper_id = id.min(3);
+                core.save("Wallpaper updated live");
+            }));
+        }
+
+        let mut search = TextFieldComponent::search("Search settings...");
+        let m_srch = Rc::clone(&self.model);
+        let c_srch = Rc::clone(&self.core);
+        search.on_change = Some(Box::new(move |q| {
+            m_srch.borrow_mut().search_query = q.to_owned();
+            c_srch.borrow_mut().pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+
+        let c_blur = Rc::clone(&self.core);
+        let blur_sw = SwitchComponent::new("Enable Blur", self.core.borrow().settings.blur_enabled)
+            .on_change(move |_| {
+                let mut c = c_blur.borrow_mut();
+                c.settings.blur_enabled = !c.settings.blur_enabled;
+                c.save("Blur toggled live");
+                c.pending_cmd = Some(CMD_SYNC_UI.into());
+            });
+        let c_bl_sl = Rc::clone(&self.core);
+        let mut blur_sl = SliderComponent::new(
+            "Background Blur",
+            self.core.borrow().settings.glass_blur_pct as f32 / 100.0,
+        );
+        blur_sl.on_change = Some(Box::new(move |f| {
+            let mut c = c_bl_sl.borrow_mut();
+            c.settings.glass_blur_pct = (f.clamp(0.0, 1.0) * 100.0).round() as u8;
+            c.save("Blur updated live");
+            c.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_op_sl = Rc::clone(&self.core);
+        let mut op_sl = SliderComponent::new(
+            "Material Opacity",
+            self.core.borrow().settings.glass_opacity_pct as f32 / 100.0,
+        );
+        op_sl.on_change = Some(Box::new(move |f| {
+            let mut c = c_op_sl.borrow_mut();
+            c.settings.glass_opacity_pct = (OPACITY_MIN as f32
+                + f.clamp(0.0, 1.0) * (OPACITY_MAX - OPACITY_MIN) as f32)
+                .round() as u8;
+            c.save("Opacity updated live");
+            c.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+
+        let make_win_anim = || {
+            let c = Rc::clone(&self.core);
+            SwitchComponent::new(
+                "Window Animations",
+                self.core.borrow().settings.window_animations,
+            )
+            .on_change(move |_| {
+                let mut core = c.borrow_mut();
+                core.settings.window_animations = !core.settings.window_animations;
+                core.save("Window animations updated");
+                core.pending_cmd = Some(CMD_SYNC_UI.into());
+            })
+        };
+        let make_panel_blur = || {
+            let c = Rc::clone(&self.core);
+            SwitchComponent::new(
+                "Blur Behind Panels",
+                self.core.borrow().settings.blur_behind_panels,
+            )
+            .on_change(move |_| {
+                let mut core = c.borrow_mut();
+                core.settings.blur_behind_panels = !core.settings.blur_behind_panels;
+                core.save("Panel blur updated");
+                core.pending_cmd = Some(CMD_SYNC_UI.into());
+            })
+        };
+        let c_da = Rc::clone(&self.core);
+        let dock_anim_sw = SwitchComponent::new(
+            "Dock Animations",
+            self.core.borrow().settings.dock_animations,
+        )
+        .on_change(move |_| {
+            let mut core = c_da.borrow_mut();
+            core.settings.dock_animations = !core.settings.dock_animations;
+            core.save("Dock animations updated");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+
+        let c_font = Rc::clone(&self.core);
+        let mut font_sel = SelectComponent::new(
+            "Font Family",
+            FontFamilyPref::ALL
+                .iter()
+                .map(|f| f.label().into())
+                .collect(),
+            self.core.borrow().settings.font_family.idx(),
+        );
+        font_sel.on_change = Some(Box::new(move |idx| {
+            let mut core = c_font.borrow_mut();
+            core.settings.font_family = FontFamilyPref::from_idx(idx);
+            core.save("Font family saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_ts = Rc::clone(&self.core);
+        let mut text_sl = SliderComponent::new(
+            "Text Size",
+            (self.core.borrow().settings.text_size_px as f32 - TEXT_SIZE_MIN as f32)
+                / (TEXT_SIZE_MAX - TEXT_SIZE_MIN) as f32,
+        );
+        text_sl.on_change = Some(Box::new(move |f| {
+            let px = (TEXT_SIZE_MIN as f32
+                + f.clamp(0.0, 1.0) * (TEXT_SIZE_MAX - TEXT_SIZE_MIN) as f32)
+                .round() as u8;
+            let mut core = c_ts.borrow_mut();
+            core.settings.text_size_px = px;
+            core.save("Text size saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_den = Rc::clone(&self.core);
+        let density_seg = SegmentedControlComponent::new(
+            vec!["Compact".into(), "Default".into(), "Spacious".into()],
+            self.core.borrow().settings.ui_density.idx(),
+        )
+        .on_change(move |idx| {
+            let mut core = c_den.borrow_mut();
+            core.settings.ui_density = UiDensityPref::from_idx(idx);
+            core.save("Density saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+
+        let c_st = Rc::clone(&self.core);
+        let ui_style_seg = SegmentedControlComponent::new(
+            vec!["Desktop".into(), "Mobile".into()],
+            usize::from(self.core.borrow().settings.ui_style == UiStyle::Mobile),
+        )
+        .on_change(move |idx| {
+            let mut core = c_st.borrow_mut();
+            core.settings.ui_style = if idx == 0 {
+                UiStyle::Desktop
+            } else {
+                UiStyle::Mobile
+            };
+            core.save("UI style synced live");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_ws = Rc::clone(&self.core);
+        let mut ws_sl = SliderComponent::new(
+            "Workspace Count",
+            (self
+                .core
+                .borrow()
+                .settings
+                .workspace_count
+                .saturating_sub(1) as f32
+                / 7.0)
+                .clamp(0.0, 1.0),
+        );
+        ws_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_ws.borrow_mut();
+            core.settings.workspace_count = (1.0 + f.clamp(0.0, 1.0) * 7.0).round() as u8;
+            core.save("Workspace count saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+
+        let c_dp = Rc::clone(&self.core);
+        let dock_pos_seg = SegmentedControlComponent::new(
+            vec!["Bottom".into(), "Left".into(), "Right".into()],
+            self.core.borrow().settings.dock_position.to_u8() as usize,
+        )
+        .on_change(move |idx| {
+            let mut core = c_dp.borrow_mut();
+            core.settings.dock_position = DockPosition::from_u8(idx as u8);
+            let msg = format!("Dock position: {}", core.settings.dock_position.as_str());
+            core.save(&msg);
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_dh = Rc::clone(&self.core);
+        let dock_hide_sw =
+            SwitchComponent::new("Auto-Hide Dock", self.core.borrow().settings.dock_auto_hide)
+                .on_change(move |_| {
+                    let mut core = c_dh.borrow_mut();
+                    core.settings.dock_auto_hide = !core.settings.dock_auto_hide;
+                    core.save("Dock auto-hide updated");
+                    core.pending_cmd = Some(CMD_SYNC_UI.into());
+                });
+        let c_dsz = Rc::clone(&self.core);
+        let mut dock_size_sl = SliderComponent::new(
+            "Dock Icon Size",
+            (self.core.borrow().settings.dock_size_px as f32 - DOCK_SIZE_MIN as f32)
+                / (DOCK_SIZE_MAX - DOCK_SIZE_MIN) as f32,
+        );
+        dock_size_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_dsz.borrow_mut();
+            core.settings.dock_size_px = (DOCK_SIZE_MIN as f32
+                + f.clamp(0.0, 1.0) * (DOCK_SIZE_MAX - DOCK_SIZE_MIN) as f32)
+                .round() as u8;
+            core.save("Dock size saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_dm = Rc::clone(&self.core);
+        let dock_mag_sw = SwitchComponent::new(
+            "Magnification",
+            self.core.borrow().settings.dock_magnification,
+        )
+        .on_change(move |_| {
+            let mut core = c_dm.borrow_mut();
+            core.settings.dock_magnification = !core.settings.dock_magnification;
+            core.save("Dock magnification saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_di = Rc::clone(&self.core);
+        let dock_ind_sw = SwitchComponent::new(
+            "Running Indicators",
+            self.core.borrow().settings.dock_running_indicators,
+        )
+        .on_change(move |_| {
+            let mut core = c_di.borrow_mut();
+            core.settings.dock_running_indicators = !core.settings.dock_running_indicators;
+            core.save("Running indicators saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+
+        let c_fp = Rc::clone(&self.core);
+        let focus_ptr_sw = SwitchComponent::new(
+            "Focus Follows Pointer",
+            self.core.borrow().settings.focus_follows_pointer,
+        )
+        .on_change(move |_| {
+            let mut core = c_fp.borrow_mut();
+            core.settings.focus_follows_pointer = !core.settings.focus_follows_pointer;
+            core.save("Focus policy saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_tb = Rc::clone(&self.core);
+        let tb_side_seg = SegmentedControlComponent::new(
+            vec!["Left".into(), "Right".into()],
+            usize::from(self.core.borrow().settings.titlebar_buttons_side == TitlebarSide::Right),
+        )
+        .on_change(move |idx| {
+            let mut core = c_tb.borrow_mut();
+            core.settings.titlebar_buttons_side = if idx == 1 {
+                TitlebarSide::Right
+            } else {
+                TitlebarSide::Left
+            };
+            core.save("Titlebar side saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+
+        let hw_modes = self.core.borrow().hw_modes.clone();
+        let mode_labels: Vec<String> = if hw_modes.is_empty() {
+            vec!["Host Native (no bridge list)".into()]
+        } else {
+            hw_modes.iter().map(|m| m.label()).collect()
+        };
+        let c_mode = Rc::clone(&self.core);
+        let mut mode_sel = SelectComponent::new("Hardware Mode", mode_labels, 0);
+        mode_sel.on_change = Some(Box::new(move |idx| {
+            if let Some(&m) = hw_modes.get(idx) {
+                let mut core = c_mode.borrow_mut();
+                core.request_mode(m);
+                core.pending_cmd = Some(CMD_SYNC_UI.into());
+            }
+        }));
+        let scale_labels: Vec<String> = (0..=DisplayScaleOverride::MAX_ID)
+            .map(|id| DisplayScaleOverride::from_id(id).label().into())
+            .collect();
+        let c_sc = Rc::clone(&self.core);
+        let mut scale_sel = SelectComponent::new(
+            "Retina Scale Override",
+            scale_labels,
+            self.core.borrow().settings.scale_override as usize,
+        );
+        scale_sel.on_change = Some(Box::new(move |idx| {
+            let mut core = c_sc.borrow_mut();
+            core.settings.resolution_preset = DisplayPreset::Standard720.id();
+            core.settings.scale_override = (idx as u8).min(DisplayScaleOverride::MAX_ID);
+            core.save("Retina scale updated live");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_ori = Rc::clone(&self.core);
+        let orient_seg = SegmentedControlComponent::new(
+            vec!["Auto".into(), "Landscape".into(), "Portrait".into()],
+            self.core.borrow().settings.orientation_pref.idx(),
+        )
+        .on_change(move |idx| {
+            let mut core = c_ori.borrow_mut();
+            core.settings.orientation_pref = OrientationPref::from_idx(idx);
+            core.save("Orientation preference saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+
+        let c_dnd = Rc::clone(&self.core);
+        let dnd_sw =
+            SwitchComponent::new("Do Not Disturb", self.core.borrow().settings.dnd_enabled)
+                .on_change(move |_| {
+                    let mut core = c_dnd.borrow_mut();
+                    core.settings.dnd_enabled = !core.settings.dnd_enabled;
+                    core.save("Do Not Disturb saved");
+                    core.pending_cmd = Some(CMD_SYNC_UI.into());
+                });
+        let c_vol = Rc::clone(&self.core);
+        let mut sound_vol_sl = SliderComponent::new("Output Volume", 0.5);
+        sound_vol_sl.on_change = Some(Box::new(move |f| {
+            let pct = (f.clamp(0.0, 1.0) * 100.0).round() as u8;
+            c_vol.borrow_mut().pending_cmd = Some(format!("settings.set_volume:{pct}"));
+        }));
+        let c_mute = Rc::clone(&self.core);
+        let sound_mute_sw = SwitchComponent::new("Mute Output", false).on_change(move |_| {
+            c_mute.borrow_mut().pending_cmd = Some(CMD_TOGGLE_MUTE.into());
+        });
+        let c_to = Rc::clone(&self.core);
+        let mut timeout_sel = SelectComponent::new(
+            "Screen Timeout",
+            TIMEOUT_OPTIONS
+                .iter()
+                .map(|&m| {
+                    if m == 0 {
+                        "Never".into()
+                    } else {
+                        format!("{m} min")
+                    }
+                })
+                .collect(),
+            3,
+        );
+        timeout_sel.on_change = Some(Box::new(move |idx| {
+            let mut core = c_to.borrow_mut();
+            core.settings.screen_timeout_min = TIMEOUT_OPTIONS.get(idx).copied().unwrap_or(10);
+            core.save("Screen timeout saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_mot = Rc::clone(&self.core);
+        let motion_sw =
+            SwitchComponent::new("Reduce Motion", self.core.borrow().settings.reduced_motion)
+                .on_change(move |_| {
+                    let mut core = c_mot.borrow_mut();
+                    core.settings.reduced_motion = !core.settings.reduced_motion;
+                    core.save("Motion preference synced live");
+                    core.pending_cmd = Some(CMD_SYNC_UI.into());
+                });
+        let c_hc = Rc::clone(&self.core);
+        let hc_sw =
+            SwitchComponent::new("High Contrast", self.core.borrow().settings.high_contrast)
+                .on_change(move |_| {
+                    let mut core = c_hc.borrow_mut();
+                    core.settings.high_contrast = !core.settings.high_contrast;
+                    core.save("Contrast preference synced live");
+                    core.pending_cmd = Some(CMD_SYNC_UI.into());
+                });
+
+        // Build the 16 dedicated category pages matching our HLG visual architecture.
+        // Using `GridContainerComponent` ensures responsive column wrapping and
+        // prevents horizontal stack overflow from ever collapsing a card to 0px.
+        let page_appearance = UiNode::new(StackComponent::column(8))
+            .key("page_appearance")
+            .child(
+                UiNode::new(GridContainerComponent {
+                    cols: 0,
+                    min_cell_w: 340,
+                    item_h: 256,
+                    gap: 8,
+                    padding: InsetsPx::ZERO,
+                })
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                            .child(UiNode::new(LabelComponent::heading("Theme Mode", 12.5)))
+                            .child(
+                                UiNode::new(ThemeModePillsComponent {
+                                    model: Rc::clone(&self.model),
+                                })
+                                .key("theme_pills"),
+                            )
+                            .child(UiNode::new(LabelComponent::heading("Accent Color", 12.5)))
+                            .child(
+                                UiNode::new(AccentSwatchesComponent {
+                                    model: Rc::clone(&self.model),
+                                })
+                                .key("accent_swatches"),
+                            )
+                            .child(UiNode::new(LabelComponent::heading("Wallpaper", 12.5)))
+                            .child(
+                                UiNode::new(WallpaperPickerComponent::new(Rc::clone(&self.model)))
+                                    .key("wallpaper_picker"),
+                            ),
+                    ),
+                )
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                            .child(UiNode::new(LabelComponent::heading(
+                                "Desktop Preview",
+                                12.5,
+                            )))
+                            .child(
+                                UiNode::new(DesktopPreviewComponent::new(Rc::clone(&self.model)))
+                                    .key("desktop_preview"),
+                            ),
+                    ),
+                ),
+            )
+            .child(
+                UiNode::new(GridContainerComponent {
+                    cols: 0,
+                    min_cell_w: 232,
+                    item_h: 292,
+                    gap: 8,
+                    padding: InsetsPx::ZERO,
+                })
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(4).padding(InsetsPx::all(8)))
+                            .child(UiNode::new(LabelComponent::heading(
+                                "Transparency & Blur",
+                                12.5,
+                            )))
+                            .child(
+                                UiNode::new(GlassPreviewTileComponent {
+                                    model: Rc::clone(&self.model),
+                                })
+                                .key("glass_preview_tile"),
+                            )
+                            .child(
+                                UiNode::new(LabelComponent::muted("Blur: 30%")).key("blur_label"),
+                            )
+                            .child(UiNode::new(blur_sl).key("blur_slider"))
+                            .child(
+                                UiNode::new(LabelComponent::muted("Opacity: 20%"))
+                                    .key("opacity_label"),
+                            )
+                            .child(UiNode::new(op_sl).key("opacity_slider"))
+                            .child(UiNode::new(blur_sw).key("blur_switch")),
+                    ),
+                )
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                            .child(UiNode::new(LabelComponent::heading("Visual Effects", 12.5)))
+                            .child(UiNode::new(LabelComponent::muted(
+                                "Smooth, restrained transitions",
+                            )))
+                            .child(UiNode::new(make_win_anim()).key("win_anim_sw"))
+                            .child(UiNode::new(dock_anim_sw).key("dock_anim_sw"))
+                            .child(UiNode::new(make_panel_blur()).key("panel_blur_sw")),
+                    ),
+                )
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                            .child(UiNode::new(LabelComponent::heading("Font & Text", 12.5)))
+                            .child(UiNode::new(font_sel).key("font_sel"))
+                            .child(
+                                UiNode::new(LabelComponent::muted("Text Size: 14px"))
+                                    .key("text_size_label"),
+                            )
+                            .child(UiNode::new(text_sl).key("text_size_slider"))
+                            .child(UiNode::new(density_seg).key("density_seg")),
+                    ),
+                ),
+            );
+
+        let page_desktop = UiNode::new(GlassCard::new())
+            .key("page_desktop")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::heading("UI Style", 13.0)))
+                    .child(UiNode::new(ui_style_seg).key("ui_style_seg"))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Workspaces: 4")).key("ws_count_label"),
+                    )
+                    .child(UiNode::new(ws_sl).key("ws_count_slider"))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Overview displays live windows across workspaces without changing desktop identity on rotation.",
+                    ))),
+            );
+
+        let page_dock = UiNode::new(GlassCard::new())
+            .key("page_dock")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::heading(
+                        "Dock Position (single dock, upright icons)",
+                        13.0,
+                    )))
+                    .child(UiNode::new(dock_pos_seg).key("dock_position_seg"))
+                    .child(UiNode::new(DesktopPreviewComponent::new(Rc::clone(
+                        &self.model,
+                    ))))
+                    .child(UiNode::new(dock_hide_sw).key("dock_hide_sw"))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Icon Size: 52px"))
+                            .key("dock_size_label"),
+                    )
+                    .child(UiNode::new(dock_size_sl).key("dock_size_slider"))
+                    .child(UiNode::new(dock_mag_sw).key("dock_mag_sw"))
+                    .child(UiNode::new(dock_ind_sw).key("dock_ind_sw")),
+            );
+
+        let page_topbar = UiNode::new(GlassCard::new())
+            .key("page_topbar")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::heading("Top Bar Panel", 13.0)))
+                    .child(UiNode::new(make_panel_blur()).key("panel_blur_sw_topbar"))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Status icons (Wi-Fi, Bluetooth, battery, clock, notifications) reflect live shell state.",
+                    ))),
+            );
+
+        let page_windows = UiNode::new(GlassCard::new())
+            .key("page_windows")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::heading(
+                        "Window Behavior",
+                        13.0,
+                    )))
+                    .child(UiNode::new(make_win_anim()).key("win_anim_sw_windows"))
+                    .child(UiNode::new(focus_ptr_sw).key("focus_ptr_sw"))
+                    .child(UiNode::new(LabelComponent::heading(
+                        "Titlebar Controls Side",
+                        12.5,
+                    )))
+                    .child(UiNode::new(tb_side_seg).key("tb_side_seg")),
+            );
+
+        let page_display = UiNode::new(GlassCard::new())
+            .key("page_display")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::muted("Display info...")).key("display_info"))
+                    .child(UiNode::new(DesktopPreviewComponent::new(Rc::clone(
+                        &self.model,
+                    ))))
+                    .child(UiNode::new(mode_sel).key("mode_select"))
+                    .child(UiNode::new(scale_sel).key("scale_select"))
+                    .child(UiNode::new(LabelComponent::heading("Orientation", 12.5)))
+                    .child(UiNode::new(orient_seg).key("orient_seg"))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Hardware mode switches reset Retina scale to Auto and auto-revert after 15 seconds unless confirmed.",
+                    ))),
+            );
+
+        let page_input = UiNode::new(GlassCard::new())
+            .key("page_input")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::heading("Input Subsystem", 13.0)))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Keyboard, mouse, trackpad, and touch events route directly through libinput, XKB, and wl_seat in dl-compositor. Per-device pointer speed and key-repeat daemon controls are not yet exposed by the host backend.",
+                    ))),
+            );
+
+        let page_gestures = UiNode::new(GlassCard::new())
+            .key("page_gestures")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(LabelComponent::heading("Touch Gestures", 13.0)))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Multi-touch edge swipes, window dragging, and pinch policies are coordinated by dl-core::GestureArbiter. Custom gesture remapping UI is pending compositor protocol bindings.",
+                    ))),
+            );
+
+        let page_notifications = UiNode::new(GlassCard::new())
+            .key("page_notifications")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(dnd_sw).key("dnd_sw"))
+                    .child(UiNode::new(
+                        ButtonComponent::new("Send Test Notification").command(CMD_TEST_NOTIFY),
+                    )),
+            );
+
+        let page_sound = UiNode::new(GlassCard::new())
+            .key("page_sound")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Probing audio...")).key("sound_status"),
+                    )
+                    .child(UiNode::new(sound_vol_sl).key("sound_vol_slider"))
+                    .child(UiNode::new(sound_mute_sw).key("sound_mute_sw")),
+            );
+
+        let page_network = UiNode::new(GlassCard::new())
+            .key("page_network")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Probing network..."))
+                            .key("network_status"),
+                    )
+                    .child(
+                        UiNode::new(StackComponent::row(8))
+                            .child(UiNode::new(
+                                ButtonComponent::new("Toggle Wi-Fi").command(CMD_TOGGLE_WIFI),
+                            ))
+                            .child(UiNode::new(
+                                ButtonComponent::new("Toggle Bluetooth").command(CMD_TOGGLE_BT),
+                            )),
+                    ),
+            );
+
+        let page_power = UiNode::new(GlassCard::new())
+            .key("page_power")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Probing power...")).key("power_status"),
+                    )
+                    .child(UiNode::new(timeout_sel).key("timeout_sel"))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Suspend/hibernate actions require host logind/UPower authorization.",
+                    ))),
+            );
+
+        let page_applications = UiNode::new(GlassCard::new())
+            .key("page_applications")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12))).child(
+                    UiNode::new(LabelComponent::muted("Loading apps...")).key("apps_status"),
+                ),
+            );
+
+        let page_users = UiNode::new(GlassCard::new())
+            .key("page_users")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12))).child(
+                    UiNode::new(LabelComponent::muted("Loading user...")).key("users_status"),
+                ),
+            );
+
+        let page_accessibility = UiNode::new(GlassCard::new())
+            .key("page_accessibility")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(UiNode::new(motion_sw).key("motion_sw"))
+                    .child(UiNode::new(hc_sw).key("contrast_sw"))
+                    .child(UiNode::new(LabelComponent::muted("AT-SPI2 status")).key("a11y_status")),
+            );
+
+        let page_system = UiNode::new(GlassCard::new())
+            .key("page_system")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Loading system...")).key("system_info"),
+                    )
+                    .child(UiNode::new(
+                        ButtonComponent::new("Refresh Capabilities").command(CMD_REFRESH_CAPS),
+                    )),
+            );
+
+        let revert_banner = UiNode::new(GlassCard::new())
+            .key("revert_banner")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::row(8).padding(InsetsPx::all(8)))
+                    .child(
+                        UiNode::new(LabelComponent::heading("Keep display mode?", 12.0))
+                            .key("revert_label")
+                            .style(LayoutStyle {
+                                width: LengthSpec::Grow(1.0),
+                                ..LayoutStyle::default()
+                            }),
+                    )
+                    .child(UiNode::new(
+                        ButtonComponent::new("Revert Now").command(CMD_DISPLAY_REVERT),
+                    ))
+                    .child(UiNode::new(
+                        ButtonComponent::primary("Keep Changes").command(CMD_DISPLAY_KEEP),
+                    )),
+            );
+
+        if let Some(win) = ctx.window_mut(wid) {
+            let _ = mount_root(
+                &mut win.tree,
+                UiNode::new(GlassWindow::new("Settings").icon(IconName::Settings)).child(
+                    UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
+                        // Header chrome row: title + search + clear
+                        .child(
+                            UiNode::new(StackComponent::row(8))
+                                .child(
+                                    UiNode::new(LabelComponent::heading("Settings", 15.0)).style(
+                                        LayoutStyle {
+                                            width: LengthSpec::Grow(1.0),
+                                            ..LayoutStyle::default()
+                                        },
+                                    ),
+                                )
+                                .child(UiNode::new(search).key("search").style(LayoutStyle {
+                                    width: LengthSpec::Fixed(200),
+                                    ..LayoutStyle::default()
+                                }))
+                                .child(
+                                    UiNode::new(
+                                        ButtonComponent::new("Clear").command(CMD_CLEAR_SEARCH),
+                                    )
+                                    .key("clear_search"),
+                                ),
+                        )
+                        // Main persistent Sidebar + category-switched Workspace
+                        .child(
+                            UiNode::new(
+                                StackComponent::row(12)
+                                    .specs(vec![LengthSpec::Hug, LengthSpec::Grow(1.0)]),
+                            )
+                            .style(LayoutStyle {
+                                height: LengthSpec::Grow(1.0),
+                                ..LayoutStyle::default()
+                            })
+                            .child(
+                                UiNode::new(SettingsSidebarComponent::new(Rc::clone(&self.model)))
+                                    .key("sidebar"),
+                            )
+                            .child(
+                                UiNode::new(ScrollContainerComponent::new()).child(
+                                    UiNode::new(
+                                        StackComponent::column(10).padding(InsetsPx::all(6)),
+                                    )
+                                    .child(
+                                        UiNode::new(LabelComponent::heading("Appearance", 20.0))
+                                            .key("heading"),
+                                    )
+                                    .child(
+                                        UiNode::new(LabelComponent::muted(
+                                            "Themes, wallpaper and style",
+                                        ))
+                                        .key("subtitle"),
+                                    )
+                                    .child(revert_banner)
+                                    .child(page_appearance)
+                                    .child(page_desktop)
+                                    .child(page_dock)
+                                    .child(page_topbar)
+                                    .child(page_windows)
+                                    .child(page_display)
+                                    .child(page_input)
+                                    .child(page_gestures)
+                                    .child(page_notifications)
+                                    .child(page_sound)
+                                    .child(page_network)
+                                    .child(page_power)
+                                    .child(page_applications)
+                                    .child(page_users)
+                                    .child(page_accessibility)
+                                    .child(page_system)
+                                    .child(UiNode::new(LabelComponent::muted("")).key("sync_note")),
+                                ),
+                            ),
+                        )
+                        .child(UiNode::new(DividerComponent::horizontal()))
+                        // Bottom footer bar matching concept mockup
+                        .child(
+                            UiNode::new(StackComponent::row(10))
+                                .child(UiNode::new(
+                                    ButtonComponent::new("Reset to Defaults").command(CMD_RESET),
+                                ))
+                                .child(
+                                    UiNode::new(LabelComponent::muted("Live sync ready"))
+                                        .key("status")
+                                        .style(LayoutStyle {
+                                            width: LengthSpec::Grow(1.0),
+                                            ..LayoutStyle::default()
+                                        }),
+                                )
+                                .child(UiNode::new(
+                                    ButtonComponent::primary("Apply Changes").command(CMD_APPLY),
+                                )),
+                        ),
+                ),
+            );
+
+            self.nodes = Some(UiNodes {
+                search: win.tree.find_by_key("search").unwrap(),
+                sidebar: win.tree.find_by_key("sidebar").unwrap(),
+                heading: win.tree.find_by_key("heading").unwrap(),
+                subtitle: win.tree.find_by_key("subtitle").unwrap(),
+                sync_note: win.tree.find_by_key("sync_note").unwrap(),
+                revert_banner: win.tree.find_by_key("revert_banner").unwrap(),
+                revert_label: win.tree.find_by_key("revert_label").unwrap(),
+                pages: PageNodes {
+                    appearance: win.tree.find_by_key("page_appearance").unwrap(),
+                    desktop: win.tree.find_by_key("page_desktop").unwrap(),
+                    dock: win.tree.find_by_key("page_dock").unwrap(),
+                    topbar: win.tree.find_by_key("page_topbar").unwrap(),
+                    windows: win.tree.find_by_key("page_windows").unwrap(),
+                    display: win.tree.find_by_key("page_display").unwrap(),
+                    input: win.tree.find_by_key("page_input").unwrap(),
+                    gestures: win.tree.find_by_key("page_gestures").unwrap(),
+                    notifications: win.tree.find_by_key("page_notifications").unwrap(),
+                    sound: win.tree.find_by_key("page_sound").unwrap(),
+                    network: win.tree.find_by_key("page_network").unwrap(),
+                    power: win.tree.find_by_key("page_power").unwrap(),
+                    applications: win.tree.find_by_key("page_applications").unwrap(),
+                    users: win.tree.find_by_key("page_users").unwrap(),
+                    accessibility: win.tree.find_by_key("page_accessibility").unwrap(),
+                    system: win.tree.find_by_key("page_system").unwrap(),
+                },
+                blur_switch: win.tree.find_by_key("blur_switch").unwrap(),
+                blur_slider: win.tree.find_by_key("blur_slider").unwrap(),
+                blur_label: win.tree.find_by_key("blur_label").unwrap(),
+                opacity_slider: win.tree.find_by_key("opacity_slider").unwrap(),
+                opacity_label: win.tree.find_by_key("opacity_label").unwrap(),
+                win_anim_sw: win.tree.find_by_key("win_anim_sw").unwrap(),
+                dock_anim_sw: win.tree.find_by_key("dock_anim_sw").unwrap(),
+                panel_blur_sw: win.tree.find_by_key("panel_blur_sw").unwrap(),
+                panel_blur_sw_topbar: win.tree.find_by_key("panel_blur_sw_topbar").unwrap(),
+                win_anim_sw_windows: win.tree.find_by_key("win_anim_sw_windows").unwrap(),
+                font_sel: win.tree.find_by_key("font_sel").unwrap(),
+                text_size_slider: win.tree.find_by_key("text_size_slider").unwrap(),
+                text_size_label: win.tree.find_by_key("text_size_label").unwrap(),
+                density_seg: win.tree.find_by_key("density_seg").unwrap(),
+                ui_style_seg: win.tree.find_by_key("ui_style_seg").unwrap(),
+                ws_count_slider: win.tree.find_by_key("ws_count_slider").unwrap(),
+                ws_count_label: win.tree.find_by_key("ws_count_label").unwrap(),
+                dock_pos_seg: win.tree.find_by_key("dock_position_seg").unwrap(),
+                dock_hide_sw: win.tree.find_by_key("dock_hide_sw").unwrap(),
+                dock_size_slider: win.tree.find_by_key("dock_size_slider").unwrap(),
+                dock_size_label: win.tree.find_by_key("dock_size_label").unwrap(),
+                dock_mag_sw: win.tree.find_by_key("dock_mag_sw").unwrap(),
+                dock_ind_sw: win.tree.find_by_key("dock_ind_sw").unwrap(),
+                focus_ptr_sw: win.tree.find_by_key("focus_ptr_sw").unwrap(),
+                tb_side_seg: win.tree.find_by_key("tb_side_seg").unwrap(),
+                scale_sel: win.tree.find_by_key("scale_select").unwrap(),
+                orient_seg: win.tree.find_by_key("orient_seg").unwrap(),
+                display_info: win.tree.find_by_key("display_info").unwrap(),
+                dnd_sw: win.tree.find_by_key("dnd_sw").unwrap(),
+                sound_status: win.tree.find_by_key("sound_status").unwrap(),
+                sound_mute_sw: win.tree.find_by_key("sound_mute_sw").unwrap(),
+                sound_vol_slider: win.tree.find_by_key("sound_vol_slider").unwrap(),
+                network_status: win.tree.find_by_key("network_status").unwrap(),
+                power_status: win.tree.find_by_key("power_status").unwrap(),
+                timeout_sel: win.tree.find_by_key("timeout_sel").unwrap(),
+                apps_status: win.tree.find_by_key("apps_status").unwrap(),
+                users_status: win.tree.find_by_key("users_status").unwrap(),
+                motion_sw: win.tree.find_by_key("motion_sw").unwrap(),
+                contrast_sw: win.tree.find_by_key("contrast_sw").unwrap(),
+                a11y_status: win.tree.find_by_key("a11y_status").unwrap(),
+                system_info: win.tree.find_by_key("system_info").unwrap(),
+                status: win.tree.find_by_key("status").unwrap(),
+            });
+        }
+        self.sync_ui(ctx);
+    }
+
+    fn on_tick(&mut self, ctx: &mut AppContext, dt_ms: f32) -> bool {
+        let mut changed = false;
+        // 1. Advance 15-second safe display revert countdown.
+        let revert_expired = {
+            let mut c = self.core.borrow_mut();
+            if let Some(ref mut p) = c.pending_display {
+                let expired = p.tick(dt_ms / 1000.0);
+                changed = true;
+                expired
+            } else {
+                false
+            }
+        };
+        if revert_expired {
+            self.core
+                .borrow_mut()
+                .revert_pending_display("Display mode reverted automatically after timeout");
+            changed = true;
+        }
+        // 2. Drain queued commands from widget callbacks.
+        let pending = self.core.borrow_mut().pending_cmd.take();
+        if let (Some(cmd), Some(wid)) = (pending, self.window_id) {
+            self.on_command(ctx, wid, &CommandId::new(cmd));
+            changed = true;
+        }
+        if changed {
+            self.sync_ui(ctx);
+        }
+        changed
+    }
+
+    fn on_command(&mut self, ctx: &mut AppContext, _: WindowId, command: &CommandId) -> bool {
+        let cmd = command.as_str();
+        if let Some(vol_s) = cmd.strip_prefix("settings.set_volume:") {
+            if let Ok(pct) = vol_s.parse::<u8>() {
+                let res = ctx.services.audio.set_volume_pct(pct.min(100));
+                self.core.borrow_mut().status = match res {
+                    Ok(()) => format!("Volume set to {pct}%"),
+                    Err(e) => format!("Audio unavailable: {e}"),
+                };
+                self.sync_ui(ctx);
+                return true;
+            }
+        }
+        let handled = match cmd {
+            CMD_SYNC_UI => true,
+            CMD_APPLY => {
+                self.core.borrow_mut().save("Changes applied");
+                true
+            }
+            CMD_RESET => {
+                let mut c = self.core.borrow_mut();
+                let keep_cat = c.settings.last_category;
+                c.settings = DlSettings::default();
+                c.settings.last_category = keep_cat;
+                c.save("Defaults restored");
+                true
+            }
+            CMD_TOGGLE_BLUR => {
+                let mut c = self.core.borrow_mut();
+                c.settings.blur_enabled = !c.settings.blur_enabled;
+                c.save("Saved live");
+                true
+            }
+            CMD_WALLPAPER_MORE => {
+                let opts = FileDialogOptions {
+                    title: "Choose Wallpaper".into(),
+                    initial_dir: env::var("HOME")
+                        .ok()
+                        .map(|h| format!("{h}/.local/share/wallpapers")),
+                    default_name: None,
+                    filter_extensions: vec!["png".into(), "jpg".into(), "jpeg".into()],
+                    allow_multiple: false,
+                    pick_directory: false,
+                };
+                self.core.borrow_mut().status = match ctx.services.file_dialog.open(&opts) {
+                    Ok(paths) if !paths.is_empty() => format!(
+                        "Selected {} (custom image wallpaper persistence pending compositor support)",
+                        paths[0]
+                    ),
+                    Ok(_) => "Wallpaper selection cancelled".into(),
+                    Err(e) => format!(
+                        "Wallpaper picker unavailable ({e}); 4 Horizon/Prism wallpapers built in"
+                    ),
+                };
+                true
+            }
+            CMD_DISPLAY_KEEP => {
+                self.core.borrow_mut().keep_pending_display();
+                true
+            }
+            CMD_DISPLAY_REVERT => {
+                self.core
+                    .borrow_mut()
+                    .revert_pending_display("Display mode reverted");
+                true
+            }
+            CMD_REFRESH_CAPS => {
+                ctx.services.capabilities =
+                    dl_platform_linux::services::probe_service_capabilities();
+                self.core.borrow_mut().status = "Refreshed platform capabilities".into();
+                true
+            }
+            CMD_TOGGLE_WIFI => {
+                let res = ctx
+                    .services
+                    .network
+                    .status()
+                    .and_then(|st| ctx.services.network.set_wifi_enabled(!st.wifi_enabled));
+                self.core.borrow_mut().status = match res {
+                    Ok(()) => "Wi-Fi toggled".into(),
+                    Err(e) => format!("Wi-Fi unavailable: {e}"),
+                };
+                true
+            }
+            CMD_TOGGLE_BT => {
+                let res = ctx
+                    .services
+                    .bluetooth
+                    .status()
+                    .and_then(|st| ctx.services.bluetooth.set_powered(!st.powered));
+                self.core.borrow_mut().status = match res {
+                    Ok(()) => "Bluetooth toggled".into(),
+                    Err(e) => format!("Bluetooth unavailable: {e}"),
+                };
+                true
+            }
+            CMD_TOGGLE_MUTE => {
+                let res = ctx
+                    .services
+                    .audio
+                    .status()
+                    .and_then(|st| ctx.services.audio.set_muted(!st.muted));
+                self.core.borrow_mut().status = match res {
+                    Ok(()) => "Audio mute toggled".into(),
+                    Err(e) => format!("Audio unavailable: {e}"),
+                };
+                true
+            }
+            CMD_TEST_NOTIFY => {
+                let res = ctx.services.notifications.send(&NotificationRequest {
+                    app_id: "org.dl.settings".into(),
+                    title: "DLDesktop Settings".into(),
+                    body: "Notification service is connected.".into(),
+                    urgency: 1,
+                });
+                self.core.borrow_mut().status = match res {
+                    Ok(id) => format!("Sent test notification (#{id})"),
+                    Err(e) => format!("Notifications unavailable: {e}"),
+                };
+                true
+            }
+            CMD_FOCUS_SEARCH => {
+                if let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) {
+                    if let Some(win) = ctx.window_mut(wid) {
+                        win.tree.set_focus(nodes.search);
+                    }
+                }
+                true
+            }
+            CMD_CLEAR_SEARCH => {
+                self.model.borrow_mut().search_query.clear();
+                if let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) {
+                    if let Some(win) = ctx.window_mut(wid) {
+                        let _ = win.tree.update::<TextFieldComponent, _>(
+                            nodes.search,
+                            DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                            |tf| tf.set_text(""),
+                        );
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            self.sync_ui(ctx);
+        }
+        handled
+    }
+}

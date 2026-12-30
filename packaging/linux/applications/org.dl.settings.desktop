@@ -1,8 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Settings
-Comment=Configure appearance, motion, contrast, and Dock
+GenericName=System Settings
+Comment=Configure Horizon Luminous Glass appearance, Display, Dock, and system services
 Icon=preferences-system
 Exec=dl-settings
+StartupWMClass=org.dl.settings
 Categories=Settings;DesktopSettings;
+Keywords=settings;appearance;theme;wallpaper;blur;opacity;dock;display;scale;sound;network;power;accessibility;
 Terminal=false

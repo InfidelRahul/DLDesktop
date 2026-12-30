@@ -1,0 +1,998 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Original Horizon Luminous Glass (`HLG`) custom DLKit components for
+//! `dl-settings`:
+//! - `SettingsSidebarComponent` (always visible, icon + title + subtitle, search-filtered)
+//! - `ThemeModePillsComponent` (`Light` / `Dark` / `Auto` rounded pills)
+//! - `AccentSwatchesComponent` (8 DLDesign circular swatches + outer active ring)
+//! - `WallpaperPickerComponent` (4 procedural Horizon/Prism thumbnails + `More…`)
+//! - `DesktopPreviewComponent` (live mini desktop w/ single dynamic Dock & glass window)
+//! - `GlassPreviewTileComponent` (independent live blur & opacity optical-glass tile)
+//!
+//! Uses `painter.theme().resolved().colors` exclusively (zero `ColorRgba::rgb/rgba`,
+//! zero raw `Canvas`, genuine `semantics()` on every component).
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dl_core::DockPosition;
+use dl_kit::sdk::a11y::{A11yNode, A11yRole};
+use dl_kit::sdk::app::{
+    CommandId, Component, DirtyFlags, Environment, MeasureResult, NodeId, NodeInteraction, Painter,
+};
+use dl_kit::sdk::events::{
+    keycode, EventContext, EventOutcome, EventPhase, FocusPolicy, PointerButton, UiEvent,
+};
+use dl_kit::sdk::geometry::{Point, Rect};
+use dl_kit::sdk::icons::{FontFace, IconName, IconVariant};
+use dl_kit::sdk::layout::LayoutConstraints;
+use dl_kit::sdk::{AccentColor, ThemeMode};
+
+use crate::preview::{render_glass_sample_rgba, render_wallpaper_rgba};
+use crate::schema::{filter_categories, SettingsCategory, ThemePref, WALLPAPER_NAMES};
+
+pub const CMD_SYNC_UI: &str = "settings.sync_ui";
+pub const CMD_WALLPAPER_MORE: &str = "settings.wallpaper_more";
+
+/// Shared state reference passed into lightweight custom Settings components.
+pub struct SettingsUiModel {
+    pub theme_pref: ThemePref,
+    pub accent: AccentColor,
+    pub wallpaper_id: u8,
+    pub blur_enabled: bool,
+    pub glass_blur_pct: u8,
+    pub glass_opacity_pct: u8,
+    pub dock_position: DockPosition,
+    pub dock_auto_hide: bool,
+    pub selected_category: SettingsCategory,
+    pub search_query: String,
+    pub on_select_category: Option<Box<dyn FnMut(SettingsCategory)>>,
+    pub on_select_theme: Option<Box<dyn FnMut(ThemePref)>>,
+    pub on_select_accent: Option<Box<dyn FnMut(AccentColor)>>,
+    pub on_select_wallpaper: Option<Box<dyn FnMut(u8)>>,
+}
+
+impl Default for SettingsUiModel {
+    fn default() -> Self {
+        Self {
+            theme_pref: ThemePref::Dark,
+            accent: AccentColor::Blue,
+            wallpaper_id: 0,
+            blur_enabled: true,
+            glass_blur_pct: 30,
+            glass_opacity_pct: 20,
+            dock_position: DockPosition::Bottom,
+            dock_auto_hide: false,
+            selected_category: SettingsCategory::Appearance,
+            search_query: String::new(),
+            on_select_category: None,
+            on_select_theme: None,
+            on_select_accent: None,
+            on_select_wallpaper: None,
+        }
+    }
+}
+
+pub struct SettingsSidebarComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+    scroll_px: i32,
+}
+
+impl SettingsSidebarComponent {
+    pub fn new(model: Rc<RefCell<SettingsUiModel>>) -> Self {
+        Self {
+            model,
+            scroll_px: 0,
+        }
+    }
+
+    fn row_height(bounds: Rect) -> i32 {
+        if bounds.width >= 180 {
+            42
+        } else {
+            34
+        }
+    }
+}
+
+impl Component for SettingsSidebarComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+    fn clips_children(&self) -> bool {
+        true
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let w = if c.max_w <= 520 {
+            136
+        } else if c.max_w <= 760 {
+            184
+        } else {
+            220
+        };
+        MeasureResult::new(c.max_w.min(w), c.max_h.max(120))
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        _: &Environment,
+    ) {
+        let c = painter.theme().resolved().colors;
+        let m = self.model.borrow();
+        let cats = filter_categories(&m.search_query);
+        let rh = Self::row_height(bounds);
+        let show_sub = bounds.width >= 180;
+        let border = if state.focused {
+            c.accent.primary
+        } else {
+            c.border.subtle
+        };
+        painter.fill_rounded_rect(bounds, 12.0, c.surface.sidebar, Some(border));
+        painter.push_clip(bounds);
+
+        if cats.is_empty() {
+            painter.draw_text(
+                bounds.x + 12,
+                bounds.y + 18,
+                "No matching categories",
+                c.text.tertiary,
+                FontFace::Sans,
+                11.5,
+                Some(bounds.width.saturating_sub(24)),
+            );
+            painter.restore();
+            return;
+        }
+
+        let mut y = bounds.y + 6 - self.scroll_px;
+        for cat in cats {
+            if y + rh >= bounds.y && y <= bounds.bottom() {
+                let active = cat == m.selected_category;
+                let row = Rect::new(
+                    bounds.x + 6,
+                    y + 1,
+                    bounds.width.saturating_sub(12),
+                    (rh - 2) as u32,
+                );
+                if active {
+                    painter.fill_rounded_rect(row, 9.0, c.accent.soft, Some(c.accent.primary));
+                }
+                let icon_col = if active {
+                    c.accent.primary
+                } else {
+                    c.text.secondary
+                };
+                painter.draw_icon(
+                    Rect::new(row.x + 8, row.y + (row.height as i32 - 16) / 2, 16, 16),
+                    cat.icon(),
+                    IconVariant::Outline,
+                    icon_col,
+                );
+                let text_w = row.width.saturating_sub(34);
+                if show_sub {
+                    painter.draw_text(
+                        row.x + 30,
+                        row.y + 6,
+                        cat.label(),
+                        if active { c.accent.ink } else { c.text.primary },
+                        FontFace::SansBold,
+                        12.0,
+                        Some(text_w),
+                    );
+                    painter.draw_text(
+                        row.x + 30,
+                        row.y + 22,
+                        cat.subtitle(),
+                        c.text.tertiary,
+                        FontFace::Sans,
+                        9.8,
+                        Some(text_w),
+                    );
+                } else {
+                    painter.draw_text(
+                        row.x + 28,
+                        row.y + (row.height as i32 - 13) / 2,
+                        cat.label(),
+                        if active { c.accent.ink } else { c.text.primary },
+                        FontFace::Sans,
+                        11.0,
+                        Some(row.width.saturating_sub(30)),
+                    );
+                }
+            }
+            y += rh;
+        }
+        painter.restore();
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { pos, .. } => {
+                ctx.request_focus = Some(ctx.node);
+                let rh = Self::row_height(ctx.bounds);
+                let rel_y = pos.y - (ctx.bounds.y + 6) + self.scroll_px;
+                if rel_y >= 0 {
+                    let idx = (rel_y / rh) as usize;
+                    let picked = {
+                        let m = self.model.borrow();
+                        let cats = filter_categories(&m.search_query);
+                        cats.get(idx).copied()
+                    };
+                    if let Some(cat) = picked {
+                        let mut cb = {
+                            let mut m = self.model.borrow_mut();
+                            m.selected_category = cat;
+                            m.on_select_category.take()
+                        };
+                        if let Some(ref mut f) = cb {
+                            f(cat);
+                        }
+                        self.model.borrow_mut().on_select_category = cb;
+                        ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                        ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                        return EventOutcome::StopPropagation;
+                    }
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::Scroll { dy, .. } => {
+                let count = filter_categories(&self.model.borrow().search_query).len() as i32;
+                let max_scroll =
+                    (count * Self::row_height(ctx.bounds) - ctx.bounds.height as i32 + 12).max(0);
+                self.scroll_px = (self.scroll_px + (*dy).round() as i32).clamp(0, max_scroll);
+                ctx.request_repaint();
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: code, .. }
+                if *code == keycode::UP || *code == keycode::DOWN =>
+            {
+                let next_cat = {
+                    let m = self.model.borrow();
+                    let cats = filter_categories(&m.search_query);
+                    if cats.is_empty() {
+                        None
+                    } else {
+                        let cur = cats
+                            .iter()
+                            .position(|c| *c == m.selected_category)
+                            .unwrap_or(0);
+                        let next = if *code == keycode::DOWN {
+                            (cur + 1).min(cats.len() - 1)
+                        } else {
+                            cur.saturating_sub(1)
+                        };
+                        Some(cats[next])
+                    }
+                };
+                if let Some(cat) = next_cat {
+                    let mut cb = {
+                        let mut m = self.model.borrow_mut();
+                        m.selected_category = cat;
+                        m.on_select_category.take()
+                    };
+                    if let Some(ref mut f) = cb {
+                        f(cat);
+                    }
+                    self.model.borrow_mut().on_select_category = cb;
+                    ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                    return EventOutcome::StopPropagation;
+                }
+                EventOutcome::Ignored
+            }
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(
+            id.raw(),
+            A11yRole::Navigation,
+            "Settings Categories",
+            bounds,
+        );
+        n.focused = state.focused;
+        n.value_text = Some(self.model.borrow().selected_category.label().to_owned());
+        Some(n)
+    }
+}
+
+/// Pill segmented Theme Mode selector (`Light` / `Dark` / `Auto`) with icons.
+pub struct ThemeModePillsComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+}
+
+impl ThemeModePillsComponent {
+    const OPTIONS: [(ThemePref, &'static str, IconName); 3] = [
+        (ThemePref::Light, "Light", IconName::Brightness),
+        (ThemePref::Dark, "Dark", IconName::NightLight),
+        (ThemePref::Auto, "Adaptive", IconName::Refresh),
+    ];
+
+    fn pill_rects(bounds: Rect) -> [Rect; 3] {
+        let gap = 8i32;
+        let w = ((bounds.width as i32 - gap * 2).max(120) / 3).max(52) as u32;
+        let h = 36u32.min(bounds.height.max(30));
+        [
+            Rect::new(bounds.x, bounds.y + 1, w, h),
+            Rect::new(bounds.x + w as i32 + gap, bounds.y + 1, w, h),
+            Rect::new(bounds.x + (w as i32 + gap) * 2, bounds.y + 1, w, h),
+        ]
+    }
+}
+
+impl Component for ThemeModePillsComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w.min(340), 38)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let active = self.model.borrow().theme_pref;
+        let rects = Self::pill_rects(bounds);
+        for (i, &(pref, label, icon)) in Self::OPTIONS.iter().enumerate() {
+            let r = rects[i];
+            let is_on = pref == active;
+            painter.fill_rounded_rect(
+                r,
+                18.0,
+                if is_on {
+                    c.accent.primary
+                } else {
+                    c.surface.control
+                },
+                Some(if is_on {
+                    c.accent.primary
+                } else {
+                    c.border.subtle
+                }),
+            );
+            let fg = if is_on {
+                c.accent.foreground
+            } else {
+                c.text.primary
+            };
+            painter.draw_icon(
+                Rect::new(r.x + 12, r.y + (r.height as i32 - 14) / 2, 14, 14),
+                icon,
+                IconVariant::Outline,
+                fg,
+            );
+            painter.draw_text(
+                r.x + 30,
+                r.y + (r.height as i32 - 14) / 2,
+                label,
+                fg,
+                if is_on {
+                    FontFace::SansBold
+                } else {
+                    FontFace::Sans
+                },
+                12.0,
+                Some(r.width.saturating_sub(36)),
+            );
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        let pos = match event {
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { pos, .. } => *pos,
+            _ => return EventOutcome::Ignored,
+        };
+        for (i, &(pref, _, _)) in Self::OPTIONS.iter().enumerate() {
+            if Self::pill_rects(ctx.bounds)[i].contains(pos) {
+                let mut cb = {
+                    let mut m = self.model.borrow_mut();
+                    m.theme_pref = pref;
+                    m.on_select_theme.take()
+                };
+                if let Some(ref mut f) = cb {
+                    f(pref);
+                }
+                self.model.borrow_mut().on_select_theme = cb;
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::TabList, "Theme Mode", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(self.model.borrow().theme_pref.as_str().to_owned());
+        Some(n)
+    }
+}
+
+/// Horizontal row of 8 circular DLDesign Accent Color swatches with selection ring.
+pub struct AccentSwatchesComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+}
+
+impl AccentSwatchesComponent {
+    fn swatch_rect(bounds: Rect, idx: usize) -> Rect {
+        let size = 28i32;
+        let gap = 7i32;
+        let x = bounds.x + idx as i32 * (size + gap);
+        Rect::new(x, bounds.y + 4, size as u32, size as u32)
+    }
+}
+
+impl Component for AccentSwatchesComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w.min(310), 36)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let mode = painter.theme().mode();
+        let active = self.model.borrow().accent;
+        for (i, &ac) in AccentColor::ALL.iter().enumerate() {
+            let r = Self::swatch_rect(bounds, i);
+            if r.right() > bounds.right() + 4 {
+                break;
+            }
+            if ac == active {
+                painter.fill_rounded_rect(
+                    Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6),
+                    (r.height + 6) as f32 * 0.5,
+                    c.surface.canvas.with_alpha(0),
+                    Some(c.accent.primary),
+                );
+            }
+            let col = ac.color(mode);
+            painter.fill_rounded_rect(r, r.height as f32 * 0.5, col, Some(c.border.subtle));
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        let pos = match event {
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { pos, .. } => *pos,
+            _ => return EventOutcome::Ignored,
+        };
+        for (i, &ac) in AccentColor::ALL.iter().enumerate() {
+            if Self::swatch_rect(ctx.bounds, i).contains(pos) {
+                let mut cb = {
+                    let mut m = self.model.borrow_mut();
+                    m.accent = ac;
+                    m.on_select_accent.take()
+                };
+                if let Some(ref mut f) = cb {
+                    f(ac);
+                }
+                self.model.borrow_mut().on_select_accent = cb;
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::List, "Accent Color", bounds);
+        n.focused = state.focused;
+        n.value_text = Some(self.model.borrow().accent.as_str().to_owned());
+        Some(n)
+    }
+}
+
+/// 4 rounded Horizon/Prism wallpaper thumbnails with active checkmark badge + `More…`.
+pub struct WallpaperPickerComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+    thumbs: [Vec<u8>; 4],
+}
+
+impl WallpaperPickerComponent {
+    pub fn new(model: Rc<RefCell<SettingsUiModel>>) -> Self {
+        Self {
+            model,
+            thumbs: [
+                render_wallpaper_rgba(0, 72, 48),
+                render_wallpaper_rgba(1, 72, 48),
+                render_wallpaper_rgba(2, 72, 48),
+                render_wallpaper_rgba(3, 72, 48),
+            ],
+        }
+    }
+
+    fn tile_rect(bounds: Rect, idx: usize) -> Rect {
+        let gap = 8i32;
+        let count = 5i32;
+        let w = ((bounds.width as i32 - gap * (count - 1)).max(220) / count).clamp(42, 76) as u32;
+        let h = 50u32;
+        Rect::new(bounds.x + idx as i32 * (w as i32 + gap), bounds.y + 2, w, h)
+    }
+}
+
+impl Component for WallpaperPickerComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w.min(410), 68)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let active = self.model.borrow().wallpaper_id.min(3);
+        for i in 0..4usize {
+            let r = Self::tile_rect(bounds, i);
+            let is_on = i as u8 == active;
+            painter.draw_image_rgba(r, 72, 48, &self.thumbs[i]);
+            painter.fill_rounded_rect(
+                r,
+                8.0,
+                c.surface.canvas.with_alpha(0),
+                Some(if is_on {
+                    c.accent.primary
+                } else {
+                    c.border.subtle
+                }),
+            );
+            if is_on {
+                let badge = Rect::new(r.right() - 18, r.bottom() - 18, 15, 15);
+                painter.fill_rounded_rect(badge, 7.5, c.accent.primary, None);
+                painter.draw_icon(
+                    Rect::new(badge.x + 2, badge.y + 2, 11, 11),
+                    IconName::Check,
+                    IconVariant::Outline,
+                    c.accent.foreground,
+                );
+            }
+            painter.draw_text(
+                r.x,
+                r.bottom() + 3,
+                WALLPAPER_NAMES[i],
+                c.text.tertiary,
+                FontFace::Sans,
+                9.0,
+                Some(r.width + 4),
+            );
+        }
+        // 5th tile: More…
+        let mr = Self::tile_rect(bounds, 4);
+        painter.fill_rounded_rect(mr, 8.0, c.surface.control, Some(c.border.subtle));
+        painter.draw_icon(
+            Rect::new(mr.x + (mr.width as i32 - 16) / 2, mr.y + 10, 16, 16),
+            IconName::ImageFile,
+            IconVariant::Outline,
+            c.text.secondary,
+        );
+        painter.draw_text(
+            mr.x + 6,
+            mr.y + 30,
+            "More…",
+            c.text.secondary,
+            FontFace::Sans,
+            10.0,
+            Some(mr.width.saturating_sub(10)),
+        );
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        let pos = match event {
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { pos, .. } => *pos,
+            _ => return EventOutcome::Ignored,
+        };
+        for i in 0..4usize {
+            if Self::tile_rect(ctx.bounds, i).contains(pos) {
+                let mut cb = {
+                    let mut m = self.model.borrow_mut();
+                    m.wallpaper_id = i as u8;
+                    m.on_select_wallpaper.take()
+                };
+                if let Some(ref mut f) = cb {
+                    f(i as u8);
+                }
+                self.model.borrow_mut().on_select_wallpaper = cb;
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                return EventOutcome::StopPropagation;
+            }
+        }
+        if Self::tile_rect(ctx.bounds, 4).contains(pos) {
+            ctx.emit_command(CommandId::new(CMD_WALLPAPER_MORE));
+            return EventOutcome::StopPropagation;
+        }
+        EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::List, "Wallpaper Picker", bounds);
+        n.focused = state.focused;
+        n.value_text =
+            Some(WALLPAPER_NAMES[self.model.borrow().wallpaper_id.min(3) as usize].into());
+        Some(n)
+    }
+}
+
+/// Live miniature desktop preview reflecting wallpaper, theme, accent,
+/// blur/opacity, and the **single** floating Dock at `Bottom`/`Left`/`Right`.
+pub struct DesktopPreviewComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+    wallpapers: [Vec<u8>; 4],
+}
+
+impl DesktopPreviewComponent {
+    pub fn new(model: Rc<RefCell<SettingsUiModel>>) -> Self {
+        Self {
+            model,
+            wallpapers: [
+                render_wallpaper_rgba(0, 192, 128),
+                render_wallpaper_rgba(1, 192, 128),
+                render_wallpaper_rgba(2, 192, 128),
+                render_wallpaper_rgba(3, 192, 128),
+            ],
+        }
+    }
+}
+
+impl Component for DesktopPreviewComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w.min(400), 204)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let m = self.model.borrow();
+        let wp = m.wallpaper_id.min(3) as usize;
+        let dark = match m.theme_pref {
+            ThemePref::Dark => true,
+            ThemePref::Light => false,
+            ThemePref::Auto => painter.theme().mode() == ThemeMode::Dark,
+        };
+        let glass_a = ((m.glass_opacity_pct as u16 * 210) / 100).clamp(32, 230) as u8;
+
+        painter.draw_image_rgba(bounds, 192, 128, &self.wallpapers[wp]);
+        painter.fill_rounded_rect(
+            bounds,
+            12.0,
+            c.surface.canvas.with_alpha(0),
+            Some(c.border.strong),
+        );
+
+        // Mini top system bar
+        let bar = Rect::new(
+            bounds.x + 1,
+            bounds.y + 1,
+            bounds.width.saturating_sub(2),
+            18,
+        );
+        painter.fill_rect(bar, c.surface.dock.with_alpha(glass_a));
+        painter.draw_text(
+            bar.x + 8,
+            bar.y + 3,
+            "DLDesktop",
+            c.text.primary,
+            FontFace::SansBold,
+            9.0,
+            Some(80),
+        );
+        painter.draw_text(
+            bar.right() - 42,
+            bar.y + 3,
+            "10:24",
+            c.text.primary,
+            FontFace::Mono,
+            9.0,
+            Some(38),
+        );
+
+        // Mini translucent HLG window chrome
+        let win_w = bounds.width.saturating_sub(80).max(90);
+        let win_h = bounds.height.saturating_sub(76).max(52);
+        let win_r = Rect::new(
+            bounds.x + (bounds.width as i32 - win_w as i32) / 2,
+            bounds.y + 30,
+            win_w,
+            win_h,
+        );
+        painter.fill_rounded_rect(
+            win_r,
+            8.0,
+            if dark {
+                c.surface.elevated.with_alpha(glass_a)
+            } else {
+                c.surface.card.with_alpha(glass_a)
+            },
+            Some(c.border.strong),
+        );
+        let acc = m.accent.color(if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
+        painter.fill_rounded_rect(
+            Rect::new(win_r.x + 8, win_r.y + 7, 6, 6),
+            3.0,
+            c.status.error,
+            None,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(win_r.x + 18, win_r.y + 7, 6, 6),
+            3.0,
+            c.status.warning,
+            None,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(win_r.x + 28, win_r.y + 7, 6, 6),
+            3.0,
+            c.status.success,
+            None,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(
+                win_r.x + 10,
+                win_r.y + 22,
+                win_r.width.saturating_sub(20),
+                10,
+            ),
+            4.0,
+            acc,
+            None,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(win_r.x + 10, win_r.y + 38, (win_r.width / 2).max(20), 6),
+            3.0,
+            c.text.tertiary.with_alpha(120),
+            None,
+        );
+
+        // ONE single floating Dock dynamically positioned at Bottom / Left / Right (upright icons!)
+        let icons = [
+            IconName::Folder,
+            IconName::Terminal,
+            IconName::Document,
+            IconName::Settings,
+            IconName::Trash,
+        ];
+        if !m.dock_auto_hide {
+            match m.dock_position {
+                DockPosition::Bottom => {
+                    let dw = 128u32.min(bounds.width.saturating_sub(24));
+                    let dr = Rect::new(
+                        bounds.x + (bounds.width as i32 - dw as i32) / 2,
+                        bounds.bottom() - 28,
+                        dw,
+                        22,
+                    );
+                    painter.fill_rounded_rect(
+                        dr,
+                        10.0,
+                        c.surface.dock.with_alpha(glass_a),
+                        Some(c.border.strong),
+                    );
+                    let step = dw as i32 / 5;
+                    for (i, ic) in icons.iter().enumerate() {
+                        painter.draw_icon(
+                            Rect::new(dr.x + 6 + i as i32 * step, dr.y + 4, 14, 14),
+                            *ic,
+                            IconVariant::Outline,
+                            if i == 3 { acc } else { c.text.primary },
+                        );
+                    }
+                }
+                DockPosition::Left | DockPosition::Right => {
+                    let dx = if m.dock_position == DockPosition::Left {
+                        bounds.x + 6
+                    } else {
+                        bounds.right() - 28
+                    };
+                    let dh = 112u32.min(bounds.height.saturating_sub(36));
+                    let dr = Rect::new(
+                        dx,
+                        bounds.y + (bounds.height as i32 - dh as i32) / 2 + 6,
+                        22,
+                        dh,
+                    );
+                    painter.fill_rounded_rect(
+                        dr,
+                        10.0,
+                        c.surface.dock.with_alpha(glass_a),
+                        Some(c.border.strong),
+                    );
+                    let step = dh as i32 / 5;
+                    for (i, ic) in icons.iter().enumerate() {
+                        painter.draw_icon(
+                            Rect::new(dr.x + 4, dr.y + 6 + i as i32 * step, 14, 14),
+                            *ic,
+                            IconVariant::Outline,
+                            if i == 3 { acc } else { c.text.primary },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let m = self.model.borrow();
+        let mut n = A11yNode::new(id.raw(), A11yRole::Card, "Desktop Preview", bounds);
+        n.description = Some(format!(
+            "Wallpaper {}, Dock {}",
+            WALLPAPER_NAMES[m.wallpaper_id.min(3) as usize],
+            m.dock_position.as_str()
+        ));
+        Some(n)
+    }
+}
+
+/// Live square frosted optical-glass preview tile showing independent
+/// `glass_blur_pct` (`0..=100%`) and `glass_opacity_pct` (`0..=100%`).
+pub struct GlassPreviewTileComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+}
+
+impl Component for GlassPreviewTileComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        MeasureResult::new(c.max_w.min(260), 44)
+    }
+
+    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+        let c = painter.theme().resolved().colors;
+        let m = self.model.borrow();
+        let dark = match m.theme_pref {
+            ThemePref::Dark => true,
+            ThemePref::Light => false,
+            ThemePref::Auto => painter.theme().mode() == ThemeMode::Dark,
+        };
+        let rgba = render_glass_sample_rgba(
+            m.wallpaper_id,
+            m.blur_enabled,
+            m.glass_blur_pct,
+            m.glass_opacity_pct,
+            dark,
+            72,
+            40,
+        );
+        painter.draw_image_rgba(bounds, 72, 40, &rgba);
+        painter.fill_rounded_rect(
+            bounds,
+            10.0,
+            c.surface.canvas.with_alpha(0),
+            Some(c.border.strong),
+        );
+        painter.draw_text(
+            bounds.x + 10,
+            bounds.y + 15,
+            &format!(
+                "Blur {}% · Opacity {}%",
+                if m.blur_enabled { m.glass_blur_pct } else { 0 },
+                m.glass_opacity_pct
+            ),
+            c.text.primary,
+            FontFace::SansBold,
+            10.5,
+            Some(bounds.width.saturating_sub(20)),
+        );
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let m = self.model.borrow();
+        let mut n = A11yNode::new(id.raw(), A11yRole::Card, "Optical Glass Preview", bounds);
+        n.description = Some(format!(
+            "Blur {}%, Opacity {}%",
+            m.glass_blur_pct, m.glass_opacity_pct
+        ));
+        Some(n)
+    }
+}
+
+/// Ensures `Point` stays imported cleanly for `UiEvent` matching in tests/helpers.
+#[allow(dead_code)]
+fn _point_check(_: Point) {}
