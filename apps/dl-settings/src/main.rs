@@ -18,6 +18,7 @@ pub const CONFIG_VERSION: u32 = 4;
 const OPACITY_MIN: u8 = 10;
 const OPACITY_MAX: u8 = 100;
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn sidebar_width(w: u32) -> u32 {
     if w >= 640 {
         200
@@ -194,6 +195,7 @@ pub enum SettingsPage {
     About,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl SettingsPage {
     const ALL: [Self; 5] = [
         Self::Appearance,
@@ -387,6 +389,7 @@ pub fn save_settings_atomic(dir: &Path, s: &DlSettings) -> Result<(), String> {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 enum HitTarget {
     Nav(SettingsPage),
     Theme(ThemePref),
@@ -436,6 +439,7 @@ impl SettingsApp {
         };
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn filtered_pages(&self) -> Vec<SettingsPage> {
         let q = self.search_query.trim().to_ascii_lowercase();
         if q.is_empty() {
