@@ -71,7 +71,7 @@ impl FilesRuntimeApp {
         };
         let (title, tab_labels, active_tab, crumbs, status, show_insp, has_overlay, jobs_s) = {
             let st = self.shared.borrow();
-            let title = format!("{} — DL Files", st.current_location().display_title());
+            let title = format!("Files — {}", st.current_location().display_title());
             let labels: Vec<String> = st.tabs.iter().map(|t| t.location.display_title()).collect();
             let active = st.active_tab.min(st.tabs.len().saturating_sub(1));
             let crumbs = st.current_location().breadcrumbs();
@@ -431,7 +431,7 @@ impl Application for FilesRuntimeApp {
 
         let wid = ctx.create_window(WindowOptions {
             app_id: "org.dl.files".into(),
-            title: "DL Files".into(),
+            title: "Files".into(),
             initial_size: Size::new(1040, 660),
             min_size: Size::new(420, 320),
             restore_key: Some("files-main".into()),

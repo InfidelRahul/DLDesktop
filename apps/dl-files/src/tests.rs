@@ -529,6 +529,11 @@ fn dl_files_runtime_mounts_renders_and_executes_commands() {
 
     {
         let win = h.runtime.ctx.window(wid).unwrap();
+        assert!(
+            win.options.title.starts_with("Files"),
+            "window title must keep `Files` prefix for compositor E2E contract, got: {}",
+            win.options.title
+        );
         assert!(win.tree.find_by_key("sidebar").is_some());
         assert!(win.tree.find_by_key("workspace").is_some());
         assert!(win.tree.find_by_key("inspector").is_some());
