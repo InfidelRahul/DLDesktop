@@ -31,7 +31,8 @@ pub use dl_design::{
     MenuRecipe, MotionCurve, MotionSpec, NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme,
     SearchFieldRecipe, SemanticColors, SpacingScale, SpringSpec, StateViewRecipe, StatusPalette,
     TabRecipe, TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe, ToolbarRecipe,
-    TypeScale, WindowChromeRecipe, ZLayerTokens,
+    TypeScale, WindowChromeRecipe, ZLayerTokens, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
+    HLG_EDGE_TINT_INTENSITY,
 };
 pub use dl_ui::{FontAtlas, FontFace};
 
@@ -83,6 +84,7 @@ pub mod theme {
         PickerRecipe, RadiusScale, ResolvedTheme, SearchFieldRecipe, SemanticColors, SpacingScale,
         SpringSpec, StateViewRecipe, StatusPalette, TabRecipe, TextStyle, ThemeMode, ThemeResolver,
         ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale, WindowChromeRecipe, ZLayerTokens,
+        HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY,
     };
 }
 
@@ -116,7 +118,8 @@ pub mod overlays {
 /// Platform-neutral application services (clipboard, dialogs, URLs, printing, etc.).
 pub mod services {
     pub use crate::runtime::{
-        FileDialogOptions, ServiceCapabilities, ServiceError, ServiceRegistry, SystemInfoSnapshot,
+        FileDialogOptions, NotificationRequest, ServiceCapabilities, ServiceError, ServiceRegistry,
+        SystemInfoSnapshot,
     };
 }
 
