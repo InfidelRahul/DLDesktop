@@ -6,10 +6,14 @@ Subcommands:
   deps <root>     Rule 1 & 2: Acyclic dependency graph via `cargo metadata`
                   (falls back to Cargo.toml parsing for minimal test fixtures).
   recipes <root>  Rule 7: Per-component canonical ComponentRecipes consumption
-                  inside every mapped `impl Component for <Struct>` block.
+                  inside every mapped `impl Component for <Struct>` block, plus
+                  no static MaterialRecipe::for_role padding in glass.rs.
                   Add `--require-all` on the full repository.
+  test-refs <root> Rule 7: Verify every RECIPE_COMPONENTS test_ref matches an
+                  actual Rust `fn <name>(` or dl-gallery baseline key.
   a11y <root>     Rule 12: Every interactive non-container `impl Component` in
-                  crates/dl-kit/src/components/*.rs implements `fn semantics`.
+                  crates/dl-kit/src/components/*.rs implements non-placeholder
+                  `fn semantics` returning `A11yNode`.
   inventory <root> Prints the machine-verifiable Markdown Component->Recipe table.
 """
 
@@ -67,7 +71,7 @@ RECIPE_COMPONENTS = [
     ("window_chrome.rs", "TitleBarComponent", "recipes.window_chrome", "dl-gallery:materials-dark-desktop"),
     ("window_chrome.rs", "WorkspaceSelectorComponent", "recipes.tab", "t3_6_specialized_components_handle_input_and_emit_a11y"),
     ("window_chrome.rs", "DockItemComponent", "recipes.dock_item", "dl-gallery:materials-dark-desktop"),
-    ("glass.rs", "GlassSurface", "active_material_recipe", "all_glass_primitives_render_across_modes_and_fallbacks"),
+    ("glass.rs", "GlassSurface", "recipes.card..notification", "all_glass_primitives_render_across_modes_and_fallbacks"),
 ]
 
 # Pure layout containers whose handle_event only adjusts scroll/split geometry.
@@ -193,6 +197,18 @@ def cmd_recipes(root: pathlib.Path, require_all: bool) -> int:
             print("ERROR [rule-7]: missing crates/dl-kit/src/components directory", file=sys.stderr)
             return 1
         return 0
+    glass_path = comp_dir / "glass.rs"
+    if glass_path.exists():
+        glass_stripped = strip_comments_and_strings(glass_path.read_text(encoding="utf-8"))
+        if re.search(
+            r"\bpadding(?:_override)?\s*:\s*(?:Some\s*\(\s*)?InsetsPx::all\s*\(\s*MaterialRecipe::for_role\b",
+            glass_stripped,
+        ):
+            print(
+                "ERROR [rule-7]: static MaterialRecipe::for_role padding initializer in crates/dl-kit/src/components/glass.rs (resolve dynamically from Environment)",
+                file=sys.stderr,
+            )
+            fail = 1
     parsed_files: dict[str, dict[str, str]] = {}
     for fname, struct_name, expected_token, _test in RECIPE_COMPONENTS:
         fpath = comp_dir / fname
@@ -212,7 +228,9 @@ def cmd_recipes(root: pathlib.Path, require_all: bool) -> int:
         tokens = expected_token.split("|")
         # Require `.recipes` field access matching the mapped recipe family (or active_material_recipe in glass.rs).
         if fname == "glass.rs":
-            ok = "active_material_recipe" in body and "active_material_recipe" in strip_comments_and_strings(fpath.read_text(encoding="utf-8"))
+            ok = (
+                "active_padding" in body or "recipe_for_role" in body or "active_material_recipe" in body
+            ) and "recipe_for_role" in strip_comments_and_strings(fpath.read_text(encoding="utf-8"))
         else:
             ok = any(re.search(rf"\.recipes(?:\(\))?\.{re.escape(t.removeprefix('recipes.'))}\b", body) for t in tokens)
         if not ok:
@@ -222,6 +240,63 @@ def cmd_recipes(root: pathlib.Path, require_all: bool) -> int:
             )
             fail = 1
     return fail
+
+
+def cmd_test_refs(root: pathlib.Path) -> int:
+    """Validates every RECIPE_COMPONENTS test_ref exists as a real Rust fn or gallery baseline."""
+    fail = 0
+    fn_names: set[str] = set()
+    for top in ("crates", "apps", "sdk"):
+        base = root / top
+        if not base.is_dir():
+            continue
+        for rs in base.rglob("*.rs"):
+            if "target" in rs.parts:
+                continue
+            txt = strip_comments_and_strings(rs.read_text(encoding="utf-8", errors="replace"))
+            for m in re.finditer(r"\bfn\s+([A-Za-z0-9_]+)\s*\(", txt):
+                fn_names.add(m.group(1))
+    baselines: set[str] = set()
+    bl_path = root / "sdk" / "examples" / "dl-gallery" / "baselines.json"
+    if bl_path.exists():
+        try:
+            baselines = set(json.loads(bl_path.read_text(encoding="utf-8")).keys())
+        except json.JSONDecodeError as exc:
+            print(f"ERROR [rule-7]: invalid baselines.json: {exc}", file=sys.stderr)
+            return 1
+    for fname, struct_name, _recipe, test_ref in RECIPE_COMPONENTS:
+        if test_ref.startswith("dl-gallery:"):
+            key = test_ref.removeprefix("dl-gallery:")
+            if key not in baselines:
+                print(
+                    f"ERROR [rule-7]: missing gallery baseline '{key}' for {struct_name} ({fname})",
+                    file=sys.stderr,
+                )
+                fail = 1
+        elif test_ref not in fn_names:
+            print(
+                f"ERROR [rule-7]: missing Rust test function '{test_ref}' for {struct_name} ({fname})",
+                file=sys.stderr,
+            )
+            fail = 1
+    return fail
+
+
+def extract_fn_body(impl_body: str, fn_name: str) -> str | None:
+    m = re.search(rf"\bfn\s+{re.escape(fn_name)}\s*\(", impl_body)
+    if not m:
+        return None
+    brace = impl_body.find("{", m.end())
+    if brace < 0:
+        return None
+    pos, depth = brace + 1, 1
+    while pos < len(impl_body) and depth > 0:
+        if impl_body[pos] == "{":
+            depth += 1
+        elif impl_body[pos] == "}":
+            depth -= 1
+        pos += 1
+    return impl_body[brace + 1 : pos - 1]
 
 
 def cmd_a11y(root: pathlib.Path) -> int:
@@ -234,10 +309,19 @@ def cmd_a11y(root: pathlib.Path) -> int:
             if struct_name in LAYOUT_CONTAINER_EXEMPTIONS:
                 continue
             has_ev = bool(re.search(r"\bfn\s+handle_event\s*\(", body))
-            has_sem = bool(re.search(r"\bfn\s+semantics\s*\(", body))
-            if has_ev and not has_sem:
+            sem_body = extract_fn_body(body, "semantics")
+            if has_ev and sem_body is None:
                 print(
                     f"ERROR [rule-12]: interactive component {struct_name} in crates/dl-kit/src/components/{fpath.name} handles events without implementing fn semantics()",
+                    file=sys.stderr,
+                )
+                fail = 1
+            elif sem_body is not None and (
+                "A11yNode::" not in sem_body
+                and not re.search(r"\bself\.[A-Za-z0-9_]+\.semantics\(", sem_body)
+            ):
+                print(
+                    f"ERROR [rule-12]: component {struct_name} in crates/dl-kit/src/components/{fpath.name} has placeholder fn semantics() without returning A11yNode",
                     file=sys.stderr,
                 )
                 fail = 1
@@ -273,6 +357,8 @@ def main() -> int:
         return cmd_deps(root)
     if sub == "recipes":
         return cmd_recipes(root, "--require-all" in sys.argv[3:])
+    if sub == "test-refs":
+        return cmd_test_refs(root)
     if sub == "a11y":
         return cmd_a11y(root)
     print(f"Unknown subcommand: {sub}", file=sys.stderr)

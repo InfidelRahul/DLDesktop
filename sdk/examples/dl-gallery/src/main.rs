@@ -626,7 +626,13 @@ impl View for GalleryView {
                 sec_s.set(id as usize)
             })
             .key("gallery-nav");
-            split_view(Axis::Horizontal, 190, nav, scroll_view(content)).key("gallery-root")
+            split_view(
+                Axis::Horizontal,
+                190,
+                nav,
+                scroll_view(content).key("gallery-scroll"),
+            )
+            .key("gallery-root")
         };
 
         if open_dlg {
@@ -1208,6 +1214,113 @@ fn main() {
         let _ = tree.dispatch_event(UiEvent::TouchDown { slot: 0, pos: pt });
         let _ = tree.dispatch_event(UiEvent::TouchUp { slot: 0, pos: pt });
         assert_eq!(clicks.get(), 1, "touch tap must activate primary button");
+    }
+    // Structural invariants (style-agnostic): non-zero bounds, hit-test parity,
+    // touch-target minimums, scroll-container viewport clamping, and active
+    // GlassSurface recipe padding propagation.
+    {
+        let mut struct_checks = 0usize;
+        for (vp, compact, touch_first, keys) in [
+            (
+                Size::new(1280, 720),
+                false,
+                false,
+                vec!["gallery-root", "gallery-scroll", "btn-primary", "sw-dark"],
+            ),
+            (
+                Size::new(412, 860),
+                true,
+                true,
+                vec![
+                    "gallery-root",
+                    "gallery-tabs",
+                    "gallery-scroll",
+                    "btn-primary",
+                ],
+            ),
+        ] {
+            let env = Environment {
+                touch_first,
+                ..Environment::default()
+            };
+            let mut tree = ComponentTree::new(env);
+            let st = GalleryState::new(compact);
+            let mut host =
+                ViewHost::new(GalleryView { state: st }, EnvironmentValues::from_env(&env));
+            host.mount(&mut tree).expect("mount structural gallery");
+            tree.layout(vp);
+
+            let root_id = tree.find_by_key("gallery-root").expect("gallery-root");
+            assert_eq!(
+                tree.bounds(root_id),
+                Some(Rect::new(0, 0, vp.width, vp.height)),
+                "root fills viewport"
+            );
+            let scroll_id = tree.find_by_key("gallery-scroll").expect("gallery-scroll");
+            let sb = tree.bounds(scroll_id).expect("gallery-scroll bounds");
+            assert!(
+                sb.width > 0
+                    && sb.height > 0
+                    && sb.x + sb.width as i32 <= vp.width as i32
+                    && sb.y + sb.height as i32 <= vp.height as i32,
+                "scroll container clamped within viewport: {sb:?} vs {vp:?}"
+            );
+            let min_touch = DensityMode::TouchFirst.metrics().min_hit_target_px;
+            for k in keys {
+                let id = tree.find_by_key(k).expect(k);
+                let b = tree.bounds(id).expect("node bounds");
+                assert!(b.width > 0 && b.height > 0, "{k} must have non-zero bounds");
+                if touch_first && k == "btn-primary" {
+                    assert!(
+                        b.height >= min_touch,
+                        "touch-first primary button {b:?} below min target {min_touch}px"
+                    );
+                }
+                if k == "btn-primary" || k == "sw-dark" {
+                    let center = Point {
+                        x: b.x + b.width as i32 / 2,
+                        y: b.y + b.height as i32 / 2,
+                    };
+                    let hit = tree.hit_test(center).expect("hit_test center");
+                    let hb = tree.bounds(hit).expect("hit bounds");
+                    assert!(
+                        center.x >= hb.x
+                            && center.y >= hb.y
+                            && center.x < hb.x + hb.width as i32
+                            && center.y < hb.y + hb.height as i32,
+                        "hit_test({center:?}) returned node whose bounds {hb:?} do not contain center"
+                    );
+                }
+                struct_checks += 1;
+            }
+        }
+        // Verify dynamic GlassCard recipe padding propagates through live ComponentTree.
+        let mut recipes = Environment::default().resolved_theme().recipes;
+        recipes.card.default_padding_px = 26;
+        let custom_env = Environment {
+            recipe_override: Some(recipes),
+            ..Environment::default()
+        };
+        let mut gtree = ComponentTree::new(custom_env);
+        let card = gtree.insert(GlassCard::new().label("Recipe card"));
+        let child = gtree.insert(LabelComponent::new("Inner"));
+        gtree.set_children(card, vec![child]);
+        gtree.set_root(card);
+        gtree.layout(Size::new(320, 160));
+        let cb = gtree.bounds(card).expect("card bounds");
+        let chb = gtree.bounds(child).expect("child bounds");
+        assert_eq!(
+            chb.x - cb.x,
+            26,
+            "GlassCard must propagate active recipe left padding"
+        );
+        assert_eq!(
+            chb.y - cb.y,
+            26,
+            "GlassCard must propagate active recipe top padding"
+        );
+        struct_checks += 1;
+        println!("  structural invariants verified ({struct_checks} checks)");
     }
     // Dialog + Sheet LIFO stacking check: Escape dismisses top Sheet first, then Dialog.
     {

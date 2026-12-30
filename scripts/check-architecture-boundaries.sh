@@ -113,14 +113,22 @@ grep_dir_fail "rule-6" "reimplemented generic UI component struct outside dl-kit
     'pub struct [A-Za-z0-9_]*(Button|Dialog|Card|Switch|Slider|Checkbox|RadioGroup|Popover|TabBar|Tooltip|ToastHost|TextField)\b' \
     crates/dl-shell/src apps
 
-echo "==> 7/12. [rule-7] Checking per-component canonical ComponentRecipes consumption..."
+echo "==> 7/12. [rule-7] Checking per-component canonical ComponentRecipes consumption & test_refs..."
 if [[ "$IS_FIXTURE" -eq 0 ]]; then
     if ! python3 "$PY_CHECK" recipes "$ROOT" --require-all; then
+        FAIL=1
+    fi
+    if ! python3 "$PY_CHECK" test-refs "$ROOT"; then
         FAIL=1
     fi
 else
     if ! python3 "$PY_CHECK" recipes "$ROOT"; then
         FAIL=1
+    fi
+    if [[ -f "$ROOT/sdk/examples/dl-gallery/baselines.json" ]]; then
+        if ! python3 "$PY_CHECK" test-refs "$ROOT"; then
+            FAIL=1
+        fi
     fi
 fi
 
@@ -144,6 +152,30 @@ if [[ -d "$ROOT/apps" ]]; then
         fi
     done
 fi
+PUBLIC_SDK_EXAMPLES=(
+    dl-sdk-minimal
+    dl-declarative-counter
+    dlkit-hello
+    dlkit-commands
+    dlkit-editor
+    dlkit-form
+    dlkit-multiwindow
+    dlkit-touch
+)
+for ex in "${PUBLIC_SDK_EXAMPLES[@]}"; do
+    ex_src="sdk/examples/$ex/src"
+    ex_toml="$ROOT/sdk/examples/$ex/Cargo.toml"
+    if [[ -d "$ROOT/$ex_src" ]]; then
+        grep_dir_fail "rule-8" "public SDK example $ex imports internal crate/module (use dl_kit::sdk::*)" \
+            '\bdl_core::|\bdl_design::|\bdl_ui::|\bdl_graphics::|\bBootstrapIcon\b|\bdl_kit::(run_application|components|runtime|layout|icon_system|overlays|data|a11y|controls|surfaces|widgets|settings|feedback|media|navigation|system_ui|window_kit|theme|tokens|declarative|editor|icons|inputs|focus|gestures)\b' \
+            "$ex_src"
+    fi
+    if [[ -f "$ex_toml" ]] && grep -qE '^(dl-core|dl-design|dl-ui|dl-graphics)\s*=' "$ex_toml"; then
+        echo "ERROR [rule-8]: public SDK example $ex depends directly on internal crate (depend only on dl-kit)" >&2
+        grep -nE '^(dl-core|dl-design|dl-ui|dl-graphics)\s*=' "$ex_toml" >&2
+        FAIL=1
+    fi
+done
 
 echo "==> 9/12. [rule-9] Checking zero new legacy immediate-mode UI / DesignTokens / KitTheme.tokens..."
 grep_dir_fail "rule-9" "legacy DesignTokens referenced outside deprecated compat shims" \

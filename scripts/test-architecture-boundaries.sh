@@ -120,8 +120,35 @@ r7_neg_dlg() {
 r7_neg_tbl() {
     printf 'impl Component for DataTableComponent { fn measure() { let _ = 32; } }\n' > "$1/crates/dl-kit/src/components/data.rs"
 }
+r7_neg_static_glass() {
+    cat > "$1/crates/dl-kit/src/components/glass.rs" <<'EOF'
+impl GlassSurface {
+    pub fn new(role: MaterialRole) -> Self {
+        Self { padding: InsetsPx::all(MaterialRecipe::for_role(role).default_padding_px) }
+    }
+}
+impl Component for GlassSurface {
+    fn paint() { let _ = recipe_for_role(painter.theme().recipes(), self.role); }
+}
+EOF
+}
+r7_neg_missing_test_ref() {
+    mkdir -p "$1/sdk/examples/dl-gallery"
+    printf '{}\n' > "$1/sdk/examples/dl-gallery/baselines.json"
+}
 r7_pos_btn() {
     printf 'impl Component for ButtonComponent { fn measure() { let _ = env.resolved_theme().recipes.button.min_height_px; } }\n' > "$1/crates/dl-kit/src/components/controls.rs"
+}
+r7_pos_glass() {
+    cat > "$1/crates/dl-kit/src/components/glass.rs" <<'EOF'
+fn recipe_for_role(r: &ComponentRecipes) {}
+impl GlassSurface {
+    pub const fn new() -> Self { Self { padding_override: None } }
+}
+impl Component for GlassSurface {
+    fn measure() { let _ = self.active_padding(env); }
+}
+EOF
 }
 expect_fail "rule-7-button-disconnected" "rule-7" r7_neg_btn
 expect_fail "rule-7-radio-disconnected" "rule-7" r7_neg_radio
@@ -129,18 +156,34 @@ expect_fail "rule-7-tabbar-disconnected" "rule-7" r7_neg_tab
 expect_fail "rule-7-sidebar-disconnected" "rule-7" r7_neg_nav
 expect_fail "rule-7-dialog-disconnected" "rule-7" r7_neg_dlg
 expect_fail "rule-7-datatable-disconnected" "rule-7" r7_neg_tbl
+expect_fail "rule-7-static-glass-padding" "rule-7" r7_neg_static_glass
+expect_fail "rule-7-missing-test-refs" "rule-7" r7_neg_missing_test_ref
 expect_pass "rule-7-button-connected" r7_pos_btn
+expect_pass "rule-7-dynamic-glass-padding" r7_pos_glass
 
 # Rule 8: SDK facade consumption
 r8_neg_mod() { printf 'use dl_kit::components::ButtonComponent;\n' > "$1/apps/dl-sample/src/main.rs"; }
 r8_neg_boot() { printf 'let _ = BootstrapIcon::Terminal;\n' > "$1/apps/dl-sample/src/main.rs"; }
+r8_neg_example_import() {
+    mkdir -p "$1/sdk/examples/dlkit-commands/src"
+    printf 'use dl_kit::components::ButtonComponent;\n' > "$1/sdk/examples/dlkit-commands/src/main.rs"
+}
+r8_neg_example_dep() {
+    mkdir -p "$1/sdk/examples/dlkit-touch/src"
+    printf 'dl-core = { path = "../../../crates/dl-core" }\n' > "$1/sdk/examples/dlkit-touch/Cargo.toml"
+}
 r8_pos_sdk() {
     printf 'use dl_kit::sdk::prelude::*;\nuse dl_kit::sdk::editor::PieceTableBuffer;\n' > "$1/apps/dl-sample/src/main.rs"
     mkdir -p "$1/apps/dl-terminal/src"
     printf 'let _ = dl_ui::FontFace::Mono;\n' > "$1/apps/dl-terminal/src/render.rs"
+    mkdir -p "$1/sdk/examples/dlkit-commands/src"
+    printf 'use dl_kit::sdk::prelude::*;\n' > "$1/sdk/examples/dlkit-commands/src/main.rs"
+    printf 'dl-kit = { path = "../../../crates/dl-kit" }\n' > "$1/sdk/examples/dlkit-commands/Cargo.toml"
 }
 expect_fail "rule-8-internal-dlkit-module" "rule-8" r8_neg_mod
 expect_fail "rule-8-bootstrap-icon" "rule-8" r8_neg_boot
+expect_fail "rule-8-public-example-import" "rule-8" r8_neg_example_import
+expect_fail "rule-8-public-example-dep" "rule-8" r8_neg_example_dep
 expect_pass "rule-8-sdk-facade-and-terminal-render" r8_pos_sdk
 
 # Rule 9: No new legacy immediate-mode UI / DesignTokens / KitTheme.tokens
@@ -175,12 +218,16 @@ expect_pass "rule-11-pure-linux" r11_pos
 r12_neg() {
     printf 'impl Component for WidgetComponent { fn handle_event() {} }\n' > "$1/crates/dl-kit/src/components/custom.rs"
 }
+r12_neg_placeholder() {
+    printf 'impl Component for WidgetComponent { fn handle_event() {} fn semantics(&self) -> Option<A11yNode> { None } }\n' > "$1/crates/dl-kit/src/components/custom.rs"
+}
 r12_pos() {
-    printf 'impl Component for WidgetComponent { fn handle_event() {} fn semantics() {} }\n' > "$1/crates/dl-kit/src/components/custom.rs"
+    printf 'impl Component for WidgetComponent { fn handle_event() {} fn semantics(&self) -> Option<A11yNode> { Some(A11yNode::new()) } }\n' > "$1/crates/dl-kit/src/components/custom.rs"
 }
 expect_fail "rule-12-missing-semantics" "rule-12" r12_neg
+expect_fail "rule-12-placeholder-semantics" "rule-12" r12_neg_placeholder
 expect_pass "rule-12-has-semantics" r12_pos
 
 echo "==> Running checker on real repository..."
 "$CHECKER"
-echo "==> Architecture boundary self-tests PASSED (20 negative + 12 positive + repo clean)"
+echo "==> Architecture boundary self-tests PASSED (25 negative + 13 positive + repo clean)"
