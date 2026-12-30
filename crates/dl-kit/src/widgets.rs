@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Legacy immediate-mode widget drawing helpers retained temporarily for
-//! unmigrated apps (`dl-settings`, `dl-files`). New code must use the retained
-//! `dl_kit::sdk` / `dl_kit::declarative` components. Slated for Phase 7 cleanup.
+//! Deprecated immediate-mode widget drawing helpers retained solely for
+//! backward compatibility with internal tests. New code must use the retained
+//! `dl_kit::sdk` / `dl_kit::declarative` components (`dl_kit::components::*`).
 
 use dl_core::{ColorRgba, Rect};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
@@ -30,6 +30,7 @@ pub(crate) fn sr(r: Rect, s: i32) -> Rect {
     Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_card(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
@@ -53,6 +54,10 @@ pub fn draw_card(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme)
     canvas.fill_rounded_rect_gradient(sr(rect, s), radius * sf, top, bot, Some(border), None);
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ButtonComponent instead."
+)]
 pub fn draw_button(
     canvas: &mut Canvas,
     rect: Rect,
@@ -122,6 +127,10 @@ pub fn draw_button(
     }
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SwitchComponent instead."
+)]
 pub fn draw_switch(canvas: &mut Canvas, rect: Rect, on: bool, theme: &KitTheme) {
     canvas.draw_toggle_switch(
         sr(rect, theme.scale),
@@ -131,6 +140,10 @@ pub fn draw_switch(canvas: &mut Canvas, rect: Rect, on: bool, theme: &KitTheme) 
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SliderComponent instead."
+)]
 pub fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
@@ -161,6 +174,10 @@ pub fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, theme: &Kit
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::BadgeComponent instead."
+)]
 pub fn draw_badge(
     canvas: &mut Canvas,
     rect: Rect,
@@ -182,6 +199,11 @@ pub fn draw_badge(
     );
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ListItemComponent instead."
+)]
 pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
@@ -211,6 +233,10 @@ pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, th
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::CheckboxComponent instead."
+)]
 pub fn draw_checkbox(
     canvas: &mut Canvas,
     rect: Rect,
@@ -265,6 +291,10 @@ pub fn draw_checkbox(
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::RadioGroupComponent instead."
+)]
 pub fn draw_radio(
     canvas: &mut Canvas,
     rect: Rect,
@@ -317,6 +347,10 @@ pub fn draw_radio(
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::TabBarComponent instead."
+)]
 pub fn draw_tabs(
     canvas: &mut Canvas,
     rect: Rect,
@@ -498,6 +532,11 @@ impl TextField {
     }
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::PopoverComponent instead."
+)]
 pub fn draw_popover(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
@@ -507,6 +546,11 @@ pub fn draw_popover(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
 
 /// Renders a modal confirmation dialog centered inside `viewport` and returns
 /// `(dialog_rect, secondary_btn_rect, primary_btn_rect)`.
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::DialogComponent instead."
+)]
 pub fn draw_dialog(
     canvas: &mut Canvas,
     viewport: Rect,
@@ -571,6 +615,7 @@ pub fn draw_dialog(
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use crate::a11y::{A11yNode, A11yRole};

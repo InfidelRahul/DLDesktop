@@ -8,6 +8,7 @@ use dl_core::Rect;
 use dl_ui::{BootstrapIcon, Canvas, FontFace};
 
 use crate::theme::KitTheme;
+#[allow(deprecated)]
 use crate::widgets::{draw_popover, sr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,11 @@ pub enum OsdKind {
     Brightness,
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ToastHostComponent / Shell OSD instead."
+)]
 pub fn draw_osd_overlay(
     canvas: &mut Canvas,
     viewport: Rect,
@@ -100,6 +106,11 @@ impl ClipboardHistory {
     }
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::BannerComponent / Shell lock view instead."
+)]
 pub fn draw_lock_banner(
     canvas: &mut Canvas,
     viewport: Rect,

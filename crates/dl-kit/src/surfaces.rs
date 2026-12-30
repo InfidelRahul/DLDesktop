@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Legacy immediate-mode container & surface helpers retained temporarily for
-//! backward compatibility. Prefer `dl_kit::components::glass::*` (built on
-//! `dl_design::MaterialRole`) for all new code; slated for Phase 7 removal.
+//! Deprecated immediate-mode container & surface helpers retained solely for
+//! internal tests. Prefer `dl_kit::components::glass::*` (built on
+//! `dl_design::MaterialRole`) for all new code.
 
 use dl_core::Rect;
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 use crate::theme::KitTheme;
+#[allow(deprecated)]
 use crate::widgets::{draw_card, sr};
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::glass::GlassPanel instead."
+)]
 pub fn draw_panel(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
@@ -16,6 +22,10 @@ pub fn draw_panel(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme
     draw_card(canvas, rect, radius, theme);
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::glass::* instead."
+)]
 pub fn draw_inset_surface(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
@@ -23,6 +33,10 @@ pub fn draw_inset_surface(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &
     canvas.fill_rounded_rect(sr(rect, s), radius * sf, bg, Some(theme.divider));
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::LabelComponent instead."
+)]
 pub fn draw_section_header(
     canvas: &mut Canvas,
     rect: Rect,
@@ -54,6 +68,11 @@ pub fn draw_section_header(
     }
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::glass::GlassCard instead."
+)]
 pub fn draw_group_box(canvas: &mut Canvas, rect: Rect, title: &str, theme: &KitTheme) -> Rect {
     let s = theme.scale;
     let sf = s as f32;
@@ -76,6 +95,11 @@ pub fn draw_group_box(canvas: &mut Canvas, rect: Rect, title: &str, theme: &KitT
     body
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::AccordionComponent instead."
+)]
 pub fn draw_accordion_header(
     canvas: &mut Canvas,
     rect: Rect,
@@ -118,6 +142,10 @@ pub fn draw_accordion_header(
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::EmptyStateComponent instead."
+)]
 pub fn draw_empty_state(
     canvas: &mut Canvas,
     rect: Rect,
@@ -160,6 +188,10 @@ pub fn draw_empty_state(
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SkeletonComponent instead."
+)]
 pub fn draw_skeleton_placeholder(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;

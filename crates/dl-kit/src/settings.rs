@@ -6,8 +6,14 @@ use dl_core::{ColorRgba, Rect};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 use crate::theme::KitTheme;
+#[allow(deprecated)]
 use crate::widgets::{draw_badge, draw_card, sr};
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ListItemComponent instead."
+)]
 pub fn draw_settings_row(
     canvas: &mut Canvas,
     rect: Rect,
@@ -91,6 +97,7 @@ pub fn draw_settings_row(
     );
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_battery_meter(
     canvas: &mut Canvas,
     rect: Rect,
@@ -166,6 +173,11 @@ pub fn draw_battery_meter(
     }
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ProgressBarComponent instead."
+)]
 pub fn draw_storage_bar(canvas: &mut Canvas, rect: Rect, used_frac: f32, theme: &KitTheme) {
     crate::feedback::draw_progress_bar(
         canvas,

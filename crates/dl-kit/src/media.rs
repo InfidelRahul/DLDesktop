@@ -8,6 +8,10 @@ use dl_ui::{BootstrapIcon, Canvas, FontFace};
 use crate::theme::KitTheme;
 use crate::widgets::sr;
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ColorWellComponent instead."
+)]
 pub fn draw_color_swatch(
     canvas: &mut Canvas,
     rect: Rect,
@@ -42,6 +46,10 @@ pub fn draw_color_swatch(
     }
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::AvatarComponent instead."
+)]
 pub fn draw_avatar(
     canvas: &mut Canvas,
     rect: Rect,
@@ -64,6 +72,10 @@ pub fn draw_avatar(
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SparklineComponent instead."
+)]
 pub fn draw_waveform(
     canvas: &mut Canvas,
     rect: Rect,
@@ -94,6 +106,7 @@ pub fn draw_waveform(
     }
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_media_controls(
     canvas: &mut Canvas,
     rect: Rect,

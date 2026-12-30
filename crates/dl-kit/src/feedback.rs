@@ -9,6 +9,10 @@ use crate::icons::Severity;
 use crate::theme::KitTheme;
 use crate::widgets::sr;
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ProgressBarComponent instead."
+)]
 pub fn draw_progress_bar(
     canvas: &mut Canvas,
     rect: Rect,
@@ -24,6 +28,10 @@ pub fn draw_progress_bar(
     );
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::BannerComponent instead."
+)]
 pub fn draw_alert_banner(
     canvas: &mut Canvas,
     rect: Rect,
@@ -67,6 +75,7 @@ pub fn draw_alert_banner(
     );
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_inline_message(
     canvas: &mut Canvas,
     rect: Rect,

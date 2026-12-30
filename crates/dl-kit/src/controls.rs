@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Foundational Horizon Glass controls: button variants, icon/split/loading
-//! buttons, segmented controls, button groups, switch with label, indeterminate
-//! checkbox, radio group, single/range sliders, stepper, select dropdown, and
-//! hold-to-confirm destructive action control.
+//! Foundational Horizon Glass control types and deprecated immediate-mode
+//! `draw_*` helpers. Prefer retained `dl_kit::components::*` for all UI code.
 
 use dl_core::{ColorRgba, Rect};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
@@ -34,6 +32,10 @@ impl CheckState {
     }
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ButtonComponent instead."
+)]
 pub fn draw_button_variant(
     canvas: &mut Canvas,
     rect: Rect,
@@ -128,6 +130,10 @@ pub fn draw_button_variant(
     }
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::ButtonComponent instead."
+)]
 pub fn draw_icon_button(
     canvas: &mut Canvas,
     rect: Rect,
@@ -164,6 +170,11 @@ pub fn draw_icon_button(
 }
 
 /// Split button returning `(primary_rect, dropdown_rect)`.
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SplitButtonComponent instead."
+)]
 pub fn draw_split_button(
     canvas: &mut Canvas,
     rect: Rect,
@@ -199,6 +210,11 @@ pub fn draw_split_button(
     (main_r, drop_r)
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SegmentedControlComponent instead."
+)]
 pub fn draw_segmented_control(
     canvas: &mut Canvas,
     rect: Rect,
@@ -209,6 +225,10 @@ pub fn draw_segmented_control(
     crate::widgets::draw_tabs(canvas, rect, labels, active, theme)
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::CheckboxComponent instead."
+)]
 pub fn draw_checkbox_tristate(
     canvas: &mut Canvas,
     rect: Rect,
@@ -273,6 +293,11 @@ pub fn draw_checkbox_tristate(
     );
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SwitchComponent instead."
+)]
 pub fn draw_switch_row(
     canvas: &mut Canvas,
     rect: Rect,
@@ -329,6 +354,10 @@ pub fn draw_switch_row(
 }
 
 /// Range slider (`start..=end` normalized `0.0..=1.0`).
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SliderComponent instead."
+)]
 pub fn draw_range_slider(
     canvas: &mut Canvas,
     track_area: Rect,
@@ -464,6 +493,10 @@ impl HoldToConfirm {
 }
 
 /// Select / dropdown closed pill renderer.
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SelectComponent instead."
+)]
 pub fn draw_select(
     canvas: &mut Canvas,
     rect: Rect,

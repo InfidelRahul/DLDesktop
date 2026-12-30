@@ -8,6 +8,7 @@ use dl_core::{ColorRgba, Rect};
 use dl_ui::{Canvas, FontAtlas, FontFace};
 
 use crate::theme::KitTheme;
+#[allow(deprecated)]
 use crate::widgets::{draw_card, sr, HitEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,11 @@ impl SelectionModel {
     }
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::DataTableComponent instead."
+)]
 pub fn draw_data_table(
     canvas: &mut Canvas,
     rect: Rect,

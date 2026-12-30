@@ -16,6 +16,10 @@ pub struct NavItem {
     pub badge_count: u32,
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SidebarNavComponent instead."
+)]
 pub fn draw_sidebar_nav(
     canvas: &mut Canvas,
     rect: Rect,
@@ -85,6 +89,10 @@ pub fn draw_sidebar_nav(
     hits
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::BreadcrumbComponent instead."
+)]
 pub fn draw_breadcrumb(
     canvas: &mut Canvas,
     rect: Rect,
@@ -144,6 +152,7 @@ pub fn draw_breadcrumb(
     hits
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_pagination(
     canvas: &mut Canvas,
     rect: Rect,
@@ -196,6 +205,7 @@ pub fn draw_pagination(
     (prev, next)
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_bottom_nav(
     canvas: &mut Canvas,
     rect: Rect,
@@ -257,6 +267,7 @@ pub fn draw_bottom_nav(
     hits
 }
 
+#[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_workspace_pills(
     canvas: &mut Canvas,
     rect: Rect,

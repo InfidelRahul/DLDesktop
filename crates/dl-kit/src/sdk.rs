@@ -55,15 +55,23 @@ pub use crate::components::{
     ToolbarAction, ToolbarComponent, TooltipComponent, TreeViewComponent,
     WorkspaceSelectorComponent, ZStackComponent,
 };
+pub use crate::controls::ButtonVariant;
+pub use crate::data::{SortOrder, TableColumn};
+pub use crate::icon_system::{AppIconId, IconName, IconVariant};
+pub use crate::inputs::{DateValue, TimeValue, ValidationState};
+pub use crate::layout::{InsetsPx, ScrollState};
+pub use crate::overlays::{DialogKind, MenuItem, ToastItem};
 pub use crate::runtime::{
-    AppConfig, AppContext, AppPhase, AppRuntime, Application, Binding, CommandArg,
+    keycode, AppConfig, AppContext, AppPhase, AppRuntime, Application, Binding, CommandArg,
     CommandDescriptor, CommandDispatchResult, CommandId, CommandRegistry, Component, ComponentTree,
-    DirtyFlags, Document, DocumentController, Environment, EventContext, EventOutcome, FocusPolicy,
-    LayoutConstraints, LayoutStyle, LengthSpec, MenuBarModel, MenuModel, MenuNode, NodeId,
-    NodeInteraction, Observable, Painter, ServiceCapabilities, ServiceError, ServiceRegistry,
-    State, TestHarness, TreeError, UiEvent, UiNode, WindowId, WindowOptions,
+    CrossAlign, DirtyFlags, Document, DocumentController, Environment, EventContext, EventOutcome,
+    EventPhase, FocusPolicy, LayoutConstraints, LayoutStyle, LengthSpec, MainAlign, MenuBarModel,
+    MenuModel, MenuNode, Modifiers, NavigationStackState, NodeId, NodeInteraction, Observable,
+    Painter, PointerButton, PointerKind, ServiceCapabilities, ServiceError, ServiceRegistry, State,
+    TestHarness, TreeError, UiEvent, UiNode, WindowId, WindowOptions,
 };
 pub use crate::theme::KitTheme;
+pub use dl_ui::{FontAtlas, FontFace};
 
 /// Standardized contract metadata summarizing how any SDK component declares
 /// identity, interactivity, modality, and accessibility role.

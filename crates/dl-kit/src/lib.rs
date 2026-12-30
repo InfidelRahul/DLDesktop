@@ -40,15 +40,18 @@ pub mod wayland_host;
 pub use wayland_host::run_application;
 
 pub use a11y::{A11yNode, A11yRole, A11yTree, LiveRegion};
+#[allow(deprecated)]
 pub use controls::{
     draw_button_variant, draw_checkbox_tristate, draw_icon_button, draw_range_slider,
-    draw_segmented_control, draw_select, draw_split_button, draw_switch_row, ButtonVariant,
-    CheckState, HoldToConfirm, StepperState,
+    draw_segmented_control, draw_select, draw_split_button, draw_switch_row,
 };
-pub use data::{
-    draw_data_table, KanbanColumn, SelectionModel, SortOrder, TableColumn, TimelineItem, TreeRow,
-};
-pub use feedback::{draw_alert_banner, draw_inline_message, draw_progress_bar, TransferProgress};
+pub use controls::{ButtonVariant, CheckState, HoldToConfirm, StepperState};
+#[allow(deprecated)]
+pub use data::draw_data_table;
+pub use data::{KanbanColumn, SelectionModel, SortOrder, TableColumn, TimelineItem, TreeRow};
+pub use feedback::TransferProgress;
+#[allow(deprecated)]
+pub use feedback::{draw_alert_banner, draw_inline_message, draw_progress_bar};
 pub use focus::{draw_focus_ring, FocusManager};
 pub use gestures::{
     ensure_touch_target, DragDropSession, GestureArbiter, GestureKind, GestureOwner, HapticKind,
@@ -72,41 +75,49 @@ pub use layout::{
     split_view, Align, Axis, FlexSpec, InsetsPx, ResponsiveClass, ScrollState, SizeConstraint,
     Transform2D, ZLayer,
 };
-pub use media::{
-    draw_avatar, draw_color_swatch, draw_media_controls, draw_waveform, AttachmentChip,
-};
+pub use media::AttachmentChip;
+#[allow(deprecated)]
+pub use media::{draw_avatar, draw_color_swatch, draw_media_controls, draw_waveform};
+pub use navigation::NavItem;
+#[allow(deprecated)]
 pub use navigation::{
     draw_bottom_nav, draw_breadcrumb, draw_pagination, draw_sidebar_nav, draw_workspace_pills,
-    NavItem,
 };
-pub use overlays::{
-    draw_menu, draw_sheet, draw_tooltip, draw_typed_dialog, fuzzy_score, DialogKind, MenuItem,
-    ToastItem, ToastQueue,
-};
+#[allow(deprecated)]
+pub use overlays::{draw_menu, draw_sheet, draw_tooltip, draw_typed_dialog};
+pub use overlays::{fuzzy_score, DialogKind, MenuItem, ToastItem, ToastQueue};
+#[allow(deprecated)]
 pub use settings::{draw_battery_meter, draw_settings_row, draw_storage_bar};
+#[allow(deprecated)]
 pub use surfaces::{
     draw_accordion_header, draw_empty_state, draw_group_box, draw_inset_surface, draw_panel,
     draw_section_header, draw_skeleton_placeholder,
 };
-pub use system_ui::{draw_lock_banner, draw_osd_overlay, ClipboardHistory, OsdKind};
+#[allow(deprecated)]
+pub use system_ui::{draw_lock_banner, draw_osd_overlay};
+pub use system_ui::{ClipboardHistory, OsdKind};
 pub use theme::KitTheme;
 pub use tokens::{
     adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio, ElevationToken,
     MotionCurve, MotionSpec, RadiusScale, SpacingScale, TypeScale,
 };
+#[allow(deprecated)]
 pub use widgets::{
     draw_badge, draw_button, draw_card, draw_checkbox, draw_dialog, draw_list_row, draw_popover,
-    draw_radio, draw_slider, draw_switch, draw_tabs, HitEntry, TextField, WidgetState,
-    RECOMMENDED_TOUCH_TARGET_PX,
+    draw_radio, draw_slider, draw_switch, draw_tabs,
 };
+pub use widgets::{HitEntry, TextField, WidgetState, RECOMMENDED_TOUCH_TARGET_PX};
+pub use window_kit::SnapZone;
+#[allow(deprecated)]
 pub use window_kit::{
-    draw_dock_capsule, draw_snap_preview, draw_titlebar, draw_window_pill_controls, SnapZone,
+    draw_dock_capsule, draw_snap_preview, draw_titlebar, draw_window_pill_controls,
 };
 
 #[cfg(feature = "wayland")]
 pub use dl_ui::wayland_app::{run_app, AppEvent, WaylandApp};
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod integration_tests {
     use super::*;
     use dl_core::{AccentColor, MaterialPolicy, PlatformCapabilities, Rect, ThemeMode};

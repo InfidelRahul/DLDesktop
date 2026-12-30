@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Dialogs and overlays: alert/confirm/info/warning/error/destructive dialogs,
-//! context/dropdown menus, tooltips, command palette & search overlay (with
-//! shared fuzzy scoring), bottom/side sheets, inspector panel, and toasts.
+//! Dialog/overlay model types (`DialogKind`, `ToastItem`, `fuzzy_score`) and
+//! deprecated immediate-mode `draw_*` helpers. Prefer retained
+//! `dl_kit::components::{MenuViewComponent, DialogComponent, TooltipComponent, SheetComponent}`.
 
 use dl_core::{ColorRgba, Rect};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
+#[allow(deprecated)]
 use crate::controls::{draw_button_variant, ButtonVariant};
 use crate::theme::KitTheme;
+#[allow(deprecated)]
 use crate::widgets::{draw_popover, sr, HitEntry, WidgetState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +34,11 @@ pub struct MenuItem {
     pub has_submenu: bool,
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::MenuViewComponent instead."
+)]
 pub fn draw_menu(
     canvas: &mut Canvas,
     origin: (i32, i32),
@@ -114,6 +121,11 @@ pub fn draw_menu(
     hits
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::TooltipComponent instead."
+)]
 pub fn draw_tooltip(
     canvas: &mut Canvas,
     anchor_top_center: (i32, i32),
@@ -142,6 +154,11 @@ pub fn draw_tooltip(
     );
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::DialogComponent instead."
+)]
 pub fn draw_typed_dialog(
     canvas: &mut Canvas,
     viewport: Rect,
@@ -169,6 +186,11 @@ pub fn draw_typed_dialog(
     (dlg, sec_r, pri_r)
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::SheetComponent instead."
+)]
 pub fn draw_sheet(canvas: &mut Canvas, viewport: Rect, height: u32, theme: &KitTheme) -> Rect {
     let h = height.min(viewport.height.saturating_sub(24));
     let r = Rect::new(viewport.x, viewport.bottom() - h as i32, viewport.width, h);

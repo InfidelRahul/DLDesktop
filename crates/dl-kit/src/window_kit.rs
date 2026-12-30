@@ -43,6 +43,10 @@ impl SnapZone {
 
 /// Draws the original Horizon Glass rounded-square pill window controls
 /// (`Close`, `Dash`/minimize, `Plus`/zoom). Returns `(close_rect, min_rect, max_rect)`.
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::TitleBarComponent instead."
+)]
 pub fn draw_window_pill_controls(
     canvas: &mut Canvas,
     origin: (i32, i32),
@@ -95,10 +99,19 @@ pub fn draw_window_pill_controls(
     (rects[0], rects[1], rects[2])
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::glass::DockSurface instead."
+)]
 pub fn draw_dock_capsule(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
     crate::surfaces::draw_panel(canvas, rect, 22.0, theme);
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use compositor/shell snap preview rendering instead."
+)]
 pub fn draw_snap_preview(canvas: &mut Canvas, zone_rect: Rect, theme: &KitTheme) {
     let ac = theme.resolved.colors.accent.primary;
     canvas.fill_rounded_rect(
@@ -109,6 +122,11 @@ pub fn draw_snap_preview(canvas: &mut Canvas, zone_rect: Rect, theme: &KitTheme)
     );
 }
 
+#[allow(deprecated)]
+#[deprecated(
+    since = "0.2.0",
+    note = "Use retained dl_kit::components::TitleBarComponent instead."
+)]
 pub fn draw_titlebar(
     canvas: &mut Canvas,
     rect: Rect,
