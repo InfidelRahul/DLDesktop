@@ -9,12 +9,12 @@ use std::fs;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
-use dl_core::Size;
 use dl_graphics::GpuDiagnosticsReport;
 use dl_kit::components::*;
 use dl_kit::data::{SortOrder, TableColumn};
 use dl_kit::layout::InsetsPx;
 use dl_kit::runtime::*;
+use dl_kit::sdk::Size;
 use dl_platform_linux::services::linux_service_registry;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

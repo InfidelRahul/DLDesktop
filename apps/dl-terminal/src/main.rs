@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dl_core::{ColorRgba, Point, Rect, Size};
+use dl_core::{Point, Rect, Size};
 use dl_kit::a11y::{A11yNode, A11yRole};
 use dl_kit::runtime::{
     mount_root, std_commands, AppConfig, AppContext, AppRuntime, Application, CommandDescriptor,
@@ -660,7 +660,12 @@ impl TerminalState {
         (col, row)
     }
 
-    fn paint_workspace(&mut self, canvas: &mut Canvas, bounds: Rect) {
+    fn paint_workspace(
+        &mut self,
+        canvas: &mut Canvas,
+        bounds: Rect,
+        ui_surface: &dl_kit::sdk::SemanticColors,
+    ) {
         self.last_bounds = bounds;
         let s = self.scale.max(1);
         let sf = s as f32;
@@ -699,7 +704,6 @@ impl TerminalState {
             (28, "SplitV", UiAction::SplitVertical, false),
             (28, "+", UiAction::NewTab, false),
         ];
-        let ui_surface = dl_kit::sdk::DesignSystem::default().resolve().colors;
         let mut right_limit = rx;
         for (bw, label, action, active) in header_actions {
             let br = Rect::new(rx - bw as i32, cur_y + 4, bw, HEADER_H - 8);
@@ -727,7 +731,7 @@ impl TerminalState {
                     canvas.fill_rounded_rect(
                         pr,
                         2.0 * sf,
-                        ColorRgba::rgba(0, 0, 0, 0),
+                        ui_surface.surface.control.with_alpha(0),
                         Some(theme.foreground),
                     );
                     canvas.fill_rect(
@@ -740,7 +744,7 @@ impl TerminalState {
                     canvas.fill_rounded_rect(
                         pr,
                         2.0 * sf,
-                        ColorRgba::rgba(0, 0, 0, 0),
+                        ui_surface.surface.control.with_alpha(0),
                         Some(theme.foreground),
                     );
                     canvas.fill_rect(
@@ -1222,7 +1226,8 @@ impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
         let mut inner = self.shared.borrow_mut();
         inner.scale = env.scale.clamp(1, 4);
         inner.window_focused = state.focused;
-        inner.paint_workspace(painter.canvas_mut(), bounds);
+        let ui_surface = painter.theme().resolved.colors;
+        inner.paint_workspace(painter.canvas_mut(), bounds, &ui_surface);
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -1810,7 +1815,8 @@ mod tests {
         assert_eq!(state.tabs[0].layout.count_leaves(), 3);
 
         let mut canvas = Canvas::new(820, 520, dl_ui::PixelFormat::Argb8888);
-        state.paint_workspace(&mut canvas, Rect::new(0, 0, 820, 520));
+        let ui_surface = dl_kit::sdk::Environment::default().resolved_theme().colors;
+        state.paint_workspace(&mut canvas, Rect::new(0, 0, 820, 520), &ui_surface);
         assert_eq!(state.last_panes.len(), 3);
         assert_eq!(state.last_dividers.len(), 2);
 

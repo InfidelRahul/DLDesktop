@@ -2,11 +2,11 @@
 //! `dl-about`: system-information and licensing app powered by the retained
 //! `dl-kit` application runtime, component tree, commands, and `SystemInfoService`.
 
-use dl_core::Size;
 use dl_kit::components::*;
 use dl_kit::icon_system::IconName;
 use dl_kit::layout::InsetsPx;
 use dl_kit::runtime::*;
+use dl_kit::sdk::Size;
 use dl_platform_linux::services::linux_service_registry;
 
 const CMD_TOGGLE_VIEW: &str = "about.toggle_licenses";

@@ -12,8 +12,6 @@ use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use dl_core::{DesignTokens, ThemeMode};
-
 const HEADER_H: u32 = 44;
 const TOOLBAR_H: u32 = 36;
 const ACTIONS_H: u32 = 34;
@@ -494,7 +492,6 @@ pub struct FilesApp {
     pub clipboard: Option<(ClipboardOp, PathBuf)>,
     pub preview_text: Option<String>,
     pub status: String,
-    pub tokens: DesignTokens,
     logical_h: u32,
 }
 
@@ -515,7 +512,6 @@ impl FilesApp {
             clipboard: None,
             preview_text: None,
             status: String::new(),
-            tokens: DesignTokens::for_mode(ThemeMode::Dark),
             logical_h: 580,
         };
         app.reload();

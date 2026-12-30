@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use dl_core::{ColorRgba, Rect, Size};
 use dl_kit::components::*;
 use dl_kit::editor::*;
 use dl_kit::icon_system::IconName;
 use dl_kit::layout::InsetsPx;
 use dl_kit::overlays::DialogKind;
 use dl_kit::runtime::*;
+use dl_kit::sdk::{accent_swatch, AccentColor, ColorRgba, Rect, Size};
 use dl_platform_linux::services::linux_service_registry;
 use dl_ui::FontFace;
 
@@ -483,7 +483,7 @@ impl Component for EditorViewportComponent {
         let font_px = st.font_px;
         let wrap = st.word_wrap;
         let border = if state.focused {
-            Some(theme.tokens.accent)
+            Some(theme.resolved.colors.accent.primary)
         } else {
             Some(theme.divider)
         };
@@ -539,7 +539,7 @@ impl Component for EditorViewportComponent {
                         er.x + 8,
                         y,
                         &format!("{:>4}", line_idx + 1),
-                        theme.tokens.text_tertiary,
+                        theme.resolved.colors.text.tertiary,
                         FontFace::Mono,
                         font_px - 1.5,
                         Some(34),
@@ -589,7 +589,7 @@ impl Component for EditorViewportComponent {
                             pr.x + 14,
                             y,
                             &text,
-                            theme.tokens.accent,
+                            theme.resolved.colors.accent.primary,
                             FontFace::SansBold,
                             px,
                             Some(pr.width.saturating_sub(28)),
@@ -601,7 +601,7 @@ impl Component for EditorViewportComponent {
                             pr.x + 22,
                             y,
                             &format!("• {text}"),
-                            theme.tokens.text_primary,
+                            theme.resolved.colors.text.primary,
                             FontFace::Sans,
                             font_px,
                             Some(pr.width.saturating_sub(34)),
@@ -611,13 +611,13 @@ impl Component for EditorViewportComponent {
                     MarkdownBlock::BlockQuote(text) => {
                         painter.fill_rect(
                             Rect::new(pr.x + 14, y + 2, 3, (line_h - 4) as u32),
-                            theme.tokens.accent,
+                            theme.resolved.colors.accent.primary,
                         );
                         painter.draw_text(
                             pr.x + 24,
                             y,
                             &text,
-                            theme.tokens.text_secondary,
+                            theme.resolved.colors.text.secondary,
                             FontFace::Sans,
                             font_px,
                             Some(pr.width.saturating_sub(36)),
@@ -637,7 +637,7 @@ impl Component for EditorViewportComponent {
                                 pr.x + 22,
                                 y + 5 + i as i32 * line_h,
                                 cl,
-                                theme.tokens.text_primary,
+                                theme.resolved.colors.text.primary,
                                 FontFace::Mono,
                                 font_px - 1.0,
                                 Some(pr.width.saturating_sub(42)),
@@ -657,7 +657,7 @@ impl Component for EditorViewportComponent {
                             pr.x + 14,
                             y,
                             &text,
-                            theme.tokens.text_primary,
+                            theme.resolved.colors.text.primary,
                             FontFace::Sans,
                             font_px,
                             Some(pr.width.saturating_sub(28)),
@@ -865,9 +865,9 @@ fn token_color(tok: SyntaxToken, theme: &dl_kit::KitTheme) -> ColorRgba {
     let c = theme.resolved.colors;
     match tok {
         SyntaxToken::Heading => c.accent.primary,
-        SyntaxToken::Keyword => dl_core::AccentColor::Purple.color(theme.mode),
+        SyntaxToken::Keyword => accent_swatch(AccentColor::Purple, theme.mode),
         SyntaxToken::StringLit => c.status.success,
-        SyntaxToken::Number => dl_core::AccentColor::Orange.color(theme.mode),
+        SyntaxToken::Number => accent_swatch(AccentColor::Orange, theme.mode),
         SyntaxToken::Comment => c.text.tertiary,
         SyntaxToken::Key => c.status.info,
         SyntaxToken::ErrorLevel => c.status.error,

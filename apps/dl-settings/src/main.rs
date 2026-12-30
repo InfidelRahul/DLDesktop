@@ -11,7 +11,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dl_core::{AccentColor, ColorRgba, DisplayPreset, DisplayScaleOverride, ThemeMode, UiStyle};
+use dl_core::{DisplayPreset, DisplayScaleOverride, UiStyle};
+use dl_kit::sdk::{AccentColor, ColorRgba, ThemeMode};
 
 pub const CONFIG_VERSION: u32 = 4;
 const OPACITY_MIN: u8 = 10;
