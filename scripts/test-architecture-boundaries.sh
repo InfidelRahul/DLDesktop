@@ -11,6 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CHECKER="$ROOT/scripts/check-architecture-boundaries.sh"
 TMP_BASE="${TMPDIR:-$ROOT/target}"
+mkdir -p "$TMP_BASE"
 WORK="$(mktemp -d "$TMP_BASE/dl-arch-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
