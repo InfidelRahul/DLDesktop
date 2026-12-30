@@ -217,7 +217,7 @@ impl View for GalleryView {
             2 => v_stack(
                 10,
                 vec![
-                    heading("Horizon Glass Materials", 18.0).key("sec-title"),
+                    heading("Horizon Glass Materials & Recipes", 18.0).key("sec-title"),
                     glass_card(vec![text("GlassCard — MaterialRole::Card").key("m-card")])
                         .key("gc"),
                     glass_panel(vec![text("GlassPanel — MaterialRole::Panel").key("m-panel")])
@@ -263,6 +263,23 @@ impl View for GalleryView {
                         show_controls: true,
                     })
                     .key("win-chrome"),
+                    {
+                        let r = dl_design::ComponentRecipes::for_density(if compact {
+                            DensityMode::TouchFirst.metrics()
+                        } else {
+                            DensityMode::PointerFirst.metrics()
+                        });
+                        glass_card(vec![text(format!(
+                            "Recipes: btn={}px nav={}px row={}px menu={}px dlg_max={}px toast_max={}px",
+                            r.button.min_height_px,
+                            r.nav_entry.height_px,
+                            r.list_table.row_height_px,
+                            r.menu.item_height_px,
+                            r.dialog.max_width_px,
+                            r.toast.max_width_px
+                        ))])
+                        .key("recipes-summary")
+                    },
                 ],
             )
             .key("sec-materials"),
@@ -523,6 +540,30 @@ fn main() {
         density: DensityMode::PointerFirst,
         ..DesignSystem::default()
     };
+    let noblur_sys = DesignSystem {
+        appearance: AppearancePreference::Dark,
+        hardware_accelerated: true,
+        blur_enabled: false,
+        density: DensityMode::PointerFirst,
+        ..DesignSystem::default()
+    };
+    let teal_light_sys = DesignSystem {
+        appearance: AppearancePreference::Light,
+        accent: AccentColor::Teal,
+        density: DensityMode::PointerFirst,
+        ..DesignSystem::default()
+    };
+    let touch_desktop_sys = DesignSystem {
+        appearance: AppearancePreference::Dark,
+        density: DensityMode::TouchFirst,
+        ..DesignSystem::default()
+    };
+    let reduced_motion_sys = DesignSystem {
+        appearance: AppearancePreference::Dark,
+        reduce_motion: true,
+        density: DensityMode::PointerFirst,
+        ..DesignSystem::default()
+    };
     let portrait_sys = DesignSystem {
         appearance: AppearancePreference::Dark,
         density: DensityMode::TouchFirst,
@@ -545,8 +586,29 @@ fn main() {
             false,
         ),
         (
+            "controls-teal-light-desktop",
+            teal_light_sys,
+            0,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
             "controls-purple-desktop",
             purple_sys,
+            0,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "controls-touch-desktop",
+            touch_desktop_sys,
+            0,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "controls-reduced-motion-desktop",
+            reduced_motion_sys,
             0,
             Size::new(1280, 720),
             false,
@@ -568,6 +630,13 @@ fn main() {
         (
             "materials-light-desktop",
             light_sys,
+            2,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "materials-noblur-desktop",
+            noblur_sys,
             2,
             Size::new(1280, 720),
             false,
@@ -661,6 +730,25 @@ fn main() {
     assert_ne!(
         hashes["materials-dark-desktop"], hashes["materials-software-desktop"],
         "Software solid fallback must differ visually from glass material"
+    );
+    assert_ne!(
+        hashes["controls-dark-desktop"], hashes["controls-touch-desktop"],
+        "TouchFirst and PointerFirst densities must differ visually"
+    );
+    assert_ne!(
+        hashes["controls-light-desktop"], hashes["controls-teal-light-desktop"],
+        "Teal Light accent must differ visually from Blue Light accent"
+    );
+    assert_eq!(
+        noblur_sys.resolve().material(MaterialRole::Panel).fallback,
+        dl_design::FallbackMode::TranslucentNoBlur
+    );
+    assert_eq!(
+        reduced_motion_sys
+            .resolve()
+            .material_policy
+            .reduced_motion,
+        true
     );
     assert_eq!(
         DesignSystem::default().material_policy().quality,
