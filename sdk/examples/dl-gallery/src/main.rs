@@ -12,7 +12,7 @@ mod png;
 
 use std::path::PathBuf;
 
-use dl_core::{AccentColor, MaterialPolicy, MaterialQuality, Rect, Size, ThemeMode};
+use dl_core::{AccentColor, MaterialPolicy, MaterialQuality, Point, Rect, Size, ThemeMode};
 use dl_design::{AppearancePreference, DensityMode, DesignSystem, MaterialRole};
 use dl_kit::components::*;
 use dl_kit::controls::ButtonVariant;
@@ -23,8 +23,8 @@ use dl_kit::inputs::{DateValue, TimeValue, ValidationState};
 use dl_kit::layout::{Axis, InsetsPx};
 use dl_kit::overlays::{DialogKind, ToastItem};
 use dl_kit::runtime::{
-    keycode, CommandDescriptor, ComponentTree, Environment, Modifiers, Painter, State, UiEvent,
-    UiNode,
+    keycode, CommandDescriptor, CommandId, ComponentTree, Environment, Modifiers, Painter,
+    PointerButton, PointerKind, ResolvedMenuEntry, State, UiEvent, UiNode,
 };
 use dl_ui::{Canvas, PixelFormat};
 
@@ -83,6 +83,7 @@ impl View for GalleryView {
             "Materials".into(),
             "Data".into(),
             "Overlays".into(),
+            "States".into(),
         ];
 
         let body = match sec {
@@ -333,7 +334,7 @@ impl View for GalleryView {
                 ],
             )
             .key("sec-data"),
-            _ => {
+            4 => {
                 let mut rows = vec![
                     heading("Overlays & Dialogs", 18.0).key("sec-title"),
                     banner(
@@ -373,6 +374,141 @@ impl View for GalleryView {
                     .key("btn-open-dialog"),
                 );
                 v_stack(10, rows).key("sec-overlays")
+            }
+            _ => {
+                let mut loading_btn = ButtonComponent::new("Loading");
+                loading_btn.loading = true;
+                let selected_btn = toggle_button("Selected", State::new(true).binding())
+                    .key("state-selected");
+                let mut err_field = TextFieldComponent::new("Error input");
+                err_field.validation = ValidationState::Error("Required value".into());
+                let state_buttons = vec![
+                    button("Default", || {}).key("state-default"),
+                    button("Hovered", || {}).key("state-hovered"),
+                    button("Pressed", || {}).key("state-pressed"),
+                    button("Focused", || {}).key("state-focused"),
+                    UiNode::new(ButtonComponent::new("Disabled"))
+                        .enabled(false)
+                        .key("state-disabled"),
+                    selected_btn,
+                    UiNode::new(loading_btn).key("state-loading"),
+                ];
+                let states_group = if compact {
+                    v_stack(6, state_buttons).key("states-stack")
+                } else {
+                    h_stack(6, state_buttons).key("states-row")
+                };
+                let toolbar = UiNode::new(ToolbarComponent {
+                    actions: vec![
+                        ToolbarAction {
+                            command: CommandId::new("gallery.new"),
+                            label: "New".into(),
+                            icon: IconName::Plus,
+                        },
+                        ToolbarAction {
+                            command: CommandId::new("gallery.search"),
+                            label: "Find".into(),
+                            icon: IconName::Search,
+                        },
+                        ToolbarAction {
+                            command: CommandId::new("gallery.settings"),
+                            label: "Prefs".into(),
+                            icon: IconName::Settings,
+                        },
+                    ],
+                })
+                .key("state-toolbar");
+                let breadcrumb = UiNode::new(BreadcrumbComponent {
+                    segments: vec!["DLDesktop".into(), "SDK".into(), "Gallery".into()],
+                    on_click: None,
+                })
+                .key("state-breadcrumb");
+                let menu = UiNode::new(MenuViewComponent {
+                    entries: vec![
+                        ResolvedMenuEntry::Action {
+                            command: CommandId::new("gallery.copy"),
+                            label: "Copy Token".into(),
+                            shortcut: Some("Ctrl+C".into()),
+                            icon: Some(IconName::Check),
+                            enabled: true,
+                            checked: Some(true),
+                        },
+                        ResolvedMenuEntry::Separator,
+                        ResolvedMenuEntry::Action {
+                            command: CommandId::new("gallery.reset"),
+                            label: "Reset Preset".into(),
+                            shortcut: None,
+                            icon: None,
+                            enabled: false,
+                            checked: None,
+                        },
+                        ResolvedMenuEntry::Submenu {
+                            title: "Density".into(),
+                            icon: Some(IconName::SettingsSliders),
+                            entries: Vec::new(),
+                        },
+                    ],
+                    hovered_index: Some(0),
+                })
+                .key("state-menu");
+                let popover = UiNode::new(PopoverComponent {
+                    title: Some("Quick Inspector".into()),
+                })
+                .key("state-popover")
+                .child(text("Popover surface — MaterialRole::Floating").key("state-popover-lbl"));
+                let inspector = UiNode::new(InspectorPanelComponent::new(
+                    "Component Inspector",
+                    vec![
+                        ("Facade".into(), "dl_kit::sdk".into()),
+                        ("Recipes".into(), "ComponentRecipes".into()),
+                        ("Mode".into(), "Retained Tree".into()),
+                    ],
+                ))
+                .key("state-inspector");
+                let drawer = UiNode::new(NavDrawerComponent {
+                    open: true,
+                    width_px: 170,
+                })
+                .key("state-drawer")
+                .child(text("Drawer Navigation").key("state-drawer-lbl"));
+                let font_picker = UiNode::new(FontPickerComponent::new(
+                    vec!["Inter".into(), "JetBrains Mono".into()],
+                    14,
+                    false,
+                ))
+                .key("state-font-picker");
+                let extra_panels = if compact {
+                    v_stack(8, vec![menu, popover, inspector, drawer]).key("state-panels-stack")
+                } else {
+                    h_stack(10, vec![menu, inspector, v_stack(8, vec![popover, drawer])])
+                        .key("state-panels-row")
+                };
+                v_stack(
+                    10,
+                    vec![
+                        heading("States & Chrome", 18.0)
+                            .key("sec-title"),
+                        toolbar,
+                        breadcrumb,
+                        states_group,
+                        UiNode::new(err_field).key("state-error"),
+                        banner(
+                            DialogKind::Warning,
+                            "Notification",
+                            "Warning banner via ComponentRecipes",
+                        )
+                        .key("state-banner-warn"),
+                        banner(
+                            DialogKind::Error,
+                            "Validation Error",
+                            "Error banner via semantic tokens",
+                        )
+                        .key("state-banner-err"),
+                        font_picker,
+                        extra_panels,
+                    ],
+                )
+                .key("sec-states")
             }
         };
 
@@ -425,6 +561,12 @@ impl View for GalleryView {
                     label: "Overlays".into(),
                     icon: IconName::Window,
                     badge: 1,
+                },
+                NavEntry {
+                    id: 5,
+                    label: "States".into(),
+                    icon: IconName::Check,
+                    badge: 0,
                 },
             ];
             let nav = sidebar_nav(nav_items, sec as u32, false, move |id| {
@@ -564,6 +706,18 @@ fn main() {
         density: DensityMode::PointerFirst,
         ..DesignSystem::default()
     };
+    let system_light_sys = DesignSystem {
+        appearance: AppearancePreference::System,
+        system_mode: ThemeMode::Light,
+        density: DensityMode::PointerFirst,
+        ..DesignSystem::default()
+    };
+    let system_dark_sys = DesignSystem {
+        appearance: AppearancePreference::System,
+        system_mode: ThemeMode::Dark,
+        density: DensityMode::PointerFirst,
+        ..DesignSystem::default()
+    };
     let portrait_sys = DesignSystem {
         appearance: AppearancePreference::Dark,
         density: DensityMode::TouchFirst,
@@ -581,6 +735,20 @@ fn main() {
         (
             "controls-light-desktop",
             light_sys,
+            0,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "controls-system-light-desktop",
+            system_light_sys,
+            0,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "controls-system-dark-desktop",
+            system_dark_sys,
             0,
             Size::new(1280, 720),
             false,
@@ -670,6 +838,27 @@ fn main() {
             true,
         ),
         (
+            "states-chrome-dark-desktop",
+            dark_sys,
+            5,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "states-chrome-light-desktop",
+            light_sys,
+            5,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "states-chrome-dark-portrait",
+            portrait_sys,
+            5,
+            Size::new(412, 860),
+            false,
+        ),
+        (
             "controls-dark-portrait",
             portrait_sys,
             0,
@@ -740,20 +929,179 @@ fn main() {
         "Teal Light accent must differ visually from Blue Light accent"
     );
     assert_eq!(
+        hashes["controls-system-light-desktop"], hashes["controls-light-desktop"],
+        "AppearancePreference::System(Light) must match Light identically"
+    );
+    assert_eq!(
+        hashes["controls-system-dark-desktop"], hashes["controls-dark-desktop"],
+        "AppearancePreference::System(Dark) must match Dark identically"
+    );
+    assert_ne!(
+        hashes["states-chrome-dark-desktop"], hashes["states-chrome-light-desktop"],
+        "States & Chrome showcase must differ between Dark and Light"
+    );
+    assert_eq!(
         noblur_sys.resolve().material(MaterialRole::Panel).fallback,
         dl_design::FallbackMode::TranslucentNoBlur
     );
     assert_eq!(
-        reduced_motion_sys
-            .resolve()
-            .material_policy
-            .reduced_motion,
+        reduced_motion_sys.resolve().material_policy.reduced_motion,
         true
     );
     assert_eq!(
         DesignSystem::default().material_policy().quality,
         MaterialQuality::GlassBlur
     );
+
+    // Driven interactive states snapshot: genuine hover, press, and focus states via UiEvent.
+    {
+        let resolved = dark_sys.resolve();
+        let env = Environment {
+            theme_mode: resolved.mode,
+            accent: resolved.accent,
+            material_policy: resolved.material_policy,
+            scale: resolved.scale,
+            text_base_px: dark_sys.text_base_px,
+            touch_first: false,
+            ..Environment::default()
+        };
+        let mut tree = ComponentTree::new(env);
+        let st = GalleryState::new(false);
+        st.section.set(5);
+        let mut host = ViewHost::new(GalleryView { state: st }, EnvironmentValues::from_env(&env));
+        host.mount(&mut tree).expect("mount states view");
+        let vp = Size::new(1280, 720);
+        tree.layout(vp);
+        let theme = env.to_kit_theme();
+        let render_tree = |t: &mut ComponentTree| {
+            let mut c = Canvas::new(vp.width as usize, vp.height as usize, PixelFormat::Argb8888);
+            let mut p = Painter::new(&mut c, &theme, None, None);
+            p.clear(resolved.colors.surface.canvas);
+            t.paint(&mut p);
+            c
+        };
+        let rest_hash = png::fnv1a_64(render_tree(&mut tree).as_bytes());
+        let hov_id = tree.find_by_key("state-hovered").expect("state-hovered");
+        let hov_b = tree.bounds(hov_id).expect("state-hovered bounds");
+        let _ = tree.dispatch_event(UiEvent::PointerMove {
+            pos: Point {
+                x: hov_b.x + hov_b.width as i32 / 2,
+                y: hov_b.y + hov_b.height as i32 / 2,
+            },
+            kind: PointerKind::Mouse,
+            modifiers: Modifiers::NONE,
+        });
+        assert_eq!(tree.hovered(), Some(hov_id));
+        let hover_hash = png::fnv1a_64(render_tree(&mut tree).as_bytes());
+        assert_ne!(
+            rest_hash, hover_hash,
+            "hover event must change rendered pixels"
+        );
+        let press_id = tree.find_by_key("state-pressed").expect("state-pressed");
+        let press_b = tree.bounds(press_id).expect("state-pressed bounds");
+        let _ = tree.dispatch_event(UiEvent::PointerDown {
+            pos: Point {
+                x: press_b.x + press_b.width as i32 / 2,
+                y: press_b.y + press_b.height as i32 / 2,
+            },
+            button: PointerButton::Primary,
+            kind: PointerKind::Mouse,
+            modifiers: Modifiers::NONE,
+            click_count: 1,
+        });
+        assert_eq!(tree.pressed(), Some(press_id));
+        let foc_id = tree.find_by_key("state-focused").expect("state-focused");
+        assert!(tree.set_focus(foc_id));
+        assert_eq!(tree.focused(), Some(foc_id));
+        let interacted = render_tree(&mut tree);
+        let interacted_hash = png::fnv1a_64(interacted.as_bytes());
+        assert_ne!(
+            rest_hash, interacted_hash,
+            "pressed/focused state must alter pixels"
+        );
+        if write_pngs {
+            png::write_argb_png(
+                &out_dir.join("states-interactive-driven-desktop.png"),
+                interacted.width(),
+                interacted.height(),
+                interacted.as_bytes(),
+            )
+            .expect("write driven interactive states PNG");
+        }
+        println!("  states-interactive-driven-desktop: 1280x720 hash={interacted_hash:016x}");
+    }
+
+    // Imperative vs declarative runtime equivalence: identical tree structure, bounds, a11y, pixels.
+    {
+        struct EquivView;
+        impl View for EquivView {
+            fn build(&self, _ctx: &ViewContext<'_>) -> UiNode {
+                v_stack(
+                    8,
+                    vec![
+                        heading("Equivalence", 16.0).key("eq-lbl"),
+                        primary_button("Confirm", || {}).key("eq-btn"),
+                    ],
+                )
+                .key("eq-root")
+            }
+        }
+        let env = Environment::default();
+        let vp = Size::new(400, 200);
+        let theme = env.to_kit_theme();
+        let resolved = env.resolved_theme();
+
+        let mut decl_tree = ComponentTree::new(env);
+        let mut host = ViewHost::new(EquivView, EnvironmentValues::from_env(&env));
+        host.mount(&mut decl_tree).expect("mount equiv declarative");
+        decl_tree.layout(vp);
+        let decl_roles = decl_tree.a11y_roles();
+        let mut decl_canvas =
+            Canvas::new(vp.width as usize, vp.height as usize, PixelFormat::Argb8888);
+        {
+            let mut p = Painter::new(&mut decl_canvas, &theme, None, None);
+            p.clear(resolved.colors.surface.canvas);
+            decl_tree.paint(&mut p);
+        }
+
+        let mut imp_tree = ComponentTree::new(env);
+        let root = imp_tree.insert(StackComponent::column(8));
+        let lbl = imp_tree.insert(LabelComponent::heading("Equivalence", 16.0));
+        let btn = imp_tree.insert(ButtonComponent::new("Confirm").variant(ButtonVariant::Primary));
+        imp_tree.set_children(root, vec![lbl, btn]);
+        imp_tree.set_root(root);
+        imp_tree.layout(vp);
+        let imp_roles = imp_tree.a11y_roles();
+        let mut imp_canvas =
+            Canvas::new(vp.width as usize, vp.height as usize, PixelFormat::Argb8888);
+        {
+            let mut p = Painter::new(&mut imp_canvas, &theme, None, None);
+            p.clear(resolved.colors.surface.canvas);
+            imp_tree.paint(&mut p);
+        }
+
+        assert_eq!(
+            decl_tree.node_count(),
+            imp_tree.node_count(),
+            "node count matches"
+        );
+        assert_eq!(decl_roles, imp_roles, "a11y roles match");
+        assert_eq!(
+            decl_tree.bounds(decl_tree.find_by_key("eq-btn").unwrap()),
+            imp_tree.bounds(btn),
+            "button bounds match"
+        );
+        assert_eq!(
+            png::fnv1a_64(decl_canvas.as_bytes()),
+            png::fnv1a_64(imp_canvas.as_bytes()),
+            "declarative and imperative trees must produce identical pixels"
+        );
+        println!(
+            "  imperative==declarative equivalence verified (nodes={}, hash={:016x})",
+            imp_tree.node_count(),
+            png::fnv1a_64(imp_canvas.as_bytes())
+        );
+    }
 
     // Side-by-side imperative vs declarative runtime equivalence + modal LIFO Escape check.
     let mut tree = ComponentTree::new(Environment::default());
