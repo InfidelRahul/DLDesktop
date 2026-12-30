@@ -24,6 +24,7 @@ pub mod media;
 pub mod navigation;
 pub mod overlays;
 pub mod runtime;
+pub mod sdk;
 pub mod settings;
 pub mod surfaces;
 pub mod system_ui;

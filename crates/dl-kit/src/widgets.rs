@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Touch-first reusable DLKit widgets with consistent focus, press, and accessibility states.
+//! Legacy immediate-mode widget drawing helpers retained temporarily for
+//! unmigrated apps (`dl-settings`, `dl-files`). New code must use the retained
+//! `dl_kit::sdk` / `dl_kit::declarative` components. Slated for Phase 7 cleanup.
 
 use dl_core::{ColorRgba, Rect};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};

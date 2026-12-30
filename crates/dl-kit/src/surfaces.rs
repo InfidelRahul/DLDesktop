@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Containers and Horizon Glass surfaces: panel, group box, section, glass
-//! container, accordion/collapsible group, inset/elevated surfaces, empty state,
-//! and skeleton placeholder.
+//! Legacy immediate-mode container & surface helpers retained temporarily for
+//! backward compatibility. Prefer `dl_kit::components::glass::*` (built on
+//! `dl_design::MaterialRole`) for all new code; slated for Phase 7 removal.
 
-use dl_core::{ColorRgba, Rect};
+use dl_core::Rect;
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
 use crate::theme::KitTheme;
@@ -19,11 +19,7 @@ pub fn draw_panel(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme
 pub fn draw_inset_surface(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
-    let bg = if theme.mode == dl_core::ThemeMode::Dark {
-        ColorRgba::rgba(0, 0, 0, 62)
-    } else {
-        ColorRgba::rgba(18, 22, 40, 12)
-    };
+    let bg = theme.resolved.colors.interaction.hover;
     canvas.fill_rounded_rect(sr(rect, s), radius * sf, bg, Some(theme.divider));
 }
 
@@ -167,10 +163,6 @@ pub fn draw_empty_state(
 pub fn draw_skeleton_placeholder(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let s = theme.scale;
     let sf = s as f32;
-    let c = if theme.mode == dl_core::ThemeMode::Dark {
-        ColorRgba::rgba(255, 255, 255, 20)
-    } else {
-        ColorRgba::rgba(18, 22, 40, 18)
-    };
+    let c = theme.resolved.colors.surface.control;
     canvas.fill_rounded_rect(sr(rect, s), radius * sf, c, None);
 }

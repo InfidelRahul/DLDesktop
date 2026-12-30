@@ -5,31 +5,10 @@
 use std::collections::BTreeMap;
 
 use crate::tokens::MotionCurve;
+pub use dl_design::SpringSpec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnimationId(u64);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpringSpec {
-    pub stiffness: f32,
-    pub damping: f32,
-}
-
-impl SpringSpec {
-    /// Buoyant settle (~8% overshoot, settles under 250ms).
-    pub const BUOYANT: Self = Self {
-        stiffness: 280.0,
-        damping: 24.0,
-    };
-    pub const SNAPPY: Self = Self {
-        stiffness: 420.0,
-        damping: 32.0,
-    };
-    pub const GENTLE: Self = Self {
-        stiffness: 180.0,
-        damping: 22.0,
-    };
-}
 
 #[derive(Clone, Debug)]
 enum AnimationKind {

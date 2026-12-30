@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Horizon Glass theme resolver for DLKit widgets.
+//! Horizon Glass theme adapter backed directly by `dl_design::ResolvedTheme`.
 
-use dl_core::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, ThemeMode};
-use dl_graphics::{MaterialClass, MaterialParams};
+use dl_core::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_design::{AppearancePreference, DensityMode, DesignSystem, MaterialRole, ResolvedTheme};
+use dl_graphics::{MaterialClass, MaterialParams, MaterialStyle};
 
 #[derive(Clone, Copy, Debug)]
 pub struct KitTheme {
     pub mode: ThemeMode,
     pub tokens: DesignTokens,
+    pub resolved: ResolvedTheme,
+    pub material_policy: MaterialPolicy,
+    pub glass_opacity_pct: u8,
     pub surface_card: MaterialParams,
     pub surface_elevated: MaterialParams,
     pub control_bg: ColorRgba,
@@ -18,37 +22,73 @@ pub struct KitTheme {
 }
 
 impl KitTheme {
-    pub fn new(mode: ThemeMode, accent: AccentColor, policy: MaterialPolicy, scale: i32) -> Self {
-        let dark = mode == ThemeMode::Dark;
-        let tokens = DesignTokens::for_mode(mode).with_accent(accent);
-        let surface_card = MaterialClass::Elevated.resolve(mode, 78, policy);
-        let surface_elevated = MaterialClass::Floating.resolve(mode, 82, policy);
+    pub fn from_resolved(resolved: ResolvedTheme) -> Self {
+        let tokens = resolved.legacy_tokens();
+        let surface_card = resolved.material(MaterialRole::Card).params;
+        let surface_elevated = resolved.material(MaterialRole::Floating).params;
         Self {
-            mode,
+            mode: resolved.mode,
             tokens,
+            resolved,
+            material_policy: resolved.material_policy,
+            glass_opacity_pct: resolved.glass_opacity_pct,
             surface_card,
             surface_elevated,
-            control_bg: if dark {
-                ColorRgba::rgba(255, 255, 255, 22)
-            } else {
-                ColorRgba::rgba(18, 22, 40, 16)
-            },
-            control_hover: if dark {
-                ColorRgba::rgba(255, 255, 255, 36)
-            } else {
-                ColorRgba::rgba(18, 22, 40, 28)
-            },
-            divider: if dark {
-                ColorRgba::rgba(255, 255, 255, 24)
-            } else {
-                ColorRgba::rgba(18, 22, 40, 22)
-            },
-            track_off: if dark {
-                ColorRgba::rgb(68, 76, 94)
-            } else {
-                ColorRgba::rgb(202, 210, 226)
-            },
-            scale: scale.clamp(1, 4),
+            control_bg: resolved.colors.surface.control,
+            control_hover: resolved.colors.interaction.hover,
+            divider: resolved.colors.border.separator,
+            track_off: resolved.colors.surface.track_off,
+            scale: resolved.scale,
         }
+    }
+
+    pub fn new(mode: ThemeMode, accent: AccentColor, policy: MaterialPolicy, scale: i32) -> Self {
+        let sys = DesignSystem {
+            appearance: match mode {
+                ThemeMode::Light => AppearancePreference::Light,
+                ThemeMode::Dark => AppearancePreference::Dark,
+            },
+            system_mode: mode,
+            accent,
+            high_contrast: policy.high_contrast,
+            reduce_motion: policy.reduced_motion,
+            density: DensityMode::TouchFirst,
+            scale,
+            glass_opacity_pct: 76,
+            blur_enabled: policy.quality == MaterialQuality::GlassBlur,
+            hardware_accelerated: policy.quality != MaterialQuality::Solid,
+            ..DesignSystem::default()
+        };
+        let mut resolved = sys.resolve();
+        resolved.material_policy = policy;
+        Self::from_resolved(resolved)
+    }
+
+    pub fn with_glass_opacity(mut self, opacity_pct: u8) -> Self {
+        self.glass_opacity_pct = opacity_pct.clamp(10, 100);
+        self.resolved.glass_opacity_pct = self.glass_opacity_pct;
+        self.surface_card = self.resolved.material(MaterialRole::Card).params;
+        self.surface_elevated = self.resolved.material(MaterialRole::Floating).params;
+        self
+    }
+
+    /// Resolves any `MaterialClass` against this theme's live policy and opacity.
+    pub fn resolve_material(&self, class: MaterialClass) -> MaterialParams {
+        self.resolve_style(class).params
+    }
+
+    /// Resolves full `MaterialStyle` including centralized `FallbackMode`.
+    pub fn resolve_style(&self, class: MaterialClass) -> MaterialStyle {
+        MaterialStyle::resolve(
+            class,
+            self.mode,
+            self.glass_opacity_pct,
+            self.material_policy,
+        )
+    }
+
+    /// Resolves a semantic `dl_design::MaterialRole` against this theme.
+    pub fn resolve_role(&self, role: MaterialRole) -> MaterialStyle {
+        role.resolve_style(self.mode, self.glass_opacity_pct, self.material_policy)
     }
 }

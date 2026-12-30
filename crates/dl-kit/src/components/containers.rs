@@ -35,11 +35,12 @@ pub struct SurfaceComponent {
 
 impl SurfaceComponent {
     pub fn card() -> Self {
+        let recipe = dl_design::MaterialRecipe::for_role(dl_design::MaterialRole::Card);
         Self {
-            radius: RadiusScale::DEFAULT.card,
-            padding: InsetsPx::all(16),
-            material: Some(MaterialClass::Elevated),
-            elevation: ElevationToken::LOW,
+            radius: recipe.radius_px,
+            padding: InsetsPx::all(recipe.default_padding_px),
+            material: Some(recipe.role.graphics_class()),
+            elevation: recipe.elevation,
             title: None,
             a11y_label: None,
             role: A11yRole::Card,
@@ -47,11 +48,12 @@ impl SurfaceComponent {
     }
 
     pub fn panel() -> Self {
+        let recipe = dl_design::MaterialRecipe::for_role(dl_design::MaterialRole::Panel);
         Self {
-            radius: RadiusScale::DEFAULT.panel,
-            padding: InsetsPx::all(16),
-            material: Some(MaterialClass::Floating),
-            elevation: ElevationToken::MEDIUM,
+            radius: recipe.radius_px,
+            padding: InsetsPx::all(recipe.default_padding_px),
+            material: Some(recipe.role.graphics_class()),
+            elevation: recipe.elevation,
             title: None,
             a11y_label: None,
             role: A11yRole::Card,
@@ -424,6 +426,10 @@ impl Component for ScrollContainerComponent {
         true
     }
 
+    fn child_measure_constraints(&self, inner: LayoutConstraints) -> LayoutConstraints {
+        LayoutConstraints::loose(dl_core::Size::new(inner.max_w, 16_384))
+    }
+
     fn child_offset(&self) -> Point {
         Point {
             x: 0,
@@ -535,8 +541,16 @@ pub struct SplitContainerComponent {
 
 impl SplitContainerComponent {
     pub fn horizontal(primary_px: u32) -> Self {
+        Self::new(Axis::Horizontal, primary_px)
+    }
+
+    pub fn vertical(primary_px: u32) -> Self {
+        Self::new(Axis::Vertical, primary_px)
+    }
+
+    pub fn new(axis: Axis, primary_px: u32) -> Self {
         Self {
-            axis: Axis::Horizontal,
+            axis,
             primary_px,
             min_primary_px: 120,
             divider_px: 6,

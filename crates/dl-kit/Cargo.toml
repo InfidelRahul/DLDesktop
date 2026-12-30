@@ -13,5 +13,6 @@ wayland = ["dl-ui/wayland"]
 
 [dependencies]
 dl-core = { path = "../dl-core" }
+dl-design = { path = "../dl-design" }
 dl-graphics = { path = "../dl-graphics" }
 dl-ui = { path = "../dl-ui" }

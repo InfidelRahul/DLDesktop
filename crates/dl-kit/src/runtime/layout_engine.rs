@@ -441,10 +441,18 @@ pub fn solve_stack(
             }
         }
     } else if used > container_main {
-        // Overflow: compress lowest compression-resistance children first.
+        // Overflow: compress flexible (`Grow`) children before `Hug`, and `Fixed` last,
+        // breaking ties by lowest compression resistance.
         let mut deficit = used - container_main;
         let mut order: Vec<usize> = (0..count).collect();
-        order.sort_by_key(|&i| (children[i].compression_resistance, i));
+        order.sort_by_key(|&i| {
+            let tier = match children[i].main_spec {
+                LengthSpec::Grow(_) => 0u8,
+                LengthSpec::Hug | LengthSpec::MinMax { .. } => 1u8,
+                LengthSpec::Fixed(_) => 2u8,
+            };
+            (children[i].compression_resistance, tier, i)
+        });
         for i in order {
             if deficit == 0 {
                 break;

@@ -274,6 +274,13 @@ impl<V: View> ViewHost<V> {
         self.invalidate();
     }
 
+    /// Advances the shared declarative animation scheduler by `dt_ms`.
+    pub fn tick(&mut self, dt_ms: f32) -> bool {
+        let updated = self.animations.tick(dt_ms) > 0;
+        self.animations.prune_completed();
+        updated
+    }
+
     /// Evaluates `mutate` inside an explicit animation transaction scheduled on `self.animations`.
     pub fn with_animation<R>(
         &mut self,
@@ -476,6 +483,7 @@ pub fn checkbox(label: impl Into<String>, binding: Binding<bool>) -> UiNode {
     cb.on_change = Some(Box::new(move |st| {
         b_cb.set(matches!(st, crate::controls::CheckState::Checked))
     }));
+    let b_u = binding;
     UiNode::new(cb).update::<CheckboxComponent>(move |c| {
         let next = if val {
             crate::controls::CheckState::Checked
@@ -485,6 +493,10 @@ pub fn checkbox(label: impl Into<String>, binding: Binding<bool>) -> UiNode {
         let ch = c.state != next || c.label != lbl;
         c.label = lbl;
         c.state = next;
+        let b2 = b_u.clone();
+        c.on_change = Some(Box::new(move |st| {
+            b2.set(matches!(st, crate::controls::CheckState::Checked))
+        }));
         ch
     })
 }
@@ -495,10 +507,13 @@ pub fn slider(label: impl Into<String>, binding: Binding<f32>) -> UiNode {
     let b_cb = binding.clone();
     let mut sl = SliderComponent::new(lbl.clone(), val);
     sl.on_change = Some(Box::new(move |v| b_cb.set(v)));
+    let b_u = binding;
     UiNode::new(sl).update::<SliderComponent>(move |s| {
         let ch = (s.value - val).abs() > 0.001 || s.label != lbl;
         s.label = lbl;
         s.value = val;
+        let b2 = b_u.clone();
+        s.on_change = Some(Box::new(move |v| b2.set(v)));
         ch
     })
 }
@@ -510,12 +525,15 @@ pub fn text_field(placeholder: impl Into<String>, binding: Binding<String>) -> U
     let mut tf = TextFieldComponent::new(ph.clone());
     tf.buffer.set_text(&val);
     tf.on_change = Some(Box::new(move |s| b_cb.set(s.to_owned())));
+    let b_u = binding;
     UiNode::new(tf).update::<TextFieldComponent>(move |t| {
-        let ch = t.buffer.text() != val;
-        if ch {
+        let ch = t.buffer.text() != val || t.placeholder != ph;
+        if t.buffer.text() != val {
             t.buffer.set_text(&val);
         }
         t.placeholder = ph;
+        let b2 = b_u.clone();
+        t.on_change = Some(Box::new(move |s| b2.set(s.to_owned())));
         ch
     })
 }
@@ -527,11 +545,15 @@ pub fn search_field(placeholder: impl Into<String>, binding: Binding<String>) ->
     let mut tf = TextFieldComponent::search(ph.clone());
     tf.buffer.set_text(&val);
     tf.on_change = Some(Box::new(move |s| b_cb.set(s.to_owned())));
+    let b_u = binding;
     UiNode::new(tf).update::<TextFieldComponent>(move |t| {
-        let ch = t.buffer.text() != val;
-        if ch {
+        let ch = t.buffer.text() != val || t.placeholder != ph;
+        if t.buffer.text() != val {
             t.buffer.set_text(&val);
         }
+        t.placeholder = ph;
+        let b2 = b_u.clone();
+        t.on_change = Some(Box::new(move |s| b2.set(s.to_owned())));
         ch
     })
 }
@@ -561,6 +583,312 @@ pub fn activity_indicator(message: impl Into<String>, phase_rad: f32) -> UiNode 
 
 pub fn divider() -> UiNode {
     UiNode::new(DividerComponent::horizontal())
+}
+
+pub fn fab(icon: IconName, label: Option<String>, on_click: impl FnMut() + 'static) -> UiNode {
+    let mut f = match label {
+        Some(lbl) => FabComponent::extended(icon, lbl),
+        None => FabComponent::new(icon),
+    };
+    f.on_click = Some(Box::new(on_click));
+    UiNode::new(f)
+}
+
+pub fn toggle_button(label: impl Into<String>, binding: Binding<bool>) -> UiNode {
+    let lbl = label.into();
+    let val = binding.get();
+    let b_cb = binding.clone();
+    let b_u = binding;
+    UiNode::new(ToggleButtonComponent::new(lbl.clone(), val).on_toggle(move |v| b_cb.set(v)))
+        .update::<ToggleButtonComponent>(move |t| {
+        let ch = t.selected != val || t.label != lbl;
+        t.label = lbl;
+        t.selected = val;
+        let b2 = b_u.clone();
+        t.on_toggle = Some(Box::new(move |v| b2.set(v)));
+        ch
+    })
+}
+
+pub fn badge(text: impl Into<String>) -> UiNode {
+    let t = text.into();
+    let t_u = t.clone();
+    UiNode::new(BadgeComponent::new(t)).update::<BadgeComponent>(move |b| {
+        let ch = b.text != t_u;
+        b.text = t_u;
+        ch
+    })
+}
+
+pub fn chip(label: impl Into<String>, selected: bool, on_click: impl FnMut() + 'static) -> UiNode {
+    let mut c = ChipComponent::new(label).selected(selected);
+    c.on_click = Some(Box::new(on_click));
+    UiNode::new(c)
+}
+
+pub fn avatar(initials: impl Into<String>, size_px: u32) -> UiNode {
+    UiNode::new(AvatarComponent::new(initials, size_px))
+}
+
+pub fn icon_view(name: IconName, size_px: u32) -> UiNode {
+    UiNode::new(IconComponent::new(name, size_px))
+}
+
+pub fn image_view(alt: impl Into<String>, radius: f32) -> UiNode {
+    UiNode::new(ImageContainerComponent::new(alt, radius))
+}
+
+pub fn segmented_control(segments: Vec<String>, binding: Binding<usize>) -> UiNode {
+    let active = binding.get();
+    let b_cb = binding.clone();
+    let b_u = binding;
+    let seg_u = segments.clone();
+    UiNode::new(SegmentedControlComponent::new(segments, active).on_change(move |i| b_cb.set(i)))
+        .update::<SegmentedControlComponent>(move |s| {
+        let ch = s.active != active || s.segments != seg_u;
+        s.segments = seg_u;
+        s.active = active;
+        let b2 = b_u.clone();
+        s.on_change = Some(Box::new(move |i| b2.set(i)));
+        ch
+    })
+}
+
+pub fn select(label: impl Into<String>, options: Vec<String>, binding: Binding<usize>) -> UiNode {
+    let lbl = label.into();
+    let sel = binding.get();
+    let b_cb = binding.clone();
+    let b_u = binding;
+    let opts_u = options.clone();
+    let mut c = SelectComponent::new(lbl.clone(), options, sel);
+    c.on_change = Some(Box::new(move |i| b_cb.set(i)));
+    UiNode::new(c).update::<SelectComponent>(move |s| {
+        let ch = s.selected != sel || s.label != lbl || s.options != opts_u;
+        s.label = lbl;
+        s.options = opts_u;
+        s.selected = sel;
+        let b2 = b_u.clone();
+        s.on_change = Some(Box::new(move |i| b2.set(i)));
+        ch
+    })
+}
+
+pub fn radio_group(options: Vec<String>, binding: Binding<usize>) -> UiNode {
+    let sel = binding.get();
+    let b_cb = binding.clone();
+    let b_u = binding;
+    let opts_u = options.clone();
+    let mut c = RadioGroupComponent {
+        options,
+        selected: sel,
+        on_change: Some(Box::new(move |i| b_cb.set(i))),
+    };
+    let _ = &mut c;
+    UiNode::new(c).update::<RadioGroupComponent>(move |r| {
+        let ch = r.selected != sel || r.options != opts_u;
+        r.options = opts_u;
+        r.selected = sel;
+        let b2 = b_u.clone();
+        r.on_change = Some(Box::new(move |i| b2.set(i)));
+        ch
+    })
+}
+
+pub fn stepper(
+    label: impl Into<String>,
+    min: i32,
+    max: i32,
+    step: i32,
+    binding: Binding<i32>,
+) -> UiNode {
+    let lbl = label.into();
+    let val = binding.get();
+    let b_cb = binding.clone();
+    let b_u = binding;
+    let c = StepperComponent {
+        label: lbl.clone(),
+        value: val,
+        min,
+        max,
+        step,
+        on_change: Some(Box::new(move |v| b_cb.set(v))),
+    };
+    UiNode::new(c).update::<StepperComponent>(move |s| {
+        let ch = s.value != val || s.label != lbl;
+        s.label = lbl;
+        s.value = val;
+        s.min = min;
+        s.max = max;
+        s.step = step;
+        let b2 = b_u.clone();
+        s.on_change = Some(Box::new(move |v| b2.set(v)));
+        ch
+    })
+}
+
+pub fn date_picker(value: crate::inputs::DateValue) -> UiNode {
+    UiNode::new(DatePickerComponent { value })
+}
+
+pub fn time_picker(value: crate::inputs::TimeValue) -> UiNode {
+    UiNode::new(TimePickerComponent { value })
+}
+
+pub fn color_well(
+    label: impl Into<String>,
+    palette: Vec<dl_core::ColorRgba>,
+    selected: usize,
+) -> UiNode {
+    let mut cw = ColorWellComponent::new(label, palette);
+    cw.selected = selected.min(cw.palette.len().saturating_sub(1));
+    UiNode::new(cw)
+}
+
+pub fn text_area(initial_text: &str, show_line_numbers: bool) -> UiNode {
+    let mut ta = TextAreaComponent::new(initial_text, show_line_numbers);
+    ta.show_line_numbers = show_line_numbers;
+    UiNode::new(ta)
+}
+
+pub fn split_view(
+    axis: crate::layout::Axis,
+    primary_px: u32,
+    first: UiNode,
+    second: UiNode,
+) -> UiNode {
+    UiNode::new(SplitContainerComponent::new(axis, primary_px))
+        .child(first)
+        .child(second)
+}
+
+pub fn scroll_view(child: UiNode) -> UiNode {
+    UiNode::new(ScrollContainerComponent::new()).child(child)
+}
+
+pub fn grid(cols: usize, min_cell_w: u32, item_h: u32, gap: u32, children: Vec<UiNode>) -> UiNode {
+    UiNode::new(GridContainerComponent {
+        cols,
+        min_cell_w,
+        item_h,
+        gap,
+        padding: InsetsPx::ZERO,
+    })
+    .children(children)
+}
+
+pub fn data_table(columns: Vec<crate::data::TableColumn>, rows: Vec<Vec<String>>) -> UiNode {
+    UiNode::new(DataTableComponent {
+        columns,
+        rows,
+        sort: None,
+        selection: crate::data::SelectionModel::default(),
+        on_sort: None,
+    })
+}
+
+pub fn accordion(title: impl Into<String>, expanded: bool, child: UiNode) -> UiNode {
+    UiNode::new(AccordionComponent {
+        title: title.into(),
+        expanded,
+    })
+    .child(child)
+}
+
+pub fn disclosure(title: impl Into<String>, expanded: bool, child: UiNode) -> UiNode {
+    UiNode::new(DisclosureComponent {
+        title: title.into(),
+        expanded,
+    })
+    .child(child)
+}
+
+pub fn tooltip(text: impl Into<String>) -> UiNode {
+    UiNode::new(TooltipComponent { text: text.into() })
+}
+
+pub fn popover(title: Option<String>, child: UiNode) -> UiNode {
+    UiNode::new(PopoverComponent { title }).child(child)
+}
+
+pub fn banner(
+    kind: crate::overlays::DialogKind,
+    title: impl Into<String>,
+    body: impl Into<String>,
+) -> UiNode {
+    UiNode::new(BannerComponent::new(kind, title, body))
+}
+
+pub fn empty_state(
+    icon: IconName,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+) -> UiNode {
+    UiNode::new(EmptyStateComponent {
+        icon,
+        title: title.into(),
+        subtitle: subtitle.into(),
+    })
+}
+
+pub fn error_state(
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    retry_label: impl Into<String>,
+) -> UiNode {
+    let mut e = ErrorStateComponent::new(title, detail);
+    e.retry_label = retry_label.into();
+    UiNode::new(e)
+}
+
+pub fn skeleton(height_px: u32) -> UiNode {
+    UiNode::new(SkeletonComponent { height_px })
+}
+
+pub fn spinner(radius_px: f32, phase_rad: f32) -> UiNode {
+    UiNode::new(SpinnerComponent {
+        phase_rad,
+        radius_px,
+    })
+}
+
+pub fn sparkline(label: impl Into<String>, samples: Vec<f32>, height_px: u32) -> UiNode {
+    UiNode::new(SparklineComponent {
+        label: label.into(),
+        samples,
+        color: None,
+        height_px,
+    })
+}
+
+pub fn sidebar_nav(
+    items: Vec<NavEntry>,
+    active_id: u32,
+    rail_mode: bool,
+    on_select: impl FnMut(u32) + 'static,
+) -> UiNode {
+    let mut sb = SidebarNavComponent::new(items, active_id);
+    sb.rail_mode = rail_mode;
+    sb.on_select = Some(Box::new(on_select));
+    UiNode::new(sb)
+}
+
+pub fn toolbar(actions: Vec<ToolbarAction>) -> UiNode {
+    UiNode::new(ToolbarComponent { actions })
+}
+
+pub fn command_palette(
+    query: impl Into<String>,
+    commands: Vec<crate::runtime::CommandDescriptor>,
+) -> UiNode {
+    UiNode::new(CommandPaletteComponent {
+        query: query.into(),
+        commands,
+        selected: 0,
+    })
+}
+
+pub fn toast_host(items: Vec<crate::overlays::ToastItem>) -> UiNode {
+    UiNode::new(ToastHostComponent { items })
 }
 
 pub fn v_stack(gap: u32, children: Vec<UiNode>) -> UiNode {
@@ -597,6 +925,34 @@ pub fn panel(children: Vec<UiNode>) -> UiNode {
 
 pub fn group_box(title: impl Into<String>, children: Vec<UiNode>) -> UiNode {
     UiNode::new(SurfaceComponent::group(title)).children(children)
+}
+
+pub fn glass_surface(role: dl_design::MaterialRole, children: Vec<UiNode>) -> UiNode {
+    UiNode::new(GlassSurface::new(role)).children(children)
+}
+
+pub fn glass_card(children: Vec<UiNode>) -> UiNode {
+    UiNode::new(GlassCard::new()).children(children)
+}
+
+pub fn glass_panel(children: Vec<UiNode>) -> UiNode {
+    UiNode::new(GlassPanel::new()).children(children)
+}
+
+pub fn floating_surface(children: Vec<UiNode>) -> UiNode {
+    UiNode::new(FloatingSurface::new()).children(children)
+}
+
+pub fn modal_surface(children: Vec<UiNode>) -> UiNode {
+    UiNode::new(ModalSurface::new()).children(children)
+}
+
+pub fn glass_popover(children: Vec<UiNode>) -> UiNode {
+    UiNode::new(GlassPopover::new()).children(children)
+}
+
+pub fn dock_surface(children: Vec<UiNode>) -> UiNode {
+    UiNode::new(DockSurface::new()).children(children)
 }
 
 pub fn lazy_list(items: Vec<(String, String)>, row_height: u32) -> UiNode {
@@ -1051,5 +1407,132 @@ mod tests {
         ));
         let _ = inspect_preview(&tree, true);
         let _ = tree.inspect_tree_diagnostics();
+    }
+
+    #[test]
+    fn phase3_4_bindings_elements_titlebar_and_modal_escape_work() {
+        // 1. Keyed binding refresh avoids stale closures on checkbox/slider/text_field.
+        let b1 = State::new(false);
+        let b2 = State::new(false);
+        let use_second = State::new(false);
+        let mut tree = ComponentTree::new(Environment::default());
+        let mut host = ViewHost::new(
+            {
+                let (b1, b2, sw) = (b1.clone(), b2.clone(), use_second.clone());
+                move |_: &ViewContext<'_>| {
+                    let active = if sw.get() { b2.binding() } else { b1.binding() };
+                    v_stack(
+                        8,
+                        vec![
+                            checkbox("Agree", active).key("agree"),
+                            fab(IconName::Add, Some("New".into()), || {}).key("fab"),
+                            toggle_button("Pin", b1.binding()).key("pin"),
+                            badge("3").key("badge"),
+                            chip("Rust", true, || {}).key("chip"),
+                            avatar("DL", 36).key("avatar"),
+                            icon_view(IconName::Settings, 20).key("icon"),
+                            image_view("Preview", 10.0).key("img"),
+                        ],
+                    )
+                }
+            },
+            EnvironmentValues::default(),
+        );
+        host.mount(&mut tree).unwrap();
+        use_second.set(true);
+        assert!(host.sync(&mut tree).unwrap());
+        let cb_id = tree.find_by_key("agree").unwrap();
+        tree.layout(Size::new(400, 500));
+        let cb_b = tree.bounds(cb_id).unwrap();
+        let tap = dl_core::Point {
+            x: cb_b.x + 12,
+            y: cb_b.y + 12,
+        };
+        let _ = tree.dispatch_event(crate::runtime::UiEvent::PointerUp {
+            pos: tap,
+            button: crate::runtime::PointerButton::Primary,
+            kind: crate::runtime::PointerKind::Mouse,
+            modifiers: crate::runtime::Modifiers::NONE,
+        });
+        assert!(b2.get(), "reconciled checkbox must update new binding b2");
+        assert!(!b1.get(), "stale binding b1 must not be mutated");
+
+        // 2. TitleBarComponent emits minimize, maximize, and close commands.
+        let mut tb_tree = ComponentTree::new(Environment::default());
+        let tb = tb_tree.insert(TitleBarComponent {
+            title: "Win".into(),
+            active: true,
+            show_controls: true,
+        });
+        tb_tree.try_set_root(tb).unwrap();
+        tb_tree.layout(Size::new(400, 40));
+        let tb_b = tb_tree.bounds(tb).unwrap();
+        for (offset, expected) in [
+            (83, "window.minimize"),
+            (53, "window.maximize"),
+            (23, "window.close"),
+        ] {
+            let p = dl_core::Point {
+                x: tb_b.right() - offset,
+                y: tb_b.y + tb_b.height as i32 / 2,
+            };
+            let _ = tb_tree.dispatch_event(crate::runtime::UiEvent::PointerUp {
+                pos: p,
+                button: crate::runtime::PointerButton::Primary,
+                kind: crate::runtime::PointerKind::Mouse,
+                modifiers: crate::runtime::Modifiers::NONE,
+            });
+            let cmds = tb_tree.take_commands();
+            assert_eq!(cmds, vec![CommandId::new(expected)]);
+        }
+
+        // 3. Modal Escape dismissal pops modal_stack and hides dialog.
+        let mut mtree = ComponentTree::new(Environment::default());
+        let root = mtree.insert(DialogComponent::new(
+            crate::overlays::DialogKind::Confirm,
+            "Delete?",
+            "Permanent",
+        ));
+        mtree.try_set_root(root).unwrap();
+        mtree.layout(Size::new(500, 400));
+        assert!(mtree.is_modal_active());
+        let _ = mtree.dispatch_event(crate::runtime::UiEvent::KeyDown {
+            keycode: crate::runtime::keycode::ESC,
+            modifiers: crate::runtime::Modifiers::NONE,
+            repeat: false,
+            text: None,
+        });
+        assert!(!mtree.is_modal_active());
+        assert_eq!(
+            mtree.take_commands(),
+            vec![CommandId::new("dialog.dismissed")]
+        );
+
+        // 4. Overlay collision clamping flips above anchor when bottom overflows.
+        let vp = dl_core::Rect::new(0, 0, 400, 300);
+        let anchor = dl_core::Rect::new(350, 260, 40, 28);
+        let clamped = clamp_overlay_rect(anchor, Size::new(160, 120), vp);
+        assert!(clamped.right() <= vp.right() - 8);
+        assert!(clamped.y < anchor.y, "overlay should flip above anchor");
+        assert!(clamped.y >= vp.y + 8);
+
+        // 5. Imperative DLKit and DLDeclarative construct identical GlassCard TypeIds
+        //    and share Environment::resolved_theme().
+        let mut gtree = ComponentTree::new(Environment::default());
+        let imp_card = gtree.insert(GlassCard::new());
+        let mut ghost = ViewHost::new(
+            |_: &ViewContext<'_>| glass_card(vec![text("Shared").key("t")]).key("gc"),
+            EnvironmentValues::default(),
+        );
+        let dec_card = ghost.mount(&mut gtree).unwrap();
+        assert_eq!(
+            gtree.component_type_id(imp_card),
+            gtree.component_type_id(dec_card)
+        );
+        let resolved = gtree.environment().resolved_theme();
+        assert_eq!(
+            resolved.colors.accent.primary,
+            gtree.environment().to_kit_theme().tokens.accent
+        );
     }
 }

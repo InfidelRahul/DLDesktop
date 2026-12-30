@@ -229,6 +229,18 @@ impl<'a> Painter<'a> {
         bottom: ColorRgba,
         border: Option<ColorRgba>,
     ) {
+        self.fill_rounded_gradient_glass(rect, radius, top, bottom, border, None);
+    }
+
+    pub fn fill_rounded_gradient_glass(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        top: ColorRgba,
+        bottom: ColorRgba,
+        border: Option<ColorRgba>,
+        top_highlight: Option<ColorRgba>,
+    ) {
         if self.clip_logical(rect).is_none() || self.current.opacity <= 0.002 {
             return;
         }
@@ -241,7 +253,7 @@ impl<'a> Painter<'a> {
             self.apply_opacity(top),
             self.apply_opacity(bottom),
             border.map(|b| self.apply_opacity(b)),
-            None,
+            top_highlight.map(|h| self.apply_opacity(h)),
         );
     }
 
@@ -257,7 +269,12 @@ impl<'a> Painter<'a> {
             rect.width,
             rect.height,
         ));
-        let alpha = ((elev.alpha as f32) * self.current.opacity)
+        let mode_scale = if self.theme.mode == dl_core::ThemeMode::Light {
+            0.28
+        } else {
+            0.85
+        };
+        let alpha = ((elev.alpha as f32) * mode_scale * self.current.opacity)
             .round()
             .clamp(0.0, 255.0) as u8;
         self.canvas.fill_rounded_rect_shadow(
@@ -269,7 +286,77 @@ impl<'a> Painter<'a> {
         );
     }
 
-    /// Draws a Horizon Glass surface resolving material tint, alpha, border, and specular edge.
+    /// Draws a fully resolved `dl_graphics::MaterialStyle`, honoring fallback
+    /// mode, tint, specular edge highlight, border alpha, and high-contrast mode.
+    pub fn draw_material_style(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        style: dl_graphics::MaterialStyle,
+        elevation: ElevationToken,
+    ) {
+        let params: MaterialParams = style.params;
+        let dark = self.theme.mode == dl_core::ThemeMode::Dark;
+        let base_alpha = (params.tint_alpha * 255.0).round().clamp(40.0, 252.0) as u8;
+        let (top, bot, border, top_hl) = match style.fallback {
+            dl_graphics::FallbackMode::SolidHighContrast => (
+                params.tint.with_alpha(252),
+                params.tint.with_alpha(255),
+                self.theme.resolved.colors.border.strong,
+                None,
+            ),
+            dl_graphics::FallbackMode::SolidSoftware => (
+                params.tint.with_alpha(248),
+                params
+                    .tint
+                    .scale_brightness(if dark { 0.96 } else { 0.97 })
+                    .with_alpha(252),
+                self.theme.resolved.colors.border.subtle,
+                Some(ColorRgba::rgba(255, 255, 255, if dark { 20 } else { 120 })),
+            ),
+            dl_graphics::FallbackMode::None | dl_graphics::FallbackMode::TranslucentNoBlur => {
+                // Luminous liquid-glass gradient with crisp top specular rim highlight.
+                let top = if dark {
+                    params.tint.scale_brightness(1.48).with_alpha(base_alpha)
+                } else {
+                    params.tint.scale_brightness(1.03).with_alpha(base_alpha)
+                };
+                let bot = params
+                    .tint
+                    .scale_brightness(if dark { 0.90 } else { 0.985 })
+                    .with_alpha(base_alpha.saturating_add(if dark { 14 } else { 6 }));
+                let rim_a = (params.specular_top_highlight * 255.0).round().clamp(
+                    if dark { 28.0 } else { 140.0 },
+                    if dark { 82.0 } else { 235.0 },
+                ) as u8;
+                let border = self.theme.resolved.colors.border.subtle.with_alpha(
+                    (params.border_alpha * 255.0).round().clamp(
+                        if dark { 38.0 } else { 22.0 },
+                        if dark { 255.0 } else { 36.0 },
+                    ) as u8,
+                );
+                let hl = ColorRgba::rgba(255, 255, 255, rim_a);
+                (top, bot, border, Some(hl))
+            }
+        };
+        self.draw_elevation_shadow(rect, radius, elevation);
+        self.fill_rounded_gradient_glass(rect, radius, top, bot, Some(border), top_hl);
+    }
+
+    /// Draws a semantic `dl_design::MaterialRole` resolved against `self.theme`.
+    pub fn draw_material_role(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        role: dl_design::MaterialRole,
+        elevation: ElevationToken,
+    ) {
+        let style = self.theme.resolve_role(role);
+        self.draw_material_style(rect, radius, style, elevation);
+    }
+
+    /// Draws a Horizon Glass surface resolving material tint, alpha, border, and specular edge
+    /// directly from `self.theme`'s active `MaterialPolicy`, opacity, and contrast mode.
     pub fn draw_material(
         &mut self,
         rect: Rect,
@@ -277,35 +364,8 @@ impl<'a> Painter<'a> {
         class: MaterialClass,
         elevation: ElevationToken,
     ) {
-        let params: MaterialParams = class.resolve(
-            self.theme.mode,
-            76,
-            dl_core::MaterialPolicy {
-                quality: dl_core::MaterialQuality::TranslucentFlat,
-                reduced_motion: false,
-                high_contrast: false,
-            },
-        );
-        let dark = self.theme.mode == dl_core::ThemeMode::Dark;
-        let base_alpha = (params.tint_alpha * 255.0).round().clamp(40.0, 250.0) as u8;
-        let top = if dark {
-            ColorRgba::rgba(36, 40, 52, base_alpha)
-        } else {
-            ColorRgba::rgba(255, 255, 255, base_alpha)
-        };
-        let bot = if dark {
-            ColorRgba::rgba(24, 27, 36, base_alpha.saturating_add(10))
-        } else {
-            ColorRgba::rgba(242, 245, 252, base_alpha.saturating_add(6))
-        };
-        let border = ColorRgba::rgba(
-            if dark { 255 } else { 18 },
-            if dark { 255 } else { 22 },
-            if dark { 255 } else { 40 },
-            (params.border_alpha * 255.0).round() as u8,
-        );
-        self.draw_elevation_shadow(rect, radius, elevation);
-        self.fill_rounded_gradient(rect, radius, top, bot, Some(border));
+        let style = self.theme.resolve_style(class);
+        self.draw_material_style(rect, radius, style, elevation);
     }
 
     pub fn draw_line(&mut self, p0: Point, p1: Point, color: ColorRgba) {

@@ -173,13 +173,45 @@ impl Default for Environment {
 }
 
 impl Environment {
-    pub fn to_kit_theme(&self) -> KitTheme {
-        let policy = MaterialPolicy {
+    /// Converts this runtime environment into the canonical `dl_design::DesignSystem`.
+    pub fn design_system(&self) -> dl_design::DesignSystem {
+        let reduced = self.reduce_motion || self.material_policy.reduced_motion;
+        let hc = self.high_contrast || self.material_policy.high_contrast;
+        dl_design::DesignSystem {
+            appearance: match self.theme_mode {
+                ThemeMode::Light => dl_design::AppearancePreference::Light,
+                ThemeMode::Dark => dl_design::AppearancePreference::Dark,
+            },
+            system_mode: self.theme_mode,
+            accent: self.accent,
+            high_contrast: hc,
+            reduce_motion: reduced,
+            density: if self.touch_first {
+                dl_design::DensityMode::TouchFirst
+            } else {
+                dl_design::DensityMode::PointerFirst
+            },
+            scale: self.scale,
+            text_base_px: self.text_base_px,
+            glass_opacity_pct: 76,
+            blur_enabled: self.material_policy.quality == dl_core::MaterialQuality::GlassBlur,
+            hardware_accelerated: self.material_policy.quality != dl_core::MaterialQuality::Solid,
+        }
+    }
+
+    /// Resolves the authoritative `dl_design::ResolvedTheme` for this subtree.
+    pub fn resolved_theme(&self) -> dl_design::ResolvedTheme {
+        let mut r = self.design_system().resolve();
+        r.material_policy = MaterialPolicy {
             reduced_motion: self.reduce_motion || self.material_policy.reduced_motion,
             high_contrast: self.high_contrast || self.material_policy.high_contrast,
             ..self.material_policy
         };
-        KitTheme::new(self.theme_mode, self.accent, policy, self.scale)
+        r
+    }
+
+    pub fn to_kit_theme(&self) -> KitTheme {
+        KitTheme::from_resolved(self.resolved_theme())
     }
 
     pub fn type_scale(&self) -> TypeScale {
@@ -188,9 +220,13 @@ impl Environment {
 
     pub fn min_hit_target(&self) -> u32 {
         if self.touch_first {
-            48
+            dl_design::DensityMode::TouchFirst
+                .metrics()
+                .min_hit_target_px
         } else {
-            28
+            dl_design::DensityMode::PointerFirst
+                .metrics()
+                .min_hit_target_px
         }
     }
 }
@@ -265,6 +301,17 @@ pub trait Component: 'static {
 
     fn is_modal_scope(&self) -> bool {
         false
+    }
+
+    /// Whether an unhandled Escape key dismisses this node when it is the active modal.
+    fn is_dismissible(&self) -> bool {
+        true
+    }
+
+    /// Constraints passed to children during measurement (overridden by scroll containers
+    /// to avoid clamping scrollable content to the viewport height).
+    fn child_measure_constraints(&self, inner: LayoutConstraints) -> LayoutConstraints {
+        inner
     }
 
     /// Computes intrinsic size for `constraints` without mutating layout positions.
@@ -1108,13 +1155,18 @@ impl ComponentTree {
         }
         self.layout_cache_misses += 1;
         let inner_constraints = eff.shrink(style.padding);
+        let child_constraints = self
+            .slot(id)
+            .and_then(|s| s.component.as_ref())
+            .map(|c| c.child_measure_constraints(inner_constraints))
+            .unwrap_or(inner_constraints);
         let mut child_measures = Vec::with_capacity(children.len());
         for c in children {
             child_measures.push(self.measure_node(
                 c,
                 LayoutConstraints::loose(Size::new(
-                    inner_constraints.max_w,
-                    inner_constraints.max_h,
+                    child_constraints.max_w,
+                    child_constraints.max_h,
                 )),
             ));
         }
@@ -1495,10 +1547,24 @@ impl ComponentTree {
             }
         }
 
-        // 4. Default directional focus navigation if unhandled.
+        // 4. Default Escape modal dismissal and directional focus navigation if unhandled.
         if !outcome.is_consumed() {
             if let UiEvent::KeyDown { keycode: code, .. } = event {
-                if matches!(code, keycode::RIGHT | keycode::DOWN) {
+                if code == keycode::ESC {
+                    if let Some(modal) = self.modal_stack.last().copied() {
+                        let dismissible = self
+                            .slot(modal)
+                            .and_then(|s| s.component.as_ref())
+                            .is_some_and(|c| c.is_dismissible());
+                        if dismissible {
+                            self.set_visible(modal, false);
+                            self.pending_commands
+                                .push(CommandId::new("dialog.dismissed"));
+                            self.rebuild_semantics();
+                            outcome = EventOutcome::StopPropagation;
+                        }
+                    }
+                } else if matches!(code, keycode::RIGHT | keycode::DOWN) {
                     if self.move_focus_directional(code).is_some() {
                         outcome = EventOutcome::Handled;
                     }

@@ -156,13 +156,13 @@ impl Component for ButtonComponent {
                 None,
             ),
             ButtonVariant::Destructive => {
-                let red = ColorRgba::rgb(220, 62, 62);
+                let red = theme.tokens.danger;
                 let b = if state.pressed {
                     red.scale_brightness(0.84)
                 } else {
                     red
                 };
-                (b, ColorRgba::rgb(255, 255, 255), None)
+                (b, b.on_color(), None)
             }
         };
         let bg = if !state.enabled {
@@ -312,7 +312,7 @@ impl Component for SplitButtonComponent {
         let theme = *painter.theme();
         let bg = match self.variant {
             ButtonVariant::Primary => theme.tokens.accent,
-            ButtonVariant::Destructive => ColorRgba::rgb(220, 62, 62),
+            ButtonVariant::Destructive => theme.tokens.danger,
             _ => theme.control_bg,
         };
         let fg = bg.on_color();
@@ -1723,7 +1723,7 @@ impl Component for HoldToConfirmComponent {
         _: NodeInteraction,
         env: &Environment,
     ) {
-        let red = ColorRgba::rgb(220, 62, 62);
+        let red = painter.theme().tokens.danger;
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.control,
@@ -1946,7 +1946,7 @@ impl Component for RatingControlComponent {
         for i in 0..self.max {
             let filled = i < self.value;
             let color = if filled {
-                ColorRgba::rgb(255, 195, 45)
+                theme.tokens.warning
             } else {
                 theme.tokens.text_tertiary
             };
@@ -2031,7 +2031,7 @@ impl ColorWellComponent {
         self.palette
             .get(self.selected)
             .copied()
-            .unwrap_or(ColorRgba::rgb(10, 132, 255))
+            .unwrap_or_else(|| dl_core::DesignTokens::for_mode(dl_core::ThemeMode::Dark).accent)
     }
 }
 

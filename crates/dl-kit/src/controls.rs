@@ -74,13 +74,13 @@ pub fn draw_button_variant(
             None,
         ),
         ButtonVariant::Destructive => {
-            let red = ColorRgba::rgb(220, 62, 62);
+            let red = theme.tokens.danger;
             let b = if state.pressed {
                 red.scale_brightness(0.84)
             } else {
                 red
             };
-            (b, ColorRgba::rgb(255, 255, 255), None)
+            (b, b.on_color(), None)
         }
     };
     let bg = if state.disabled {

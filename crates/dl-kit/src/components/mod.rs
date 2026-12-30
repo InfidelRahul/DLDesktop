@@ -4,10 +4,20 @@
 pub mod containers;
 pub mod controls;
 pub mod data;
+pub mod elements;
+pub mod glass;
 pub mod navigation;
 pub mod overlays;
 pub mod text;
 pub mod window_chrome;
+
+pub use elements::{
+    AvatarComponent, BadgeComponent, ChipComponent, FabComponent, IconComponent,
+    ImageContainerComponent, ToggleButtonComponent,
+};
+pub use glass::{
+    DockSurface, FloatingSurface, GlassCard, GlassPanel, GlassPopover, GlassSurface, ModalSurface,
+};
 
 pub use containers::{
     AccordionComponent, AspectRatioComponent, DisclosureComponent, DividerComponent,
@@ -31,10 +41,10 @@ pub use navigation::{
     PaginationComponent, SidebarNavComponent, TabBarComponent, ToolbarAction, ToolbarComponent,
 };
 pub use overlays::{
-    BannerComponent, ColorPanelComponent, CommandPaletteComponent, DialogComponent,
-    InlineErrorComponent, MenuViewComponent, PopoverComponent, PrintPanelComponent,
-    RadialMenuComponent, RadialMenuItem, SheetComponent, SheetPlacement, ToastHostComponent,
-    TooltipComponent,
+    clamp_overlay_rect, BannerComponent, ColorPanelComponent, CommandPaletteComponent,
+    DialogComponent, InlineErrorComponent, MenuViewComponent, PopoverComponent,
+    PrintPanelComponent, RadialMenuComponent, RadialMenuItem, SheetComponent, SheetPlacement,
+    ToastHostComponent, TooltipComponent,
 };
 pub use text::{
     AutocompleteComponent, ComboBoxComponent, FontPickerComponent, LabelComponent, RichSpan,

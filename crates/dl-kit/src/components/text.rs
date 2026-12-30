@@ -336,8 +336,8 @@ impl Component for TextFieldComponent {
         };
         let box_r = Rect::new(bounds.x, bounds.y, bounds.width, box_h);
         let border = match &self.validation {
-            ValidationState::Error(_) => Some(ColorRgba::rgb(255, 69, 58)),
-            ValidationState::Warning(_) => Some(ColorRgba::rgb(255, 195, 10)),
+            ValidationState::Error(_) => Some(theme.tokens.error()),
+            ValidationState::Warning(_) => Some(theme.tokens.warning),
             ValidationState::Valid if state.focused => Some(theme.tokens.accent),
             ValidationState::Valid => Some(theme.divider),
         };
@@ -442,7 +442,7 @@ impl Component for TextFieldComponent {
                 box_r.x + 4,
                 box_r.bottom() + 2,
                 msg,
-                ColorRgba::rgb(255, 69, 58),
+                theme.tokens.error(),
                 FontFace::Sans,
                 11.0,
                 Some(bounds.width),
@@ -451,7 +451,7 @@ impl Component for TextFieldComponent {
                 box_r.x + 4,
                 box_r.bottom() + 2,
                 msg,
-                ColorRgba::rgb(255, 195, 10),
+                theme.tokens.warning,
                 FontFace::Sans,
                 11.0,
                 Some(bounds.width),

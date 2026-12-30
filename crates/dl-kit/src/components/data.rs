@@ -895,7 +895,7 @@ impl Component for ErrorStateComponent {
             ),
             IconName::Warning,
             IconVariant::Outline,
-            dl_core::ColorRgba::rgb(235, 87, 87),
+            theme.tokens.error(),
         );
         painter.draw_text_centered(
             Rect::new(

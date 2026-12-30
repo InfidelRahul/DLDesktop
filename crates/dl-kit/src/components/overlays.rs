@@ -22,6 +22,36 @@ use crate::runtime::tree::{
 };
 use crate::tokens::{ElevationToken, RadiusScale};
 
+/// Positions a floating overlay (popover, dropdown, context menu, or tooltip)
+/// near `anchor`, flipping above the anchor when the bottom overflows and
+/// clamping inside `viewport` with a small collision margin.
+pub fn clamp_overlay_rect(anchor: Rect, overlay_size: dl_core::Size, viewport: Rect) -> Rect {
+    let margin = 8i32;
+    let max_w = viewport.width.saturating_sub((margin * 2) as u32).max(1);
+    let max_h = viewport.height.saturating_sub((margin * 2) as u32).max(1);
+    let w = overlay_size.width.min(max_w);
+    let h = overlay_size.height.min(max_h);
+    let mut x = anchor.x;
+    if x + w as i32 > viewport.right() - margin {
+        x = viewport.right() - margin - w as i32;
+    }
+    if x < viewport.x + margin {
+        x = viewport.x + margin;
+    }
+    let below_y = anchor.bottom() + 4;
+    let y = if below_y + h as i32 <= viewport.bottom() - margin {
+        below_y
+    } else {
+        let above_y = anchor.y - h as i32 - 4;
+        if above_y >= viewport.y + margin {
+            above_y
+        } else {
+            (viewport.bottom() - margin - h as i32).max(viewport.y + margin)
+        }
+    };
+    Rect::new(x, y, w, h)
+}
+
 /// Command-backed menu popup supporting separators, disabled rows, checkmarks,
 /// shortcut hints, and submenu indicators.
 pub struct MenuViewComponent {
@@ -266,6 +296,27 @@ impl Component for DialogComponent {
         FocusPolicy::None
     }
 
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
+            let w = self.dialog_size.0.min(ctx.bounds.width.saturating_sub(32));
+            let h = self.dialog_size.1.min(ctx.bounds.height.saturating_sub(32));
+            let card = Rect::new(
+                ctx.bounds.x + (ctx.bounds.width as i32 - w as i32) / 2,
+                ctx.bounds.y + (ctx.bounds.height as i32 - h as i32) / 2,
+                w,
+                h,
+            );
+            if !card.contains(*pos) {
+                ctx.emit_command(CommandId::new("dialog.cancel"));
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
+    }
+
     fn measure(
         &mut self,
         constraints: LayoutConstraints,
@@ -482,6 +533,39 @@ impl Component for SheetComponent {
     }
     fn is_modal_scope(&self) -> bool {
         true
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
+            let panel = match self.placement {
+                SheetPlacement::Bottom => {
+                    let h = self.extent_px.min(ctx.bounds.height.saturating_sub(24));
+                    Rect::new(
+                        ctx.bounds.x,
+                        ctx.bounds.bottom() - h as i32,
+                        ctx.bounds.width,
+                        h,
+                    )
+                }
+                SheetPlacement::SideRight => {
+                    let w = self.extent_px.min(ctx.bounds.width.saturating_sub(24));
+                    Rect::new(
+                        ctx.bounds.right() - w as i32,
+                        ctx.bounds.y,
+                        w,
+                        ctx.bounds.height,
+                    )
+                }
+            };
+            if !panel.contains(*pos) {
+                ctx.emit_command(CommandId::new("sheet.dismiss"));
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
     }
 
     fn measure(
@@ -844,7 +928,7 @@ impl Component for InlineErrorComponent {
         if self.message.is_empty() {
             return;
         }
-        let err = ColorRgba::rgb(235, 87, 87);
+        let err = painter.theme().tokens.error();
         painter.draw_icon(
             Rect::new(bounds.x, bounds.y + 3, 14, 14),
             IconName::Warning,
@@ -939,8 +1023,8 @@ impl Component for BannerComponent {
         }
         let theme = *painter.theme();
         let tint = match self.kind {
-            DialogKind::Error => ColorRgba::rgb(235, 87, 87),
-            DialogKind::Warning => ColorRgba::rgb(255, 195, 45),
+            DialogKind::Error => theme.tokens.error(),
+            DialogKind::Warning => theme.tokens.warning,
             _ => theme.tokens.accent,
         };
         painter.fill_rounded_rect(
