@@ -518,7 +518,8 @@ impl Component for ToolbarComponent {
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
         if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
-            let mut x = ctx.bounds.x + 8;
+            let tb_r = ctx.env.resolved_theme().recipes.toolbar;
+            let mut x = ctx.bounds.x + tb_r.pad_x_px.min(12) as i32;
             for act in &self.actions {
                 let w = (FontAtlas::for_face(FontFace::Sans)
                     .measure_width(&act.label, ctx.env.text_base_px)

@@ -109,10 +109,16 @@ impl Component for TitleBarComponent {
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
         if self.show_controls && ctx.phase == EventPhase::Target {
             if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
-                let cy = ctx.bounds.y + (ctx.bounds.height as i32 - 22) / 2;
-                let min_r = Rect::new(ctx.bounds.right() - 96, cy, 26, 22);
-                let max_r = Rect::new(ctx.bounds.right() - 66, cy, 26, 22);
-                let close_r = Rect::new(ctx.bounds.right() - 36, cy, 26, 22);
+                let ctrl_h = ctx
+                    .env
+                    .resolved_theme()
+                    .recipes
+                    .window_chrome
+                    .control_size_px;
+                let cy = ctx.bounds.y + (ctx.bounds.height as i32 - ctrl_h as i32) / 2;
+                let min_r = Rect::new(ctx.bounds.right() - 96, cy, ctrl_h + 4, ctrl_h);
+                let max_r = Rect::new(ctx.bounds.right() - 66, cy, ctrl_h + 4, ctrl_h);
+                let close_r = Rect::new(ctx.bounds.right() - 36, cy, ctrl_h + 4, ctrl_h);
                 if close_r.contains(*pos) {
                     ctx.emit_command(std_commands::file_close_window());
                     return EventOutcome::StopPropagation;

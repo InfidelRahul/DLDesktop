@@ -236,12 +236,15 @@ impl Component for MenuViewComponent {
             return EventOutcome::Ignored;
         }
         let row_at = |entries: &[ResolvedMenuEntry], base_y: i32, py: i32| -> Option<usize> {
+            let menu_r = ctx.env.resolved_theme().recipes.menu;
+            let item_h = menu_r.item_height_px.clamp(32, 44) as i32;
+            let sep_h = (menu_r.separator_pad_y_px.saturating_mul(2) + 1) as i32;
             let mut y = base_y + 6;
             for (i, e) in entries.iter().enumerate() {
                 let h = if matches!(e, ResolvedMenuEntry::Separator) {
-                    9
+                    sep_h
                 } else {
-                    34
+                    item_h
                 };
                 if py >= y && py < y + h {
                     return Some(i);
@@ -325,7 +328,12 @@ impl Component for DialogComponent {
             return EventOutcome::Ignored;
         }
         if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
-            let w = self.dialog_size.0.min(ctx.bounds.width.saturating_sub(32));
+            let dlg_max = ctx.env.resolved_theme().recipes.dialog.max_width_px;
+            let w = self
+                .dialog_size
+                .0
+                .min(dlg_max)
+                .min(ctx.bounds.width.saturating_sub(32));
             let h = self.dialog_size.1.min(ctx.bounds.height.saturating_sub(32));
             let card = Rect::new(
                 ctx.bounds.x + (ctx.bounds.width as i32 - w as i32) / 2,
@@ -465,21 +473,29 @@ impl Component for PopoverComponent {
         &mut self,
         constraints: LayoutConstraints,
         children: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
+        let pad = env.resolved_theme().recipes.popover.default_padding_px;
         let cw = children.iter().map(|c| c.size.width).max().unwrap_or(180);
         let ch: u32 = children.iter().map(|c| c.size.height).sum();
-        let sz = constraints.clamp(cw + 20, ch + 20);
+        let sz = constraints.clamp(cw + pad.saturating_mul(2), ch + pad.saturating_mul(2));
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
+    fn arrange(
+        &mut self,
+        bounds: Rect,
+        children: &[MeasureResult],
+        env: &Environment,
+    ) -> Vec<Rect> {
+        let pad = env.resolved_theme().recipes.popover.default_padding_px;
+        let both = pad.saturating_mul(2);
         vec![
             Rect::new(
-                bounds.x + 10,
-                bounds.y + 10,
-                bounds.width.saturating_sub(20),
-                bounds.height.saturating_sub(20)
+                bounds.x + pad as i32,
+                bounds.y + pad as i32,
+                bounds.width.saturating_sub(both),
+                bounds.height.saturating_sub(both)
             );
             children.len()
         ]
@@ -613,24 +629,31 @@ impl Component for SheetComponent {
         MeasureResult::new(constraints.max_w, constraints.max_h)
     }
 
-    fn arrange(&mut self, bounds: Rect, children: &[MeasureResult], _: &Environment) -> Vec<Rect> {
+    fn arrange(
+        &mut self,
+        bounds: Rect,
+        children: &[MeasureResult],
+        env: &Environment,
+    ) -> Vec<Rect> {
+        let pad = env.resolved_theme().recipes.modal.default_padding_px;
+        let both = pad.saturating_mul(2);
         let inner = match self.placement {
             SheetPlacement::Bottom => {
                 let h = self.extent_px.min(bounds.height.saturating_sub(24));
                 Rect::new(
-                    bounds.x + 16,
-                    bounds.bottom() - h as i32 + 24,
-                    bounds.width.saturating_sub(32),
-                    h.saturating_sub(32),
+                    bounds.x + pad as i32,
+                    bounds.bottom() - h as i32 + pad as i32 + 8,
+                    bounds.width.saturating_sub(both),
+                    h.saturating_sub(both + 8),
                 )
             }
             SheetPlacement::SideRight => {
                 let w = self.extent_px.min(bounds.width.saturating_sub(24));
                 Rect::new(
-                    bounds.right() - w as i32 + 16,
-                    bounds.y + 16,
-                    w.saturating_sub(32),
-                    bounds.height.saturating_sub(32),
+                    bounds.right() - w as i32 + pad as i32,
+                    bounds.y + pad as i32,
+                    w.saturating_sub(both),
+                    bounds.height.saturating_sub(both),
                 )
             }
         };

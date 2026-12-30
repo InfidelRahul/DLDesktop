@@ -133,6 +133,12 @@ impl ListViewComponent {
             on_activate: None,
         }
     }
+
+    fn effective_row_height(&self, env: &Environment) -> u32 {
+        let lt = env.resolved_theme().recipes.list_table;
+        self.row_height
+            .max(lt.row_height_px.min(self.row_height.max(36)))
+    }
 }
 
 impl Component for ListViewComponent {
@@ -155,10 +161,7 @@ impl Component for ListViewComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let lt = env.resolved_theme().recipes.list_table;
-        let row_h = self
-            .row_height
-            .max(lt.row_height_px.min(self.row_height.max(36)));
+        let row_h = self.effective_row_height(env);
         self.scroll.content_len_px = self.items.len() as u32 * row_h;
         let h = self
             .scroll
@@ -177,23 +180,30 @@ impl Component for ListViewComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let row_h = self.effective_row_height(env);
+        let pad_x = theme.recipes().list_table.cell_pad_x_px as i32;
         let mut sc = self.scroll;
         sc.viewport_len_px = bounds.height;
-        sc.content_len_px = self.items.len() as u32 * self.row_height;
-        let range = sc.visible_range(self.items.len(), self.row_height, 1);
+        sc.content_len_px = self.items.len() as u32 * row_h;
+        let range = sc.visible_range(self.items.len(), row_h, 1);
         self.last_rendered_count.set(range.len());
         for idx in range {
             let (ref title, ref subtitle) = self.items[idx];
-            let y = bounds.y + (idx as u32 * self.row_height) as i32 - sc.offset_px as i32;
-            let row = Rect::new(bounds.x, y, bounds.width, self.row_height.saturating_sub(2));
+            let y = bounds.y + (idx as u32 * row_h) as i32 - sc.offset_px as i32;
+            let row = Rect::new(bounds.x, y, bounds.width, row_h.saturating_sub(2));
             let bg = if self.selection.contains(idx) {
                 theme.resolved().colors.accent.primary.with_alpha(58)
             } else {
                 theme.control_bg()
             };
-            painter.fill_rounded_rect(row, 8.0, bg, Some(theme.divider()));
+            painter.fill_rounded_rect(
+                row,
+                theme.resolved().radii.control,
+                bg,
+                Some(theme.divider()),
+            );
             painter.draw_text_vcentered(
-                Rect::new(row.x + 12, row.y, row.width * 4 / 10, row.height),
+                Rect::new(row.x + pad_x, row.y, row.width * 4 / 10, row.height),
                 title,
                 theme.resolved().colors.text.primary,
                 FontFace::SansBold,
@@ -201,7 +211,7 @@ impl Component for ListViewComponent {
             );
             painter.draw_text_vcentered(
                 Rect::new(
-                    row.x + 12 + (row.width * 4 / 10) as i32,
+                    row.x + pad_x + (row.width * 4 / 10) as i32,
                     row.y,
                     row.width * 55 / 100,
                     row.height,
@@ -218,9 +228,10 @@ impl Component for ListViewComponent {
         if ctx.phase != EventPhase::Target {
             return EventOutcome::Ignored;
         }
+        let row_h = self.effective_row_height(ctx.env);
         match event {
             UiEvent::Scroll { dy, .. } => {
-                self.scroll.content_len_px = self.items.len() as u32 * self.row_height;
+                self.scroll.content_len_px = self.items.len() as u32 * row_h;
                 self.scroll.viewport_len_px = ctx.bounds.height;
                 self.scroll.scroll_by(dy.round() as i32);
                 ctx.request_repaint();
@@ -233,7 +244,7 @@ impl Component for ListViewComponent {
             }
             | UiEvent::TouchUp { pos, .. } => {
                 let idx = ((pos.y - ctx.bounds.y + self.scroll.offset_px as i32).max(0) as u32
-                    / self.row_height) as usize;
+                    / row_h) as usize;
                 if idx < self.items.len() {
                     self.selection.select_single(idx);
                     if let Some(cb) = &mut self.on_activate {
@@ -299,6 +310,7 @@ impl Component for DataTableComponent {
         let theme = *painter.theme();
         let lt = theme.recipes().list_table;
         let hdr_h = lt.header_height_px.min(34);
+        let row_h = lt.row_height_px.min(36);
         let pad_x = lt.cell_pad_x_px.min(12) as i32;
         let hdr = Rect::new(bounds.x, bounds.y, bounds.width, hdr_h);
         painter.fill_rounded_rect(
@@ -324,11 +336,11 @@ impl Component for DataTableComponent {
             x += col.width_px as i32;
         }
         for (ri, row) in self.rows.iter().enumerate() {
-            let y = hdr.bottom() + ri as i32 * 32;
+            let y = hdr.bottom() + ri as i32 * row_h as i32;
             if y > bounds.bottom() {
                 break;
             }
-            let rr = Rect::new(bounds.x, y, bounds.width, 30);
+            let rr = Rect::new(bounds.x, y, bounds.width, row_h.saturating_sub(2));
             if self.selection.contains(ri) {
                 painter.fill_rounded_rect(
                     rr,
@@ -337,7 +349,7 @@ impl Component for DataTableComponent {
                     None,
                 );
             }
-            let mut rx = rr.x + 8;
+            let mut rx = rr.x + pad_x;
             for (ci, col) in self.columns.iter().enumerate() {
                 if let Some(cell) = row.get(ci) {
                     painter.draw_text_vcentered(
@@ -355,8 +367,12 @@ impl Component for DataTableComponent {
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
         if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
-            if pos.y < ctx.bounds.y + 32 {
-                let mut x = ctx.bounds.x + 8;
+            let lt = ctx.env.resolved_theme().recipes.list_table;
+            let hdr_h = lt.header_height_px.min(34) as i32;
+            let row_h = lt.row_height_px.min(36) as i32;
+            let pad_x = lt.cell_pad_x_px.min(12) as i32;
+            if pos.y < ctx.bounds.y + hdr_h {
+                let mut x = ctx.bounds.x + pad_x;
                 for (ci, col) in self.columns.iter().enumerate() {
                     if pos.x >= x && pos.x < x + col.width_px as i32 {
                         let next_order = match self.sort {
@@ -373,7 +389,7 @@ impl Component for DataTableComponent {
                     x += col.width_px as i32;
                 }
             } else {
-                let ri = ((pos.y - ctx.bounds.y - 32).max(0) / 32) as usize;
+                let ri = ((pos.y - ctx.bounds.y - hdr_h).max(0) / row_h) as usize;
                 if ri < self.rows.len() {
                     self.selection.select_single(ri);
                     ctx.request_repaint();

@@ -1640,6 +1640,7 @@ impl Component for SelectComponent {
             theme.resolved().colors.text.secondary,
         );
         if self.open && bounds.height > pill_h + 10 {
+            let opt_step = p_r.row_height_px.min(44);
             let menu_r = Rect::new(
                 bounds.x,
                 pill.bottom() + 4,
@@ -1648,21 +1649,21 @@ impl Component for SelectComponent {
             );
             painter.fill_rounded_rect(
                 menu_r,
-                RadiusScale::DEFAULT.menu,
+                p_r.item_radius_px,
                 theme.control_bg(),
                 Some(theme.divider()),
             );
             for (i, opt) in self.options.iter().enumerate() {
                 let row = Rect::new(
                     menu_r.x + 4,
-                    menu_r.y + 4 + i as i32 * 34,
+                    menu_r.y + 4 + i as i32 * opt_step as i32,
                     menu_r.width.saturating_sub(8),
-                    32,
+                    opt_step.saturating_sub(2),
                 );
                 if i == self.selected {
                     painter.fill_rounded_rect(
                         row,
-                        6.0,
+                        p_r.item_radius_px.min(8.0),
                         theme.resolved().colors.accent.primary.with_alpha(48),
                         None,
                     );
@@ -1682,7 +1683,9 @@ impl Component for SelectComponent {
         if ctx.phase != EventPhase::Target {
             return EventOutcome::Ignored;
         }
-        let pill_h = ctx.env.min_hit_target().max(36) as i32;
+        let p_r = ctx.env.resolved_theme().recipes.picker;
+        let pill_h = p_r.min_hit_target_px.max(36) as i32;
+        let opt_step = p_r.row_height_px.min(44) as i32;
         match event {
             UiEvent::PointerUp {
                 pos,
@@ -1691,7 +1694,7 @@ impl Component for SelectComponent {
             }
             | UiEvent::TouchUp { pos, .. } => {
                 if self.open && pos.y >= ctx.bounds.y + pill_h {
-                    let idx = ((pos.y - ctx.bounds.y - pill_h - 4).max(0) / 34) as usize;
+                    let idx = ((pos.y - ctx.bounds.y - pill_h - 4).max(0) / opt_step) as usize;
                     if idx < self.options.len() {
                         self.selected = idx;
                         if let Some(cb) = &mut self.on_change {

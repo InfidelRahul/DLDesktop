@@ -1,0 +1,455 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Structural and behavioural foundation tests validating:
+//! - Phase 5: all 11 recipe, container, glass material, density, a11y, and cache invalidation checks
+//! - Phase 6: responsive portrait/landscape/tablet/desktop/HiDPI adaptation preserving state
+//! - Phase 7: unified touch, pointer, and keyboard geometry & hit-test parity
+//! - Phase 8: generated `A11yTree` roles, names, states, and exact bounds parity
+//! - Phase 9: minimal dirty-flag invalidation and layout cache hit preservation
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use dl_core::{MaterialPolicy, MaterialQuality, Point, Rect, Size, ThemeMode};
+use dl_kit::layout::ResponsiveClass;
+use dl_kit::sdk::prelude::*;
+use dl_kit::sdk::{ButtonVariant, DialogKind, FallbackMode, IconName, NavEntry, TableColumn};
+
+fn loose(w: u32, h: u32) -> LayoutConstraints {
+    LayoutConstraints::loose(Size::new(w, h))
+}
+
+#[test]
+fn phase5_all_eleven_recipe_and_geometry_propagation_contracts() {
+    let base_env = Environment {
+        touch_first: false,
+        ..Environment::default()
+    };
+
+    // 1. Button padding changes measured dimensions.
+    let mut r_pad = base_env.resolved_theme().recipes;
+    r_pad.button.pad_x_px = 40;
+    let pad_env = Environment {
+        recipe_override: Some(r_pad),
+        ..base_env
+    };
+    let mut b0 = ButtonComponent::new("Apply").variant(ButtonVariant::Primary);
+    let mut b1 = ButtonComponent::new("Apply").variant(ButtonVariant::Primary);
+    assert!(
+        b1.measure(loose(300, 100), &[], &pad_env).size.width
+            > b0.measure(loose(300, 100), &[], &base_env).size.width + 32
+    );
+
+    // 2. Button minimum height follows its recipe.
+    let mut r_bh = base_env.resolved_theme().recipes;
+    r_bh.button.min_height_px = 60;
+    let bh_env = Environment {
+        recipe_override: Some(r_bh),
+        ..base_env
+    };
+    assert_eq!(b0.measure(loose(300, 100), &[], &bh_env).size.height, 60);
+
+    // 3. Navigation item height follows its recipe.
+    let entries = vec![NavEntry {
+        id: 1,
+        label: "Displays".into(),
+        icon: IconName::Settings,
+        badge: 0,
+    }];
+    let mut r_nav = base_env.resolved_theme().recipes;
+    r_nav.nav_entry.height_px = 64;
+    let nav_env = Environment {
+        recipe_override: Some(r_nav),
+        ..base_env
+    };
+    let mut nav = SidebarNavComponent::new(entries, 1);
+    assert!(
+        nav.measure(loose(240, 200), &[], &nav_env).size.height
+            > nav.measure(loose(240, 200), &[], &base_env).size.height
+    );
+
+    // 4. Tab and toolbar dimensions follow their recipes.
+    let mut r_tt = base_env.resolved_theme().recipes;
+    r_tt.tab.height_px = 58;
+    r_tt.toolbar.height_px = 62;
+    let tt_env = Environment {
+        recipe_override: Some(r_tt),
+        ..base_env
+    };
+    let mut tabs = TabBarComponent::new(vec!["A".into(), "B".into()], 0);
+    let mut tb = ToolbarComponent { actions: vec![] };
+    assert_eq!(tabs.measure(loose(300, 120), &[], &tt_env).size.height, 58);
+    assert_eq!(tb.measure(loose(300, 120), &[], &tt_env).size.height, 62);
+
+    // 5. Input and search dimensions follow their recipes.
+    let mut r_in = base_env.resolved_theme().recipes;
+    r_in.input.height_px = 54;
+    r_in.search_field.height_px = 56;
+    let in_env = Environment {
+        recipe_override: Some(r_in),
+        ..base_env
+    };
+    let mut tf = TextFieldComponent::new("Name");
+    let mut sf = TextFieldComponent::new("Search");
+    sf.is_search = true;
+    assert_eq!(tf.measure(loose(300, 120), &[], &in_env).size.height, 54);
+    assert_eq!(sf.measure(loose(300, 120), &[], &in_env).size.height, 56);
+
+    // 6. Dialog constraints & dismiss hit-test both follow recipes.dialog.max_width_px.
+    let mut r_dlg = base_env.resolved_theme().recipes;
+    r_dlg.dialog.max_width_px = 260;
+    let dlg_env = Environment {
+        recipe_override: Some(r_dlg),
+        ..base_env
+    };
+    let mut tree = ComponentTree::new(dlg_env);
+    let mut dlg = DialogComponent::new(DialogKind::Confirm, "Confirm", "Proceed?");
+    dlg.dialog_size = (460, 180);
+    let dlg_id = tree.insert(dlg);
+    let ok = tree.insert(ButtonComponent::new("OK"));
+    tree.set_children(dlg_id, vec![ok]);
+    tree.set_root(dlg_id);
+    tree.layout(Size::new(600, 400));
+    let ok_b = tree.bounds(ok).unwrap();
+    // Footer child width reflects clamped 260px dialog width, not 460px.
+    assert!(ok_b.width <= 260);
+    // Tapping at x=120 (outside 260px clamped card [170..430], inside unclamped [70..530]) dismisses!
+    let _ = tree.dispatch_event(UiEvent::PointerUp {
+        pos: Point { x: 120, y: 200 },
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::NONE,
+    });
+    assert!(
+        tree.take_commands()
+            .iter()
+            .any(|c| c.as_str() == "dialog.cancel"),
+        "dialog dismiss hit-test must match clamped max_width_px"
+    );
+
+    // 7. Container padding follows popover/modal recipes.
+    let mut r_ov = base_env.resolved_theme().recipes;
+    r_ov.popover.default_padding_px = 22;
+    r_ov.modal.default_padding_px = 24;
+    let ov_env = Environment {
+        recipe_override: Some(r_ov),
+        ..base_env
+    };
+    let mut pop = PopoverComponent { title: None };
+    let pop_m = pop.measure(loose(300, 200), &[MeasureResult::new(80, 20)], &ov_env);
+    assert_eq!(pop_m.size, Size::new(124, 64));
+    let pop_c = pop.arrange(
+        Rect::new(0, 0, 200, 100),
+        &[MeasureResult::new(80, 20)],
+        &ov_env,
+    );
+    assert_eq!(pop_c[0], Rect::new(22, 22, 156, 56));
+    let mut sheet = SheetComponent {
+        placement: SheetPlacement::SideRight,
+        extent_px: 200,
+    };
+    let sh_c = sheet.arrange(
+        Rect::new(0, 0, 400, 300),
+        &[MeasureResult::new(100, 50)],
+        &ov_env,
+    );
+    assert_eq!(sh_c[0], Rect::new(224, 24, 152, 252));
+
+    // 8. All 7 Glass primitives resolve padding dynamically from active ResolvedTheme recipe.
+    let mut r_gl = base_env.resolved_theme().recipes;
+    r_gl.card.default_padding_px = 19;
+    r_gl.panel.default_padding_px = 21;
+    r_gl.floating.default_padding_px = 23;
+    r_gl.modal.default_padding_px = 25;
+    r_gl.popover.default_padding_px = 17;
+    r_gl.dock.default_padding_px = 15;
+    let gl_env = Environment {
+        recipe_override: Some(r_gl),
+        ..base_env
+    };
+    let child_m = [MeasureResult::new(50, 20)];
+    let check_glass = |mut comp: Box<dyn Component>, pad: u32| {
+        let m = comp.measure(loose(300, 200), &child_m, &gl_env);
+        assert_eq!(m.size.width, 50 + pad * 2);
+        assert_eq!(m.size.height, 20 + pad * 2);
+        let a = comp.arrange(Rect::new(0, 0, 200, 120), &child_m, &gl_env);
+        assert_eq!(
+            a[0],
+            Rect::new(pad as i32, pad as i32, 200 - pad * 2, 120 - pad * 2)
+        );
+    };
+    check_glass(Box::new(GlassSurface::new(MaterialRole::Card)), 19);
+    check_glass(Box::new(GlassCard::new()), 19);
+    check_glass(Box::new(GlassPanel::new()), 21);
+    check_glass(Box::new(FloatingSurface::new()), 23);
+    check_glass(Box::new(ModalSurface::new()), 25);
+    check_glass(Box::new(GlassPopover::new()), 17);
+    check_glass(Box::new(DockSurface::new()), 15);
+
+    // 9 & 10. Density & accessibility high-contrast preserve geometry while scaling touch targets.
+    let touch_env = Environment {
+        touch_first: true,
+        ..Environment::default()
+    };
+    let hc_touch_env = Environment {
+        high_contrast: true,
+        material_policy: MaterialPolicy {
+            quality: MaterialQuality::Solid,
+            reduced_motion: true,
+            high_contrast: true,
+        },
+        ..touch_env
+    };
+    assert!(
+        b0.measure(loose(300, 100), &[], &touch_env).size.height
+            > b0.measure(loose(300, 100), &[], &base_env).size.height
+    );
+    assert_eq!(
+        hc_touch_env
+            .to_kit_theme()
+            .resolve_role(MaterialRole::Card)
+            .fallback,
+        FallbackMode::SolidHighContrast
+    );
+    assert_eq!(
+        b0.measure(loose(300, 100), &[], &touch_env).size,
+        b0.measure(loose(300, 100), &[], &hc_touch_env).size,
+        "high-contrast fallback preserves layout geometry"
+    );
+
+    // 11. Theme/recipe updates via set_environment invalidate cached geometry cleanly.
+    let mut gtree = ComponentTree::new(base_env);
+    let root = gtree.insert(StackComponent::column(0));
+    let btn = gtree.insert(ButtonComponent::new("Sync"));
+    gtree.set_children(root, vec![btn]);
+    gtree.set_root(root);
+    gtree.layout(Size::new(320, 200));
+    let h_before = gtree.bounds(btn).unwrap().height;
+    let mut r_big = base_env.resolved_theme().recipes;
+    r_big.button.min_height_px = 68;
+    gtree.set_environment(Environment {
+        recipe_override: Some(r_big),
+        ..base_env
+    });
+    gtree.layout(Size::new(320, 200));
+    assert_eq!(gtree.bounds(btn).unwrap().height, 68);
+    assert_ne!(h_before, 68);
+}
+
+#[test]
+fn phase6_responsive_transitions_preserve_state_and_clamp_bounds() {
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(StackComponent::column(8).padding(InsetsPx::all(12)));
+    let field = tree.insert(TextFieldComponent::new("Host"));
+    let sw = tree.insert(SwitchComponent::new("TLS", true));
+    let dlg = tree.insert(DialogComponent::new(DialogKind::Info, "Status", "Ready"));
+    tree.set_children(root, vec![field, sw, dlg]);
+    tree.set_root(root);
+
+    // Mutate state prior to orientation/display transitions.
+    tree.update::<TextFieldComponent, _>(field, DirtyFlags::PAINT, |f| {
+        f.buffer.set_text("dl.local");
+    });
+
+    for (size, expected_resp, scale) in [
+        (Size::new(412, 860), ResponsiveClass::Compact, 1),
+        (Size::new(720, 412), ResponsiveClass::Medium, 1),
+        (Size::new(1024, 768), ResponsiveClass::Expanded, 2),
+        (Size::new(1920, 1080), ResponsiveClass::Wide, 2),
+    ] {
+        let mut env = *tree.environment();
+        env.scale = scale;
+        tree.set_environment(env);
+        tree.layout(size);
+        assert_eq!(tree.environment().responsive, expected_resp);
+        let fb = tree.bounds(field).unwrap();
+        let sb = tree.bounds(sw).unwrap();
+        assert!(fb.width > 0 && fb.right() <= size.width as i32);
+        assert!(sb.width > 0 && sb.right() <= size.width as i32);
+        // State preserved across every orientation, tablet, desktop, and HiDPI change.
+        assert_eq!(
+            tree.get::<TextFieldComponent>(field).unwrap().buffer.text(),
+            "dl.local"
+        );
+        assert!(tree.get::<SwitchComponent>(sw).unwrap().checked);
+    }
+}
+
+#[test]
+fn phase7_unified_touch_and_pointer_share_recipe_hit_test_geometry() {
+    for touch_first in [false, true] {
+        let env = Environment {
+            touch_first,
+            ..Environment::default()
+        };
+        let mut tree = ComponentTree::new(env);
+        let menu_r = env.resolved_theme().recipes.menu;
+        let item_h = menu_r.item_height_px.clamp(32, 44) as i32;
+        let menu = tree.insert(MenuViewComponent {
+            entries: vec![
+                ResolvedMenuEntry::Action {
+                    command: CommandId::new("cmd.one"),
+                    label: "First".into(),
+                    shortcut: None,
+                    icon: None,
+                    enabled: true,
+                    checked: None,
+                },
+                ResolvedMenuEntry::Separator,
+                ResolvedMenuEntry::Action {
+                    command: CommandId::new("cmd.two"),
+                    label: "Second".into(),
+                    shortcut: None,
+                    icon: None,
+                    enabled: true,
+                    checked: None,
+                },
+            ],
+            hovered_index: None,
+        });
+        let sep_h = (menu_r.separator_pad_y_px.saturating_mul(2) + 1) as i32;
+        let tbl = tree.insert(DataTableComponent {
+            columns: vec![
+                TableColumn {
+                    title: "Name".into(),
+                    width_px: 120,
+                },
+                TableColumn {
+                    title: "Value".into(),
+                    width_px: 120,
+                },
+            ],
+            rows: vec![vec!["r0".into(), "a".into()], vec!["r1".into(), "b".into()]],
+            sort: None,
+            selection: Default::default(),
+            on_sort: None,
+        });
+        let root = tree.insert(StackComponent::column(8));
+        tree.set_children(root, vec![menu, tbl]);
+        tree.set_root(root);
+        tree.layout(Size::new(320, 320));
+
+        let mb = tree.bounds(menu).unwrap();
+        let second_row_y = mb.y + 6 + item_h + sep_h + item_h / 2;
+        let pt_menu = Point {
+            x: mb.x + 20,
+            y: second_row_y,
+        };
+        let _ = tree.dispatch_event(UiEvent::TouchUp {
+            slot: 0,
+            pos: pt_menu,
+        });
+        assert_eq!(
+            tree.take_commands(),
+            vec![CommandId::new("cmd.two")],
+            "touch hit-test on MenuView must match recipe row math (touch_first={touch_first})"
+        );
+        let _ = tree.dispatch_event(UiEvent::PointerUp {
+            pos: pt_menu,
+            button: PointerButton::Primary,
+            kind: PointerKind::Mouse,
+            modifiers: Modifiers::NONE,
+        });
+        assert_eq!(
+            tree.take_commands(),
+            vec![CommandId::new("cmd.two")],
+            "pointer hit-test on MenuView must match touch exactly"
+        );
+
+        let tb = tree.bounds(tbl).unwrap();
+        let lt = env.resolved_theme().recipes.list_table;
+        let hdr_h = lt.header_height_px.min(34) as i32;
+        let row_h = lt.row_height_px.min(36) as i32;
+        let pt_row1 = Point {
+            x: tb.x + 20,
+            y: tb.y + hdr_h + row_h + row_h / 2,
+        };
+        let _ = tree.dispatch_event(UiEvent::PointerUp {
+            pos: pt_row1,
+            button: PointerButton::Primary,
+            kind: PointerKind::Mouse,
+            modifiers: Modifiers::NONE,
+        });
+        assert!(tree
+            .get::<DataTableComponent>(tbl)
+            .unwrap()
+            .selection
+            .contains(1));
+    }
+}
+
+#[test]
+fn phase8_accessibility_tree_exposes_roles_names_states_and_exact_bounds() {
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(StackComponent::column(8).padding(InsetsPx::all(10)));
+    let btn = tree.insert(ButtonComponent::new("Save File").command("file.save"));
+    let disabled_btn = tree.insert(ButtonComponent::new("Locked"));
+    tree.set_enabled(disabled_btn, false);
+    let sw = tree.insert(SwitchComponent::new("Sync", true));
+    let hist = tree.insert(HistoryControlsComponent {
+        can_back: true,
+        can_forward: false,
+        back_cmd: CommandId::new("nav.back"),
+        forward_cmd: CommandId::new("nav.forward"),
+    });
+    let ws = tree.insert(WorkspaceSelectorComponent::new(3, 1));
+    let tv = tree.insert(TreeViewComponent {
+        rows: vec![],
+        selected_id: None,
+    });
+    tree.set_children(root, vec![btn, disabled_btn, sw, hist, ws, tv]);
+    tree.set_root(root);
+    tree.layout(Size::new(400, 480));
+    let a11y = tree.rebuild_semantics().clone();
+
+    let by_label = |label: &str| {
+        a11y.nodes
+            .iter()
+            .find(|n| n.label == label)
+            .unwrap_or_else(|| panic!("missing a11y node '{label}'"))
+    };
+    let n_btn = by_label("Save File");
+    assert_eq!(n_btn.role, A11yRole::Button);
+    assert_eq!(n_btn.bounds, tree.bounds(btn).unwrap());
+    assert!(!n_btn.disabled);
+
+    let n_dis = by_label("Locked");
+    assert!(n_dis.disabled);
+
+    let n_sw = by_label("Sync");
+    assert_eq!(n_sw.role, A11yRole::Switch);
+    assert_eq!(n_sw.checked, Some(true));
+    assert_eq!(n_sw.bounds, tree.bounds(sw).unwrap());
+
+    assert_eq!(by_label("Navigation History").role, A11yRole::Toolbar);
+    assert_eq!(by_label("Workspaces").value_text.as_deref(), Some("2 of 3"));
+    assert_eq!(by_label("Tree View").role, A11yRole::List);
+}
+
+#[test]
+fn phase9_minimal_dirty_invalidation_and_layout_cache_preservation() {
+    let count_hit = Rc::new(Cell::new(0u32));
+    let _ = count_hit;
+    let mut tree = ComponentTree::new(Environment::default());
+    let root = tree.insert(StackComponent::column(8));
+    let a = tree.insert(LabelComponent::new("A"));
+    let b = tree.insert(LabelComponent::new("B"));
+    tree.set_children(root, vec![a, b]);
+    tree.set_root(root);
+    tree.layout(Size::new(320, 200));
+    let passes_1 = tree.layout_passes();
+    // Clean second layout performs zero extra passes.
+    tree.layout(Size::new(320, 200));
+    assert_eq!(tree.layout_passes(), passes_1);
+    // Paint-only leaf mutation does not trigger layout recomputation.
+    tree.update::<LabelComponent, _>(a, DirtyFlags::PAINT, |l| l.text = "A!".into());
+    tree.layout(Size::new(320, 200));
+    assert_eq!(tree.layout_passes(), passes_1);
+    // Theme switch forces full layout & clears stale cache cleanly.
+    tree.set_environment(Environment {
+        theme_mode: ThemeMode::Light,
+        touch_first: false,
+        ..Environment::default()
+    });
+    tree.layout(Size::new(320, 200));
+    assert!(tree.layout_passes() > passes_1);
+}
