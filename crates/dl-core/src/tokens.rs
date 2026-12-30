@@ -196,6 +196,10 @@ impl MaterialPolicy {
     }
 }
 
+#[deprecated(
+    since = "0.2.0",
+    note = "Use dl_design::ResolvedTheme (via dl_kit::sdk) instead. Retained solely for sibling DroidLinux compatibility."
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DesignTokens {
     pub mode: ThemeMode,
@@ -236,6 +240,7 @@ pub struct DesignTokens {
     pub motion_standard_ms: u16,
 }
 
+#[allow(deprecated)]
 impl DesignTokens {
     pub const fn for_mode(mode: ThemeMode) -> Self {
         match mode {
@@ -449,6 +454,7 @@ impl DesignTokens {
 mod token_tests {
     use super::*;
 
+    #[allow(deprecated)]
     #[test]
     fn semantic_accessors_and_high_contrast_work_in_both_modes() {
         for mode in [ThemeMode::Light, ThemeMode::Dark] {

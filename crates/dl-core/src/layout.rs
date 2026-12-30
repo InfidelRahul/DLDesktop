@@ -4,7 +4,6 @@
 //! and window counts — never on a simple portrait/landscape boolean.
 
 use crate::geometry::{OutputInfo, Rect, Size};
-use crate::tokens::DesignTokens;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutClass {
@@ -73,12 +72,24 @@ impl LayoutInputs {
         )
     }
 
-    pub fn recommended_titlebar_height(&self, tokens: &DesignTokens) -> u32 {
+    pub fn recommended_titlebar_height_for_density(&self, touch_px: u32, pointer_px: u32) -> u32 {
         if self.has_touch {
-            tokens.titlebar_height_touch as u32
+            touch_px
         } else {
-            tokens.titlebar_height_pointer as u32
+            pointer_px
         }
+    }
+
+    #[deprecated(
+        since = "0.2.0",
+        note = "Use recommended_titlebar_height_for_density with dl_design::ResolvedTheme.density instead."
+    )]
+    #[allow(deprecated)]
+    pub fn recommended_titlebar_height(&self, tokens: &crate::tokens::DesignTokens) -> u32 {
+        self.recommended_titlebar_height_for_density(
+            tokens.titlebar_height_touch as u32,
+            tokens.titlebar_height_pointer as u32,
+        )
     }
 }
 

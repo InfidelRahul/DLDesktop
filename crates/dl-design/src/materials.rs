@@ -97,6 +97,42 @@ impl MaterialRole {
         }
     }
 
+    /// Minimum WCAG contrast ratio required for foreground text placed on this role.
+    pub const fn min_contrast_ratio(self, high_contrast: bool) -> f32 {
+        if high_contrast {
+            7.0
+        } else {
+            match self {
+                Self::TopBar | Self::Dock | Self::Frosted => 4.5,
+                Self::Canvas
+                | Self::Card
+                | Self::Panel
+                | Self::Floating
+                | Self::Modal
+                | Self::Popover
+                | Self::Sidebar
+                | Self::Notification
+                | Self::Translucent => 4.5,
+            }
+        }
+    }
+
+    /// Minimum opaque alpha floor (`0.0..=1.0`) enforced when transparency is reduced
+    /// or blur is unavailable so text remains legible over busy wallpapers.
+    pub const fn fallback_alpha_floor(self, high_contrast: bool) -> f32 {
+        if high_contrast {
+            0.98
+        } else {
+            match self {
+                Self::Canvas => 0.94,
+                Self::Modal | Self::Notification => 0.88,
+                Self::Sidebar | Self::Popover | Self::Floating | Self::Panel => 0.82,
+                Self::Card | Self::Translucent | Self::Frosted => 0.72,
+                Self::Dock | Self::TopBar => 0.68,
+            }
+        }
+    }
+
     pub fn resolve_style(
         self,
         mode: ThemeMode,

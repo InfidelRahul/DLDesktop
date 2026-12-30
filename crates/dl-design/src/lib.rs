@@ -26,7 +26,12 @@ pub use geometry::{
 pub use materials::{MaterialRecipe, MaterialRole};
 pub use motion::{MotionCurve, MotionSpec, SpringSpec};
 pub use palette::{accent_swatch, IconTilePalette, NeutralPalette, StatusPalette};
-pub use recipes::{ButtonRecipe, ChipRecipe, ComponentRecipes, InputRecipe, WindowChromeRecipe};
+pub use recipes::{
+    BannerRecipe, ButtonRecipe, ChipRecipe, ComponentRecipes, DialogRecipe, DockItemRecipe,
+    InputRecipe, InspectorRecipe, ListTableRecipe, MenuRecipe, NavEntryRecipe, PickerRecipe,
+    SearchFieldRecipe, StateViewRecipe, TabRecipe, ToastRecipe, ToggleRecipe, ToolbarRecipe,
+    WindowChromeRecipe,
+};
 pub use semantic::{
     AccentColors, BorderColors, InteractionColors, OverlayColors, SemanticColors, SurfaceColors,
     TextColors,
@@ -103,6 +108,13 @@ mod tests {
 
         let touch = DensityMode::TouchFirst.metrics();
         assert!(touch.min_hit_target_px >= 48);
+        let touch_r = ComponentRecipes::for_density(touch);
+        let ptr_r = ComponentRecipes::for_density(DensityMode::PointerFirst.metrics());
+        assert!(touch_r.nav_entry.height_px > ptr_r.nav_entry.height_px);
+        assert!(touch_r.list_table.row_height_px > ptr_r.list_table.row_height_px);
+        assert!(touch_r.search_field.clear_hit_px >= 48);
+        assert!(touch_r.toggle.min_hit_target_px >= 48);
+        assert!(touch_r.picker.min_hit_target_px >= 48);
         assert!(wcag_contrast_ratio(NeutralPalette::WHITE, NeutralPalette::INK_950) > 15.0);
         assert_eq!(MotionSpec::WINDOW_OPEN.effective_duration_ms(true), 40);
     }
@@ -140,6 +152,9 @@ mod tests {
                 assert_eq!(s_sw.params.blur_radius_px, 0.0);
                 assert_eq!(s_nb.fallback, FallbackMode::TranslucentNoBlur);
                 assert_eq!(s_nb.params.blur_radius_px, 0.0);
+                assert!(role.min_contrast_ratio(false) >= 4.5);
+                assert!(role.min_contrast_ratio(true) >= 7.0);
+                assert!(role.fallback_alpha_floor(true) > role.fallback_alpha_floor(false));
             }
         }
     }

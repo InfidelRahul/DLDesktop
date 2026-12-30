@@ -2,7 +2,7 @@
 //! Authoritative `DesignSystem` configuration, `AppearancePreference`,
 //! `ResolvedTheme`, centralized `ThemeResolver`, and WCAG 2.x contrast helpers.
 
-use dl_core::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_core::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode};
 use dl_graphics::MaterialStyle;
 
 use crate::density::{DensityMetrics, DensityMode};
@@ -67,6 +67,21 @@ impl Default for DesignSystem {
 }
 
 impl DesignSystem {
+    pub const fn with_scale(mut self, scale: i32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    pub const fn with_density(mut self, density: DensityMode) -> Self {
+        self.density = density;
+        self
+    }
+
+    pub const fn with_appearance(mut self, appearance: AppearancePreference) -> Self {
+        self.appearance = appearance;
+        self
+    }
+
     pub fn material_policy(self) -> MaterialPolicy {
         let quality = if self.high_contrast || !self.hardware_accelerated {
             MaterialQuality::Solid
@@ -111,9 +126,14 @@ impl ResolvedTheme {
         role.resolve_style(self.mode, self.glass_opacity_pct, self.material_policy)
     }
 
-    /// Exports legacy `dl_core::DesignTokens` for incremental migration compatibility.
-    pub fn legacy_tokens(&self) -> DesignTokens {
-        let base = DesignTokens::for_mode(self.mode).with_accent(self.accent);
+    /// Exports legacy `dl_core::DesignTokens` for sibling `DroidLinux` compatibility.
+    #[deprecated(
+        since = "0.2.0",
+        note = "Consume ResolvedTheme directly; legacy DesignTokens remain only for sibling host compatibility."
+    )]
+    #[allow(deprecated)]
+    pub fn legacy_tokens(&self) -> dl_core::DesignTokens {
+        let base = dl_core::DesignTokens::for_mode(self.mode).with_accent(self.accent);
         if self.material_policy.high_contrast {
             base.high_contrast()
         } else {

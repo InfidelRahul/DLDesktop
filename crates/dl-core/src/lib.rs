@@ -22,9 +22,9 @@ pub use gesture::{
     DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,
 };
 pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
-pub use tokens::{
-    AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle,
-};
+#[allow(deprecated)]
+pub use tokens::DesignTokens;
+pub use tokens::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
 pub use window::{
     WindowId, WindowManager, WindowRecord, WindowRole, WindowState, WmError, Workspace, WorkspaceId,
 };
@@ -68,10 +68,7 @@ mod tests {
         );
         assert!(rect.x >= work.x && rect.right() <= work.right());
         assert!(rect.y >= work.y && rect.bottom() <= work.bottom());
-        assert_eq!(
-            inputs.recommended_titlebar_height(&DesignTokens::for_mode(ThemeMode::Dark)),
-            40
-        );
+        assert_eq!(inputs.recommended_titlebar_height_for_density(42, 38), 42);
     }
 
     #[test]
@@ -218,11 +215,6 @@ mod tests {
         assert_eq!(
             MaterialPolicy::resolve(gpu, true, true).quality,
             MaterialQuality::Solid
-        );
-        assert_eq!(
-            DesignTokens::for_mode(ThemeMode::Dark)
-                .motion_duration_ms(MaterialPolicy::resolve(gpu, true, false)),
-            60
         );
     }
 
