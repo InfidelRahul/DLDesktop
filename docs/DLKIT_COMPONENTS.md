@@ -101,7 +101,7 @@ Every interactive `dl-kit` component conforms to these shared rules:
 | Semantic severity (`Info`, `Success`, `Warning`, `Error`) & presence (`Online`, `Away`, `Busy`, `Offline`) | `Severity`, `PresenceStatus`, `draw_dot_indicator` | `COMPLETE AND VERIFIED` |
 | Counter badge (`1..99`, `99+`) & keyboard shortcut chip | `draw_counter_badge`, `draw_shortcut_chip` | `COMPLETE AND VERIFIED` |
 | File-type icon mapping | `icon_for_extension` | `COMPLETE AND VERIFIED` |
-| Adopting `DLIconRenderer` across `dl-shell` & first-party apps (replacing remaining legacy `BootstrapIcon` call sites) | — | `PARTIALLY IMPLEMENTED` (new library ready in `dl-kit`; caller migration pending) |
+| Adopting Horizon Glass `IconName` across `dl-shell` & first-party apps (replacing remaining legacy `BootstrapIcon` call sites) | `IconName` | `COMPLETE AND VERIFIED` for all 6 first-party apps (zero `BootstrapIcon` / `draw_bootstrap_compat` in `apps/`, enforced by `rule-10`/`rule-12`); `52` legacy immediate-mode `draw_*` widget helpers marked `#[deprecated(since = "0.2.0")]` |
 
 ### 7. Lists, Grids & Data Presentation (`data.rs`, `widgets.rs`, `layout.rs`) — `P0` / `P1` / `P2`
 

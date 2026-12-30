@@ -57,13 +57,24 @@ DLDesktop packages target standard Linux FHS locations (`/usr/bin`, `/usr/share/
 
 ## 4. SDK Separation Enforcement & Narrow Exceptions
 
-`scripts/check-architecture-boundaries.sh` enforces 12 automated rules (self-tested by `scripts/test-architecture-boundaries.sh`):
-- Acyclic crate direction (`dl-core → dl-graphics → dl-design → dl-kit → dl-shell → dl-compositor / apps/*`).
-- Zero direct `dl_design` internal module imports from `apps/*`, zero `DesignTokens` outside deprecated shims, zero `KitTheme.tokens` accesses, zero duplicate scale/component structs, zero `ColorRgba::rgb/rgba` in shell or app UI, zero direct `fill_rounded_rect_gradient/shadow` outside `Painter`/`dl-ui`, zero raw `dl_ui::Canvas` in non-exempt apps, and zero global `DesignSystem::default().resolve()` inside apps or `scene.rs`.
+`scripts/check-architecture-boundaries.sh` enforces 12 genuinely distinct automated rules (`rule-1` through `rule-12`, self-tested by `scripts/test-architecture-boundaries.sh` with 18 negative violation fixtures + 3 positive domain-exception fixtures):
+- `rule-1`: Acyclic crate direction (`dl-core → dl-graphics → dl-design → dl-kit → dl-shell → dl-compositor / apps/*`).
+- `rule-2`: Zero direct `dl_design` internal module imports from `apps/*`.
+- `rule-3`: Zero hardcoded `ColorRgba::rgb/rgba` in shell or app UI.
+- `rule-4`: Zero active `DesignTokens` references outside deprecated compat shims.
+- `rule-5`: Zero duplicate `TypeScale`/`SpacingScale`/`RadiusScale`/`DensityMetrics`/`SemanticColors` outside `dl-design`.
+- `rule-6`: Zero direct `fill_rounded_rect_gradient/shadow` outside `Painter`/`dl-ui`.
+- `rule-7`: Zero reimplemented generic component structs outside `dl-kit`.
+- `rule-8`: Zero raw `dl_ui::Canvas` in non-exempt apps.
+- `rule-9`: Zero global `DesignSystem::default().resolve()` / `ThemeResolver::resolve(` inside apps or `scene.rs`.
+- `rule-10`: Apps consume `dl_kit::sdk` facade (no legacy `KitTheme.tokens.<field>`, `dl_core::tokens`, `BootstrapIcon`, or raw `dl_ui::FontFace` outside `dl-terminal/src/render.rs`).
+- `rule-11`: `ComponentRecipes` canonical ownership & active consumption (`crates/dl-kit/src/components/` must reference `.recipes`).
+- `rule-12`: Deprecated immediate-mode `draw_*` widget helpers and `draw_bootstrap_compat` stay unused outside `dl-kit`.
 - Documented narrow exceptions:
   - `crates/dl-core/src/{tokens,layout}.rs`, `crates/dl-design/src/system.rs::legacy_tokens`, `crates/dl-shell/src/state.rs::tokens`: `#[deprecated]` adapters retained strictly for sibling `DroidLinux` compatibility.
-  - `apps/dl-terminal/src/{config,emulator,render}.rs`: intentional VT/ANSI/xterm 16/256/truecolor terminal palette math (not UI chrome).
-  - `apps/dl-terminal/src/main.rs`: domain terminal pane/workspace rendering over active `painter.theme().resolved.colors`.
+  - `apps/dl-terminal/src/{config,emulator,render}.rs`: intentional VT/ANSI/xterm 16/256/truecolor terminal palette math and monospace cell glyph rasterization (`dl_ui::FontFace` in `render.rs`, NOT window/tab/search/menu chrome).
+  - `apps/dl-terminal/src/main.rs`: domain terminal pane/workspace rendering over active `painter.theme().resolved.colors` (ordinary header/tabs/search/menu chrome uses retained `DLKit` components + Horizon Glass `IconName`).
+  - `apps/dl-monitor/Cargo.toml`: read-only `dl-graphics` dependency solely for `GpuDiagnosticsReport` telemetry.
 
 ## 5. Graphics & Zero-Copy Constraints
 

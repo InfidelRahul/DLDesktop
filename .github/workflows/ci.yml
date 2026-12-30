@@ -24,9 +24,10 @@ jobs:
               "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
           fi
       - uses: dtolnay/rust-toolchain@stable
-      - name: Generate Cargo.lock and run clean-room, separation & SBOM checks
+      - name: Generate Cargo.lock and run clean-room, separation, architecture & SBOM checks
         run: |
           cargo generate-lockfile
+          ./scripts/test-architecture-boundaries.sh
           ./scripts/compliance-check.sh --sbom
       - uses: actions/upload-artifact@v4
         with:
@@ -68,6 +69,8 @@ jobs:
         run: cargo check -p dl-compositor --features native-linux
       - name: Workspace tests (headless --no-default-features)
         run: cargo test --workspace --no-default-features
+      - name: SDK Gallery smoke & equivalence check
+        run: cargo run --manifest-path sdk/examples/dl-gallery/Cargo.toml -- --no-write
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Release build

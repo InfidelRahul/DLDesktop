@@ -25,9 +25,9 @@
 
 ## SDK Facade & Theme Ownership
 
-- `crates/dl-kit/src/sdk.rs` (+ `dl_kit::sdk::prelude`) is the official application-facing facade re-exporting `dl-design` tokens/recipes/resolver, `dl-core` geometry primitives, all `dl-kit::components::*` (incl. all 7 Horizon Glass surface primitives), `runtime::*`, and `a11y::*`.
-- `KitTheme` wraps `dl_design::ResolvedTheme` directly with zero legacy `DesignTokens` field duplication (`dl_kit` has zero `KitTheme.tokens` or `DesignTokens` usages).
-- `dl-core`, `dl-graphics`, `dl-design`, `dl-kit`, `dl-shell`, `dl-compositor`, and all 6 apps are governed by `scripts/check-architecture-boundaries.sh` (12 rules) verified by `scripts/test-architecture-boundaries.sh`.
+- `crates/dl-kit/src/sdk.rs` (+ `dl_kit::sdk::prelude`) is the official application-facing facade re-exporting `dl-design` tokens/recipes/resolver, `dl-core` geometry primitives, `FontAtlas`/`FontFace`, `IconName`/`AppIconId`/`IconVariant`, `ButtonVariant`/`DialogKind`/`SortOrder`/`TableColumn`/`ValidationState`/`DateValue`/`TimeValue`/`InsetsPx`/`ScrollState`/`MenuItem`/`ToastItem`/`CrossAlign`/`MainAlign`/`EventPhase`/`Modifiers`/`keycode`/`PointerButton`/`PointerKind`/`NavigationStackState`, all `dl-kit::components::*` (incl. all 7 Horizon Glass surface primitives), `runtime::*`, and `a11y::*`.
+- `KitTheme` wraps one authoritative `dl_design::ResolvedTheme` snapshot (`with_glass_opacity()` re-resolves atomically via `DesignSystem`/`ThemeResolver`, guarded by `is_consistent()`); `ComponentRecipes` is actively wired into all 8 `dl-kit/src/components/*.rs` modules; `52` obsolete immediate-mode `draw_*` widget helpers are marked `#[deprecated(since = "0.2.0")]`.
+- `dl-core`, `dl-graphics`, `dl-design`, `dl-kit`, `dl-shell`, `dl-compositor`, and all 6 apps are governed by `scripts/check-architecture-boundaries.sh` (`12` distinct rules `rule-1`–`rule-12`) verified by `scripts/test-architecture-boundaries.sh` (`18` negative + `3` positive domain-exception fixtures).
 
 ## Platform Services Boundary
 

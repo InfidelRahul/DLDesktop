@@ -16,7 +16,7 @@ Third-party terminal applications (such as Debian's `alacritty` package) are kep
 | `src/pane.rs` | Recursive horizontal/vertical split-pane layout tree (`SplitNode::Leaf` / `SplitNode::Split`) with ratio clamping, focus cycling, collapse-on-close, and TOML layout snapshot serialization |
 | `src/keys.rs` | Evdev/modifier VT encoder (`APP_CURSOR`, arrows, nav keys, F1–F12, Ctrl/Alt/Shift, bracketed paste) and configurable `ShortcutTable` |
 | `src/render.rs` | VS Code Dark+ cell-grid renderer using `dl-ui::Canvas`, `FontAtlas::for_face(FontFace::Mono)` ASCII fast path, crisp pixel-aligned box drawing, and `dl-ui::TextShaper` fallback for Unicode/Nerd Font/Indic/CJK glyphs |
-| `src/main.rs` | `DLKit` `Application` runtime (`TerminalRuntimeApp`) composing header, tab bar, inline search bar, split-pane workspace, context/more popover menu, contextual bottom status bar, touch scroll/focus, clipboard sync, and `A11yNode` semantics |
+| `src/main.rs` | `DLKit` `Application` runtime (`TerminalRuntimeApp`) composing retained `DLKit` chrome (header toolbar, `TabBarComponent`, `TextFieldComponent` inline search bar, `MenuViewComponent` more-actions overlay, Horizon Glass `IconName` glyphs — zero `BootstrapIcon`/`draw_bootstrap_compat`) around the pure domain split-pane `TerminalWorkspaceComponent` (VT/ANSI cell grid, status bar, touch scroll/focus, clipboard sync, `A11yNode` semantics) |
 
 ## Configuration Layout
 

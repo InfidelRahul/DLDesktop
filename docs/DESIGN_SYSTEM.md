@@ -24,7 +24,8 @@ No proprietary Apple fonts, icon packs, or wallpapers are used or bundled.
 - Single resolution pipeline: `DesignSystem → ThemeResolver → ResolvedTheme → DLKit components → DLGraphics rendering`.
 - Default accent: electric blue `#0A84FF` plus 7 alternates with WCAG 2.x adaptive foreground contrast.
 - Twelve `MaterialClass` rendering tiers in `crates/dl-graphics/src/materials.rs` mapped from twelve semantic `MaterialRole` entries in `crates/dl-design/src/materials.rs`, with centralized `FallbackMode` (`None`, `TranslucentNoBlur`, `SolidHighContrast`, `SolidSoftware`), `min_contrast_ratio`, and `fallback_alpha_floor`.
-- Canonical `ComponentRecipes` covers buttons, inputs, search fields, toggles/sliders, chips, cards/panels/floating/modal/popover/dock/sidebar/notification surfaces, dialogs, menus, navigation entries, tabs, lists/tables, toolbars, banners, toasts, inspectors, pickers, empty/loading/error state views, dock items, and window chrome.
+- Canonical `ComponentRecipes` covers buttons, inputs, search fields, toggles/sliders, chips, cards/panels/floating/modal/popover/dock/sidebar/notification surfaces, dialogs, menus, navigation entries, tabs, lists/tables, toolbars, banners, toasts, inspectors, pickers, empty/loading/error state views, dock items, and window chrome, and is actively consumed across `crates/dl-kit/src/components/*.rs` (enforced by architecture `rule-11`).
+- `KitTheme` holds one authoritative `ResolvedTheme` snapshot; `with_glass_opacity()` re-derives atomically via `DesignSystem`/`ThemeResolver`, and `KitTheme::is_consistent()` guards against drift.
 - Legacy `dl_core::DesignTokens`, `ResolvedTheme::legacy_tokens()`, and `ShellState::tokens()` are marked `#[deprecated]` solely for sibling `DroidLinux` compatibility; zero active `DLDesktop` UI/shell/compositor/app code calls them.
 
 ## Wallpapers
