@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Authoritative `DesignSystem` configuration, `AppearancePreference`,
+//! `ResolvedTheme`, centralized `ThemeResolver`, and WCAG 2.x contrast helpers.
+
+use dl_core::{AccentColor, ColorRgba, DesignTokens, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_graphics::MaterialStyle;
+
+use crate::density::{DensityMetrics, DensityMode};
+use crate::geometry::{
+    BorderWidthScale, ControlHeightScale, IconSizeScale, RadiusScale, SpacingScale,
+};
+use crate::materials::MaterialRole;
+use crate::recipes::ComponentRecipes;
+use crate::semantic::SemanticColors;
+use crate::typography::TypeScale;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AppearancePreference {
+    Light,
+    #[default]
+    Dark,
+    System,
+}
+
+impl AppearancePreference {
+    pub const fn resolve(self, system_mode: ThemeMode) -> ThemeMode {
+        match self {
+            Self::Light => ThemeMode::Light,
+            Self::Dark => ThemeMode::Dark,
+            Self::System => system_mode,
+        }
+    }
+}
+
+/// One authoritative configuration governing visual identity across DLDesktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DesignSystem {
+    pub appearance: AppearancePreference,
+    pub system_mode: ThemeMode,
+    pub accent: AccentColor,
+    pub high_contrast: bool,
+    pub reduce_motion: bool,
+    pub density: DensityMode,
+    pub scale: i32,
+    pub text_base_px: f32,
+    pub glass_opacity_pct: u8,
+    pub blur_enabled: bool,
+    pub hardware_accelerated: bool,
+}
+
+impl Default for DesignSystem {
+    fn default() -> Self {
+        Self {
+            appearance: AppearancePreference::Dark,
+            system_mode: ThemeMode::Dark,
+            accent: AccentColor::Blue,
+            high_contrast: false,
+            reduce_motion: false,
+            density: DensityMode::TouchFirst,
+            scale: 1,
+            text_base_px: 13.0,
+            glass_opacity_pct: 76,
+            blur_enabled: true,
+            hardware_accelerated: true,
+        }
+    }
+}
+
+impl DesignSystem {
+    pub fn material_policy(self) -> MaterialPolicy {
+        let quality = if self.high_contrast || !self.hardware_accelerated {
+            MaterialQuality::Solid
+        } else if self.blur_enabled {
+            MaterialQuality::GlassBlur
+        } else {
+            MaterialQuality::TranslucentFlat
+        };
+        MaterialPolicy {
+            quality,
+            reduced_motion: self.reduce_motion,
+            high_contrast: self.high_contrast,
+        }
+    }
+
+    pub fn resolve(self) -> ResolvedTheme {
+        ThemeResolver::resolve(self)
+    }
+}
+
+/// Immutable resolved theme snapshot consumed by `dl-kit`, `dl-shell`, and apps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedTheme {
+    pub mode: ThemeMode,
+    pub accent: AccentColor,
+    pub colors: SemanticColors,
+    pub typography: TypeScale,
+    pub spacing: SpacingScale,
+    pub radii: RadiusScale,
+    pub borders: BorderWidthScale,
+    pub icons: IconSizeScale,
+    pub controls: ControlHeightScale,
+    pub density: DensityMetrics,
+    pub recipes: ComponentRecipes,
+    pub material_policy: MaterialPolicy,
+    pub glass_opacity_pct: u8,
+    pub scale: i32,
+}
+
+impl ResolvedTheme {
+    pub fn material(&self, role: MaterialRole) -> MaterialStyle {
+        role.resolve_style(self.mode, self.glass_opacity_pct, self.material_policy)
+    }
+
+    /// Exports legacy `dl_core::DesignTokens` for incremental migration compatibility.
+    pub fn legacy_tokens(&self) -> DesignTokens {
+        let base = DesignTokens::for_mode(self.mode).with_accent(self.accent);
+        if self.material_policy.high_contrast {
+            base.high_contrast()
+        } else {
+            base
+        }
+    }
+}
+
+/// Centralized single-source theme resolver.
+pub struct ThemeResolver;
+
+impl ThemeResolver {
+    pub fn resolve(system: DesignSystem) -> ResolvedTheme {
+        let mode = system.appearance.resolve(system.system_mode);
+        let policy = system.material_policy();
+        let colors = SemanticColors::resolve(mode, system.accent, system.high_contrast);
+        let density = system.density.metrics();
+        ResolvedTheme {
+            mode,
+            accent: system.accent,
+            colors,
+            typography: TypeScale::scaled(system.text_base_px),
+            spacing: SpacingScale::DEFAULT,
+            radii: RadiusScale::DEFAULT,
+            borders: BorderWidthScale::DEFAULT,
+            icons: IconSizeScale::DEFAULT,
+            controls: ControlHeightScale::DEFAULT,
+            density,
+            recipes: ComponentRecipes::for_density(density),
+            material_policy: policy,
+            glass_opacity_pct: system.glass_opacity_pct.clamp(10, 100),
+            scale: system.scale.clamp(1, 4),
+        }
+    }
+}
+
+/// WCAG 2.x relative luminance (`0.0..=1.0`).
+pub fn relative_luminance(c: ColorRgba) -> f32 {
+    fn lin(ch: u8) -> f32 {
+        let s = ch as f32 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+/// WCAG 2.x contrast ratio (`1.0..=21.0`).
+pub fn wcag_contrast_ratio(fg: ColorRgba, bg: ColorRgba) -> f32 {
+    let l1 = relative_luminance(fg);
+    let l2 = relative_luminance(bg);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+pub fn meets_wcag_aa(fg: ColorRgba, bg: ColorRgba, large_text: bool) -> bool {
+    let min = if large_text { 3.0 } else { 4.5 };
+    wcag_contrast_ratio(fg, bg) >= min
+}
+
+/// Ensures foreground text remains legible against any backdrop tint.
+pub fn adaptive_ink(bg: ColorRgba) -> ColorRgba {
+    let dark_ink = ColorRgba::rgb(24, 26, 32);
+    let light_ink = ColorRgba::rgb(246, 248, 252);
+    if wcag_contrast_ratio(light_ink, bg) >= wcag_contrast_ratio(dark_ink, bg) {
+        light_ink
+    } else {
+        dark_ink
+    }
+}

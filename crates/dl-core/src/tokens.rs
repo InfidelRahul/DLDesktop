@@ -1,7 +1,10 @@
-//! Shared Horizon Glass original design tokens and material policy.
+//! Low-level color/theme primitives retained for `dl-graphics` and host
+//! adapter compatibility (including `DroidLinux`).
 //!
-//! All shell surfaces and built-in `dl` apps share these tokens so light/dark,
-//! high-contrast, reduced-motion, and blur-fallback states behave consistently.
+//! Canonical application-facing design tokens, semantic colors, typography,
+//! spacing, motion, density, material roles, and component recipes are owned
+//! by the `dl-design` crate (`crates/dl-design/`). New UI code must consume
+//! `dl_design` / `dl_kit::sdk` rather than adding visual styling here.
 
 use crate::capabilities::PlatformCapabilities;
 
@@ -332,6 +335,136 @@ impl DesignTokens {
             60
         } else {
             self.motion_standard_ms
+        }
+    }
+
+    // Semantic color accessors complementing the core token fields without
+    // breaking struct layout compatibility.
+
+    /// Primary interactive tint (alias of `accent`).
+    pub const fn primary(self) -> ColorRgba {
+        self.accent
+    }
+
+    /// Secondary neutral interactive surface tint.
+    pub const fn secondary(self) -> ColorRgba {
+        match self.mode {
+            ThemeMode::Dark => ColorRgba::rgba(255, 255, 255, 28),
+            ThemeMode::Light => ColorRgba::rgba(18, 22, 40, 20),
+        }
+    }
+
+    /// Grouped container background (cards, grouped rows, tool strips).
+    pub const fn container(self) -> ColorRgba {
+        self.card
+    }
+
+    /// Standard component border stroke.
+    pub const fn border(self) -> ColorRgba {
+        self.border_subtle
+    }
+
+    /// Hairline divider / separator stroke.
+    pub const fn separator(self) -> ColorRgba {
+        match self.mode {
+            ThemeMode::Dark => ColorRgba::rgba(255, 255, 255, 22),
+            ThemeMode::Light => ColorRgba::rgba(18, 22, 40, 22),
+        }
+    }
+
+    /// Muted foreground/label tint for disabled controls.
+    pub const fn disabled(self) -> ColorRgba {
+        match self.mode {
+            ThemeMode::Dark => ColorRgba::rgba(0xB7, 0xBB, 0xC6, 108),
+            ThemeMode::Light => ColorRgba::rgba(0x5C, 0x60, 0x66, 108),
+        }
+    }
+
+    /// Focus ring and keyboard-navigation highlight color.
+    pub const fn focus(self) -> ColorRgba {
+        self.accent.with_alpha(220)
+    }
+
+    /// Selected row, text selection, or active range fill.
+    pub const fn selection(self) -> ColorRgba {
+        self.accent.with_alpha(64)
+    }
+
+    /// Destructive/error semantic color (alias of `danger`).
+    pub const fn error(self) -> ColorRgba {
+        self.danger
+    }
+
+    /// Informational semantic color (alias of `info`).
+    pub const fn information(self) -> ColorRgba {
+        self.info
+    }
+
+    /// Translucent overlay surface tint used above main workspace content.
+    pub const fn overlay(self) -> ColorRgba {
+        match self.mode {
+            ThemeMode::Dark => ColorRgba::rgba(16, 18, 26, 204),
+            ThemeMode::Light => ColorRgba::rgba(252, 252, 255, 224),
+        }
+    }
+
+    /// Returns a high-contrast variant with crisper borders, stronger text
+    /// separation, and opaque surfaces for accessibility compliance.
+    pub const fn high_contrast(mut self) -> Self {
+        match self.mode {
+            ThemeMode::Dark => {
+                self.background = ColorRgba::rgb(12, 13, 18);
+                self.surface = ColorRgba::rgb(20, 22, 30);
+                self.sidebar = ColorRgba::rgb(16, 18, 24);
+                self.surface_translucent = ColorRgba::rgb(20, 22, 30);
+                self.surface_elevated = ColorRgba::rgb(28, 30, 40);
+                self.card = ColorRgba::rgb(30, 33, 44);
+                self.dock = ColorRgba::rgb(22, 24, 34);
+                self.text_primary = ColorRgba::rgb(255, 255, 255);
+                self.text_secondary = ColorRgba::rgb(224, 228, 238);
+                self.text_tertiary = ColorRgba::rgb(184, 190, 206);
+                self.border_subtle = ColorRgba::rgba(255, 255, 255, 118);
+                self.border_strong = ColorRgba::rgba(255, 255, 255, 190);
+            }
+            ThemeMode::Light => {
+                self.background = ColorRgba::rgb(250, 251, 254);
+                self.surface = ColorRgba::rgb(255, 255, 255);
+                self.sidebar = ColorRgba::rgb(240, 242, 248);
+                self.surface_translucent = ColorRgba::rgb(255, 255, 255);
+                self.surface_elevated = ColorRgba::rgb(255, 255, 255);
+                self.card = ColorRgba::rgb(244, 246, 252);
+                self.dock = ColorRgba::rgb(242, 244, 250);
+                self.text_primary = ColorRgba::rgb(10, 12, 16);
+                self.text_secondary = ColorRgba::rgb(42, 46, 56);
+                self.text_tertiary = ColorRgba::rgb(78, 84, 98);
+                self.border_subtle = ColorRgba::rgba(14, 18, 32, 118);
+                self.border_strong = ColorRgba::rgba(14, 18, 32, 192);
+            }
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn semantic_accessors_and_high_contrast_work_in_both_modes() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let t = DesignTokens::for_mode(mode).with_accent(AccentColor::Purple);
+            assert_eq!(t.primary(), t.accent);
+            assert_eq!(t.error(), t.danger);
+            assert_eq!(t.information(), t.info);
+            assert_eq!(t.container(), t.card);
+            assert_eq!(t.border(), t.border_subtle);
+            assert_eq!(t.focus().r, AccentColor::Purple.color(mode).r);
+            assert_eq!(t.selection().a, 64);
+            assert!(t.disabled().a < t.text_primary.a);
+            assert!(t.overlay().a > 0 && t.separator().a > 0 && t.secondary().a > 0);
+            let hc = t.high_contrast();
+            assert_eq!(hc.surface.a, 255);
+            assert!(hc.border_strong.a > t.border_strong.a);
         }
     }
 }

@@ -21,7 +21,9 @@ pub use backend::{
 };
 pub use damage::{DamageRect, DamageTracker};
 pub use diagnostics::GpuDiagnosticsReport;
-pub use materials::{MaterialClass, MaterialParams, MaterialTransition};
+pub use materials::{
+    FallbackMode, MaterialClass, MaterialConfig, MaterialParams, MaterialStyle, MaterialTransition,
+};
 pub use metrics::RenderMetrics;
 pub use presenter::{
     BufferFormat, ExternalBufferDesc, PresenterCaps, SyncFence, ZeroCopyPathClass,

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dl-design"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Canonical DLDesktop design system: primitive palette, semantic tokens, typography, geometry, motion, density, material roles, component recipes, and theme resolution"
+
+[dependencies]
+dl-core = { path = "../dl-core" }
+dl-graphics = { path = "../dl-graphics" }
