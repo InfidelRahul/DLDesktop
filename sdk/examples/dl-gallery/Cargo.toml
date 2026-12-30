@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dl-gallery"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Interactive DLKit and DLDeclarative component gallery and visual baseline tool built on real DLDesktop production components"
+
+[workspace]
+
+[dependencies]
+dl-core = { path = "../../../crates/dl-core" }
+dl-design = { path = "../../../crates/dl-design" }
+dl-graphics = { path = "../../../crates/dl-graphics" }
+dl-kit = { path = "../../../crates/dl-kit" }
+dl-ui = { path = "../../../crates/dl-ui" }
