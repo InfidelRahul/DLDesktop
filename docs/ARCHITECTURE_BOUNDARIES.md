@@ -15,7 +15,7 @@ DroidLinux consumes `InfidelRahul/DLDesktop` directly from branch **`main`** (ze
 | Canonical design system: primitive palette, `SemanticColors`, `DesignSystem`, `ThemeResolver`, `ResolvedTheme`, typography, geometry, motion, density, `MaterialRole`, `ComponentRecipes` | `DLDesktop` | `crates/dl-design` |
 | `DLIP v4` IPC framing | `DLDesktop` | `crates/dl-ipc` |
 | Canvas, font/icon atlases, Wayland client runner, `wl_data_device` DnD, `TextShaper` (UAX #9 + UAX #29) | `DLDesktop` | `crates/dl-ui` |
-| Official UI SDK (`dl_kit::sdk`), shared glass primitives (`GlassSurface`, `GlassCard`, `GlassPanel`, `FloatingSurface`, `ModalSurface`, `GlassPopover`, `DockSurface`), retained runtime, `DLDeclarative`, editor engine | `DLDesktop` | `crates/dl-kit` |
+| Official UI SDK (`dl_kit::sdk`), shared HLG glass & shell components (`GlassSurface`, `GlassPanel`, `GlassWindow`, `GlassCard`, `GlassButton`, `GlassIconButton`, `GlassDialog`, `GlassPopover`, `GlassMenu`, `GlassToolbar`, `GlassTooltip`, `GlassNotification`, `GlassSlider`, `GlassToggle`, `GlassInput`, `GlassSearch`, `GlassDock`, `GlassDockItem`, `DesktopIcon`, `SystemBar`, `ControlCenter`, plus `FloatingSurface`/`ModalSurface`/`DockSurface`), retained runtime, `DLDeclarative`, editor engine | `DLDesktop` | `crates/dl-kit` |
 | Smithay 0.7 multi-client Wayland compositor, `PresenterBackend`, native DRM/KMS/GBM/`libinput`/`libseat`/`XWayland` | `DLDesktop` | `crates/dl-compositor` |
 | Desktop shell (Top Bar, Dock, Launcher, Overview, Quick Settings, Notifications, System Menu, `ShellA11yNode`) | `DLDesktop` | `crates/dl-shell` |
 | Session daemon & `.desktop` scanner | `DLDesktop` | `crates/dl-session` |
@@ -77,7 +77,7 @@ DLDesktop packages target standard Linux FHS locations (`/usr/bin`, `/usr/share/
   - `apps/dl-monitor/Cargo.toml`: read-only `dl-graphics` dependency solely for `GpuDiagnosticsReport` telemetry.
   - Advanced/internal SDK examples: `sdk/examples/dl-hybrid-app` (custom `Painter` escape hatch), `sdk/examples/dlkit-custom` (custom `Component` escape hatch), and `sdk/examples/dl-gallery` (internal framework validation tool).
 
-> **Visual Styling Note:** Horizon Lumens Glass visual styling is deferred to the subsequent visual phase. All current structural, measurement, layout/hit-test parity, recipe propagation, responsive, input, and accessibility contracts are style-agnostic.
+> **Visual Language:** Horizon Luminous Glass (HLG) is active with independent background blur (`0–100%`, default `30%`), independent optical tint opacity (`0–100%`, default `20%`), subtle optical ice-blue lens tint (`~9.57%` edge intensity), 3-layer crystal edges (`HlgLighting`), single configurable `GlassDock` (`Bottom`/`Left`/`Right` with identical styling & upright icons), and clean-room `DLDesign` icons.
 
 ## 5. Graphics & Zero-Copy Constraints
 

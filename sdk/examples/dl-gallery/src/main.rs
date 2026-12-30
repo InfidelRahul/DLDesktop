@@ -8,6 +8,7 @@
 //! layouts, keyboard navigation, LIFO modal dismissal, and deterministic PNG
 //! snapshot baselines.
 
+mod hlg_preview;
 mod png;
 
 use std::path::PathBuf;
@@ -1420,6 +1421,9 @@ fn main() {
     let sw_policy = MaterialPolicy::resolve(dl_core::PlatformCapabilities::minimal(), false, false);
     assert_eq!(sw_policy.quality, MaterialQuality::Solid);
     let _ = Rect::new(0, 0, 10, 10);
+    if write_pngs {
+        hlg_preview::render_all(&out_dir);
+    }
     println!(
         "dl-gallery: {} snapshots written to {} (total_diags={total_diags})",
         hashes.len(),
