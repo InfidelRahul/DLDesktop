@@ -4,7 +4,7 @@
 - Before starting non-trivial implementation work, create a detailed atomic task list grounded in the real source tree and execute against it in dependency order.
 - Always create clean, atomic Conventional Commits (`feat`, `fix`, `refactor`, `chore`, `docs`) once a unit of work is complete and verified.
 - Stage explicit paths only (never `git add -A`); never commit `target/`, `Cargo.lock`, or scratch outputs.
-- Do not push to `origin/main` unless explicitly requested.
+- Always push commits to the remote branch (`origin/main`) after committing verified work.
 
 ## Architecture & Clean-Room Boundaries
 - Maintain the strict acyclic graph: `dl-core → dl-graphics → dl-design → dl-kit → dl-shell → dl-compositor / apps/*`. Keep `dl-core` and `dl-graphics` independent of `dl-design` and keep `DLDesktop` completely free of Android SDK/NDK/runtime dependencies.
