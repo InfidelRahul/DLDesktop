@@ -30,7 +30,9 @@ done
 echo "==> 2. Checking zero Android implementation leakage in DLDesktop..."
 ANDROID_HITS="$(grep -rnE 'AHardwareBuffer|EGL_ANDROID_image_native_buffer|EGL_ANDROID_native_fence_sync|libandroid\.so|/run/android-bridge|ANativeWindow|android-bridge' \
     "$ROOT/crates" "$ROOT/apps" "$ROOT/sdk" "$ROOT/packaging" "$ROOT/scripts" \
-    --exclude='compliance-check.sh' || true)"
+    --exclude='compliance-check.sh' \
+    --exclude='check-architecture-boundaries.sh' \
+    --exclude='test-architecture-boundaries.sh' || true)"
 if [[ -n "$ANDROID_HITS" ]]; then
     echo "ERROR: Android leakage detected in DLDesktop:" >&2
     echo "$ANDROID_HITS" >&2
