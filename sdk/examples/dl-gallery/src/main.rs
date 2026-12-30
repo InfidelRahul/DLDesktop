@@ -84,6 +84,7 @@ impl View for GalleryView {
             "Data".into(),
             "Overlays".into(),
             "States".into(),
+            "i18n".into(),
         ];
 
         let body = match sec {
@@ -375,7 +376,7 @@ impl View for GalleryView {
                 );
                 v_stack(10, rows).key("sec-overlays")
             }
-            _ => {
+            5 => {
                 let mut loading_btn = ButtonComponent::new("Loading");
                 loading_btn.loading = true;
                 let selected_btn = toggle_button("Selected", State::new(true).binding())
@@ -510,6 +511,52 @@ impl View for GalleryView {
                 )
                 .key("sec-states")
             }
+            _ => {
+                let swatch_badges: Vec<UiNode> = AccentColor::ALL
+                    .into_iter()
+                    .map(|ac| {
+                        let name = format!("{ac:?}");
+                        let c = ac.color(if s.dark_mode.get() {
+                            ThemeMode::Dark
+                        } else {
+                            ThemeMode::Light
+                        });
+                        UiNode::new(BadgeComponent::new(name.clone()).tint(c))
+                            .key(format!("accent-badge-{name}"))
+                    })
+                    .collect();
+                let accents_row = if compact {
+                    v_stack(6, swatch_badges).key("accents-stack")
+                } else {
+                    h_stack(8, swatch_badges).key("accents-row")
+                };
+                v_stack(
+                    10,
+                    vec![
+                        heading("All 8 Accents & Multilingual", 18.0).key("sec-title"),
+                        accents_row,
+                        glass_card(vec![v_stack(
+                            6,
+                            vec![
+                                text("Latin: Crisp typography with automatic clipping bounds across desktop and portrait viewports.")
+                                    .key("i18n-latin"),
+                                text("Devanagari: नमस्ते डीएलडेस्कटॉप — स्वतंत्र लिनक्स डेस्कटॉप")
+                                    .key("i18n-devanagari"),
+                                text("Arabic (RTL): مرحبا بك في سطح المكتب المستقل")
+                                    .key("i18n-arabic"),
+                                text("Hebrew (RTL): שלום וברוכים הבאים לשולחן העבודה")
+                                    .key("i18n-hebrew"),
+                                text("CJK: 你好，欢迎使用独立桌面环境 — 日本語テスト")
+                                    .key("i18n-cjk"),
+                                text("Long: DLDesktop_UnbrokenIdentifier_ComponentRecipes_ResolvedTheme_MaterialPolicy_FallbackMode_Verification_0123456789")
+                                    .key("i18n-long"),
+                            ],
+                        )])
+                        .key("i18n-card"),
+                    ],
+                )
+                .key("sec-i18n")
+            }
         };
 
         let content = glass_card(vec![body])
@@ -567,6 +614,12 @@ impl View for GalleryView {
                     label: "States".into(),
                     icon: IconName::Check,
                     badge: 0,
+                },
+                NavEntry {
+                    id: 6,
+                    label: "i18n".into(),
+                    icon: IconName::Settings,
+                    badge: 8,
                 },
             ];
             let nav = sidebar_nav(nav_items, sec as u32, false, move |id| {
@@ -872,6 +925,37 @@ fn main() {
             Size::new(412, 860),
             false,
         ),
+        (
+            "i18n-accents-dark-desktop",
+            dark_sys,
+            6,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "i18n-accents-light-desktop",
+            light_sys,
+            6,
+            Size::new(1280, 720),
+            false,
+        ),
+        (
+            "i18n-accents-dark-portrait",
+            portrait_sys,
+            6,
+            Size::new(412, 860),
+            false,
+        ),
+        (
+            "controls-hidpi-2x-desktop",
+            DesignSystem {
+                scale: 2,
+                ..dark_sys
+            },
+            0,
+            Size::new(1280, 720),
+            false,
+        ),
     ];
 
     let mut hashes = std::collections::BTreeMap::new();
@@ -1103,6 +1187,93 @@ fn main() {
         );
     }
 
+    assert_eq!(
+        total_diags, 0,
+        "gallery previews must report zero diagnostics"
+    );
+    // Touch interaction check: TouchDown + TouchUp invokes primary button callback.
+    {
+        let mut tree = ComponentTree::new(Environment::default());
+        let st = GalleryState::new(false);
+        let clicks = st.click_count.clone();
+        let mut host = ViewHost::new(GalleryView { state: st }, EnvironmentValues::default());
+        host.mount(&mut tree).expect("mount touch gallery");
+        tree.layout(Size::new(1280, 720));
+        let btn_id = tree.find_by_key("btn-primary").expect("btn-primary");
+        let b = tree.bounds(btn_id).expect("btn-primary bounds");
+        let pt = Point {
+            x: b.x + b.width as i32 / 2,
+            y: b.y + b.height as i32 / 2,
+        };
+        let _ = tree.dispatch_event(UiEvent::TouchDown { slot: 0, pos: pt });
+        let _ = tree.dispatch_event(UiEvent::TouchUp { slot: 0, pos: pt });
+        assert_eq!(clicks.get(), 1, "touch tap must activate primary button");
+    }
+    // Dialog + Sheet LIFO stacking check: Escape dismisses top Sheet first, then Dialog.
+    {
+        let mut tree = ComponentTree::new(Environment::default());
+        let root = tree.insert(OverlayContainerComponent);
+        let dlg = tree.insert(DialogComponent::new(
+            DialogKind::Confirm,
+            "Confirm",
+            "Outer dialog",
+        ));
+        let sheet = tree.insert(SheetComponent {
+            placement: SheetPlacement::Bottom,
+            extent_px: 200,
+        });
+        tree.set_children(root, vec![dlg, sheet]);
+        tree.set_root(root);
+        tree.layout(Size::new(1024, 680));
+        assert!(tree.is_modal_active());
+        let _ = tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::ESC,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+            text: None,
+        });
+        assert!(
+            tree.is_modal_active(),
+            "first Escape dismisses Sheet while outer Dialog remains modal"
+        );
+        let _ = tree.dispatch_event(UiEvent::KeyDown {
+            keycode: keycode::ESC,
+            modifiers: Modifiers::NONE,
+            repeat: false,
+            text: None,
+        });
+        assert!(
+            !tree.is_modal_active(),
+            "second Escape dismisses outer Dialog"
+        );
+    }
+    // Deterministic visual baseline verification / generation when requested.
+    if std::env::args().any(|a| a == "--write-baselines") {
+        let manifest_path = PathBuf::from("sdk/examples/dl-gallery/baselines.json");
+        let mut json = String::from("{\n");
+        for (idx, (k, v)) in hashes.iter().enumerate() {
+            let comma = if idx + 1 == hashes.len() { "" } else { "," };
+            json.push_str(&format!("  \"{k}\": \"{v:016x}\"{comma}\n"));
+        }
+        json.push_str("}\n");
+        std::fs::write(&manifest_path, json).expect("write baselines.json");
+        println!("  wrote {}", manifest_path.display());
+    } else if std::env::args().any(|a| a == "--verify-baselines") {
+        let manifest_path = PathBuf::from("sdk/examples/dl-gallery/baselines.json");
+        let raw = std::fs::read_to_string(&manifest_path).expect("read baselines.json");
+        for (k, v) in &hashes {
+            let needle = format!("\"{k}\": \"{v:016x}\"");
+            assert!(
+                raw.contains(&needle),
+                "baseline mismatch for {k} (expected entry matching {needle})"
+            );
+        }
+        println!(
+            "  verified {} deterministic baselines against {}",
+            hashes.len(),
+            manifest_path.display()
+        );
+    }
     // Side-by-side imperative vs declarative runtime equivalence + modal LIFO Escape check.
     let mut tree = ComponentTree::new(Environment::default());
     let state = GalleryState::new(false);
