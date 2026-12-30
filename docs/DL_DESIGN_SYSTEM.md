@@ -1,16 +1,19 @@
 # DL Design System (Horizon Glass)
 
-**Owners:** `crates/dl-core/src/tokens.rs`, `crates/dl-graphics/src/materials.rs`, `crates/dl-kit/src/tokens.rs`, `crates/dl-kit/src/theme.rs`.  
+**Canonical Owner:** `crates/dl-design/` (`palette`, `semantic`, `typography`, `geometry`, `motion`, `density`, `materials`, `recipes`, `system`).  
+**Low-Level Rendering Owner:** `crates/dl-graphics/src/materials.rs` (`MaterialClass`, `MaterialConfig`, `MaterialStyle`, `FallbackMode`, `MaterialTransition`).  
+**Compatibility Shims:** `crates/dl-core/src/tokens.rs` (kept for `dl-graphics` & `DroidLinux`), `crates/dl-kit/src/tokens.rs` (re-exports `dl-design`), `crates/dl-kit/src/theme.rs` (`KitTheme::from_resolved`).  
 **Policy:** Strict clean-room visual identity (`legal/IP_POLICY.md`, `MIT OR Apache-2.0`).
 
-## Tokens
+## Canonical Configuration (`DesignSystem` & `ThemeResolver`)
 
-- **Appearance & Accent:** `ThemeMode::{Dark, Light}`, `AccentColor` palette with `on_color()` WCAG-aware contrast ink.
-- **Typography:** `TypeScale` backed by bundled **Inter** (`SIL OFL-1.1 / Apache-2.0`) and **JetBrains Mono** (`Apache-2.0`) `.dlfa` atlases (ASCII `0x20..=0x7E`; non-ASCII shaping awaits `rustybuzz`/`cosmic-text`).
-- **Geometry & Spacing:** `RadiusScale`, `SpacingScale`, `InsetsPx`, `ElevationToken`.
-- **Motion:** `MotionCurve`, `MotionSpec`, `SpringSpec` with automatic collapse when `Environment::reduce_motion` is enabled.
-- **Touch & Density:** `Environment::min_hit_target()` enforces `>=44px` hit targets in touch-first mode and crisp desktop sizing otherwise; `scale` drives HiDPI rendering across `1×..=4×`.
+- **Appearance & Accent:** `AppearancePreference::{Light, Dark, System}`, `AccentColor` (8 presets), `SemanticColors` (dot-addressable: `text.primary`, `surface.canvas`, `surface.card`, `border.subtle`, `status.error`, `interaction.focus`, etc.) separated from `NeutralPalette` / `StatusPalette`.
+- **Accessibility & Density:** `high_contrast`, `reduce_motion`, `DensityMode::{PointerFirst, TouchFirst}`, HiDPI `scale` (`1×..=4×`), and `text_base_px`.
+- **Typography:** `TypeScale`, `FontFamilyRole`, `FontWeight`, `TextStyle` backed by bundled **Inter** / **JetBrains Mono** `.dlfa` atlases plus `dl_ui::text_engine::TextShaper`.
+- **Geometry, Motion & Recipes:** `SpacingScale`, `RadiusScale`, `BorderWidthScale`, `IconSizeScale`, `ControlHeightScale`, `ElevationToken`, `ZLayerTokens`, `MotionCurve`, `MotionSpec`, `SpringSpec`, and `ComponentRecipes`.
 
-## Material System (`dl-graphics`)
+## Shared Horizon Glass Material System
 
-`MaterialClass::{Clear, Frosted, Elevated, Floating, Modal, SolidFallback}` resolves through `MaterialPolicy` so translucent glass degrades gracefully to readable opaque surfaces when blur/transparency is disabled or unsupported by the active GPU backend.
+`dl_design::MaterialRole::{Canvas, Card, Panel, Floating, Modal, Popover, Dock, Sidebar, Notification, TopBar, Frosted, Translucent}` maps to `dl_graphics::MaterialClass` and resolves through `MaterialStyle::resolve_config()` with centralized `FallbackMode::{None, TranslucentNoBlur, SolidHighContrast, SolidSoftware}`.
+
+Reusable SDK surface primitives (`dl_kit::components::glass::*`): `GlassSurface`, `GlassCard`, `GlassPanel`, `FloatingSurface`, `ModalSurface`, `GlassPopover`, and `DockSurface` — all built on one `paint_glass_recipe()` / `Painter::draw_material_style()` path.

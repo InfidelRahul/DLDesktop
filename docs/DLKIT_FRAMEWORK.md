@@ -11,15 +11,16 @@
 Strict acyclic layering is preserved across the workspace:
 
 ```
-dl-core (domain primitives, display, geometry, tokens, gesture arbiter)
-  ├── dl-graphics (Horizon Glass materials, DamageTracker, RenderMetrics, buffers)
-  └── dl-ui (Canvas rasterizer, FontAtlas, IconAtlas, optional wayland_app)
-        └── dl-kit (retained runtime, components, Painter, commands, services, docs)
-              ├── dl-platform-linux (optional `services` feature: native Linux adapters)
-              ├── dl-shell (shared command/fuzzy-scoring integration)
-              ├── dl-compositor (Wayland compositor; uses DLIcon glyphs)
-              ├── apps/* (dl-about, dl-monitor, dl-files, dl-settings, dl-terminal)
-              └── sdk/examples/* (7 runnable examples)
+dl-core (domain primitives, display, geometry, gesture arbiter, compat color/theme types)
+  ├── dl-graphics (Horizon Glass MaterialClass/Config/Style/FallbackMode, DamageTracker, RenderMetrics)
+  │     └── dl-design (canonical DesignSystem, ThemeResolver, SemanticColors, scales, MaterialRole, recipes)
+  └── dl-ui (Canvas rasterizer, FontAtlas, IconAtlas, TextShaper, optional wayland_app)
+        └── dl-kit (`sdk`, retained runtime, declarative, components, glass, Painter, commands, services)
+              ├── dl-platform-linux (optional `services` / `a11y-dbus` features)
+              ├── dl-shell (shared command/fuzzy-scoring & kit_view integration)
+              ├── dl-compositor (Wayland compositor; caches kit_view layers by generation)
+              ├── apps/* (dl-about, dl-monitor, dl-files, dl-settings, dl-terminal, dl-edit)
+              └── sdk/examples/* (10 examples incl. `dl-gallery`)
 ```
 
 No parallel renderer or competing compositor is introduced. `Painter` writes directly onto `dl_ui::Canvas` while honoring `dl_graphics` materials, `DamageTracker`, and `RenderMetrics`.

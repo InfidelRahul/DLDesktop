@@ -10,11 +10,12 @@ DroidLinux consumes `InfidelRahul/DLDesktop` directly from branch **`main`** (ze
 
 | Responsibility | Owner | Location |
 |---|---|---|
-| Domain types, HiDPI `scale_120`, workspaces, `GestureArbiter`, design tokens | `DLDesktop` | `crates/dl-core` |
-| Platform-neutral graphics contracts, `RenderGraph`, `DamageTracker`, `ZeroCopyPathClass`, GLES2 shaders | `DLDesktop` | `crates/dl-graphics` |
+| Domain types, HiDPI `scale_120`, workspaces, `GestureArbiter`, low-level color/theme compat primitives | `DLDesktop` | `crates/dl-core` |
+| Platform-neutral graphics contracts, `MaterialClass`/`MaterialConfig`/`MaterialStyle`/`FallbackMode`, `RenderGraph`, `DamageTracker`, `ZeroCopyPathClass`, GLES2 shaders | `DLDesktop` | `crates/dl-graphics` |
+| Canonical design system: primitive palette, `SemanticColors`, `DesignSystem`, `ThemeResolver`, `ResolvedTheme`, typography, geometry, motion, density, `MaterialRole`, `ComponentRecipes` | `DLDesktop` | `crates/dl-design` |
 | `DLIP v4` IPC framing | `DLDesktop` | `crates/dl-ipc` |
 | Canvas, font/icon atlases, Wayland client runner, `wl_data_device` DnD, `TextShaper` (UAX #9 + UAX #29) | `DLDesktop` | `crates/dl-ui` |
-| Retained UI framework (`ComponentTree`, `AppRuntime`, `A11yTree`), `DLDeclarative`, editor engine | `DLDesktop` | `crates/dl-kit` |
+| Official UI SDK (`dl_kit::sdk`), shared glass primitives (`GlassSurface`, `GlassCard`, `GlassPanel`, `FloatingSurface`, `ModalSurface`, `GlassPopover`, `DockSurface`), retained runtime, `DLDeclarative`, editor engine | `DLDesktop` | `crates/dl-kit` |
 | Smithay 0.7 multi-client Wayland compositor, `PresenterBackend`, native DRM/KMS/GBM/`libinput`/`libseat`/`XWayland` | `DLDesktop` | `crates/dl-compositor` |
 | Desktop shell (Top Bar, Dock, Launcher, Overview, Quick Settings, Notifications, System Menu, `ShellA11yNode`) | `DLDesktop` | `crates/dl-shell` |
 | Session daemon & `.desktop` scanner | `DLDesktop` | `crates/dl-session` |

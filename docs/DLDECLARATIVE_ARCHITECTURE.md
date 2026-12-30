@@ -18,12 +18,13 @@
 
 - **Core:** `View`, `AnyView`, `HybridView`, `ViewHost`, `ViewContext`, `EnvironmentValues` (typed DI via `inject<T>` / `get<T>`), `ViewNodeExt` (`.with_padding`, `.with_grow`, `.with_fixed_size`, `.with_key`, `.with_visible`, `.with_enabled`).
 - **State:** `State<T>`, `ReadOnlyState<T>`, `Binding<T>`, `Observable<T>`, `Computed<U>`, `batch()`, `UiDispatcher<M>`.
-- **Primitives:** `text`, `heading`, `button`, `primary_button`, `icon_button`, `toggle_switch`, `checkbox`, `slider`, `text_field`, `search_field`, `progress_indicator`, `activity_indicator`, `divider`.
-- **Containers & Control Flow:** `v_stack`, `h_stack`, `z_stack`, `card`, `panel`, `group_box`, `lazy_list`, `when`, `for_each`.
-- **Developer Preview:** `PreviewConfig`, `PreviewResult`, `run_preview` (renders across dark/light themes, desktop/phone dimensions, and touch/pointer settings).
+- **Primitives:** `text`, `heading`, `button`, `primary_button`, `icon_button`, `fab`, `toggle_button`, `toggle_switch`, `checkbox`, `slider`, `segmented_control`, `select`, `radio_group`, `stepper`, `text_field`, `search_field`, `text_area`, `date_picker`, `time_picker`, `color_well`, `badge`, `chip`, `avatar`, `icon_view`, `image_view`, `progress_indicator`, `activity_indicator`, `spinner`, `skeleton`, `sparkline`, `divider`.
+- **Containers, Data, Navigation & Overlays:** `v_stack`, `h_stack`, `z_stack`, `card`, `panel`, `group_box`, `split_view`, `scroll_view`, `grid`, `lazy_list`, `data_table`, `accordion`, `disclosure`, `sidebar_nav`, `toolbar`, `navigation_stack_view`, `tab_bar_view`, `sheet_view`, `alert_view`, `confirmation_dialog_view`, `tooltip`, `popover`, `banner`, `empty_state`, `error_state`, `command_palette`, `toast_host`, `when`, `for_each`.
+- **Reconciliation Safety:** `toggle_switch`, `toggle_button`, `checkbox`, `slider`, `segmented_control`, `select`, `radio_group`, `stepper`, `text_field`, and `search_field` refresh their bound `on_change` / `on_toggle` closures on keyed reconciliation to avoid stale binding references.
+- **Developer Preview & Gallery:** `PreviewConfig`, `PreviewResult`, `run_preview`, `inspect_preview` (renders across dark/light themes, desktop/phone dimensions, and touch/pointer settings). Standalone interactive showcase: `sdk/examples/dl-gallery`.
 
 ## Known Scope Notes
 
 - Uses zero procedural macros so compile times remain fast and errors stay readable.
 - `UiNode` does not implement `Clone`, so reusable views implement `View` on structs or closures rather than cloning pre-built `UiNode` instances.
-- Procedural implicit `.with_animation()` view modifier transitions and `DatePicker`/`TimePicker`/`ColorWell` declarative sugar constructors are not yet wrapped as top-level helpers in `declarative/mod.rs` (the underlying `dl_kit::components::*` types are implemented and usable via `UiNode::new(...)` / `HybridView`).
+- Animation scheduling is exposed via `ViewHost::with_animation` and `ViewHost::tick(dt_ms)` against `dl_kit::runtime::AnimationScheduler`; implicit modifier-chain animations (`.animation(...)`) are not yet provided.
