@@ -9,4 +9,3 @@ description = "Versioned atomic settings app for DroidLinux Desktop"
 dl-core = { path = "../../crates/dl-core" }
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
 dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }
-dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }

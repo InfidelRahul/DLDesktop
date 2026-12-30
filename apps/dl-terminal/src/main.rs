@@ -29,13 +29,21 @@ use std::time::Duration;
 
 use dl_core::{Point, Rect, Size};
 use dl_kit::a11y::{A11yNode, A11yRole};
-use dl_kit::runtime::{
-    mount_root, std_commands, AppConfig, AppContext, AppRuntime, Application, CommandDescriptor,
-    CommandId, DirtyFlags, Environment, EventContext, EventOutcome, FocusPolicy, ImeEvent,
-    LayoutConstraints, LayoutStyle, LengthSpec, MeasureResult, MenuBarModel, MenuModel, MenuNode,
-    NodeId, NodeInteraction, Painter, PointerButton, UiEvent, UiNode, WindowId, WindowOptions,
+use dl_kit::components::{
+    ButtonComponent, LabelComponent, MenuViewComponent, StackComponent, TabBarComponent,
+    TextFieldComponent, ZStackComponent,
 };
-use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
+use dl_kit::runtime::{
+    mount_root, std_commands, CrossAlign, ImeEvent, MainAlign, MeasureResult, ResolvedMenuEntry,
+};
+use dl_kit::sdk::{
+    AppConfig, AppContext, AppRuntime, Application, CommandDescriptor, CommandId, DirtyFlags,
+    Environment, EventContext, EventOutcome, FocusPolicy, FontAtlas, FontFace, IconName,
+    IconVariant, InsetsPx, LayoutConstraints, LayoutStyle, LengthSpec, MenuBarModel, MenuModel,
+    MenuNode, NodeId, NodeInteraction, Painter, PointerButton, UiEvent, UiNode, WindowId,
+    WindowOptions,
+};
+use dl_ui::Canvas;
 
 use crate::config::{LoadedSettings, ResolvedTheme};
 use crate::emulator::{SelectionMode, TermEngine};
@@ -256,6 +264,7 @@ pub struct TerminalState {
     selection_drag: Option<SelectionDrag>,
     touch_scroll: Option<TouchScrollDrag>,
     last_bounds: Rect,
+    embedded_chrome: bool,
 }
 
 impl TerminalState {
@@ -294,6 +303,7 @@ impl TerminalState {
             selection_drag: None,
             touch_scroll: None,
             last_bounds: Rect::new(0, 0, 820, 520),
+            embedded_chrome: true,
         })
     }
 
@@ -687,292 +697,308 @@ impl TerminalState {
 
         let mut cur_y = oy;
 
-        // 1. Terminal Header (title, active shell, CWD, developer actions).
-        let hdr_rect = Rect::new(ox, cur_y, lw, HEADER_H);
-        canvas.fill_rect(phys(hdr_rect), theme.header_background);
-        canvas.fill_rect(
-            phys(Rect::new(ox, hdr_rect.bottom() - 1, lw, 1)),
-            theme.border,
-        );
-
-        let mut rx = ox + lw as i32 - 8;
-        let header_actions = [
-            (28u32, "⋯", UiAction::ToggleMoreMenu, self.more_menu_open),
-            (38, "Clr", UiAction::ClearActive, false),
-            (32, "Find", UiAction::ToggleSearch, self.search_open),
-            (28, "SplitH", UiAction::SplitHorizontal, false),
-            (28, "SplitV", UiAction::SplitVertical, false),
-            (28, "+", UiAction::NewTab, false),
-        ];
-        let mut right_limit = rx;
-        for (bw, label, action, active) in header_actions {
-            let br = Rect::new(rx - bw as i32, cur_y + 4, bw, HEADER_H - 8);
-            let bg = if active {
-                theme.accent.with_alpha(85)
-            } else {
-                ui_surface.surface.control
-            };
-            canvas.fill_rounded_rect(phys(br), 5.0 * sf, bg, Some(theme.border));
-            match label {
-                "+" => dl_kit::draw_bootstrap_compat(
-                    canvas,
-                    phys(Rect::new(br.x + 7, br.y + 6, 14, 14)),
-                    BootstrapIcon::Plus,
-                    theme.foreground,
-                ),
-                "Find" => dl_kit::draw_bootstrap_compat(
-                    canvas,
-                    phys(Rect::new(br.x + 9, br.y + 6, 14, 14)),
-                    BootstrapIcon::Search,
-                    theme.foreground,
-                ),
-                "SplitV" => {
-                    let pr = phys(Rect::new(br.x + 8, br.y + 7, 12, 12));
-                    canvas.fill_rounded_rect(
-                        pr,
-                        2.0 * sf,
-                        ui_surface.surface.control.with_alpha(0),
-                        Some(theme.foreground),
-                    );
-                    canvas.fill_rect(
-                        Rect::new(pr.x + (pr.width / 2) as i32, pr.y, s as u32, pr.height),
-                        theme.foreground,
-                    );
-                }
-                "SplitH" => {
-                    let pr = phys(Rect::new(br.x + 8, br.y + 7, 12, 12));
-                    canvas.fill_rounded_rect(
-                        pr,
-                        2.0 * sf,
-                        ui_surface.surface.control.with_alpha(0),
-                        Some(theme.foreground),
-                    );
-                    canvas.fill_rect(
-                        Rect::new(pr.x, pr.y + (pr.height / 2) as i32, pr.width, s as u32),
-                        theme.foreground,
-                    );
-                }
-                other => {
-                    canvas.draw_text_ttf_centered(
-                        phys(br),
-                        other,
-                        theme.foreground,
-                        FontFace::SansBold,
-                        9.5 * sf,
-                        false,
-                    );
-                }
-            }
-            self.buttons.push(HitButton { rect: br, action });
-            rx = br.x - 4;
-            right_limit = rx;
-        }
-
-        let sans = FontAtlas::for_face(FontFace::Sans);
-        let (shell_label, cwd_label) = self
-            .current_tab()
-            .and_then(|t| t.active_pane())
-            .map(|p| {
-                let cwd = p
-                    .cached_cwd
-                    .as_deref()
-                    .map(Self::shorten_cwd)
-                    .unwrap_or_else(|| "~".into());
-                (p.pty.shell_name.clone(), cwd)
-            })
-            .unwrap_or_else(|| ("zsh".into(), "~".into()));
-        let hdr_text = format!("Terminal  ·  {shell_label}  ·  {cwd_label}");
-        let hdr_icon = phys(Rect::new(ox + 10, cur_y + 9, 15, 15));
-        dl_kit::draw_bootstrap_compat(canvas, hdr_icon, BootstrapIcon::Terminal, theme.success);
-        let max_hdr_w = (right_limit - (ox + 32)).max(40) as u32;
-        let hy = sans.centered_text_y(cur_y * s, HEADER_H * s as u32, 10.5 * sf);
-        canvas.draw_text_ttf(
-            (ox + 31) * s,
-            hy,
-            &hdr_text,
-            theme.foreground,
-            FontFace::SansBold,
-            10.5 * sf,
-            Some(max_hdr_w * s as u32),
-        );
-        cur_y += HEADER_H as i32;
-
-        // 2. Terminal Tab Bar (shell icon, session name, running dot, close button).
-        let tab_bar_rect = Rect::new(ox, cur_y, lw, TAB_BAR_H);
-        canvas.fill_rect(phys(tab_bar_rect), theme.tab_bar_background);
-        canvas.fill_rect(
-            phys(Rect::new(ox, tab_bar_rect.bottom() - 1, lw, 1)),
-            theme.border,
-        );
-        let tab_count = self.tabs.len().max(1);
-        let tab_w = ((lw as i32 - 12) / tab_count as i32 - 4).clamp(72, 172);
-        let mut tx = ox + 6;
-        for (idx, tab) in self.tabs.iter().enumerate() {
-            let active = idx == self.active_tab;
-            let tr = Rect::new(tx, cur_y + 3, tab_w as u32, TAB_BAR_H - 4);
-            let bg = if active {
-                theme.tab_active_background
-            } else {
-                ui_surface.surface.control
-            };
-            canvas.fill_rounded_rect(phys(tr), 5.0 * sf, bg, Some(theme.border));
-            if active {
-                canvas.fill_rect(
-                    phys(Rect::new(
-                        tr.x + 2,
-                        tr.bottom() - 2,
-                        tr.width.saturating_sub(4),
-                        2,
-                    )),
-                    theme.accent,
-                );
-            }
-            dl_kit::draw_bootstrap_compat(
-                canvas,
-                phys(Rect::new(tr.x + 7, tr.y + 6, 13, 13)),
-                BootstrapIcon::Terminal,
-                if active {
-                    theme.accent
-                } else {
-                    theme.muted_foreground
-                },
+        if self.embedded_chrome {
+            // Standalone embedded header/tabs/search (used only when paint_workspace runs outside DLKit chrome).
+            let hdr_rect = Rect::new(ox, cur_y, lw, HEADER_H);
+            canvas.fill_rect(phys(hdr_rect), theme.header_background);
+            canvas.fill_rect(
+                phys(Rect::new(ox, hdr_rect.bottom() - 1, lw, 1)),
+                theme.border,
             );
-            let running = tab.is_any_running();
-            let dot_color = if running { theme.success } else { theme.danger };
-            canvas.fill_rounded_rect(
-                phys(Rect::new(tr.x + 23, tr.y + 10, 6, 6)),
-                3.0 * sf,
-                dot_color,
-                None,
-            );
-            let label = if self.renaming_tab && active {
-                format!("{}_", self.rename_buf)
-            } else {
-                format!("{} {}", tab.id, tab.name)
-            };
-            let ty = sans.centered_text_y(tr.y * s, tr.height * s as u32, 9.5 * sf);
-            let close_space = if self.tabs.len() > 1 { 22 } else { 8 };
-            canvas.draw_text_ttf(
-                (tr.x + 33) * s,
-                ty,
-                &label,
-                if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                },
-                if active {
-                    FontFace::SansBold
-                } else {
-                    FontFace::Sans
-                },
-                9.5 * sf,
-                Some(tr.width.saturating_sub(33 + close_space) * s as u32),
-            );
-            if self.tabs.len() > 1 {
-                let cr = Rect::new(tr.right() - 20, tr.y + 4, 18, 18);
-                dl_kit::draw_bootstrap_compat(
-                    canvas,
-                    phys(Rect::new(cr.x + 3, cr.y + 3, 12, 12)),
-                    BootstrapIcon::Close,
-                    theme.muted_foreground,
-                );
-                self.buttons.push(HitButton {
-                    rect: cr,
-                    action: UiAction::CloseTab(idx),
-                });
-            }
-            self.buttons.push(HitButton {
-                rect: tr,
-                action: UiAction::SelectTab(idx),
-            });
-            tx += tab_w + 4;
-        }
-        cur_y += TAB_BAR_H as i32;
 
-        // 3. Inline Search Bar (shown on Ctrl+Shift+F or Search button).
-        if self.search_open {
-            let sr = Rect::new(ox, cur_y, lw, SEARCH_BAR_H);
-            canvas.fill_rect(phys(sr), theme.header_background);
-            canvas.fill_rect(phys(Rect::new(ox, sr.bottom() - 1, lw, 1)), theme.border);
-            let (match_cur, match_total) = self
+            let mut rx = ox + lw as i32 - 8;
+            let header_actions = [
+                (28u32, "⋯", UiAction::ToggleMoreMenu, self.more_menu_open),
+                (38, "Clr", UiAction::ClearActive, false),
+                (32, "Find", UiAction::ToggleSearch, self.search_open),
+                (28, "SplitH", UiAction::SplitHorizontal, false),
+                (28, "SplitV", UiAction::SplitVertical, false),
+                (28, "+", UiAction::NewTab, false),
+            ];
+            let mut right_limit = rx;
+            for (bw, label, action, active) in header_actions {
+                let br = Rect::new(rx - bw as i32, cur_y + 4, bw, HEADER_H - 8);
+                let bg = if active {
+                    theme.accent.with_alpha(85)
+                } else {
+                    ui_surface.surface.control
+                };
+                canvas.fill_rounded_rect(phys(br), 5.0 * sf, bg, Some(theme.border));
+                match label {
+                    "+" => dl_kit::draw_glyph_cached(
+                        canvas,
+                        phys(Rect::new(br.x + 7, br.y + 6, 14, 14)),
+                        IconName::Plus,
+                        IconVariant::Outline,
+                        theme.foreground,
+                        theme.accent,
+                    ),
+                    "Find" => dl_kit::draw_glyph_cached(
+                        canvas,
+                        phys(Rect::new(br.x + 9, br.y + 6, 14, 14)),
+                        IconName::Search,
+                        IconVariant::Outline,
+                        theme.foreground,
+                        theme.accent,
+                    ),
+                    "SplitV" => {
+                        let pr = phys(Rect::new(br.x + 8, br.y + 7, 12, 12));
+                        canvas.fill_rounded_rect(
+                            pr,
+                            2.0 * sf,
+                            ui_surface.surface.control.with_alpha(0),
+                            Some(theme.foreground),
+                        );
+                        canvas.fill_rect(
+                            Rect::new(pr.x + (pr.width / 2) as i32, pr.y, s as u32, pr.height),
+                            theme.foreground,
+                        );
+                    }
+                    "SplitH" => {
+                        let pr = phys(Rect::new(br.x + 8, br.y + 7, 12, 12));
+                        canvas.fill_rounded_rect(
+                            pr,
+                            2.0 * sf,
+                            ui_surface.surface.control.with_alpha(0),
+                            Some(theme.foreground),
+                        );
+                        canvas.fill_rect(
+                            Rect::new(pr.x, pr.y + (pr.height / 2) as i32, pr.width, s as u32),
+                            theme.foreground,
+                        );
+                    }
+                    other => {
+                        canvas.draw_text_ttf_centered(
+                            phys(br),
+                            other,
+                            theme.foreground,
+                            FontFace::SansBold,
+                            9.5 * sf,
+                            false,
+                        );
+                    }
+                }
+                self.buttons.push(HitButton { rect: br, action });
+                rx = br.x - 4;
+                right_limit = rx;
+            }
+
+            let sans = FontAtlas::for_face(FontFace::Sans);
+            let (shell_label, cwd_label) = self
                 .current_tab()
                 .and_then(|t| t.active_pane())
-                .and_then(|p| p.engine.lock().ok())
-                .map(|eng| {
-                    (
-                        eng.active_match + usize::from(!eng.search_hits.is_empty()),
-                        eng.search_hits.len(),
-                    )
+                .map(|p| {
+                    let cwd = p
+                        .cached_cwd
+                        .as_deref()
+                        .map(Self::shorten_cwd)
+                        .unwrap_or_else(|| "~".into());
+                    (p.pty.shell_name.clone(), cwd)
                 })
-                .unwrap_or((0, 0));
-            let close_r = Rect::new(ox + lw as i32 - 30, cur_y + 4, 24, 24);
-            let next_r = Rect::new(close_r.x - 28, cur_y + 4, 24, 24);
-            let prev_r = Rect::new(next_r.x - 28, cur_y + 4, 24, 24);
-            for (r, lbl, act) in [
-                (prev_r, "<", UiAction::SearchPrev),
-                (next_r, ">", UiAction::SearchNext),
-                (close_r, "×", UiAction::SearchClose),
-            ] {
-                canvas.fill_rounded_rect(
-                    phys(r),
-                    4.0 * sf,
-                    ui_surface.surface.control,
-                    Some(theme.border),
+                .unwrap_or_else(|| ("zsh".into(), "~".into()));
+            let hdr_text = format!("Terminal  ·  {shell_label}  ·  {cwd_label}");
+            let hdr_icon = phys(Rect::new(ox + 10, cur_y + 9, 15, 15));
+            dl_kit::draw_glyph_cached(
+                canvas,
+                hdr_icon,
+                IconName::Terminal,
+                IconVariant::Outline,
+                theme.success,
+                theme.accent,
+            );
+            let max_hdr_w = (right_limit - (ox + 32)).max(40) as u32;
+            let hy = sans.centered_text_y(cur_y * s, HEADER_H * s as u32, 10.5 * sf);
+            canvas.draw_text_ttf(
+                (ox + 31) * s,
+                hy,
+                &hdr_text,
+                theme.foreground,
+                FontFace::SansBold,
+                10.5 * sf,
+                Some(max_hdr_w * s as u32),
+            );
+            cur_y += HEADER_H as i32;
+
+            let tab_bar_rect = Rect::new(ox, cur_y, lw, TAB_BAR_H);
+            canvas.fill_rect(phys(tab_bar_rect), theme.tab_bar_background);
+            canvas.fill_rect(
+                phys(Rect::new(ox, tab_bar_rect.bottom() - 1, lw, 1)),
+                theme.border,
+            );
+            let tab_count = self.tabs.len().max(1);
+            let tab_w = ((lw as i32 - 12) / tab_count as i32 - 4).clamp(72, 172);
+            let mut tx = ox + 6;
+            for (idx, tab) in self.tabs.iter().enumerate() {
+                let active = idx == self.active_tab;
+                let tr = Rect::new(tx, cur_y + 3, tab_w as u32, TAB_BAR_H - 4);
+                let bg = if active {
+                    theme.tab_active_background
+                } else {
+                    ui_surface.surface.control
+                };
+                canvas.fill_rounded_rect(phys(tr), 5.0 * sf, bg, Some(theme.border));
+                if active {
+                    canvas.fill_rect(
+                        phys(Rect::new(
+                            tr.x + 2,
+                            tr.bottom() - 2,
+                            tr.width.saturating_sub(4),
+                            2,
+                        )),
+                        theme.accent,
+                    );
+                }
+                dl_kit::draw_glyph_cached(
+                    canvas,
+                    phys(Rect::new(tr.x + 7, tr.y + 6, 13, 13)),
+                    IconName::Terminal,
+                    IconVariant::Outline,
+                    if active {
+                        theme.accent
+                    } else {
+                        theme.muted_foreground
+                    },
+                    theme.accent,
                 );
+                let running = tab.is_any_running();
+                let dot_color = if running { theme.success } else { theme.danger };
+                canvas.fill_rounded_rect(
+                    phys(Rect::new(tr.x + 23, tr.y + 10, 6, 6)),
+                    3.0 * sf,
+                    dot_color,
+                    None,
+                );
+                let label = if self.renaming_tab && active {
+                    format!("{}_", self.rename_buf)
+                } else {
+                    format!("{} {}", tab.id, tab.name)
+                };
+                let ty = sans.centered_text_y(tr.y * s, tr.height * s as u32, 9.5 * sf);
+                let close_space = if self.tabs.len() > 1 { 22 } else { 8 };
+                canvas.draw_text_ttf(
+                    (tr.x + 33) * s,
+                    ty,
+                    &label,
+                    if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    },
+                    if active {
+                        FontFace::SansBold
+                    } else {
+                        FontFace::Sans
+                    },
+                    9.5 * sf,
+                    Some(tr.width.saturating_sub(33 + close_space) * s as u32),
+                );
+                if self.tabs.len() > 1 {
+                    let cr = Rect::new(tr.right() - 20, tr.y + 4, 18, 18);
+                    dl_kit::draw_glyph_cached(
+                        canvas,
+                        phys(Rect::new(cr.x + 3, cr.y + 3, 12, 12)),
+                        IconName::WindowClose,
+                        IconVariant::Outline,
+                        theme.muted_foreground,
+                        theme.accent,
+                    );
+                    self.buttons.push(HitButton {
+                        rect: cr,
+                        action: UiAction::CloseTab(idx),
+                    });
+                }
+                self.buttons.push(HitButton {
+                    rect: tr,
+                    action: UiAction::SelectTab(idx),
+                });
+                tx += tab_w + 4;
+            }
+            cur_y += TAB_BAR_H as i32;
+
+            if self.search_open {
+                let sr = Rect::new(ox, cur_y, lw, SEARCH_BAR_H);
+                canvas.fill_rect(phys(sr), theme.header_background);
+                canvas.fill_rect(phys(Rect::new(ox, sr.bottom() - 1, lw, 1)), theme.border);
+                let (match_cur, match_total) = self
+                    .current_tab()
+                    .and_then(|t| t.active_pane())
+                    .and_then(|p| p.engine.lock().ok())
+                    .map(|eng| {
+                        (
+                            eng.active_match + usize::from(!eng.search_hits.is_empty()),
+                            eng.search_hits.len(),
+                        )
+                    })
+                    .unwrap_or((0, 0));
+                let close_r = Rect::new(ox + lw as i32 - 30, cur_y + 4, 24, 24);
+                let next_r = Rect::new(close_r.x - 28, cur_y + 4, 24, 24);
+                let prev_r = Rect::new(next_r.x - 28, cur_y + 4, 24, 24);
+                for (r, lbl, act) in [
+                    (prev_r, "<", UiAction::SearchPrev),
+                    (next_r, ">", UiAction::SearchNext),
+                    (close_r, "×", UiAction::SearchClose),
+                ] {
+                    canvas.fill_rounded_rect(
+                        phys(r),
+                        4.0 * sf,
+                        ui_surface.surface.control,
+                        Some(theme.border),
+                    );
+                    canvas.draw_text_ttf_centered(
+                        phys(r),
+                        lbl,
+                        theme.foreground,
+                        FontFace::SansBold,
+                        10.0 * sf,
+                        false,
+                    );
+                    self.buttons.push(HitButton {
+                        rect: r,
+                        action: act,
+                    });
+                }
+                let count_txt = format!("{match_cur}/{match_total}");
+                let count_w = 56i32;
+                let count_r = Rect::new(prev_r.x - count_w - 6, cur_y + 4, count_w as u32, 24);
                 canvas.draw_text_ttf_centered(
-                    phys(r),
-                    lbl,
-                    theme.foreground,
-                    FontFace::SansBold,
-                    10.0 * sf,
+                    phys(count_r),
+                    &count_txt,
+                    theme.muted_foreground,
+                    FontFace::Mono,
+                    9.5 * sf,
                     false,
                 );
-                self.buttons.push(HitButton {
-                    rect: r,
-                    action: act,
-                });
-            }
-            let count_txt = format!("{match_cur}/{match_total}");
-            let count_w = 56i32;
-            let count_r = Rect::new(prev_r.x - count_w - 6, cur_y + 4, count_w as u32, 24);
-            canvas.draw_text_ttf_centered(
-                phys(count_r),
-                &count_txt,
-                theme.muted_foreground,
-                FontFace::Mono,
-                9.5 * sf,
-                false,
-            );
-            let input_w = (count_r.x - (ox + 12)).max(60) as u32;
-            let input_r = Rect::new(ox + 8, cur_y + 4, input_w, 24);
-            canvas.fill_rounded_rect(
-                phys(input_r),
-                4.0 * sf,
-                theme.background,
-                Some(theme.accent),
-            );
-            let query_display = if self.search_query.is_empty() {
-                "Find in scrollback..."
-            } else {
-                self.search_query.as_str()
-            };
-            let qy = sans.centered_text_y(input_r.y * s, input_r.height * s as u32, 9.5 * sf);
-            canvas.draw_text_ttf(
-                (input_r.x + 8) * s,
-                qy,
-                query_display,
-                if self.search_query.is_empty() {
-                    theme.muted_foreground
+                let input_w = (count_r.x - (ox + 12)).max(60) as u32;
+                let input_r = Rect::new(ox + 8, cur_y + 4, input_w, 24);
+                canvas.fill_rounded_rect(
+                    phys(input_r),
+                    4.0 * sf,
+                    theme.background,
+                    Some(theme.accent),
+                );
+                let query_display = if self.search_query.is_empty() {
+                    "Find in scrollback..."
                 } else {
-                    theme.foreground
-                },
-                FontFace::Sans,
-                9.5 * sf,
-                Some(input_r.width.saturating_sub(14) * s as u32),
-            );
-            cur_y += SEARCH_BAR_H as i32;
+                    self.search_query.as_str()
+                };
+                let qy = sans.centered_text_y(input_r.y * s, input_r.height * s as u32, 9.5 * sf);
+                canvas.draw_text_ttf(
+                    (input_r.x + 8) * s,
+                    qy,
+                    query_display,
+                    if self.search_query.is_empty() {
+                        theme.muted_foreground
+                    } else {
+                        theme.foreground
+                    },
+                    FontFace::Sans,
+                    9.5 * sf,
+                    Some(input_r.width.saturating_sub(14) * s as u32),
+                );
+                cur_y += SEARCH_BAR_H as i32;
+            }
         }
+        let sans = FontAtlas::for_face(FontFace::Sans);
 
         // 4. Split-pane terminal content grid.
         let status_h = if self.settings.config.show_status_bar {
@@ -1131,8 +1157,8 @@ impl TerminalState {
             );
         }
 
-        // 6. Popover menu (More menu or right-click context menu).
-        if self.more_menu_open || self.context_menu_pos.is_some() {
+        // 6. Popover menu (used only in embedded mode; DLKit hosts MenuViewComponent).
+        if self.embedded_chrome && (self.more_menu_open || self.context_menu_pos.is_some()) {
             let items: &[(&str, UiAction)] = &[
                 ("Copy", UiAction::MenuCopy),
                 ("Paste", UiAction::MenuPaste),
@@ -1578,6 +1604,11 @@ impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
 
 struct TerminalRuntimeApp {
     shared: Rc<RefCell<TerminalState>>,
+    header_label_node: Option<NodeId>,
+    tab_bar_node: Option<NodeId>,
+    search_row_node: Option<NodeId>,
+    search_input_node: Option<NodeId>,
+    menu_overlay_node: Option<NodeId>,
     workspace_node: Option<NodeId>,
     window_id: Option<WindowId>,
 }
@@ -1586,14 +1617,127 @@ impl TerminalRuntimeApp {
     fn new(state: TerminalState) -> Self {
         Self {
             shared: Rc::new(RefCell::new(state)),
+            header_label_node: None,
+            tab_bar_node: None,
+            search_row_node: None,
+            search_input_node: None,
+            menu_overlay_node: None,
             workspace_node: None,
             window_id: None,
+        }
+    }
+
+    fn header_summary(&self) -> String {
+        let st = self.shared.borrow();
+        let (shell_label, cwd_label) = st
+            .current_tab()
+            .and_then(|t| t.active_pane())
+            .map(|p| {
+                let cwd = p
+                    .cached_cwd
+                    .as_deref()
+                    .map(TerminalState::shorten_cwd)
+                    .unwrap_or_else(|| "~".into());
+                (p.pty.shell_name.clone(), cwd)
+            })
+            .unwrap_or_else(|| ("zsh".into(), "~".into()));
+        format!("Terminal · {shell_label} · {cwd_label}")
+    }
+
+    fn menu_entries() -> Vec<ResolvedMenuEntry> {
+        let act = |id: &str, label: &str, icon: Option<IconName>| ResolvedMenuEntry::Action {
+            command: CommandId::new(id),
+            label: label.into(),
+            shortcut: None,
+            icon,
+            enabled: true,
+            checked: None,
+        };
+        vec![
+            act("edit.copy", "Copy", None),
+            act("edit.paste", "Paste", None),
+            ResolvedMenuEntry::Separator,
+            act("terminal.split_vertical", "Split Right", None),
+            act("terminal.split_horizontal", "Split Down", None),
+            act("terminal.rename_tab", "Rename Tab", None),
+            act("terminal.clear", "Clear", Some(IconName::Trash)),
+            ResolvedMenuEntry::Separator,
+            act("terminal.zoom_in", "Zoom In", Some(IconName::Plus)),
+            act("terminal.zoom_out", "Zoom Out", None),
+            act("terminal.zoom_reset", "Reset Zoom", None),
+            ResolvedMenuEntry::Separator,
+            act(
+                "terminal.close_pane",
+                "Close Pane",
+                Some(IconName::WindowClose),
+            ),
+        ]
+    }
+
+    fn sync_chrome(&self, ctx: &mut AppContext) {
+        let (tab_labels, active_tab, search_open, search_q, menu_open) = {
+            let st = self.shared.borrow();
+            let labels: Vec<String> = st
+                .tabs
+                .iter()
+                .enumerate()
+                .map(|(idx, t)| {
+                    if st.renaming_tab && idx == st.active_tab {
+                        format!("{}_", st.rename_buf)
+                    } else {
+                        format!("{} {}", t.id, t.name)
+                    }
+                })
+                .collect();
+            (
+                labels,
+                st.active_tab,
+                st.search_open,
+                st.search_query.clone(),
+                st.more_menu_open || st.context_menu_pos.is_some(),
+            )
+        };
+        let summary = self.header_summary();
+        if let Some(wid) = self.window_id {
+            if let Some(win) = ctx.window_mut(wid) {
+                if let Some(id) = self.header_label_node {
+                    win.tree
+                        .update::<LabelComponent, _>(id, DirtyFlags::PAINT, |l| l.text = summary);
+                }
+                if let Some(id) = self.tab_bar_node {
+                    win.tree
+                        .update::<TabBarComponent, _>(id, DirtyFlags::PAINT, |tb| {
+                            tb.tabs = tab_labels;
+                            tb.active = active_tab.min(tb.tabs.len().saturating_sub(1));
+                        });
+                }
+                if let Some(id) = self.search_row_node {
+                    win.tree.set_visible(id, search_open);
+                }
+                if let Some(id) = self.search_input_node {
+                    win.tree
+                        .update::<TextFieldComponent, _>(id, DirtyFlags::PAINT, |tf| {
+                            if tf.buffer.text() != search_q {
+                                tf.buffer.set_text(&search_q);
+                            }
+                        });
+                }
+                if let Some(id) = self.menu_overlay_node {
+                    win.tree.set_visible(id, menu_open);
+                }
+                if let Some(wn) = self.workspace_node {
+                    win.tree
+                        .mark_dirty(wn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                }
+                win.mark_dirty();
+            }
         }
     }
 }
 
 impl Application for TerminalRuntimeApp {
     fn on_startup(&mut self, ctx: &mut AppContext) {
+        self.shared.borrow_mut().embedded_chrome = false;
         for (id, label, cat) in [
             ("terminal.new_tab", "New Terminal", "Shell"),
             ("terminal.close_tab", "Close Terminal", "Shell"),
@@ -1603,6 +1747,10 @@ impl Application for TerminalRuntimeApp {
             ("terminal.focus_next_pane", "Focus Next Pane", "View"),
             ("terminal.rename_tab", "Rename Tab", "Shell"),
             ("terminal.search", "Find in Scrollback", "Edit"),
+            ("terminal.search_prev", "Previous Match", "Edit"),
+            ("terminal.search_next", "Next Match", "Edit"),
+            ("terminal.search_close", "Close Search", "Edit"),
+            ("terminal.toggle_menu", "More Actions", "View"),
             ("terminal.clear", "Clear Terminal", "Edit"),
             ("terminal.zoom_in", "Zoom In", "View"),
             ("terminal.zoom_out", "Zoom Out", "View"),
@@ -1650,18 +1798,182 @@ impl Application for TerminalRuntimeApp {
             ..WindowOptions::default()
         });
         self.window_id = Some(wid);
+        let header_text = self.header_summary();
+        let tab_labels: Vec<String> = self
+            .shared
+            .borrow()
+            .tabs
+            .iter()
+            .map(|t| format!("{} {}", t.id, t.name))
+            .collect();
         let shared = Rc::clone(&self.shared);
+        let shared_tab = Rc::clone(&self.shared);
+        let mut tab_bar = TabBarComponent::new(tab_labels, 0);
+        tab_bar.on_select = Some(Box::new(move |idx| {
+            let mut st = shared_tab.borrow_mut();
+            if idx < st.tabs.len() {
+                st.active_tab = idx;
+            }
+        }));
+        let shared_q = Rc::clone(&self.shared);
+        let mut search_tf = TextFieldComponent::new("Find in scrollback...");
+        search_tf.is_search = true;
+        search_tf.on_change = Some(Box::new(move |q| {
+            let mut st = shared_q.borrow_mut();
+            st.search_query = q.to_string();
+            st.run_search();
+        }));
+
+        let mut header_label = LabelComponent::new(header_text);
+        header_label.bold = true;
+        let header = UiNode::new(
+            StackComponent::row(4)
+                .padding(InsetsPx::sym(8, 4))
+                .align(MainAlign::SpaceBetween, CrossAlign::Center)
+                .specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug]),
+        )
+        .key("term-header")
+        .child(UiNode::new(header_label).key("term-header-label"))
+        .child(
+            UiNode::new(StackComponent::row(4).align(MainAlign::End, CrossAlign::Center))
+                .child(
+                    UiNode::new(
+                        ButtonComponent::new("")
+                            .icon(IconName::Plus)
+                            .command("terminal.new_tab"),
+                    )
+                    .key("term-btn-new-tab"),
+                )
+                .child(
+                    UiNode::new(ButtonComponent::new("V").command("terminal.split_vertical"))
+                        .key("term-btn-split-v"),
+                )
+                .child(
+                    UiNode::new(ButtonComponent::new("H").command("terminal.split_horizontal"))
+                        .key("term-btn-split-h"),
+                )
+                .child(
+                    UiNode::new(
+                        ButtonComponent::new("")
+                            .icon(IconName::Search)
+                            .command("terminal.search"),
+                    )
+                    .key("term-btn-search"),
+                )
+                .child(
+                    UiNode::new(
+                        ButtonComponent::new("")
+                            .icon(IconName::Trash)
+                            .command("terminal.clear"),
+                    )
+                    .key("term-btn-clear"),
+                )
+                .child(
+                    UiNode::new(
+                        ButtonComponent::new("")
+                            .icon(IconName::MoreHorizontal)
+                            .command("terminal.toggle_menu"),
+                    )
+                    .key("term-btn-more"),
+                ),
+        );
+
+        let tabs_row = UiNode::new(
+            StackComponent::row(4)
+                .padding(InsetsPx::sym(6, 2))
+                .align(MainAlign::SpaceBetween, CrossAlign::Center)
+                .specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug]),
+        )
+        .key("term-tabs-row")
+        .child(UiNode::new(tab_bar).key("term-tab-bar"))
+        .child(
+            UiNode::new(
+                ButtonComponent::new("")
+                    .icon(IconName::WindowClose)
+                    .command("terminal.close_tab"),
+            )
+            .key("term-btn-close-tab"),
+        );
+
+        let search_row = UiNode::new(
+            StackComponent::row(4)
+                .padding(InsetsPx::sym(6, 2))
+                .align(MainAlign::SpaceBetween, CrossAlign::Center)
+                .specs(vec![
+                    LengthSpec::Grow(1.0),
+                    LengthSpec::Hug,
+                    LengthSpec::Hug,
+                    LengthSpec::Hug,
+                ]),
+        )
+        .key("term-search-row")
+        .visible(false)
+        .child(UiNode::new(search_tf).key("term-search-input"))
+        .child(
+            UiNode::new(
+                ButtonComponent::new("")
+                    .icon(IconName::ChevronLeft)
+                    .command("terminal.search_prev"),
+            )
+            .key("term-search-prev"),
+        )
+        .child(
+            UiNode::new(
+                ButtonComponent::new("")
+                    .icon(IconName::ChevronRight)
+                    .command("terminal.search_next"),
+            )
+            .key("term-search-next"),
+        )
+        .child(
+            UiNode::new(
+                ButtonComponent::new("")
+                    .icon(IconName::WindowClose)
+                    .command("terminal.search_close"),
+            )
+            .key("term-search-close"),
+        );
+
+        let menu_overlay = UiNode::new(MenuViewComponent {
+            entries: Self::menu_entries(),
+            hovered_index: None,
+        })
+        .key("term-menu-overlay")
+        .visible(false);
+
+        let body = UiNode::new(StackComponent::column(0).specs(vec![
+            LengthSpec::Hug,
+            LengthSpec::Hug,
+            LengthSpec::Hug,
+            LengthSpec::Grow(1.0),
+        ]))
+        .key("term-body")
+        .child(header)
+        .child(tabs_row)
+        .child(search_row)
+        .child(
+            UiNode::new(TerminalWorkspaceComponent { shared })
+                .key("terminal-workspace")
+                .style(LayoutStyle {
+                    width: LengthSpec::Grow(1.0),
+                    height: LengthSpec::Grow(1.0),
+                    ..LayoutStyle::default()
+                }),
+        );
+
         if let Some(win) = ctx.window_mut(wid) {
             let _ = mount_root(
                 &mut win.tree,
-                UiNode::new(TerminalWorkspaceComponent { shared })
-                    .key("terminal-workspace")
-                    .style(LayoutStyle {
-                        width: LengthSpec::Grow(1.0),
-                        height: LengthSpec::Grow(1.0),
-                        ..LayoutStyle::default()
-                    }),
+                UiNode::new(ZStackComponent::default())
+                    .key("term-root")
+                    .child(body)
+                    .child(menu_overlay),
             );
+            self.header_label_node = win.tree.find_by_key("term-header-label");
+            self.tab_bar_node = win.tree.find_by_key("term-tab-bar");
+            self.search_row_node = win.tree.find_by_key("term-search-row");
+            self.search_input_node = win.tree.find_by_key("term-search-input");
+            self.menu_overlay_node = win.tree.find_by_key("term-menu-overlay");
             self.workspace_node = win.tree.find_by_key("terminal-workspace");
             if let Some(wn) = self.workspace_node {
                 win.tree.set_focus(wn);
@@ -1675,19 +1987,39 @@ impl Application for TerminalRuntimeApp {
             let _ = ctx.services.clipboard.write_text(&text);
         }
         if dirty {
-            if let (Some(wid), Some(wn)) = (self.window_id, self.workspace_node) {
-                if let Some(win) = ctx.window_mut(wid) {
-                    win.tree
-                        .mark_dirty(wn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-                    win.mark_dirty();
-                }
-            }
+            self.sync_chrome(ctx);
         }
         dirty
     }
 
     fn on_command(&mut self, ctx: &mut AppContext, _: WindowId, cmd: &CommandId) -> bool {
         let incoming = ctx.services.clipboard.read_text().ok().flatten();
+        match cmd.as_str() {
+            "terminal.search_prev" => {
+                self.shared.borrow_mut().step_search(false);
+                self.sync_chrome(ctx);
+                return true;
+            }
+            "terminal.search_next" => {
+                self.shared.borrow_mut().step_search(true);
+                self.sync_chrome(ctx);
+                return true;
+            }
+            "terminal.search_close" => {
+                self.shared.borrow_mut().search_open = false;
+                self.sync_chrome(ctx);
+                return true;
+            }
+            "terminal.toggle_menu" => {
+                let mut st = self.shared.borrow_mut();
+                st.more_menu_open = !st.more_menu_open;
+                st.context_menu_pos = None;
+                drop(st);
+                self.sync_chrome(ctx);
+                return true;
+            }
+            _ => {}
+        }
         let action = match cmd.as_str() {
             "terminal.new_tab" => Some(TerminalAction::NewTab),
             "terminal.close_tab" => Some(TerminalAction::CloseTab),
@@ -1710,19 +2042,15 @@ impl Application for TerminalRuntimeApp {
         };
         let clip_out = {
             let mut inner = self.shared.borrow_mut();
+            inner.more_menu_open = false;
+            inner.context_menu_pos = None;
             inner.perform_action(act, incoming);
             inner.pending_clipboard_write.take()
         };
         if let Some(text) = clip_out {
             let _ = ctx.services.clipboard.write_text(&text);
         }
-        if let (Some(wid), Some(wn)) = (self.window_id, self.workspace_node) {
-            if let Some(win) = ctx.window_mut(wid) {
-                win.tree
-                    .mark_dirty(wn, DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-                win.mark_dirty();
-            }
-        }
+        self.sync_chrome(ctx);
         true
     }
 }
@@ -1823,16 +2151,44 @@ mod tests {
         state.close_active_pane();
         assert_eq!(state.tabs[0].panes.len(), 2);
 
-        // Verify DLKit TestHarness startup + shortcut/search/tab routing.
+        // Verify DLKit TestHarness startup + retained chrome + shortcut/search/tab routing.
         let mut harness =
             dl_kit::runtime::TestHarness::new(TerminalRuntimeApp::new(state), Size::new(820, 520));
         let _ = harness.render();
         let wid = harness.runtime.ctx.active_window().expect("active window");
+        {
+            let win = harness.runtime.ctx.window(wid).expect("window");
+            assert!(win.tree.find_by_key("term-header").is_some());
+            assert!(win.tree.find_by_key("term-tab-bar").is_some());
+            assert!(win.tree.find_by_key("term-search-row").is_some());
+            assert!(win.tree.find_by_key("term-menu-overlay").is_some());
+            assert!(win.tree.find_by_key("terminal-workspace").is_some());
+            assert!(
+                win.tree.a11y_roles().iter().all(|r| *r != A11yRole::Menu),
+                "menu overlay must start hidden"
+            );
+        }
         assert!(harness.runtime.app.on_command(
             &mut harness.runtime.ctx,
             wid,
             &CommandId::new("terminal.search")
         ));
+        let _ = harness.render();
+        assert!(harness.runtime.app.shared.borrow().search_open);
+        assert!(harness.runtime.app.on_command(
+            &mut harness.runtime.ctx,
+            wid,
+            &CommandId::new("terminal.toggle_menu")
+        ));
+        let _ = harness.render();
+        assert!(harness.runtime.app.shared.borrow().more_menu_open);
+        {
+            let win = harness.runtime.ctx.window(wid).expect("window");
+            assert!(
+                win.tree.a11y_roles().contains(&A11yRole::Menu),
+                "menu overlay must expose A11yRole::Menu when visible"
+            );
+        }
         assert!(harness.runtime.app.on_command(
             &mut harness.runtime.ctx,
             wid,

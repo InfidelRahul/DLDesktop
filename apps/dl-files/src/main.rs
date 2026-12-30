@@ -1070,8 +1070,8 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
         let wid = ctx.create_window(WindowOptions {
             app_id: "org.dl.files".into(),
             title: "Files".into(),
-            initial_size: dl_core::Size::new(760, 540),
-            min_size: dl_core::Size::new(340, 280),
+            initial_size: dl_kit::sdk::Size::new(760, 540),
+            min_size: dl_kit::sdk::Size::new(340, 280),
             restore_key: Some("files-main".into()),
             ..WindowOptions::default()
         });
@@ -1585,7 +1585,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let mut h = dl_kit::runtime::TestHarness::new(
             FilesRuntimeApp::new(root.clone()),
-            dl_core::Size::new(760, 540),
+            dl_kit::sdk::Size::new(760, 540),
         );
         let wid = h.runtime.ctx.active_window().unwrap();
         {

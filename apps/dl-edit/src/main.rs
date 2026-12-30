@@ -17,9 +17,8 @@ use dl_kit::icon_system::IconName;
 use dl_kit::layout::InsetsPx;
 use dl_kit::overlays::DialogKind;
 use dl_kit::runtime::*;
-use dl_kit::sdk::{accent_swatch, AccentColor, ColorRgba, Rect, Size};
+use dl_kit::sdk::{accent_swatch, AccentColor, ColorRgba, FontFace, Point, Rect, Size};
 use dl_platform_linux::services::linux_service_registry;
-use dl_ui::FontFace;
 
 const CMD_NEW: &str = "file.new";
 const CMD_OPEN: &str = "file.open";
@@ -265,7 +264,7 @@ impl EditorTab {
 
     pub fn point_to_byte(
         &mut self,
-        pos: dl_core::Point,
+        pos: Point,
         bounds: Rect,
         font_px: f32,
         show_line_numbers: bool,
@@ -315,7 +314,7 @@ pub struct EditorSharedState {
     pub recovery_dir: PathBuf,
     pub confirm_close_idx: Option<usize>,
     pub dragging_selection: bool,
-    pub context_menu_pos: Option<dl_core::Point>,
+    pub context_menu_pos: Option<Point>,
 }
 
 impl Default for EditorSharedState {
@@ -1658,7 +1657,7 @@ mod tests {
             tab.select_word_at(9);
             assert_eq!(tab.selected_text().as_deref(), Some("new"));
             let pt_byte = tab.point_to_byte(
-                dl_core::Point { x: 80, y: 12 },
+                Point { x: 80, y: 12 },
                 Rect::new(0, 0, 800, 500),
                 13.0,
                 true,
@@ -1680,8 +1679,7 @@ mod tests {
         );
 
         // Context menu popup becomes visible when requested and hides on command execution.
-        h.runtime.app.shared.borrow_mut().context_menu_pos =
-            Some(dl_core::Point { x: 100, y: 120 });
+        h.runtime.app.shared.borrow_mut().context_menu_pos = Some(Point { x: 100, y: 120 });
         h.runtime.app.sync_ui(&mut h.runtime.ctx);
         assert!(!h.render().is_empty());
         assert!(h

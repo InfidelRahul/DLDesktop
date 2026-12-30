@@ -6,9 +6,7 @@ license.workspace = true
 description = "Real /proc system monitor for DroidLinux Desktop"
 
 [dependencies]
-dl-core = { path = "../../crates/dl-core" }
 dl-graphics = { path = "../../crates/dl-graphics" }
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
 dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }
-dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }
 libc = "0.2"

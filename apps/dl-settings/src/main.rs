@@ -937,8 +937,8 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
         let wid = ctx.create_window(WindowOptions {
             app_id: "org.dl.settings".into(),
             title: "Settings".into(),
-            initial_size: dl_core::Size::new(760, 560),
-            min_size: dl_core::Size::new(360, 320),
+            initial_size: dl_kit::sdk::Size::new(760, 560),
+            min_size: dl_kit::sdk::Size::new(360, 320),
             restore_key: Some("settings-main".into()),
             ..WindowOptions::default()
         });
@@ -1232,7 +1232,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let h = dl_kit::runtime::TestHarness::new(
             SettingsRuntimeApp::new(dir.clone()),
-            dl_core::Size::new(640, 260),
+            dl_kit::sdk::Size::new(640, 260),
         );
         let wid = h.runtime.ctx.active_window().unwrap();
         let win = h.runtime.ctx.window(wid).unwrap();
@@ -1261,8 +1261,8 @@ mod tests {
 
     #[test]
     fn wide_desktop_slider_and_search_work() {
-        use dl_core::{Point, Size};
         use dl_kit::runtime::{Modifiers, PointerButton, PointerKind, UiEvent};
+        use dl_kit::sdk::{Point, Size};
         let dir = env::temp_dir().join(format!("dl_settings_wide_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut h = dl_kit::runtime::TestHarness::new(
@@ -1321,8 +1321,8 @@ mod tests {
 
     #[test]
     fn touch_tap_inside_content_activates_controls() {
-        use dl_core::{Point, Size};
         use dl_kit::runtime::UiEvent;
+        use dl_kit::sdk::{Point, Size};
         let dir = env::temp_dir().join(format!("dl_settings_touch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let mut h = dl_kit::runtime::TestHarness::new(
@@ -1362,7 +1362,7 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             let harness = dl_kit::runtime::TestHarness::new(
                 SettingsRuntimeApp::new(dir.clone()),
-                dl_core::Size::new(w, h),
+                dl_kit::sdk::Size::new(w, h),
             );
             let wid = harness.runtime.ctx.active_window().unwrap();
             let win = harness.runtime.ctx.window(wid).unwrap();
@@ -1427,7 +1427,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let mut h = dl_kit::runtime::TestHarness::new(
             SettingsRuntimeApp::new(dir.clone()),
-            dl_core::Size::new(760, 560),
+            dl_kit::sdk::Size::new(760, 560),
         );
         let wid = h.runtime.ctx.active_window().unwrap();
         {

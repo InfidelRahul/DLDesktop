@@ -9,4 +9,3 @@ description = "About DLDesktop application built on the independent DLKit toolki
 [dependencies]
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
 dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }
-dl-ui = { path = "../../crates/dl-ui", features = ["wayland"] }
