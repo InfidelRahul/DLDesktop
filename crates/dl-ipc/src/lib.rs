@@ -108,6 +108,8 @@ pub enum Message {
         blur_enabled: bool,
         accent: u8,
         glass_opacity_pct: u8,
+        glass_blur_pct: u8,
+        dock_position: u8,
         wallpaper_id: u8,
         resolution_preset: u8,
         scale_override: u8,
@@ -346,6 +348,8 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             blur_enabled,
             accent,
             glass_opacity_pct,
+            glass_blur_pct,
+            dock_position,
             wallpaper_id,
             resolution_preset,
             scale_override,
@@ -358,6 +362,8 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             enc.bool(*blur_enabled);
             enc.u8(*accent);
             enc.u8(*glass_opacity_pct);
+            enc.u8(*glass_blur_pct);
+            enc.u8(*dock_position);
             enc.u8(*wallpaper_id);
             enc.u8(*resolution_preset);
             enc.u8(*scale_override);
@@ -465,6 +471,8 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             blur_enabled: dec.bool()?,
             accent: dec.u8()?,
             glass_opacity_pct: dec.u8()?,
+            glass_blur_pct: dec.u8()?,
+            dock_position: dec.u8()?,
             wallpaper_id: dec.u8()?,
             resolution_preset: dec.u8()?,
             scale_override: dec.u8()?,
@@ -580,6 +588,8 @@ mod tests {
                 blur_enabled: false,
                 accent: 3,
                 glass_opacity_pct: 65,
+                glass_blur_pct: 30,
+                dock_position: 1,
                 wallpaper_id: 2,
                 resolution_preset: 3,
                 scale_override: 5,

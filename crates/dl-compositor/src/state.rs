@@ -1322,7 +1322,13 @@ impl DlCompositorState {
                 self.shell.blur_enabled = v;
             }
             HostCommand::SetGlassOpacity(pct) => {
-                self.shell.glass_opacity_pct = pct.clamp(10, 100);
+                self.shell.glass_opacity_pct = pct.min(100);
+            }
+            HostCommand::SetGlassBlur(pct) => {
+                self.shell.glass_blur_pct = pct.min(100);
+            }
+            HostCommand::SetDockPosition(pos) => {
+                self.shell.dock_position = pos;
             }
             HostCommand::SetWallpaperVariant(variant) => {
                 let v = variant.min(3);

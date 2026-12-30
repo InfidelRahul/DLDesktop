@@ -11,12 +11,13 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dl_core::{DisplayPreset, DisplayScaleOverride, UiStyle};
+use dl_core::{DisplayPreset, DisplayScaleOverride, DockPosition, UiStyle};
 use dl_kit::sdk::{AccentColor, ColorRgba, ThemeMode};
 
-pub const CONFIG_VERSION: u32 = 4;
-const OPACITY_MIN: u8 = 10;
+pub const CONFIG_VERSION: u32 = 5;
+const OPACITY_MIN: u8 = 0;
 const OPACITY_MAX: u8 = 100;
+const BLUR_DEFAULT: u8 = 30;
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn sidebar_width(w: u32) -> u32 {
@@ -243,7 +244,9 @@ pub struct DlSettings {
     pub accent: AccentColor,
     pub ui_style: UiStyle,
     pub blur_enabled: bool,
+    pub glass_blur_pct: u8,
     pub glass_opacity_pct: u8,
+    pub dock_position: DockPosition,
     pub wallpaper_id: u8,
     pub resolution_preset: u8,
     pub scale_override: u8,
@@ -260,7 +263,9 @@ impl Default for DlSettings {
             accent: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
             blur_enabled: true,
-            glass_opacity_pct: 30,
+            glass_blur_pct: BLUR_DEFAULT,
+            glass_opacity_pct: 20,
+            dock_position: DockPosition::Bottom,
             wallpaper_id: 0,
             resolution_preset: 0,
             scale_override: 0,
@@ -291,13 +296,15 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
         UiStyle::Mobile => "mobile",
     };
     format!(
-        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nglass_opacity_pct = {}\nwallpaper_id = {}\nresolution_preset = {}\nscale_override = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
+        "version = {}\ntheme = \"{}\"\naccent = \"{}\"\nui_style = \"{}\"\nblur_enabled = {}\nglass_blur_pct = {}\nglass_opacity_pct = {}\ndock_position = \"{}\"\nwallpaper_id = {}\nresolution_preset = {}\nscale_override = {}\nreduced_motion = {}\nhigh_contrast = {}\ndock_auto_hide = {}\n",
         s.version,
         s.theme_pref.as_str(),
         s.accent.as_str(),
         ui_style,
         s.blur_enabled,
+        s.glass_blur_pct.min(100),
         s.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX),
+        s.dock_position.as_str(),
         s.wallpaper_id.min(3),
         s.resolution_preset.min(DisplayPreset::MAX_ID),
         s.scale_override.min(DisplayScaleOverride::MAX_ID),
@@ -343,11 +350,17 @@ pub fn parse_settings(text: &str) -> DlSettings {
                 };
             }
             "blur_enabled" => s.blur_enabled = !val.eq_ignore_ascii_case("false"),
+            "glass_blur_pct" => {
+                if let Ok(pct) = val.parse::<u8>() {
+                    s.glass_blur_pct = pct.min(100);
+                }
+            }
             "glass_opacity_pct" => {
                 if let Ok(pct) = val.parse::<u8>() {
                     s.glass_opacity_pct = pct.clamp(OPACITY_MIN, OPACITY_MAX);
                 }
             }
+            "dock_position" => s.dock_position = DockPosition::from_name(val),
             "wallpaper_id" => {
                 if let Ok(id) = val.parse::<u8>() {
                     s.wallpaper_id = id.min(3);
@@ -399,6 +412,7 @@ enum HitTarget {
     ScaleOverride(u8),
     BlurToggle,
     UiStyle(UiStyle),
+    DockPosition(DockPosition),
     DockAutoHide,
     ReducedMotion,
     HighContrast,
@@ -498,6 +512,10 @@ impl SettingsApp {
             HitTarget::UiStyle(style) => {
                 self.settings.ui_style = style;
                 self.save("Saved live");
+            }
+            HitTarget::DockPosition(pos) => {
+                self.settings.dock_position = pos;
+                self.save(&format!("Dock position: {}", pos.as_str()));
             }
             HitTarget::DockAutoHide => {
                 self.settings.dock_auto_hide = !self.settings.dock_auto_hide;
@@ -678,6 +696,8 @@ struct SettingsRuntimeApp {
     theme_node: Option<dl_kit::sdk::app::NodeId>,
     ui_style_node: Option<dl_kit::sdk::app::NodeId>,
     blur_node: Option<dl_kit::sdk::app::NodeId>,
+    blur_pct_node: Option<dl_kit::sdk::app::NodeId>,
+    dock_pos_node: Option<dl_kit::sdk::app::NodeId>,
     dock_hide_node: Option<dl_kit::sdk::app::NodeId>,
     motion_node: Option<dl_kit::sdk::app::NodeId>,
     contrast_node: Option<dl_kit::sdk::app::NodeId>,
@@ -698,6 +718,8 @@ impl SettingsRuntimeApp {
             theme_node: None,
             ui_style_node: None,
             blur_node: None,
+            blur_pct_node: None,
+            dock_pos_node: None,
             dock_hide_node: None,
             motion_node: None,
             contrast_node: None,
@@ -734,6 +756,8 @@ impl SettingsRuntimeApp {
             theme_idx,
             style_idx,
             blur,
+            blur_frac,
+            dock_pos_idx,
             dock_hide,
             motion,
             contrast,
@@ -767,6 +791,8 @@ impl SettingsRuntimeApp {
             let op_frac = ((app.settings.glass_opacity_pct as f32 - OPACITY_MIN as f32)
                 / (OPACITY_MAX - OPACITY_MIN).max(1) as f32)
                 .clamp(0.0, 1.0);
+            let blur_frac = (app.settings.glass_blur_pct as f32 / 100.0).clamp(0.0, 1.0);
+            let dock_pos_idx = app.settings.dock_position.to_u8() as usize;
             (
                 nav_items,
                 active_page,
@@ -775,6 +801,8 @@ impl SettingsRuntimeApp {
                 theme_idx,
                 style_idx,
                 app.settings.blur_enabled,
+                blur_frac,
+                dock_pos_idx,
                 app.settings.dock_auto_hide,
                 app.settings.reduced_motion,
                 app.settings.high_contrast,
@@ -872,6 +900,24 @@ impl SettingsRuntimeApp {
                     DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                     |c| {
                         c.value = op_frac;
+                    },
+                );
+            }
+            if let Some(n) = self.blur_pct_node {
+                let _ = win.tree.update::<SliderComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.value = blur_frac;
+                    },
+                );
+            }
+            if let Some(n) = self.dock_pos_node {
+                let _ = win.tree.update::<SegmentedControlComponent, _>(
+                    n,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| {
+                        c.active = dock_pos_idx;
                     },
                 );
             }
@@ -1024,7 +1070,7 @@ impl dl_kit::sdk::app::Application for SettingsRuntimeApp {
                 .on_change(move |_| sh_hc.borrow_mut().apply_hit(HitTarget::HighContrast));
 
         let sh_op = std::rc::Rc::clone(&self.shared);
-        let mut op_slider = SliderComponent::new("Glass Opacity", 0.5);
+        let mut op_slider = SliderComponent::new("Material Opacity", 0.20);
         op_slider.on_change = Some(Box::new(move |frac| {
             let pct = (OPACITY_MIN as f32
                 + frac.clamp(0.0, 1.0) * (OPACITY_MAX - OPACITY_MIN) as f32)
@@ -1032,6 +1078,24 @@ impl dl_kit::sdk::app::Application for SettingsRuntimeApp {
             let mut app = sh_op.borrow_mut();
             app.settings.glass_opacity_pct = pct;
             app.save("Opacity updated");
+        }));
+        let sh_bl = std::rc::Rc::clone(&self.shared);
+        let mut blur_slider = SliderComponent::new("Background Blur", 0.30);
+        blur_slider.on_change = Some(Box::new(move |frac| {
+            let pct = (frac.clamp(0.0, 1.0) * 100.0).round() as u8;
+            let mut app = sh_bl.borrow_mut();
+            app.settings.glass_blur_pct = pct;
+            app.save("Blur updated");
+        }));
+        let sh_dp = std::rc::Rc::clone(&self.shared);
+        let mut dock_pos_seg = SegmentedControlComponent::new(
+            vec!["Bottom".into(), "Left".into(), "Right".into()],
+            self.shared.borrow().settings.dock_position.to_u8() as usize,
+        );
+        dock_pos_seg.on_change = Some(Box::new(move |idx| {
+            sh_dp
+                .borrow_mut()
+                .apply_hit(HitTarget::DockPosition(DockPosition::from_u8(idx as u8)));
         }));
 
         let modes = load_hardware_modes(self.shared.borrow().active_hw_mode);
@@ -1082,7 +1146,15 @@ impl dl_kit::sdk::app::Application for SettingsRuntimeApp {
                                 .child(UiNode::new(style_seg).key("style_seg"))
                                 .child(UiNode::new(accent_well).key("accent_well"))
                                 .child(UiNode::new(blur_sw).key("blur_switch"))
+                                .child(UiNode::new(blur_slider).key("blur_slider"))
                                 .child(UiNode::new(op_slider).key("opacity_slider"))
+                                .child(
+                                    UiNode::new(LabelComponent::muted(
+                                        "Dock Position (Personalization → Desktop)",
+                                    ))
+                                    .key("dock_pos_label"),
+                                )
+                                .child(UiNode::new(dock_pos_seg).key("dock_position_seg"))
                                 .child(UiNode::new(dock_sw).key("dock_switch"))
                                 .child(UiNode::new(motion_sw).key("motion_switch"))
                                 .child(UiNode::new(hc_sw).key("contrast_switch"))
@@ -1121,6 +1193,8 @@ impl dl_kit::sdk::app::Application for SettingsRuntimeApp {
             self.theme_node = win.tree.find_by_key("theme_seg");
             self.ui_style_node = win.tree.find_by_key("style_seg");
             self.blur_node = win.tree.find_by_key("blur_switch");
+            self.blur_pct_node = win.tree.find_by_key("blur_slider");
+            self.dock_pos_node = win.tree.find_by_key("dock_position_seg");
             self.dock_hide_node = win.tree.find_by_key("dock_switch");
             self.motion_node = win.tree.find_by_key("motion_switch");
             self.contrast_node = win.tree.find_by_key("contrast_switch");
@@ -1209,7 +1283,9 @@ mod tests {
             accent: AccentColor::Purple,
             ui_style: UiStyle::Mobile,
             blur_enabled: false,
+            glass_blur_pct: 45,
             glass_opacity_pct: 55,
+            dock_position: DockPosition::Left,
             wallpaper_id: 2,
             resolution_preset: 3,
             scale_override: 5,

@@ -227,7 +227,12 @@ pub struct ShellState {
     pub accent_color: AccentColor,
     pub ui_style: UiStyle,
     pub blur_enabled: bool,
+    /// Independent HLG background blur percentage (`0..=100`, default `30%`).
+    pub glass_blur_pct: u8,
+    /// Independent HLG optical tint opacity percentage (`0..=100`, default `20%`).
     pub glass_opacity_pct: u8,
+    /// Single configurable Dock edge (`Bottom` default, `Left`, `Right`).
+    pub dock_position: dl_core::DockPosition,
     pub wallpaper_id: u8,
     pub reduced_motion: bool,
     pub high_contrast: bool,
@@ -261,7 +266,9 @@ impl ShellState {
             accent_color: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
             blur_enabled: true,
-            glass_opacity_pct: 30,
+            glass_blur_pct: dl_design::HLG_DEFAULT_BLUR_PCT,
+            glass_opacity_pct: dl_design::HLG_DEFAULT_OPACITY_PCT,
+            dock_position: dl_core::DockPosition::Bottom,
             wallpaper_id: 0,
             reduced_motion: false,
             high_contrast: false,
@@ -391,7 +398,10 @@ impl ShellState {
             scale: (self.output.scale_120 as f32 / 120.0)
                 .ceil()
                 .clamp(1.0, 4.0) as i32,
-            glass_opacity_pct: self.glass_opacity_pct,
+            glass_blur_pct: self.glass_blur_pct.min(100),
+            glass_opacity_pct: self.glass_opacity_pct.min(100),
+            glass_tint: None,
+            dock_position: self.dock_position,
             blur_enabled: self.blur_enabled && !self.quick_settings.power_saver,
             hardware_accelerated: policy.quality != MaterialQuality::Solid,
             ..dl_design::DesignSystem::default()
@@ -421,13 +431,24 @@ impl ShellState {
 
     pub fn layout_inputs(&self, window_count: usize) -> LayoutInputs {
         let compact = self.output.usable_bounds().width < 600;
+        let reserved = if compact {
+            DOCK_RESERVED_COMPACT
+        } else {
+            DOCK_RESERVED_WIDE
+        };
         LayoutInputs {
             output: self.output,
             top_bar_height: self.top_bar_height(),
-            dock_reserved_height: if compact {
-                DOCK_RESERVED_COMPACT
+            dock_reserved_height: if self.dock_position == dl_core::DockPosition::Bottom {
+                reserved
             } else {
-                DOCK_RESERVED_WIDE
+                0
+            },
+            dock_position: self.dock_position,
+            dock_reserved_width: if self.dock_position.is_vertical() {
+                reserved
+            } else {
+                0
             },
             has_touch: self.capabilities.input.touch,
             has_pointer: self.capabilities.input.pointer,
@@ -752,7 +773,8 @@ impl ShellState {
             None
         };
 
-        // Dock (§8): capsule radius 22, padding 8x10, gap 7, hairline separator.
+        // Single Dock geometry supporting Bottom (default), Left, and Right
+        // with identical slot sizing, padding, and upright icon artwork.
         let dock_items = self.dock_items(all_windows);
         let (max_pct, slot_size, base_gap, min_gap, divider_extra, pad_x, pad_y) =
             match layout_class {
@@ -761,46 +783,93 @@ impl ShellState {
                 LayoutClass::Portrait => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
                 LayoutClass::Compact => (96u32, 42u32, 6u32, 4u32, 7u32, 8u32, 7u32),
             };
-        let dock_h = slot_size + pad_y * 2;
-        let dock_margin_bottom = 6u32;
+        let dock_edge_margin = 6u32;
         let total_buttons = dock_items.len() + 2; // Launcher + Overview
-        let max_dock_w = ((safe.width * max_pct) / 100).max(slot_size * 2 + pad_x * 2);
-        let fixed_w = (total_buttons as u32)
-            .saturating_mul(slot_size)
-            .saturating_add(divider_extra + pad_x * 2);
         let gap_count = total_buttons.saturating_sub(1) as u32;
-        let slot_gap = if gap_count == 0 || fixed_w >= max_dock_w {
-            min_gap
-        } else {
-            ((max_dock_w - fixed_w) / gap_count).clamp(min_gap, base_gap)
-        };
-        let desired_dock_w = fixed_w.saturating_add(gap_count.saturating_mul(slot_gap));
-        let dock_w = desired_dock_w
-            .min(max_dock_w)
-            .min(safe.width)
-            .max(slot_size * 2 + pad_x * 2);
-        let dock_x = safe.x + (safe.width.saturating_sub(dock_w) as i32) / 2;
-        let dock_y = safe
-            .bottom()
-            .saturating_sub((dock_h + dock_margin_bottom) as i32);
-        let dock = Rect::new(dock_x, dock_y, dock_w, dock_h);
-
-        let inner_y = dock.y + ((dock.height.saturating_sub(slot_size)) as i32) / 2;
-        let mut cursor_x = dock.x + pad_x as i32;
-        let step = (slot_size + slot_gap) as i32;
-        let dock_launcher_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
-        cursor_x += step;
-        let dock_overview_btn = Rect::new(cursor_x, inner_y, slot_size, slot_size);
-        cursor_x += step + divider_extra as i32;
-
-        let mut dock_slots = Vec::new();
-        for item in dock_items {
-            if cursor_x + slot_size as i32 > dock.right() - pad_x as i32 + 2 {
-                break;
+        let (dock, dock_launcher_btn, dock_overview_btn, dock_slots) = match self.dock_position {
+            dl_core::DockPosition::Bottom => {
+                let dock_h = slot_size + pad_y * 2;
+                let max_dock_w = ((safe.width * max_pct) / 100).max(slot_size * 2 + pad_x * 2);
+                let fixed_w = (total_buttons as u32)
+                    .saturating_mul(slot_size)
+                    .saturating_add(divider_extra + pad_x * 2);
+                let slot_gap = if gap_count == 0 || fixed_w >= max_dock_w {
+                    min_gap
+                } else {
+                    ((max_dock_w - fixed_w) / gap_count).clamp(min_gap, base_gap)
+                };
+                let desired_dock_w = fixed_w.saturating_add(gap_count.saturating_mul(slot_gap));
+                let dock_w = desired_dock_w
+                    .min(max_dock_w)
+                    .min(safe.width)
+                    .max(slot_size * 2 + pad_x * 2);
+                let dock_x = safe.x + (safe.width.saturating_sub(dock_w) as i32) / 2;
+                let dock_y = safe
+                    .bottom()
+                    .saturating_sub((dock_h + dock_edge_margin) as i32);
+                let dock = Rect::new(dock_x, dock_y, dock_w, dock_h);
+                let inner_y = dock.y + ((dock.height.saturating_sub(slot_size)) as i32) / 2;
+                let mut cx = dock.x + pad_x as i32;
+                let step = (slot_size + slot_gap) as i32;
+                let launcher = Rect::new(cx, inner_y, slot_size, slot_size);
+                cx += step;
+                let overview = Rect::new(cx, inner_y, slot_size, slot_size);
+                cx += step + divider_extra as i32;
+                let mut slots = Vec::new();
+                for item in dock_items {
+                    if cx + slot_size as i32 > dock.right() - pad_x as i32 + 2 {
+                        break;
+                    }
+                    slots.push((Rect::new(cx, inner_y, slot_size, slot_size), item));
+                    cx += step;
+                }
+                (dock, launcher, overview, slots)
             }
-            dock_slots.push((Rect::new(cursor_x, inner_y, slot_size, slot_size), item));
-            cursor_x += step;
-        }
+            dl_core::DockPosition::Left | dl_core::DockPosition::Right => {
+                let dock_w = slot_size + pad_y * 2;
+                let avail_h = safe.height.saturating_sub(self.top_bar_height());
+                let max_dock_h = ((avail_h * max_pct) / 100).max(slot_size * 2 + pad_x * 2);
+                let fixed_h = (total_buttons as u32)
+                    .saturating_mul(slot_size)
+                    .saturating_add(divider_extra + pad_x * 2);
+                let slot_gap = if gap_count == 0 || fixed_h >= max_dock_h {
+                    min_gap
+                } else {
+                    ((max_dock_h - fixed_h) / gap_count).clamp(min_gap, base_gap)
+                };
+                let desired_dock_h = fixed_h.saturating_add(gap_count.saturating_mul(slot_gap));
+                let dock_h = desired_dock_h
+                    .min(max_dock_h)
+                    .min(avail_h)
+                    .max(slot_size * 2 + pad_x * 2);
+                let dock_x = if self.dock_position == dl_core::DockPosition::Left {
+                    safe.x + dock_edge_margin as i32
+                } else {
+                    safe.right()
+                        .saturating_sub((dock_w + dock_edge_margin) as i32)
+                };
+                let dock_y = safe.y
+                    + self.top_bar_height() as i32
+                    + (avail_h.saturating_sub(dock_h) as i32) / 2;
+                let dock = Rect::new(dock_x, dock_y, dock_w, dock_h);
+                let inner_x = dock.x + ((dock.width.saturating_sub(slot_size)) as i32) / 2;
+                let mut cy = dock.y + pad_x as i32;
+                let step = (slot_size + slot_gap) as i32;
+                let launcher = Rect::new(inner_x, cy, slot_size, slot_size);
+                cy += step;
+                let overview = Rect::new(inner_x, cy, slot_size, slot_size);
+                cy += step + divider_extra as i32;
+                let mut slots = Vec::new();
+                for item in dock_items {
+                    if cy + slot_size as i32 > dock.bottom() - pad_x as i32 + 2 {
+                        break;
+                    }
+                    slots.push((Rect::new(inner_x, cy, slot_size, slot_size), item));
+                    cy += step;
+                }
+                (dock, launcher, overview, slots)
+            }
+        };
 
         let work = inputs.work_area();
         let mut desktop_icons = Vec::new();

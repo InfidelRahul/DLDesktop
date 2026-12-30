@@ -127,6 +127,7 @@ pub(crate) struct HorizonBlurPipeline {
     u_sharp_uv: c_int,
     u_blur_mix: c_int,
     u_top_hl: c_int,
+    u_lighting: c_int,
 }
 
 impl HorizonBlurPipeline {
@@ -197,6 +198,7 @@ impl HorizonBlurPipeline {
             u_sharp_uv: gl.GetUniformLocation(prog, c"u_sharp_uv".as_ptr() as *const c_char),
             u_blur_mix: gl.GetUniformLocation(prog, c"u_blur_mix".as_ptr() as *const c_char),
             u_top_hl: gl.GetUniformLocation(prog, c"u_top_hl".as_ptr() as *const c_char),
+            u_lighting: gl.GetUniformLocation(prog, c"u_lighting".as_ptr() as *const c_char),
         })
     }
 
@@ -370,6 +372,14 @@ impl HorizonBlurPipeline {
         gl.Uniform1f(self.u_radius, radius);
         gl.Uniform1f(self.u_blur_mix, blur_mix.clamp(0.0, 1.0));
         gl.Uniform1f(self.u_top_hl, top_hl);
+        let l = dl_graphics::HlgLighting::default();
+        gl.Uniform4f(
+            self.u_lighting,
+            l.permanent_edge_alpha,
+            l.environmental_reflection,
+            l.interaction_highlight,
+            l.corner_refraction,
+        );
         gl.Uniform1i(self.u_swizzle, 3);
         gl.ActiveTexture(gles_ffi::TEXTURE0);
         gl.BindTexture(gles_ffi::TEXTURE_2D, blur_tex);

@@ -68,6 +68,8 @@ pub enum HostCommand {
     SetUiStyle(UiStyle),
     SetBlurEnabled(bool),
     SetGlassOpacity(u8),
+    SetGlassBlur(u8),
+    SetDockPosition(dl_core::DockPosition),
     SetWallpaperVariant(u8),
     SetReducedMotion(bool),
     SetHighContrast(bool),

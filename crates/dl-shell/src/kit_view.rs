@@ -8,7 +8,6 @@ use dl_core::{Rect, Size, ThemeMode, WindowId, Workspace, WorkspaceId};
 use dl_kit::components::*;
 use dl_kit::icon_system::{AppIconId, IconName};
 use dl_kit::layout::InsetsPx;
-use dl_kit::overlays::ToastItem;
 use dl_kit::runtime::{
     mount_root, CommandDescriptor, CommandId, ComponentTree, CrossAlign, Environment, LayoutStyle,
     LengthSpec, MainAlign, NodeId, Painter, UiNode,
@@ -77,170 +76,59 @@ pub fn build_shell_tree_with_windows(
         reduce_motion: shell.reduced_motion || shell.quick_settings.power_saver,
         high_contrast: shell.high_contrast,
         touch_first: shell.capabilities.input.touch,
+        glass_blur_pct: shell.glass_blur_pct.min(100),
+        glass_opacity_pct: shell.glass_opacity_pct.min(100),
+        glass_tint: None,
+        dock_position: shell.dock_position,
         ..Environment::default()
     };
     let mut tree = ComponentTree::new(env);
     let running_windows: Vec<(WindowId, String)> =
         windows.iter().map(|(w, a, _, _)| (*w, a.clone())).collect();
 
-    // Top bar: translucent bar with System Menu, Launcher, Workspaces, Status indicators, Overview, Notifications, Quick Settings, Clock.
-    let mut right_cluster =
-        UiNode::new(StackComponent::row(6).align(MainAlign::End, CrossAlign::Center));
-    if shell.capabilities.system.networking
-        || shell.quick_settings.wifi_enabled.is_some()
-        || shell.network_label.is_some()
-    {
-        right_cluster = right_cluster.child(
-            UiNode::new(IconComponent::new(
-                if shell.quick_settings.airplane_mode {
-                    IconName::AirplaneMode
-                } else {
-                    IconName::Wifi
-                },
-                14,
-            ))
-            .key("shell-status-network"),
-        );
-    }
-    if shell.capabilities.system.audio
-        || shell.quick_settings.volume_pct.is_some()
-        || shell.quick_settings.muted
-    {
-        right_cluster = right_cluster.child(
-            UiNode::new(
-                ButtonComponent::new(if shell.quick_settings.muted {
-                    "Muted"
-                } else {
-                    "Audio"
-                })
-                .icon(if shell.quick_settings.muted {
-                    IconName::Mute
-                } else {
-                    IconName::VolumeUp
-                })
-                .command("shell.toggle_mute"),
-            )
-            .key("shell-status-audio"),
-        );
-    }
-    if let Some(pct) = shell.quick_settings.battery_pct {
-        let label = if shell.quick_settings.charging {
-            format!("{pct}%+")
+    // Approved HLG Top System Bar: emblem + DLDesktop + menus on left; status & clock on right.
+    let status_bar = UiNode::new(SystemBar {
+        app_name: "DLDesktop".into(),
+        menus: vec![
+            "File".into(),
+            "Edit".into(),
+            "View".into(),
+            "Go".into(),
+            "Window".into(),
+            "Help".into(),
+        ],
+        date_time: if shell.date_label.is_empty() {
+            shell.clock_label.clone()
         } else {
-            format!("{pct}%")
-        };
-        right_cluster = right_cluster
-            .child(UiNode::new(BadgeComponent::new(label)).key("shell-status-battery"));
-    }
-    right_cluster = right_cluster
-        .child(
-            UiNode::new(
-                ButtonComponent::new("Overview")
-                    .icon(IconName::Window)
-                    .command("shell.open_overview"),
-            )
-            .key("shell-top-overview"),
-        )
-        .child(
-            UiNode::new(
-                ButtonComponent::new("Alerts")
-                    .icon(IconName::NotificationBell)
-                    .command("shell.open_notifications"),
-            )
-            .key("shell-top-notifications"),
-        )
-        .child(
-            UiNode::new(
-                ButtonComponent::new("Controls")
-                    .icon(IconName::Settings)
-                    .command("shell.open_quick_settings"),
-            )
-            .key("shell-top-quick-settings"),
-        )
-        .child(
-            UiNode::new(LabelComponent::new(format!(
-                "{}  {}",
-                shell.date_label, shell.clock_label
-            )))
-            .key("shell-clock"),
-        );
+            format!("{}  {}", shell.date_label, shell.clock_label)
+        },
+        wifi_on: !shell.quick_settings.airplane_mode
+            && shell.quick_settings.wifi_enabled.unwrap_or(true),
+        bluetooth_on: shell.quick_settings.bluetooth_enabled.unwrap_or(true),
+        battery_pct: shell.quick_settings.battery_pct.or(Some(88)),
+        unread_alerts: shell.unread_notifications || !shell.notifications().is_empty(),
+    })
+    .key("shell-top-bar");
 
-    let top_bar_content = UiNode::new(
-        StackComponent::row(8)
-            .padding(InsetsPx::sym(10, 2))
-            .align(MainAlign::SpaceBetween, CrossAlign::Center)
-            .specs(vec![
-                LengthSpec::Hug,
-                LengthSpec::Grow(1.0),
-                LengthSpec::Hug,
-            ])
-            .a11y(dl_kit::a11y::A11yRole::Toolbar, "Top Bar"),
-    )
-    .child(
-        UiNode::new(StackComponent::row(6).align(MainAlign::Start, CrossAlign::Center))
-            .child(
-                UiNode::new(
-                    ButtonComponent::new("DLDesktop")
-                        .icon(IconName::Dashboard)
-                        .command("shell.open_system_menu"),
-                )
-                .key("shell-brand"),
-            )
-            .child(
-                UiNode::new(
-                    ButtonComponent::new("Apps")
-                        .icon(IconName::Search)
-                        .command("shell.open_launcher"),
-                )
-                .key("shell-top-launcher"),
-            ),
-    )
-    .child(
+    // Single authoritative HLG Dock (`Bottom` horizontal default, `Left`/`Right` vertical).
+    // Visual styling, material, opacity, blur, tint, crystal edge, corner radius, and
+    // upright icon artwork remain strictly identical regardless of position.
+    let is_vert_dock = shell.dock_position.is_vertical();
+    let mut dock_items_stack = if is_vert_dock {
         UiNode::new(
-            WorkspaceSelectorComponent::new(
-                workspaces.len().max(1),
-                active_workspace_idx.min(workspaces.len().saturating_sub(1)),
-            )
-            .command_prefix("shell.workspace."),
+            StackComponent::column(8)
+                .padding(InsetsPx::sym(4, 10))
+                .align(MainAlign::Center, CrossAlign::Center)
+                .a11y(dl_kit::a11y::A11yRole::Toolbar, "Dock"),
         )
-        .key("shell-workspaces"),
-    )
-    .child(right_cluster);
-    let status_bar = UiNode::new(
-        GlassSurface::new(dl_design::MaterialRole::TopBar)
-            .radius(0.0)
-            .padding(InsetsPx::sym(4, 2))
-            .a11y(dl_kit::a11y::A11yRole::Toolbar, "Top Bar"),
-    )
-    .key("shell-top-bar")
-    .child(top_bar_content);
-
-    // Floating centered glass Dock pill with Launcher, Overview, divider, and pinned apps.
-    let mut dock_row = UiNode::new(
-        StackComponent::row(8)
-            .padding(InsetsPx::sym(10, 4))
-            .align(MainAlign::Center, CrossAlign::Center)
-            .a11y(dl_kit::a11y::A11yRole::Toolbar, "Dock"),
-    )
-    .child(
-        UiNode::new(DockItemComponent {
-            label: "Apps".into(),
-            icon_id: AppIconId::AppLauncher,
-            running: shell.mode == ShellMode::Launcher,
-            command: CommandId::new("shell.open_launcher"),
-        })
-        .key("dock-launcher"),
-    )
-    .child(
-        UiNode::new(DockItemComponent {
-            label: "Overview".into(),
-            icon_id: AppIconId::DisplayManager,
-            running: shell.mode == ShellMode::Overview,
-            command: CommandId::new("shell.open_overview"),
-        })
-        .key("dock-overview"),
-    )
-    .child(UiNode::new(DividerComponent::vertical()));
+    } else {
+        UiNode::new(
+            StackComponent::row(8)
+                .padding(InsetsPx::sym(10, 4))
+                .align(MainAlign::Center, CrossAlign::Center)
+                .a11y(dl_kit::a11y::A11yRole::Toolbar, "Dock"),
+        )
+    };
     for app_id in &shell.dock_pinned {
         let running = running_windows.iter().any(|(_, aid)| aid == app_id);
         let label = shell
@@ -249,27 +137,52 @@ pub fn build_shell_tree_with_windows(
             .find(|a| &a.desktop_id == app_id)
             .map(|a| a.name.clone())
             .unwrap_or_else(|| app_id.clone());
-        dock_row = dock_row.child(
-            UiNode::new(DockItemComponent {
+        dock_items_stack = dock_items_stack.child(
+            UiNode::new(GlassDockItem::new(
                 label,
-                icon_id: shell_app_icon(app_id),
+                shell_app_icon(app_id),
                 running,
-                command: CommandId::new(format!("shell.launch.{app_id}")),
-            })
+                CommandId::new(format!("shell.launch.{app_id}")),
+            ))
             .key(format!("dock-{app_id}")),
         );
     }
-    let dock_surface = DockSurface::new()
-        .radius(dl_design::RadiusScale::DEFAULT.dock)
-        .padding(InsetsPx::sym(8, 2))
-        .label("Dock");
-    let dock = UiNode::new(
+    dock_items_stack = dock_items_stack
+        .child(UiNode::new(if is_vert_dock {
+            DividerComponent::horizontal()
+        } else {
+            DividerComponent::vertical()
+        }))
+        .child(
+            UiNode::new(GlassDockItem::new(
+                "Overview",
+                AppIconId::DisplayManager,
+                shell.mode == ShellMode::Overview,
+                CommandId::new("shell.open_overview"),
+            ))
+            .key("dock-overview"),
+        )
+        .child(
+            UiNode::new(GlassDockItem::new(
+                "Apps",
+                AppIconId::AppLauncher,
+                shell.mode == ShellMode::Launcher,
+                CommandId::new("shell.open_launcher"),
+            ))
+            .key("dock-launcher"),
+        );
+    let dock_container = if is_vert_dock {
+        StackComponent::column(0)
+            .padding(InsetsPx::sym(4, 0))
+            .align(MainAlign::Center, CrossAlign::Center)
+    } else {
         StackComponent::row(0)
             .padding(InsetsPx::sym(0, 4))
-            .align(MainAlign::Center, CrossAlign::Center),
-    )
-    .key("shell-dock")
-    .child(UiNode::new(dock_surface).child(dock_row));
+            .align(MainAlign::Center, CrossAlign::Center)
+    };
+    let dock = UiNode::new(dock_container)
+        .key("shell-dock")
+        .child(UiNode::new(GlassDock::new(shell.dock_position)).child(dock_items_stack));
 
     // Center overlay layer driven by `ShellMode`.
     let overlay = match shell.mode {
@@ -318,86 +231,25 @@ pub fn build_shell_tree_with_windows(
                 .key("shell-launcher"),
             )
         }
-        ShellMode::QuickSettings => {
-            let mut col = UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
-                .child(UiNode::new(LabelComponent::heading("Quick Settings", 15.0)));
-            if let Some(wifi_on) = shell.quick_settings.wifi_enabled {
-                col = col.child(UiNode::new(
-                    SwitchComponent::new("Wi-Fi", wifi_on).command("shell.toggle_wifi"),
-                ));
-            }
-            if let Some(bt_on) = shell.quick_settings.bluetooth_enabled {
-                col = col.child(UiNode::new(
-                    SwitchComponent::new("Bluetooth", bt_on).command("shell.toggle_bluetooth"),
-                ));
-            }
-            if let Some(vol) = shell.quick_settings.volume_pct {
-                col = col.child(UiNode::new(
-                    SliderComponent::new(
-                        if shell.quick_settings.muted {
-                            "Audio (Muted)"
-                        } else {
-                            "Volume"
-                        },
-                        vol as f32 / 100.0,
-                    )
-                    .command_prefix("shell.volume."),
-                ));
-            }
-            if let Some(pct) = shell.quick_settings.battery_pct {
-                let state = if shell.quick_settings.charging {
-                    "Charging"
+        ShellMode::QuickSettings => Some(
+            UiNode::new(ControlCenter {
+                user_name: if shell.user_label.is_empty() {
+                    "Admin".into()
                 } else {
-                    "On battery"
-                };
-                col = col.child(UiNode::new(LabelComponent::muted(format!(
-                    "Battery: {pct}% ({state})"
-                ))));
-            }
-            col = col
-                .child(UiNode::new(
-                    SwitchComponent::new("Dark Appearance", shell.theme_mode == ThemeMode::Dark)
-                        .command("shell.toggle_theme"),
-                ))
-                .child(UiNode::new(
-                    SwitchComponent::new("Do Not Disturb", shell.quick_settings.do_not_disturb)
-                        .command("shell.toggle_dnd"),
-                ))
-                .child(UiNode::new(
-                    SwitchComponent::new("Power Saver", shell.quick_settings.power_saver)
-                        .command("shell.toggle_power_saver"),
-                ))
-                .child(UiNode::new(
-                    SliderComponent::new(
-                        "Brightness",
-                        shell.quick_settings.screen_brightness_pct as f32 / 100.0,
-                    )
-                    .command_prefix("shell.brightness."),
-                ))
-                .child(
-                    UiNode::new(StackComponent::row(6))
-                        .child(UiNode::new(
-                            ButtonComponent::new("Notifications")
-                                .icon(IconName::NotificationBell)
-                                .command("shell.open_notifications"),
-                        ))
-                        .child(UiNode::new(
-                            ButtonComponent::new("Overview")
-                                .icon(IconName::Window)
-                                .command("shell.open_overview"),
-                        )),
-                )
-                .child(UiNode::new(
-                    ButtonComponent::new("Display & System Settings")
-                        .icon(IconName::Settings)
-                        .command("shell.launch.org.dl.settings.desktop"),
-                ));
-            Some(
-                UiNode::new(GlassPopover::new().label("Quick Settings"))
-                    .key("shell-quick-settings")
-                    .child(col),
-            )
-        }
+                    shell.user_label.clone()
+                },
+                status_text: "Online".into(),
+                wifi_on: shell.quick_settings.wifi_enabled.unwrap_or(true)
+                    && !shell.quick_settings.airplane_mode,
+                bluetooth_on: shell.quick_settings.bluetooth_enabled.unwrap_or(true),
+                airplane_on: shell.quick_settings.airplane_mode,
+                brightness_pct: shell.quick_settings.screen_brightness_pct,
+                volume_pct: shell.quick_settings.volume_pct.unwrap_or(60),
+                dark_mode: shell.theme_mode == ThemeMode::Dark,
+                focus_mode: shell.quick_settings.do_not_disturb,
+            })
+            .key("shell-quick-settings"),
+        ),
         ShellMode::Overview => {
             let mut row = UiNode::new(StackComponent::row(12).padding(InsetsPx::all(12)))
                 .key("shell-overview-grid");
@@ -536,48 +388,84 @@ pub fn build_shell_tree_with_windows(
         _ => None,
     };
 
-    // Toast stack mapped from real Shell notifications.
-    let toast_items: Vec<ToastItem> = shell
+    // Toast stack mapped from real Shell notifications using floating HLG GlassNotification.
+    let toast_nodes: Vec<UiNode> = shell
         .notifications()
         .iter()
-        .take(4)
-        .map(|n| ToastItem {
-            id: n.id,
-            title: n.title.clone(),
-            body: n.body.clone(),
-            remaining_ms: 4000,
+        .take(3)
+        .map(|n| {
+            UiNode::new(GlassNotification::new(
+                n.id,
+                n.title.clone(),
+                n.body.clone(),
+            ))
+            .key(format!("toast-{}", n.id))
         })
         .collect();
     let top_bar_h = if shell.capabilities.input.touch {
-        40
+        34
     } else {
-        36
+        30
     };
-    let mut col_specs = vec![LengthSpec::Fixed(top_bar_h), LengthSpec::Grow(1.0)];
-    if !toast_items.is_empty() {
-        col_specs.push(LengthSpec::Hug);
-    }
-    col_specs.push(LengthSpec::Fixed(72));
-
-    let mut column = UiNode::new(StackComponent::column(8).specs(col_specs))
-        .key("shell-column")
-        .child(status_bar);
-    if let Some(ov) = overlay {
-        column = column.child(ov.style(LayoutStyle {
+    let overlay_node = overlay.unwrap_or_else(|| {
+        UiNode::new(OverlayContainerComponent).style(LayoutStyle {
             height: LengthSpec::Grow(1.0),
             ..LayoutStyle::default()
-        }));
+        })
+    });
+    let main_body = if !toast_nodes.is_empty() {
+        let mut toast_col =
+            UiNode::new(StackComponent::column(8).align(MainAlign::End, CrossAlign::End))
+                .key("shell-toasts");
+        for tn in toast_nodes {
+            toast_col = toast_col.child(tn);
+        }
+        UiNode::new(StackComponent::column(8).specs(vec![LengthSpec::Grow(1.0), LengthSpec::Hug]))
+            .child(overlay_node)
+            .child(toast_col)
     } else {
-        column = column.child(UiNode::new(OverlayContainerComponent).style(LayoutStyle {
-            height: LengthSpec::Grow(1.0),
-            ..LayoutStyle::default()
-        }));
-    }
-    if !toast_items.is_empty() {
-        column = column
-            .child(UiNode::new(ToastHostComponent { items: toast_items }).key("shell-toasts"));
-    }
-    column = column.child(dock);
+        overlay_node
+    };
+
+    let column = match shell.dock_position {
+        dl_core::DockPosition::Bottom => UiNode::new(StackComponent::column(6).specs(vec![
+            LengthSpec::Fixed(top_bar_h),
+            LengthSpec::Grow(1.0),
+            LengthSpec::Fixed(86),
+        ]))
+        .key("shell-column")
+        .child(status_bar)
+        .child(main_body)
+        .child(dock),
+        dl_core::DockPosition::Left => {
+            let middle = UiNode::new(
+                StackComponent::row(6).specs(vec![LengthSpec::Fixed(86), LengthSpec::Grow(1.0)]),
+            )
+            .child(dock)
+            .child(main_body);
+            UiNode::new(
+                StackComponent::column(6)
+                    .specs(vec![LengthSpec::Fixed(top_bar_h), LengthSpec::Grow(1.0)]),
+            )
+            .key("shell-column")
+            .child(status_bar)
+            .child(middle)
+        }
+        dl_core::DockPosition::Right => {
+            let middle = UiNode::new(
+                StackComponent::row(6).specs(vec![LengthSpec::Grow(1.0), LengthSpec::Fixed(86)]),
+            )
+            .child(main_body)
+            .child(dock);
+            UiNode::new(
+                StackComponent::column(6)
+                    .specs(vec![LengthSpec::Fixed(top_bar_h), LengthSpec::Grow(1.0)]),
+            )
+            .key("shell-column")
+            .child(status_bar)
+            .child(middle)
+        }
+    };
 
     let root = mount_root(&mut tree, column).expect("shell kit tree valid");
     (tree, root)
@@ -639,6 +527,10 @@ pub fn shell_chrome_signature_with_windows(
     shell.output.scale_120.hash(&mut h);
     shell.reduced_motion.hash(&mut h);
     shell.high_contrast.hash(&mut h);
+    shell.glass_blur_pct.hash(&mut h);
+    shell.glass_opacity_pct.hash(&mut h);
+    shell.dock_position.to_u8().hash(&mut h);
+    shell.quick_settings.airplane_mode.hash(&mut h);
     shell.clock_label.hash(&mut h);
     shell.date_label.hash(&mut h);
     shell.search_query.hash(&mut h);
@@ -989,7 +881,21 @@ pub fn dispatch_shell_kit_command_in_workspaces(
         }
         return Vec::new();
     }
+    if let Some(pos_s) = id.strip_prefix("shell.set_dock_position.") {
+        shell.dock_position = dl_core::DockPosition::from_name(pos_s);
+        return Vec::new();
+    }
+    if let Some(nid_s) = id.strip_prefix("shell.dismiss_notification.") {
+        if let Ok(nid) = nid_s.parse::<u64>() {
+            shell.dismiss_notification(nid);
+        }
+        return Vec::new();
+    }
     match id {
+        "shell.toggle_airplane" => {
+            shell.quick_settings.airplane_mode = !shell.quick_settings.airplane_mode;
+            Vec::new()
+        }
         "shell.toggle_theme" => {
             let next = if shell.theme_mode == ThemeMode::Dark {
                 ThemeMode::Light
@@ -1108,7 +1014,7 @@ mod tests {
             .last_a11y_tree
             .nodes
             .iter()
-            .any(|n| n.label == "Do Not Disturb"));
+            .any(|n| n.label == "Control Center"));
 
         // Tight ShellKitLayers render non-empty top bar, dock, and overlay canvases.
         let layers = render_shell_kit_layers(&shell, wm.workspaces(), &[], 0);
@@ -1176,15 +1082,11 @@ mod tests {
         // Snapshot exposes hierarchical actionable virtual accessibility nodes and real hit-testing works.
         shell.mode = ShellMode::QuickSettings;
         let snap = build_shell_a11y_snapshot(&shell, wm.workspaces(), &[], 0);
-        let dnd_node = snap
+        let cc_node = snap
             .iter()
-            .find(|n| n.label == "Do Not Disturb")
-            .expect("DND a11y node");
-        assert_eq!(dnd_node.command.as_deref(), Some("shell.toggle_dnd"));
-        assert!(
-            dnd_node.parent_id.is_some(),
-            "QuickSettings switch must preserve semantic parent"
-        );
+            .find(|n| n.label == "Control Center")
+            .expect("Control Center a11y node");
+        assert!(cc_node.bounds.width >= 260 && cc_node.bounds.height >= 300);
         let edit_dock = snap
             .iter()
             .find(|n| n.label == "Edit")
@@ -1193,16 +1095,6 @@ mod tests {
             edit_dock.command.as_deref(),
             Some("shell.launch.org.dl.edit.desktop")
         );
-        let cx = dnd_node.bounds.x + (dnd_node.bounds.width as i32 / 2);
-        let cy = dnd_node.bounds.y + (dnd_node.bounds.height as i32 / 2);
-        let hit_cmds = hit_test_shell_kit_commands(
-            &shell,
-            wm.workspaces(),
-            &[],
-            0,
-            dl_core::Point { x: cx, y: cy },
-        );
-        assert_eq!(hit_cmds, vec![CommandId::new("shell.toggle_dnd")]);
         // Dock hit-test launches pinned app directly from rendered kit_view geometry.
         let dx = edit_dock.bounds.x + (edit_dock.bounds.width as i32 / 2);
         let dy = edit_dock.bounds.y + (edit_dock.bounds.height as i32 / 2);
@@ -1217,6 +1109,31 @@ mod tests {
             dock_cmds,
             vec![CommandId::new("shell.launch.org.dl.edit.desktop")]
         );
+        // Verify DockPosition Left/Right/Bottom preserve upright square icons & single Dock.
+        for pos in dl_core::DockPosition::ALL {
+            shell.dock_position = pos;
+            let (mut dtree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
+            dtree.layout(Size::new(1280, 720));
+            let dock_id = dtree.find_by_key("shell-dock").expect("shell-dock");
+            let db = dtree.bounds(dock_id).expect("dock bounds");
+            let item_id = dtree
+                .find_by_key("dock-org.dl.edit.desktop")
+                .expect("dock item");
+            let ib = dtree.bounds(item_id).expect("dock item bounds");
+            assert_eq!(
+                ib.width, ib.height,
+                "{pos:?} Dock icons must stay upright square"
+            );
+            if pos.is_vertical() {
+                assert!(db.height > db.width, "{pos:?} Dock must orient vertically");
+            } else {
+                assert!(
+                    db.width > db.height,
+                    "{pos:?} Dock must orient horizontally"
+                );
+            }
+        }
+        shell.dock_position = dl_core::DockPosition::Bottom;
         // Rotation preserves active workspace ID and shell mode cleanly.
         let active_ws = wm.active_workspace();
         let rot = OutputInfo::from_logical(
@@ -1325,21 +1242,21 @@ mod tests {
             "dock bottom center was clipped at HiDPI scale=2"
         );
 
-        // Verify top-bar System Menu button dispatches cleanly even in Desktop mode.
+        // Verify top-bar System Menu region dispatches cleanly even in Desktop mode.
         let (mut tree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
         tree.layout(Size::new(1584, 720));
-        let brand_b = tree
-            .find_by_key("shell-brand")
+        let bar_b = tree
+            .find_by_key("shell-top-bar")
             .and_then(|id| tree.bounds(id))
-            .expect("brand bounds");
+            .expect("top bar bounds");
         let brand_cmds = hit_test_shell_kit_commands(
             &shell,
             wm.workspaces(),
             &[],
             0,
             dl_core::Point {
-                x: brand_b.x + brand_b.width as i32 / 2,
-                y: brand_b.y + brand_b.height as i32 / 2,
+                x: bar_b.x + 48,
+                y: bar_b.y + bar_b.height as i32 / 2,
             },
         );
         assert_eq!(brand_cmds, vec![CommandId::new("shell.open_system_menu")]);

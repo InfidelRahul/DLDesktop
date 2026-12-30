@@ -554,14 +554,14 @@ mod tests {
             let scene =
                 SceneBuilder::build(&shell, wm.workspaces(), &[], wm.active_workspace(), &[]);
             assert!(
-                scene.iter().any(|c| matches!(
+                !scene.iter().any(|c| matches!(
                     c,
                     SceneCommand::GlassBackdrop {
                         surface: GlassSurface::Dock,
                         ..
                     }
                 )),
-                "{lw}x{lh} missing dock glass backdrop"
+                "{lw}x{lh} legacy scene must NOT emit a duplicate Dock backdrop"
             );
             assert!(
                 scene.iter().any(|c| matches!(

@@ -339,7 +339,9 @@ fn read_appearance_config() -> Message {
     let mut dock_auto_hide = false;
     let mut blur_enabled = true;
     let mut accent: u8 = 0;
-    let mut glass_opacity_pct: u8 = 30;
+    let mut glass_opacity_pct: u8 = 20;
+    let mut glass_blur_pct: u8 = 30;
+    let mut dock_position: u8 = 0;
     let mut wallpaper_id: u8 = 0;
     let mut resolution_preset: u8 = 0;
     let mut scale_override: u8 = 0;
@@ -382,8 +384,20 @@ fn read_appearance_config() -> Message {
                     "blur_enabled" => blur_enabled = !val.eq_ignore_ascii_case("false"),
                     "glass_opacity_pct" => {
                         if let Ok(v) = val.parse::<u8>() {
-                            glass_opacity_pct = v.clamp(10, 100);
+                            glass_opacity_pct = v.min(100);
                         }
+                    }
+                    "glass_blur_pct" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            glass_blur_pct = v.min(100);
+                        }
+                    }
+                    "dock_position" => {
+                        dock_position = match val.to_ascii_lowercase().as_str() {
+                            "left" => 1,
+                            "right" => 2,
+                            _ => 0,
+                        };
                     }
                     "wallpaper_id" => {
                         if let Ok(v) = val.parse::<u8>() {
@@ -429,6 +443,8 @@ fn read_appearance_config() -> Message {
         blur_enabled,
         accent,
         glass_opacity_pct,
+        glass_blur_pct,
+        dock_position,
         wallpaper_id,
         resolution_preset,
         scale_override,

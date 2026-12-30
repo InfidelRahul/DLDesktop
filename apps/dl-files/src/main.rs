@@ -1200,57 +1200,61 @@ impl dl_kit::sdk::app::Application for FilesRuntimeApp {
                     app.reload();
                 }
             }));
-            let _ =
-                mount_root(
-                    &mut win.tree,
-                    UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
-                        .key("files-root")
-                        .child(UiNode::new(tab_bar).key("tabs"))
-                        .child(UiNode::new(toolbar).key("toolbar"))
-                        .child(
-                            UiNode::new(StackComponent::row(8))
-                                .child(UiNode::new(breadcrumb).key("breadcrumb").style(
-                                    LayoutStyle {
-                                        width: LengthSpec::Grow(1.0),
-                                        ..LayoutStyle::default()
-                                    },
-                                ))
-                                .child(UiNode::new(search).key("search").style(LayoutStyle {
-                                    width: LengthSpec::Fixed(200),
-                                    ..LayoutStyle::default()
-                                })),
-                        )
-                        .child(
-                            UiNode::new(StackComponent::row(8))
-                                .style(LayoutStyle {
-                                    height: LengthSpec::Grow(1.0),
-                                    ..LayoutStyle::default()
-                                })
-                                .child(UiNode::new(list).key("file_list").style(LayoutStyle {
-                                    width: LengthSpec::Grow(1.0),
-                                    height: LengthSpec::Grow(1.0),
-                                    ..LayoutStyle::default()
-                                }))
-                                .child(
-                                    UiNode::new(ListViewComponent::new(Vec::new(), 38))
-                                        .key("secondary_list")
-                                        .visible(false)
-                                        .style(LayoutStyle {
+            let _ = mount_root(
+                &mut win.tree,
+                UiNode::new(GlassWindow::new("Home").icon(IconName::Home))
+                    .key("files-root")
+                    .child(
+                        UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
+                            .child(UiNode::new(tab_bar).key("tabs"))
+                            .child(UiNode::new(toolbar).key("toolbar"))
+                            .child(
+                                UiNode::new(StackComponent::row(8))
+                                    .child(UiNode::new(breadcrumb).key("breadcrumb").style(
+                                        LayoutStyle {
                                             width: LengthSpec::Grow(1.0),
-                                            height: LengthSpec::Grow(1.0),
                                             ..LayoutStyle::default()
-                                        }),
-                                ),
-                        )
-                        .child(
-                            UiNode::new(GlassCard::new())
-                                .key("preview_card")
-                                .visible(false)
-                                .child(UiNode::new(LabelComponent::muted("")).key("preview_label")),
-                        )
-                        .child(UiNode::new(DividerComponent::horizontal()))
-                        .child(UiNode::new(LabelComponent::muted("Ready")).key("status")),
-                );
+                                        },
+                                    ))
+                                    .child(UiNode::new(search).key("search").style(LayoutStyle {
+                                        width: LengthSpec::Fixed(220),
+                                        ..LayoutStyle::default()
+                                    })),
+                            )
+                            .child(
+                                UiNode::new(StackComponent::row(8))
+                                    .style(LayoutStyle {
+                                        height: LengthSpec::Grow(1.0),
+                                        ..LayoutStyle::default()
+                                    })
+                                    .child(UiNode::new(list).key("file_list").style(LayoutStyle {
+                                        width: LengthSpec::Grow(1.0),
+                                        height: LengthSpec::Grow(1.0),
+                                        ..LayoutStyle::default()
+                                    }))
+                                    .child(
+                                        UiNode::new(ListViewComponent::new(Vec::new(), 38))
+                                            .key("secondary_list")
+                                            .visible(false)
+                                            .style(LayoutStyle {
+                                                width: LengthSpec::Grow(1.0),
+                                                height: LengthSpec::Grow(1.0),
+                                                ..LayoutStyle::default()
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                UiNode::new(GlassCard::new())
+                                    .key("preview_card")
+                                    .visible(false)
+                                    .child(
+                                        UiNode::new(LabelComponent::muted("")).key("preview_label"),
+                                    ),
+                            )
+                            .child(UiNode::new(DividerComponent::horizontal()))
+                            .child(UiNode::new(LabelComponent::muted("Ready")).key("status")),
+                    ),
+            );
             self.tabs_node = win.tree.find_by_key("tabs");
             self.breadcrumb_node = win.tree.find_by_key("breadcrumb");
             self.list_node = win.tree.find_by_key("file_list");
