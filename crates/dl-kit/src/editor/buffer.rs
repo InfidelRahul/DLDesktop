@@ -467,18 +467,44 @@ impl PieceTableBuffer {
     /// Unicode-safe search returning exact byte ranges in the **original** UTF-8
     /// document (never indexes the original buffer with lowercased byte offsets!).
     pub fn find_all(&self, needle: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
+        self.find_all_opts(needle, case_sensitive, false)
+    }
+
+    /// Unicode-safe search with optional `whole_word` boundary matching.
+    pub fn find_all_opts(
+        &self,
+        needle: &str,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> Vec<(usize, usize)> {
         if needle.is_empty() {
             return Vec::new();
         }
         let full = self.to_string_raw();
         let mut hits = Vec::new();
+        let check_word = |s: usize, e: usize| -> bool {
+            if !whole_word {
+                return true;
+            }
+            let before_ok = full[..s]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_word_char(c));
+            let after_ok = full[e..].chars().next().is_none_or(|c| !is_word_char(c));
+            before_ok && after_ok
+        };
         if case_sensitive {
             let mut off = 0usize;
             while let Some(idx) = full[off..].find(needle) {
                 let start = off + idx;
                 let end = start + needle.len();
-                hits.push((start, end));
+                if check_word(start, end) {
+                    hits.push((start, end));
+                }
                 off = end.max(start + 1);
+                while off < full.len() && !full.is_char_boundary(off) {
+                    off += 1;
+                }
             }
             return hits;
         }
@@ -512,7 +538,10 @@ impl PieceTableBuffer {
             if f_end > 0 && f_end <= folded_ends.len() {
                 let orig_s = folded_starts[f_start];
                 let orig_e = folded_ends[f_end - 1];
-                if orig_e > orig_s && full.is_char_boundary(orig_s) && full.is_char_boundary(orig_e)
+                if orig_e > orig_s
+                    && full.is_char_boundary(orig_s)
+                    && full.is_char_boundary(orig_e)
+                    && check_word(orig_s, orig_e)
                 {
                     hits.push((orig_s, orig_e));
                 }
@@ -526,7 +555,17 @@ impl PieceTableBuffer {
     }
 
     pub fn replace_all(&mut self, needle: &str, replacement: &str, case_sensitive: bool) -> usize {
-        let hits = self.find_all(needle, case_sensitive);
+        self.replace_all_opts(needle, replacement, case_sensitive, false)
+    }
+
+    pub fn replace_all_opts(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> usize {
+        let hits = self.find_all_opts(needle, case_sensitive, whole_word);
         if hits.is_empty() {
             return 0;
         }
@@ -566,7 +605,17 @@ impl PieceTableBuffer {
         from_byte: usize,
         case_sensitive: bool,
     ) -> Option<((usize, usize), usize, usize)> {
-        let hits = self.find_all(needle, case_sensitive);
+        self.find_next_opts(needle, from_byte, case_sensitive, false)
+    }
+
+    pub fn find_next_opts(
+        &self,
+        needle: &str,
+        from_byte: usize,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> Option<((usize, usize), usize, usize)> {
+        let hits = self.find_all_opts(needle, case_sensitive, whole_word);
         if hits.is_empty() {
             return None;
         }
@@ -582,7 +631,17 @@ impl PieceTableBuffer {
         from_byte: usize,
         case_sensitive: bool,
     ) -> Option<((usize, usize), usize, usize)> {
-        let hits = self.find_all(needle, case_sensitive);
+        self.find_prev_opts(needle, from_byte, case_sensitive, false)
+    }
+
+    pub fn find_prev_opts(
+        &self,
+        needle: &str,
+        from_byte: usize,
+        case_sensitive: bool,
+        whole_word: bool,
+    ) -> Option<((usize, usize), usize, usize)> {
+        let hits = self.find_all_opts(needle, case_sensitive, whole_word);
         if hits.is_empty() {
             return None;
         }
@@ -1049,5 +1108,12 @@ mod tests {
         let long_tok = "abcdefghijklmnopqrstuvwxyz";
         let wrapped = wrap_line(long_tok, 10);
         assert_eq!(wrapped, vec!["abcdefghij", "klmnopqrst", "uvwxyz"]);
+
+        let mut wb = PieceTableBuffer::new("foo foobar bar_foo Foo");
+        assert_eq!(wb.find_all_opts("foo", false, false).len(), 4);
+        assert_eq!(wb.find_all_opts("foo", false, true).len(), 2);
+        assert_eq!(wb.find_all_opts("foo", true, true).len(), 1);
+        assert_eq!(wb.replace_all_opts("foo", "baz", false, true), 2);
+        assert_eq!(wb.to_string_raw(), "baz foobar bar_foo baz");
     }
 }

@@ -49,6 +49,7 @@ pub fn save_file_atomic(path: &Path, bytes: &[u8]) -> Result<Option<SystemTime>,
         std::process::id(),
         seq
     ));
+    let existing_perms = fs::metadata(path).ok().map(|m| m.permissions());
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -58,6 +59,9 @@ pub fn save_file_atomic(path: &Path, bytes: &[u8]) -> Result<Option<SystemTime>,
         drop(f);
         let _ = fs::remove_file(&tmp);
         return Err(format!("write/sync temp: {e}"));
+    }
+    if let Some(perms) = existing_perms {
+        let _ = f.set_permissions(perms);
     }
     drop(f);
     if let Err(e) = fs::rename(&tmp, path) {
@@ -306,6 +310,16 @@ mod tests {
         let mtime = save_file_atomic(&file, b"hello").unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"hello");
         assert!(!file_modified_externally(&file, mtime));
+
+        // Verify atomic save preserves executable/restrictive permissions.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+            let _ = save_file_atomic(&file, b"hello2").unwrap();
+            let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o640);
+        }
 
         let rec_dir = dir.join("recovery");
         let snap = write_recovery_snapshot_with_path(
