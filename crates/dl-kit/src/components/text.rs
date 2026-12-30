@@ -266,6 +266,10 @@ impl TextFieldComponent {
         s
     }
 
+    pub fn set_text(&mut self, text: &str) {
+        self.buffer = TextBuffer::new(text, false);
+    }
+
     pub fn displayed(&self) -> String {
         let raw = self.buffer.display_with_preedit();
         if self.masked {

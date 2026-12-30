@@ -1280,10 +1280,10 @@ impl dl_kit::sdk::app::Application for FilesRuntimeApp {
                 let selected = self.shared.borrow().selected.clone();
                 let Some(path) = selected else { return false };
                 if path.is_file() && is_text_editable(&path) {
-                    let res = ctx
-                        .services
-                        .app_launcher
-                        .launch_app("dl-edit", &[path.to_string_lossy().into_owned()]);
+                    let res = ctx.services.app_launcher.launch_app(
+                        "org.dl.edit.desktop",
+                        &[path.to_string_lossy().into_owned()],
+                    );
                     self.shared.borrow_mut().status = match res {
                         Ok(()) => format!(
                             "Opened {} in DL-Edit",

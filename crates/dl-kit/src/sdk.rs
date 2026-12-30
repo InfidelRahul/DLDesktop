@@ -86,11 +86,11 @@ pub mod theme {
     };
 }
 
-/// Unified pointer, touch, keyboard, and focus event APIs.
+/// Unified pointer, touch, keyboard, drag, and focus event APIs.
 pub mod events {
     pub use crate::runtime::{
-        keycode, EventContext, EventOutcome, EventPhase, FocusPolicy, ImeEvent, Modifiers,
-        PointerButton, PointerKind, UiEvent,
+        keycode, DragEvent, EventContext, EventOutcome, EventPhase, FocusPolicy, ImeEvent,
+        Modifiers, PointerButton, PointerKind, UiEvent,
     };
 }
 

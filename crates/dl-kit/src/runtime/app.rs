@@ -313,12 +313,18 @@ impl<A: Application> AppRuntime<A> {
         } = &event
         {
             if let Some(cmd) = self.ctx.commands.match_shortcut(*keycode, *modifiers) {
-                if self
+                match self
                     .ctx
                     .execute_command(Some(window_id), &cmd, &CommandArg::None)
-                    == CommandDispatchResult::Executed
                 {
-                    return;
+                    CommandDispatchResult::Executed | CommandDispatchResult::Disabled => {
+                        return;
+                    }
+                    CommandDispatchResult::NotFound => {
+                        if self.app.on_command(&mut self.ctx, window_id, &cmd) {
+                            return;
+                        }
+                    }
                 }
             }
         }

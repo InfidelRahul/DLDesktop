@@ -38,14 +38,46 @@ pub enum TextEncoding {
     Utf8,
     Utf8Bom,
     Latin1,
+    Utf16Le,
+    Utf16Be,
 }
 
 impl TextEncoding {
+    pub const ALL: [Self; 5] = [
+        Self::Utf8,
+        Self::Utf8Bom,
+        Self::Latin1,
+        Self::Utf16Le,
+        Self::Utf16Be,
+    ];
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Utf8 => "UTF-8",
             Self::Utf8Bom => "UTF-8 BOM",
             Self::Latin1 => "ISO-8859-1",
+            Self::Utf16Le => "UTF-16 LE",
+            Self::Utf16Be => "UTF-16 BE",
+        }
+    }
+
+    pub fn from_label(label: &str) -> Self {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "utf-8 bom" | "utf8-bom" | "utf8bom" => Self::Utf8Bom,
+            "iso-8859-1" | "latin-1" | "latin1" => Self::Latin1,
+            "utf-16 le" | "utf-16le" | "utf16le" => Self::Utf16Le,
+            "utf-16 be" | "utf-16be" | "utf16be" => Self::Utf16Be,
+            _ => Self::Utf8,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Utf8 => Self::Utf8Bom,
+            Self::Utf8Bom => Self::Latin1,
+            Self::Latin1 => Self::Utf16Le,
+            Self::Utf16Le => Self::Utf16Be,
+            Self::Utf16Be => Self::Utf8,
         }
     }
 
@@ -56,6 +88,32 @@ impl TextEncoding {
         if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
             if let Ok(s) = std::str::from_utf8(rest) {
                 return (s.to_owned(), Self::Utf8Bom);
+            }
+        }
+        if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+            if rest.len() % 2 == 0 {
+                let units: Vec<u16> = rest
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
+                if let Ok(s) = String::from_utf16(&units) {
+                    return (s, Self::Utf16Le);
+                }
+            }
+        }
+        if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+            if rest.len() % 2 == 0 {
+                let units: Vec<u16> = rest
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes(*c))
+                    .collect();
+                if let Ok(s) = String::from_utf16(&units) {
+                    return (s, Self::Utf16Be);
+                }
             }
         }
         if let Ok(s) = std::str::from_utf8(bytes) {
@@ -85,6 +143,22 @@ impl TextEncoding {
                             ch as u32
                         ));
                     }
+                }
+                Ok(out)
+            }
+            Self::Utf16Le => {
+                let mut out = Vec::with_capacity(2 + text.len() * 2);
+                out.extend_from_slice(&[0xFF, 0xFE]);
+                for u in text.encode_utf16() {
+                    out.extend_from_slice(&u.to_le_bytes());
+                }
+                Ok(out)
+            }
+            Self::Utf16Be => {
+                let mut out = Vec::with_capacity(2 + text.len() * 2);
+                out.extend_from_slice(&[0xFE, 0xFF]);
+                for u in text.encode_utf16() {
+                    out.extend_from_slice(&u.to_be_bytes());
                 }
                 Ok(out)
             }
@@ -484,6 +558,70 @@ impl PieceTableBuffer {
         count
     }
 
+    /// Finds the next occurrence starting at or after `from_byte` (wrapping around),
+    /// returning `(match_range, match_index_1based, total_matches)`.
+    pub fn find_next(
+        &self,
+        needle: &str,
+        from_byte: usize,
+        case_sensitive: bool,
+    ) -> Option<((usize, usize), usize, usize)> {
+        let hits = self.find_all(needle, case_sensitive);
+        if hits.is_empty() {
+            return None;
+        }
+        let idx = hits.iter().position(|&(s, _)| s >= from_byte).unwrap_or(0);
+        Some((hits[idx], idx + 1, hits.len()))
+    }
+
+    /// Finds the previous occurrence strictly before `from_byte` (wrapping around),
+    /// returning `(match_range, match_index_1based, total_matches)`.
+    pub fn find_prev(
+        &self,
+        needle: &str,
+        from_byte: usize,
+        case_sensitive: bool,
+    ) -> Option<((usize, usize), usize, usize)> {
+        let hits = self.find_all(needle, case_sensitive);
+        if hits.is_empty() {
+            return None;
+        }
+        let idx = hits
+            .iter()
+            .rposition(|&(s, _)| s < from_byte)
+            .unwrap_or(hits.len() - 1);
+        Some((hits[idx], idx + 1, hits.len()))
+    }
+
+    /// Replaces `start..end` with `replacement` as a single atomic undo step,
+    /// returning the end byte offset of the inserted replacement.
+    pub fn replace_range(&mut self, start: usize, end: usize, replacement: &str) -> usize {
+        let s = self.clamp_piece_char_boundary(start);
+        let e = self.clamp_piece_char_boundary(end);
+        let sanitized = replacement.replace("\r\n", "\n").replace('\r', "\n");
+        if s >= e && sanitized.is_empty() {
+            return s;
+        }
+        self.push_undo();
+        let insert = if sanitized.is_empty() {
+            None
+        } else {
+            let add_start = self.add.len();
+            self.add.push_str(&sanitized);
+            Some(Piece {
+                source: SourceBuf::Add,
+                start: add_start,
+                len: sanitized.len(),
+            })
+        };
+        let del_len = e.saturating_sub(s);
+        self.splice_pieces(s, del_len, insert);
+        self.cached_len = self.cached_len - del_len + sanitized.len();
+        self.lines_dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        s + sanitized.len()
+    }
+
     pub fn stats(&mut self) -> (usize, usize, usize) {
         let full = self.to_string_raw();
         let lines = self.line_count();
@@ -611,6 +749,12 @@ fn clamp_char_boundary(s: &str, idx: usize) -> usize {
 fn is_combining_mark(ch: char) -> bool {
     let c = ch as u32;
     (0x0300..=0x036F).contains(&c)
+        || (0x064B..=0x065F).contains(&c)
+        || c == 0x0670
+        || (0x0900..=0x0903).contains(&c)
+        || (0x093A..=0x094F).contains(&c)
+        || (0x0951..=0x0957).contains(&c)
+        || (0x0962..=0x0963).contains(&c)
         || (0x1AB0..=0x1AFF).contains(&c)
         || (0x1DC0..=0x1DFF).contains(&c)
         || (0x20D0..=0x20FF).contains(&c)
@@ -748,19 +892,47 @@ pub fn word_range_at(text: &str, byte_pos: usize) -> (usize, usize) {
     (s, e)
 }
 
-/// Wraps a single paragraph into visual lines of at most `max_cols` characters.
+/// Wraps a single paragraph into visual lines of at most `max_cols` characters,
+/// hard-breaking single tokens that exceed `max_cols`.
 pub fn wrap_line(line: &str, max_cols: usize) -> Vec<String> {
     if max_cols == 0 || line.chars().count() <= max_cols {
         return vec![line.to_owned()];
     }
     let mut out = Vec::new();
     let mut current = String::new();
+    let mut cur_len = 0usize;
     for word in line.split_inclusive(' ') {
-        if !current.is_empty() && current.chars().count() + word.chars().count() > max_cols {
+        let wlen = word.chars().count();
+        if cur_len > 0 && cur_len + wlen > max_cols {
             out.push(current.trim_end().to_owned());
             current.clear();
+            cur_len = 0;
         }
-        current.push_str(word);
+        if wlen > max_cols {
+            let mut rest = word;
+            while !rest.is_empty() {
+                let mut take_bytes = 0usize;
+                let mut take_chars = 0usize;
+                for ch in rest.chars() {
+                    if take_chars >= max_cols {
+                        break;
+                    }
+                    take_bytes += ch.len_utf8();
+                    take_chars += 1;
+                }
+                let (head, tail) = rest.split_at(take_bytes);
+                if tail.is_empty() {
+                    current.push_str(head);
+                    cur_len = take_chars;
+                } else {
+                    out.push(head.to_owned());
+                }
+                rest = tail;
+            }
+        } else {
+            current.push_str(word);
+            cur_len += wlen;
+        }
     }
     if !current.is_empty() {
         out.push(current);
@@ -838,5 +1010,44 @@ mod tests {
         assert_eq!(&"hello world_2!"[w.0..w.1], "world_2");
         assert_eq!(prev_word_boundary("hello world_2", 13), 6);
         assert_eq!(next_word_boundary("hello world_2", 0), 5);
+    }
+
+    #[test]
+    fn utf16_find_nav_replace_range_devanagari_arabic_and_hard_wrap() {
+        for enc in [TextEncoding::Utf16Le, TextEncoding::Utf16Be] {
+            let sample = "Hello नमस्ते 🚀\nLine 2";
+            let bytes = enc.encode(sample).unwrap();
+            let (decoded, det) = TextEncoding::decode(&bytes);
+            assert_eq!(det, enc);
+            assert_eq!(decoded, sample);
+        }
+
+        let dev = "नमस्ते";
+        let g = next_grapheme_boundary(dev, 0);
+        assert_eq!(&dev[..g], "न");
+        let m_start = dev.find('म').unwrap();
+        let gm = next_grapheme_boundary(dev, m_start);
+        assert_eq!(&dev[m_start..gm], "म");
+        let k = "क\u{093F}x";
+        assert_eq!(&k[..next_grapheme_boundary(k, 0)], "क\u{093F}");
+        let ar = "م\u{064E}x";
+        assert_eq!(&ar[..next_grapheme_boundary(ar, 0)], "م\u{064E}");
+
+        let mut buf = PieceTableBuffer::new("one two one three one");
+        assert_eq!(buf.find_next("one", 0, true), Some(((0, 3), 1, 3)));
+        assert_eq!(buf.find_next("one", 1, true), Some(((8, 11), 2, 3)));
+        assert_eq!(buf.find_next("one", 19, true), Some(((0, 3), 1, 3)));
+        assert_eq!(buf.find_prev("one", 8, true), Some(((0, 3), 1, 3)));
+        assert_eq!(buf.find_prev("one", 0, true), Some(((18, 21), 3, 3)));
+
+        let end = buf.replace_range(8, 11, "TWO");
+        assert_eq!(end, 11);
+        assert_eq!(buf.to_string_raw(), "one two TWO three one");
+        assert!(buf.undo());
+        assert_eq!(buf.to_string_raw(), "one two one three one");
+
+        let long_tok = "abcdefghijklmnopqrstuvwxyz";
+        let wrapped = wrap_line(long_tok, 10);
+        assert_eq!(wrapped, vec!["abcdefghij", "klmnopqrst", "uvwxyz"]);
     }
 }

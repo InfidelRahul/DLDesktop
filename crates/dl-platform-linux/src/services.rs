@@ -154,19 +154,57 @@ impl SettingsService for LinuxSettingsService {
 
 pub struct LinuxAppLauncher;
 
+fn has_desktop_entry(desktop_id: &str) -> bool {
+    let file_name = if desktop_id.ends_with(".desktop") {
+        desktop_id.to_owned()
+    } else {
+        format!("{desktop_id}.desktop")
+    };
+    let mut dirs = vec![
+        PathBuf::from("/usr/share/applications"),
+        PathBuf::from("/usr/local/share/applications"),
+    ];
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        dirs.insert(0, PathBuf::from(data_home).join("applications"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.insert(0, PathBuf::from(home).join(".local/share/applications"));
+    }
+    dirs.into_iter().any(|d| d.join(&file_name).is_file())
+}
+
+fn candidate_binary_name(desktop_id: &str) -> String {
+    let stem = desktop_id.strip_suffix(".desktop").unwrap_or(desktop_id);
+    if let Some(tail) = stem.strip_prefix("org.dl.") {
+        format!("dl-{tail}")
+    } else {
+        stem.to_owned()
+    }
+}
+
 impl AppLauncher for LinuxAppLauncher {
     fn launch_app(&self, desktop_id: &str, args: &[String]) -> ServiceResult<()> {
-        if let Some(bin) = find_in_path("gtk-launch") {
-            let mut cmd = Command::new(bin);
-            cmd.arg(desktop_id).args(args);
-            return cmd
+        if has_desktop_entry(desktop_id) {
+            if let Some(bin) = find_in_path("gtk-launch") {
+                let mut cmd = Command::new(bin);
+                cmd.arg(desktop_id).args(args);
+                return cmd
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| ServiceError::Io(e.to_string()));
+            }
+        }
+        let fallback_bin = candidate_binary_name(desktop_id);
+        if let Some(bin) = find_in_path(&fallback_bin).or_else(|| find_in_path(desktop_id)) {
+            return Command::new(bin)
+                .args(args)
                 .spawn()
                 .map(|_| ())
                 .map_err(|e| ServiceError::Io(e.to_string()));
         }
-        if let Some(bin) = find_in_path(desktop_id) {
-            return Command::new(bin)
-                .args(args)
+        if let Some(bin) = find_in_path("gtk-launch") {
+            let mut cmd = Command::new(bin);
+            cmd.arg(desktop_id).args(args);
+            return cmd
                 .spawn()
                 .map(|_| ())
                 .map_err(|e| ServiceError::Io(e.to_string()));

@@ -6,12 +6,14 @@
 use std::time::{Duration, Instant};
 
 use dl_core::{Point, Rect, Size};
-use dl_ui::multi_window::{run_windows, MultiWindowApp, WindowDescriptor};
+use dl_ui::multi_window::{run_windows, DragDropEvent, MultiWindowApp, WindowDescriptor};
 use dl_ui::wayland_app::AppEvent;
 use dl_ui::Canvas;
 
 use crate::runtime::app::{AppRuntime, Application};
-use crate::runtime::event::{keycode, ImeEvent, Modifiers, PointerButton, PointerKind, UiEvent};
+use crate::runtime::event::{
+    keycode, DragEvent, ImeEvent, Modifiers, PointerButton, PointerKind, UiEvent,
+};
 use crate::runtime::window::WindowId;
 
 struct RuntimeMultiHost<A: Application> {
@@ -137,6 +139,31 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
                 after_chars: after as usize,
             }),
         );
+    }
+
+    fn on_drag_drop(&mut self, window_id: u64, event: DragDropEvent) {
+        let drag_ev = match event {
+            DragDropEvent::Enter { x, y, mime_types } => DragEvent::Enter {
+                pos: Point { x, y },
+                mime_type: mime_types.into_iter().next().unwrap_or_default(),
+            },
+            DragDropEvent::Motion { x, y } => DragEvent::Motion {
+                pos: Point { x, y },
+            },
+            DragDropEvent::Leave => DragEvent::Leave,
+            DragDropEvent::Drop {
+                x,
+                y,
+                mime_type,
+                payload,
+            } => DragEvent::Drop {
+                pos: Point { x, y },
+                mime_type,
+                payload: String::from_utf8_lossy(&payload).into_owned(),
+            },
+        };
+        self.runtime
+            .dispatch_event(WindowId(window_id), UiEvent::Drag(drag_ev));
     }
 
     fn ime_request(&mut self, window_id: u64) -> Option<(bool, Option<Rect>)> {
