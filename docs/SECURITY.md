@@ -7,10 +7,15 @@
 - `dl-compositor::server::verify_peer_same_uid()` checks `SO_PEERCRED` (`getsockopt`) before inserting every Wayland client socket, rejecting cross-UID peers.
 - `dl-ipc` (`DLIP` v4) enforces bounded length-prefixed framing to prevent unbounded allocation attacks from malformed peers.
 
-## Filesystem Safety (`dl-files`)
+## Filesystem & Archive Safety (`dl-files`)
 
-- Folder creation never overwrites existing entries (`New Folder`, `New Folder 2`, ...).
-- Deletion requires a two-tap confirmation and uses `remove_file` / `remove_dir` only — it never calls `remove_dir_all` recursively, preventing accidental data loss.
+- Directory-relative, no-follow primitives (`apps/dl-files/src/safe_fs.rs`: `openat`/`mkdirat`/`unlinkat`/`fstatat` with `O_NOFOLLOW | O_CLOEXEC | O_CREAT | O_EXCL`) defeat TOCTOU symlink races during archive extraction and `Replace` writes (existing leaf symlinks are unlinked rather than followed).
+- Entry-name validation rejects empty names, `.`, `..`, `/`, `\`, NUL/control characters, and names exceeding 255 bytes; `restore_from_trash` rejects relative paths and `..` in `.trashinfo`.
+- Destructive permanent deletion (`remove_dir_all` / `remove_file`) requires explicit modal confirmation; ordinary deletion moves items to freedesktop Trash (`.trashinfo`) with Restore support.
+- Archive security enforces `max_entries` (`10,000`), `max_depth` (`32`), `max_entry_bytes` (`512 MiB`), `max_total_bytes` (`2 GiB`), `max_ratio` (`100:1`, re-verified post-read for ZIP), symlink/hardlink/device refusal, private `0700` staging + post-verification for CLI extractors, and zero automatic execution of extracted files.
+- Temporary archive passwords use `SecretString` (redacted `Debug`, volatile zero-on-`Drop`), are cleared from the UI widget on dialog close, and are cleared from transfer history immediately on job completion.
+- Thumbnail decoding validates file size (`16 MiB`), header dimensions (`8192×8192`), and decode scratch buffer (`32 MiB`) before allocating.
+- **Open Terminal Here** delegates strictly via structured argv (`--cwd`, `<canonical_path>`) to `org.dl.terminal.desktop`; disk-image mounting uses unprivileged `udisksctl` read-only loop mounts (never runs the GUI as root or builds shell strings).
 
 ## Packaging Integrity
 
@@ -23,5 +28,6 @@
 
 ## Residual Risks
 
+- CLI password archive tools (`7z`, `unrar`, `unzip`) receive passwords via argv flags (`-p`/`-P`), which can be visible in `/proc/<pid>/cmdline` to same-UID processes during execution.
 - `panic = "abort"` in `[profile.release]` means an unexpected compositor panic terminates the process instead of recovering; host integrations should isolate or harden client-facing paths.
 - Image-generator commercial licensing terms for `assets/wallpapers/*.jpg` must be confirmed prior to public distribution.
