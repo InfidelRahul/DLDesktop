@@ -18,10 +18,14 @@ No proprietary Apple fonts, icon packs, or wallpapers are used or bundled.
 - Both portrait and landscape are first-class layouts derived from logical dimensions, `scale_120`, and safe-area insets.
 - All critical actions provide touch-friendly targets and do not rely on hover-only affordances.
 
-## Palette & Materials
+## Palette, Materials & Theme Pipeline
 
-- Default accent: electric blue `#0A84FF` with light/dark semantic tokens in `crates/dl-core/src/tokens.rs`.
-- Six `MaterialClass` tiers (`Chrome`, `Panel`, `Dock`, `Window`, `Card`, `Overlay`) controlled by user transparency/blur preferences, with automatic `high_contrast` and `reduce_motion` overrides.
+- Canonical visual source: `crates/dl-design` (`palette.rs`, `semantic.rs`, `typography.rs`, `geometry.rs`, `density.rs`, `motion.rs`, `materials.rs`, `recipes.rs`, `system.rs`).
+- Single resolution pipeline: `DesignSystem → ThemeResolver → ResolvedTheme → DLKit components → DLGraphics rendering`.
+- Default accent: electric blue `#0A84FF` plus 7 alternates with WCAG 2.x adaptive foreground contrast.
+- Twelve `MaterialClass` rendering tiers in `crates/dl-graphics/src/materials.rs` mapped from twelve semantic `MaterialRole` entries in `crates/dl-design/src/materials.rs`, with centralized `FallbackMode` (`None`, `TranslucentNoBlur`, `SolidHighContrast`, `SolidSoftware`), `min_contrast_ratio`, and `fallback_alpha_floor`.
+- Canonical `ComponentRecipes` covers buttons, inputs, search fields, toggles/sliders, chips, cards/panels/floating/modal/popover/dock/sidebar/notification surfaces, dialogs, menus, navigation entries, tabs, lists/tables, toolbars, banners, toasts, inspectors, pickers, empty/loading/error state views, dock items, and window chrome.
+- Legacy `dl_core::DesignTokens`, `ResolvedTheme::legacy_tokens()`, and `ShellState::tokens()` are marked `#[deprecated]` solely for sibling `DroidLinux` compatibility; zero active `DLDesktop` UI/shell/compositor/app code calls them.
 
 ## Wallpapers
 

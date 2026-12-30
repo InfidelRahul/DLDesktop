@@ -16,7 +16,7 @@
 
 ## Public Surface
 
-- **Core:** `View`, `AnyView`, `HybridView`, `ViewHost`, `ViewContext`, `EnvironmentValues` (typed DI via `inject<T>` / `get<T>`), `ViewNodeExt` (`.with_padding`, `.with_grow`, `.with_fixed_size`, `.with_key`, `.with_visible`, `.with_enabled`).
+- **Core:** `View`, `AnyView`, `HybridView`, `ViewHost`, `ViewContext`, `EnvironmentValues` (theme mode, accent, scale, density, glass opacity, blur, hardware acceleration, high contrast, reduced motion, font size, `design_system()` / `resolved_theme()`, and typed DI via `inject<T>` / `get<T>`), `ViewNodeExt` (`.with_padding`, `.with_grow`, `.with_fixed_size`, `.with_key`, `.with_visible`, `.with_enabled`).
 - **State:** `State<T>`, `ReadOnlyState<T>`, `Binding<T>`, `Observable<T>`, `Computed<U>`, `batch()`, `UiDispatcher<M>`.
 - **Primitives:** `text`, `heading`, `button`, `primary_button`, `icon_button`, `fab`, `toggle_button`, `toggle_switch`, `checkbox`, `slider`, `segmented_control`, `select`, `radio_group`, `stepper`, `text_field`, `search_field`, `text_area`, `date_picker`, `time_picker`, `color_well`, `badge`, `chip`, `avatar`, `icon_view`, `image_view`, `progress_indicator`, `activity_indicator`, `spinner`, `skeleton`, `sparkline`, `divider`.
 - **Containers, Data, Navigation & Overlays:** `v_stack`, `h_stack`, `z_stack`, `card`, `panel`, `group_box`, `split_view`, `scroll_view`, `grid`, `lazy_list`, `data_table`, `accordion`, `disclosure`, `sidebar_nav`, `toolbar`, `navigation_stack_view`, `tab_bar_view`, `sheet_view`, `alert_view`, `confirmation_dialog_view`, `tooltip`, `popover`, `banner`, `empty_state`, `error_state`, `command_palette`, `toast_host`, `when`, `for_each`.

@@ -23,6 +23,12 @@
 | `app.rs` / `window.rs` | `Application`, `AppRuntime`, `AppContext`, `WindowContent`, `WindowOptions`, `TestHarness`. |
 | `editor/` | `PieceTableBuffer` (zero whole-document flattening on `insert`/`delete`/`line_text`/`slice_lines`, Unicode-safe `find_all` preserving original UTF-8 byte offsets, word/grapheme stepping, `LineEnding`/`TextEncoding`), `highlight_line`, `parse_markdown`, durable `save_file_atomic` (`File::sync_all` + `rename` + parent dir `sync_all`), `list_recovery_snapshots`, `RecentDocuments`. |
 
+## SDK Facade & Theme Ownership
+
+- `crates/dl-kit/src/sdk.rs` (+ `dl_kit::sdk::prelude`) is the official application-facing facade re-exporting `dl-design` tokens/recipes/resolver, `dl-core` geometry primitives, all `dl-kit::components::*` (incl. all 7 Horizon Glass surface primitives), `runtime::*`, and `a11y::*`.
+- `KitTheme` wraps `dl_design::ResolvedTheme` directly with zero legacy `DesignTokens` field duplication (`dl_kit` has zero `KitTheme.tokens` or `DesignTokens` usages).
+- `dl-core`, `dl-graphics`, `dl-design`, `dl-kit`, `dl-shell`, `dl-compositor`, and all 6 apps are governed by `scripts/check-architecture-boundaries.sh` (12 rules) verified by `scripts/test-architecture-boundaries.sh`.
+
 ## Platform Services Boundary
 
 - Linux adapters live in `crates/dl-platform-linux/src/services.rs` behind `--features services` (`LinuxSystemInfoService`, `LinuxUrlOpener`, `LinuxNotificationService`, `LinuxSettingsService`, `LinuxAppLauncher`, `LinuxFileDialogService`, `LinuxPrintService`, `query_mime_type`, `at_spi_bus_available`).

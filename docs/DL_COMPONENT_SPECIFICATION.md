@@ -1,6 +1,6 @@
 # DL Component Specification
 
-All components live in `crates/dl-kit/src/components/`, implement `dl_kit::runtime::Component`, consume Horizon Glass tokens from `Painter::theme()`, honor `Environment::min_hit_target()` for touch targets, and emit `A11yNode` semantics.
+All components live in `crates/dl-kit/src/components/`, implement `dl_kit::runtime::Component`, consume canonical `dl-design` `ResolvedTheme` tokens and `ComponentRecipes` from `Painter::theme()`, honor `Environment::min_hit_target()` for touch targets, and emit `A11yNode` semantics.
 
 ## Implemented Categories
 

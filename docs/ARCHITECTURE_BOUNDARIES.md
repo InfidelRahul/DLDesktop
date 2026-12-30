@@ -55,7 +55,17 @@ DLDesktop packages target standard Linux FHS locations (`/usr/bin`, `/usr/share/
 - **Linux target (`DLDesktop`):** Requires zero Android SDK, NDK, or JNI. Verified via `cargo test --workspace`, `cargo check -p dl-compositor --features native-linux`, `packaging/debian/build-deb.sh`, and `scripts/verify-deb-packages.sh`.
 - **Android target (`DroidLinux`):** Built via `NDK 29` (`aarch64-linux-android`) for `libdesktop_host.so` + `liblinuxshim.so` and `android/gradlew assembleDebug` for the APK. Reuses `../dl-desktop` directly via Cargo path dependencies on branch `main`.
 
-## 4. Graphics & Zero-Copy Constraints
+## 4. SDK Separation Enforcement & Narrow Exceptions
+
+`scripts/check-architecture-boundaries.sh` enforces 12 automated rules (self-tested by `scripts/test-architecture-boundaries.sh`):
+- Acyclic crate direction (`dl-core → dl-graphics → dl-design → dl-kit → dl-shell → dl-compositor / apps/*`).
+- Zero direct `dl_design` internal module imports from `apps/*`, zero `DesignTokens` outside deprecated shims, zero `KitTheme.tokens` accesses, zero duplicate scale/component structs, zero `ColorRgba::rgb/rgba` in shell or app UI, zero direct `fill_rounded_rect_gradient/shadow` outside `Painter`/`dl-ui`, zero raw `dl_ui::Canvas` in non-exempt apps, and zero global `DesignSystem::default().resolve()` inside apps or `scene.rs`.
+- Documented narrow exceptions:
+  - `crates/dl-core/src/{tokens,layout}.rs`, `crates/dl-design/src/system.rs::legacy_tokens`, `crates/dl-shell/src/state.rs::tokens`: `#[deprecated]` adapters retained strictly for sibling `DroidLinux` compatibility.
+  - `apps/dl-terminal/src/{config,emulator,render}.rs`: intentional VT/ANSI/xterm 16/256/truecolor terminal palette math (not UI chrome).
+  - `apps/dl-terminal/src/main.rs`: domain terminal pane/workspace rendering over active `painter.theme().resolved.colors`.
+
+## 5. Graphics & Zero-Copy Constraints
 
 - Native Android GPU producers can share buffers through `dl-platform-android`'s `AHardwareBuffer` / `EGLImage` / native fence bridge (`ahb-bridge.sock`, `DLAH` v1).
 - Ordinary `glibc` Linux guest apps (including `dl-files`, `dl-terminal`, `dl-settings`, `dl-monitor`, `dl-about`, `dl-edit`) cannot directly `dlopen` Bionic `libandroid.so`; they honestly use the functional **`wl_shm` CPU-copy path** (`ZeroCopyPathClass::CpuCopy`).

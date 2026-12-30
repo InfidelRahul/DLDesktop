@@ -2,7 +2,7 @@
 
 **Canonical Owner:** `crates/dl-design/` (`palette`, `semantic`, `typography`, `geometry`, `motion`, `density`, `materials`, `recipes`, `system`).  
 **Low-Level Rendering Owner:** `crates/dl-graphics/src/materials.rs` (`MaterialClass`, `MaterialConfig`, `MaterialStyle`, `FallbackMode`, `MaterialTransition`).  
-**Compatibility Shims:** `crates/dl-core/src/tokens.rs` (kept for `dl-graphics` & `DroidLinux`), `crates/dl-kit/src/tokens.rs` (re-exports `dl-design`), `crates/dl-kit/src/theme.rs` (`KitTheme::from_resolved`).  
+**Compatibility Shims:** `crates/dl-core/src/tokens.rs` (`DesignTokens` marked `#[deprecated]`, kept solely for sibling `DroidLinux`), `crates/dl-kit/src/tokens.rs` (re-exports `dl-design`), `crates/dl-kit/src/theme.rs` (`KitTheme::from_resolved`, zero legacy `tokens` field).  
 **Policy:** Strict clean-room visual identity (`legal/IP_POLICY.md`, `MIT OR Apache-2.0`).
 
 ## Canonical Configuration (`DesignSystem` & `ThemeResolver`)
