@@ -1,6 +1,7 @@
 # DLDesktop Agent Guidelines
 
-## Git Workflow
+## Workflow & Git
+- Before starting non-trivial implementation work, create a detailed atomic task list grounded in the real source tree and execute against it in dependency order.
 - Always create clean, atomic Conventional Commits (`feat`, `fix`, `refactor`, `chore`, `docs`) once a unit of work is complete and verified.
 - Stage explicit paths only (never `git add -A`); never commit `target/`, `Cargo.lock`, or scratch outputs.
 - Do not push to `origin/main` unless explicitly requested.
