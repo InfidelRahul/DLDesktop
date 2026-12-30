@@ -492,7 +492,7 @@ impl EglPresenter {
             let mut renderer =
                 GlesRenderer::new(egl_ctx).map_err(|e| format!("GlesRenderer::new failed: {e}"))?;
             let (gl_vendor, gl_renderer, gl_version, blur_pipeline) = renderer
-                .with_context(|gl| unsafe {
+                .with_context(|gl| {
                     let qstr = |name: c_uint| -> String {
                         let p = gl.GetString(name);
                         if p.is_null() {
