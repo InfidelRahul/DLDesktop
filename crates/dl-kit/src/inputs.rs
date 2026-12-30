@@ -69,17 +69,17 @@ impl InputField {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
-        let s = theme.scale;
+        let s = theme.scale();
         let sf = s as f32;
         let border = match &self.validation {
             ValidationState::Error(_) => Some(ColorRgba::rgb(255, 69, 58)),
             ValidationState::Warning(_) => Some(ColorRgba::rgb(255, 195, 10)),
             ValidationState::Valid if self.field.focused => {
-                Some(theme.resolved.colors.accent.primary)
+                Some(theme.resolved().colors.accent.primary)
             }
-            ValidationState::Valid => Some(theme.divider),
+            ValidationState::Valid => Some(theme.divider()),
         };
-        canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg, border);
+        canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg(), border);
         let mut x = rect.x + 10;
         let mut avail = rect.width.saturating_sub(20);
         if self.is_search {
@@ -90,7 +90,7 @@ impl InputField {
                     s,
                 ),
                 BootstrapIcon::Search,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
             );
             x += 20;
             avail = avail.saturating_sub(20);
@@ -104,7 +104,7 @@ impl InputField {
                 x * s,
                 ty,
                 p,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
                 FontFace::Sans,
                 px,
                 None,
@@ -116,10 +116,10 @@ impl InputField {
         let (txt, fg) = if shown.is_empty() {
             (
                 self.field.placeholder.as_str(),
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
             )
         } else {
-            (shown.as_str(), theme.resolved.colors.text.primary)
+            (shown.as_str(), theme.resolved().colors.text.primary)
         };
         let suffix_reserve = if self.suffix.is_some() || self.max_chars.is_some() {
             54
@@ -141,7 +141,7 @@ impl InputField {
                 (rect.right() - 48) * s,
                 ty,
                 &counter,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
                 FontFace::Mono,
                 9.5 * sf,
                 Some(42 * s as u32),
@@ -151,7 +151,7 @@ impl InputField {
                 (rect.right() - 44) * s,
                 ty,
                 suf,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
                 FontFace::Sans,
                 10.5 * sf,
                 Some(38 * s as u32),
@@ -214,13 +214,13 @@ impl TextArea {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
-        let s = theme.scale;
+        let s = theme.scale();
         let sf = s as f32;
         canvas.fill_rounded_rect(
             sr(rect, s),
             10.0 * sf,
-            theme.control_bg,
-            Some(theme.divider),
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let gutter_w = if self.show_line_numbers { 34 } else { 0 };
         if self.show_line_numbers {
@@ -234,7 +234,7 @@ impl TextArea {
                     ),
                     s,
                 ),
-                theme.divider,
+                theme.divider(),
             );
         }
         let line_h = 20i32;
@@ -246,7 +246,7 @@ impl TextArea {
                     (rect.x + 8) * s,
                     y * s,
                     &format!("{:>2}", i + 1),
-                    theme.resolved.colors.text.tertiary,
+                    theme.resolved().colors.text.tertiary,
                     FontFace::Mono,
                     10.5 * sf,
                     Some(22 * s as u32),
@@ -256,7 +256,7 @@ impl TextArea {
                 (rect.x + gutter_w + 10) * s,
                 y * s,
                 line,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 if self.show_line_numbers {
                     FontFace::Mono
                 } else {

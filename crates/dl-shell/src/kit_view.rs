@@ -823,7 +823,7 @@ fn render_subtree_layer(
     if bounds.width == 0 || bounds.height == 0 {
         return None;
     }
-    let scale = theme.scale.max(1) as u32;
+    let scale = theme.scale().max(1) as u32;
     let mut canvas = Canvas::new(
         bounds.width.saturating_mul(scale) as usize,
         bounds.height.saturating_mul(scale) as usize,
@@ -873,14 +873,14 @@ pub fn render_shell_kit_layers_with_windows(
     tree.layout(Size::new(w, h));
     let theme = tree.environment().to_kit_theme();
     let top_bar = render_subtree_layer(&mut tree, &theme, "shell-top-bar").unwrap_or_else(|| {
-        let s = theme.scale.max(1) as u32;
+        let s = theme.scale().max(1) as u32;
         (
             Rect::new(0, 0, w, 30),
             Canvas::new((w * s) as usize, (30 * s) as usize, PixelFormat::RgbaPremul),
         )
     });
     let dock = render_subtree_layer(&mut tree, &theme, "shell-dock").unwrap_or_else(|| {
-        let s = theme.scale.max(1) as u32;
+        let s = theme.scale().max(1) as u32;
         (
             Rect::new(0, h as i32 - 64, w, 64),
             Canvas::new((w * s) as usize, (64 * s) as usize, PixelFormat::RgbaPremul),

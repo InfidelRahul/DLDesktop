@@ -196,11 +196,11 @@ pub struct DLIconTheme {
 impl DLIconTheme {
     pub fn from_kit(theme: &KitTheme) -> Self {
         Self {
-            primary: theme.resolved.colors.text.primary,
-            secondary: theme.resolved.colors.text.secondary,
-            tertiary: theme.resolved.colors.text.tertiary,
-            accent: theme.resolved.colors.accent.primary,
-            mode: theme.mode,
+            primary: theme.resolved().colors.text.primary,
+            secondary: theme.resolved().colors.text.secondary,
+            tertiary: theme.resolved().colors.text.tertiary,
+            accent: theme.resolved().colors.accent.primary,
+            mode: theme.mode(),
             stroke_width: DEFAULT_STROKE_W,
         }
     }
@@ -652,11 +652,11 @@ impl DLIconRenderer {
         let fg = icon_theme.resolve_color(eff_color, icon.disabled);
         let accent = icon_theme.resolve_color(IconColor::Accent, icon.disabled);
 
-        let scale_f = theme.scale.max(1) as f32;
+        let scale_f = theme.scale().max(1) as f32;
         let px_size = ((icon.size_px as f32 * scale_f).round() as u32).clamp(8, 256);
-        let scale_120 = (theme.scale.max(1) as u32) * 120;
-        let ox = top_left.0 * theme.scale.max(1);
-        let oy = top_left.1 * theme.scale.max(1);
+        let scale_120 = (theme.scale().max(1) as u32) * 120;
+        let ox = top_left.0 * theme.scale().max(1);
+        let oy = top_left.1 * theme.scale().max(1);
 
         if let Some(c) = cache {
             let tile = c.get_or_rasterize(icon.name, px_size, eff_variant, scale_120);
@@ -698,7 +698,7 @@ impl DLIconRenderer {
         };
         let glow = spec.glow;
 
-        let scale = theme.scale.max(1);
+        let scale = theme.scale().max(1);
         let size = (app.size_px * scale as u32).clamp(16, 512);
         let ox = top_left.0 * scale;
         let oy = top_left.1 * scale;

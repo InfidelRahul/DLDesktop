@@ -53,7 +53,7 @@ pub fn draw_window_pill_controls(
     focused: bool,
     theme: &KitTheme,
 ) -> (Rect, Rect, Rect) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let w = 22u32;
     let h = 18u32;
@@ -64,7 +64,7 @@ pub fn draw_window_pill_controls(
             if focused {
                 ColorRgba::rgba(230, 82, 76, 220)
             } else {
-                theme.control_bg
+                theme.control_bg()
             },
         ),
         (
@@ -72,7 +72,7 @@ pub fn draw_window_pill_controls(
             if focused {
                 ColorRgba::rgba(255, 255, 255, 36)
             } else {
-                theme.control_bg
+                theme.control_bg()
             },
         ),
         (
@@ -80,19 +80,19 @@ pub fn draw_window_pill_controls(
             if focused {
                 ColorRgba::rgba(255, 255, 255, 36)
             } else {
-                theme.control_bg
+                theme.control_bg()
             },
         ),
     ];
     let mut rects = [Rect::new(0, 0, 0, 0); 3];
     for (i, (icon, bg)) in defs.into_iter().enumerate() {
         let r = Rect::new(origin.0 + i as i32 * (w as i32 + gap), origin.1, w, h);
-        canvas.fill_rounded_rect(sr(r, s), 6.0 * sf, bg, Some(theme.divider));
+        canvas.fill_rounded_rect(sr(r, s), 6.0 * sf, bg, Some(theme.divider()));
         crate::icon_system::draw_bootstrap_compat(
             canvas,
             sr(Rect::new(r.x + 5, r.y + 3, 12, 12), s),
             icon,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
         );
         rects[i] = r;
     }
@@ -113,10 +113,10 @@ pub fn draw_dock_capsule(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
     note = "Use compositor/shell snap preview rendering instead."
 )]
 pub fn draw_snap_preview(canvas: &mut Canvas, zone_rect: Rect, theme: &KitTheme) {
-    let ac = theme.resolved.colors.accent.primary;
+    let ac = theme.resolved().colors.accent.primary;
     canvas.fill_rounded_rect(
-        sr(zone_rect, theme.scale),
-        12.0 * theme.scale as f32,
+        sr(zone_rect, theme.scale()),
+        12.0 * theme.scale() as f32,
         ColorRgba::rgba(ac.r, ac.g, ac.b, 56),
         Some(ac),
     );
@@ -134,7 +134,7 @@ pub fn draw_titlebar(
     focused: bool,
     theme: &KitTheme,
 ) -> (Rect, Rect, Rect) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let controls = draw_window_pill_controls(
         canvas,
@@ -154,9 +154,9 @@ pub fn draw_titlebar(
         ),
         title,
         if focused {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         } else {
-            theme.resolved.colors.text.secondary
+            theme.resolved().colors.text.secondary
         },
         FontFace::SansBold,
         13.0 * sf,
@@ -164,7 +164,7 @@ pub fn draw_titlebar(
     );
     canvas.fill_rect(
         sr(Rect::new(rect.x, rect.bottom() - 1, rect.width, 1), s),
-        theme.divider,
+        theme.divider(),
     );
     controls
 }

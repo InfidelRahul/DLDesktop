@@ -1191,7 +1191,7 @@ pub fn run_preview<V: View>(view: V, cfg: PreviewConfig) -> Result<PreviewResult
     );
     {
         let mut painter = Painter::new(&mut canvas, &theme, None, None);
-        painter.clear(theme.resolved.colors.surface.canvas);
+        painter.clear(theme.resolved().colors.surface.canvas);
         tree.paint(&mut painter);
     }
     Ok(PreviewResult {
@@ -1576,7 +1576,7 @@ mod tests {
             gtree
                 .environment()
                 .to_kit_theme()
-                .resolved
+                .resolved()
                 .colors
                 .accent
                 .primary

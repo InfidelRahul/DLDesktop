@@ -104,8 +104,8 @@ impl<'a> Painter<'a> {
         let vp = Rect::new(
             0,
             0,
-            (canvas.width() as i32 / theme.scale.max(1)).max(1) as u32,
-            (canvas.height() as i32 / theme.scale.max(1)).max(1) as u32,
+            (canvas.width() as i32 / theme.scale().max(1)).max(1) as u32,
+            (canvas.height() as i32 / theme.scale().max(1)).max(1) as u32,
         );
         Self {
             canvas,
@@ -128,7 +128,7 @@ impl<'a> Painter<'a> {
     }
 
     pub fn scale(&self) -> i32 {
-        self.theme.scale.max(1)
+        self.theme.scale().max(1)
     }
 
     pub fn canvas_mut(&mut self) -> &mut Canvas {
@@ -269,7 +269,7 @@ impl<'a> Painter<'a> {
             rect.width,
             rect.height,
         ));
-        let mode_scale = if self.theme.mode == dl_core::ThemeMode::Light {
+        let mode_scale = if self.theme.mode() == dl_core::ThemeMode::Light {
             0.28
         } else {
             0.85
@@ -296,13 +296,13 @@ impl<'a> Painter<'a> {
         elevation: ElevationToken,
     ) {
         let params: MaterialParams = style.params;
-        let dark = self.theme.mode == dl_core::ThemeMode::Dark;
+        let dark = self.theme.mode() == dl_core::ThemeMode::Dark;
         let base_alpha = (params.tint_alpha * 255.0).round().clamp(40.0, 252.0) as u8;
         let (top, bot, border, top_hl) = match style.fallback {
             dl_graphics::FallbackMode::SolidHighContrast => (
                 params.tint.with_alpha(252),
                 params.tint.with_alpha(255),
-                self.theme.resolved.colors.border.strong,
+                self.theme.resolved().colors.border.strong,
                 None,
             ),
             dl_graphics::FallbackMode::SolidSoftware => (
@@ -311,7 +311,7 @@ impl<'a> Painter<'a> {
                     .tint
                     .scale_brightness(if dark { 0.96 } else { 0.97 })
                     .with_alpha(252),
-                self.theme.resolved.colors.border.subtle,
+                self.theme.resolved().colors.border.subtle,
                 Some(dl_design::NeutralPalette::WHITE.with_alpha(if dark { 20 } else { 120 })),
             ),
             dl_graphics::FallbackMode::None | dl_graphics::FallbackMode::TranslucentNoBlur => {
@@ -329,7 +329,7 @@ impl<'a> Painter<'a> {
                     if dark { 28.0 } else { 140.0 },
                     if dark { 82.0 } else { 235.0 },
                 ) as u8;
-                let border = self.theme.resolved.colors.border.subtle.with_alpha(
+                let border = self.theme.resolved().colors.border.subtle.with_alpha(
                     (params.border_alpha * 255.0).round().clamp(
                         if dark { 38.0 } else { 22.0 },
                         if dark { 255.0 } else { 36.0 },
@@ -624,7 +624,7 @@ impl<'a> Painter<'a> {
             icon,
             variant,
             c,
-            self.theme.resolved.colors.accent.primary,
+            self.theme.resolved().colors.accent.primary,
         );
     }
 
@@ -645,7 +645,7 @@ impl<'a> Painter<'a> {
         if self.clip_logical(rect).is_none() {
             return;
         }
-        let appearance = if self.theme.mode == dl_core::ThemeMode::Dark {
+        let appearance = if self.theme.mode() == dl_core::ThemeMode::Dark {
             Appearance::Dark
         } else {
             Appearance::Light

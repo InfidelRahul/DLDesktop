@@ -72,7 +72,7 @@ pub fn draw_data_table(
     selection: &SelectionModel,
     theme: &KitTheme,
 ) -> Vec<HitEntry<usize>> {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     draw_card(canvas, rect, 11.0, theme);
     let hdr_h = 30u32;
@@ -92,7 +92,7 @@ pub fn draw_data_table(
             hx * s,
             hy,
             &format!("{}{arrow}", col.title),
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::SansBold,
             11.0 * sf,
             Some(col.width_px * s as u32),
@@ -113,7 +113,7 @@ pub fn draw_data_table(
             ),
             s,
         ),
-        theme.divider,
+        theme.divider(),
     );
 
     let sans = FontAtlas::for_face(FontFace::Sans);
@@ -123,7 +123,7 @@ pub fn draw_data_table(
             break;
         }
         if selection.contains(ri) {
-            let ac = theme.resolved.colors.accent.primary;
+            let ac = theme.resolved().colors.accent.primary;
             canvas.fill_rounded_rect(
                 sr(
                     Rect::new(
@@ -147,7 +147,7 @@ pub fn draw_data_table(
                     cx * s,
                     cy,
                     cell,
-                    theme.resolved.colors.text.primary,
+                    theme.resolved().colors.text.primary,
                     FontFace::Sans,
                     11.5 * sf,
                     Some(col.width_px.saturating_sub(6) * s as u32),

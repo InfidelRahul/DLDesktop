@@ -24,7 +24,7 @@ pub fn draw_settings_row(
     value_right: Option<&str>,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     draw_card(canvas, rect, 11.0, theme);
     draw_badge(
@@ -41,7 +41,7 @@ pub fn draw_settings_row(
             tx * s,
             (rect.y + 8) * s,
             title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             12.5 * sf,
             Some(text_w * s as u32),
@@ -50,7 +50,7 @@ pub fn draw_settings_row(
             tx * s,
             (rect.y + 25) * s,
             sub,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::Sans,
             10.5 * sf,
             Some(text_w * s as u32),
@@ -62,7 +62,7 @@ pub fn draw_settings_row(
             tx * s,
             ty,
             title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             12.5 * sf,
             Some(text_w * s as u32),
@@ -75,7 +75,7 @@ pub fn draw_settings_row(
             (rect.right() - 92) * s,
             vy,
             val,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::Sans,
             11.5 * sf,
             Some(68 * s as u32),
@@ -93,7 +93,7 @@ pub fn draw_settings_row(
             s,
         ),
         BootstrapIcon::ChevronRight,
-        theme.resolved.colors.text.tertiary,
+        theme.resolved().colors.text.tertiary,
     );
 }
 
@@ -106,7 +106,7 @@ pub fn draw_battery_meter(
     power_saver: bool,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let clamped = pct.min(100);
     let fill_c = if clamped <= 20 && !charging {
@@ -114,7 +114,7 @@ pub fn draw_battery_meter(
     } else if power_saver {
         ColorRgba::rgb(48, 209, 88)
     } else {
-        theme.resolved.colors.text.primary
+        theme.resolved().colors.text.primary
     };
     let body_w = rect.width.saturating_sub(4);
     let body = Rect::new(rect.x, rect.y, body_w, rect.height);
@@ -122,7 +122,7 @@ pub fn draw_battery_meter(
         sr(body, s),
         3.0 * sf,
         ColorRgba::rgba(0, 0, 0, 0),
-        Some(theme.resolved.colors.text.secondary),
+        Some(theme.resolved().colors.text.secondary),
     );
     let inner_w = ((body_w.saturating_sub(4) as f32) * (clamped as f32 / 100.0)).round() as u32;
     if inner_w > 0 {
@@ -152,7 +152,7 @@ pub fn draw_battery_meter(
             ),
             s,
         ),
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
     );
     if charging {
         let sz = body.height.saturating_sub(2).max(10);
@@ -183,7 +183,7 @@ pub fn draw_storage_bar(canvas: &mut Canvas, rect: Rect, used_frac: f32, theme: 
         canvas,
         rect,
         used_frac,
-        theme.resolved.colors.accent.primary,
+        theme.resolved().colors.accent.primary,
         theme,
     );
 }

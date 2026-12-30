@@ -21,9 +21,9 @@ pub fn draw_progress_bar(
     theme: &KitTheme,
 ) {
     canvas.draw_progress_bar(
-        sr(rect, theme.scale),
+        sr(rect, theme.scale()),
         fraction.clamp(0.0, 1.0),
-        theme.track_off,
+        theme.track_off(),
         color,
     );
 }
@@ -40,7 +40,7 @@ pub fn draw_alert_banner(
     body: &str,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let c = severity.color();
     canvas.fill_rounded_rect(
@@ -59,7 +59,7 @@ pub fn draw_alert_banner(
         (rect.x + 36) * s,
         (rect.y + 10) * s,
         title,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         12.0 * sf,
         Some(rect.width.saturating_sub(48) * s as u32),
@@ -68,7 +68,7 @@ pub fn draw_alert_banner(
         (rect.x + 36) * s,
         (rect.y + 28) * s,
         body,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::Sans,
         11.0 * sf,
         Some(rect.width.saturating_sub(48) * s as u32),
@@ -83,7 +83,7 @@ pub fn draw_inline_message(
     text: &str,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let c = severity.color();
     crate::icon_system::draw_bootstrap_compat(

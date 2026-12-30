@@ -100,7 +100,7 @@ impl FocusManager {
 
 /// Draws a crisp double-ring keyboard focus indicator strictly around `rect`.
 pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let pad = 2i32;
     let outer = Rect::new(
@@ -115,7 +115,7 @@ pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &Kit
         outer.width * s as u32,
         outer.height * s as u32,
     );
-    let c = theme.resolved.colors.accent.primary;
+    let c = theme.resolved().colors.accent.primary;
     canvas.fill_rounded_rect(
         scaled,
         (radius + pad as f32) * sf,

@@ -23,7 +23,7 @@ impl Component for CustomSpectrumBar {
     }
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, 8.0, theme.control_bg, Some(theme.divider));
+        painter.fill_rounded_rect(bounds, 8.0, theme.control_bg(), Some(theme.divider()));
         let fill_w = (bounds.width as f32 * self.level.clamp(0.0, 1.0)) as u32;
         painter.fill_rounded_rect(
             Rect::new(bounds.x, bounds.y, fill_w, bounds.height),

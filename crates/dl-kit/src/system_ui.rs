@@ -44,15 +44,15 @@ pub fn draw_osd_overlay(
     };
     crate::icon_system::draw_bootstrap_compat(
         canvas,
-        sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale),
+        sr(Rect::new(r.x + 14, r.y + 15, 18, 18), theme.scale()),
         icon,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
     );
     crate::feedback::draw_progress_bar(
         canvas,
         Rect::new(r.x + 42, r.y + 20, w.saturating_sub(58), 8),
         fraction,
-        theme.resolved.colors.accent.primary,
+        theme.resolved().colors.accent.primary,
         theme,
     );
 }
@@ -118,7 +118,7 @@ pub fn draw_lock_banner(
     date_text: &str,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let w = 260u32.min(viewport.width.saturating_sub(32));
     let r = Rect::new(
@@ -131,7 +131,7 @@ pub fn draw_lock_banner(
     canvas.draw_text_ttf_centered(
         sr(Rect::new(r.x, r.y + 12, w, 44), s),
         clock_text,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         32.0 * sf,
         false,
@@ -139,7 +139,7 @@ pub fn draw_lock_banner(
     canvas.draw_text_ttf_centered(
         sr(Rect::new(r.x, r.y + 58, w, 22), s),
         date_text,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::Sans,
         13.0 * sf,
         false,

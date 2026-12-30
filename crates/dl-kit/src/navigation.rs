@@ -27,7 +27,7 @@ pub fn draw_sidebar_nav(
     active_id: u32,
     theme: &KitTheme,
 ) -> Vec<HitEntry<u32>> {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let row_h = 36u32;
     let mut y = rect.y + 8;
@@ -43,14 +43,14 @@ pub fn draw_sidebar_nav(
             canvas.fill_rounded_rect(
                 sr(r, s),
                 9.0 * sf,
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
                 None,
             );
         }
         let fg = if active {
-            theme.resolved.colors.accent.primary.on_color()
+            theme.resolved().colors.accent.primary.on_color()
         } else {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         };
         crate::icon_system::draw_bootstrap_compat(
             canvas,
@@ -99,7 +99,7 @@ pub fn draw_breadcrumb(
     segments: &[&str],
     theme: &KitTheme,
 ) -> Vec<HitEntry<usize>> {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let sans = FontAtlas::for_face(FontFace::Sans);
     let mut x = rect.x + 4;
@@ -114,9 +114,9 @@ pub fn draw_breadcrumb(
         let tw = (sans.measure_width(seg, 12.0 * sf).ceil() as i32 / s).max(16) as u32;
         let r = Rect::new(x, rect.y, tw + 10, rect.height);
         let fg = if is_last {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         } else {
-            theme.resolved.colors.text.secondary
+            theme.resolved().colors.text.secondary
         };
         let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, 12.0 * sf);
         canvas.draw_text_ttf(
@@ -141,7 +141,7 @@ pub fn draw_breadcrumb(
                     s,
                 ),
                 BootstrapIcon::ChevronRight,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
             );
             x += 14;
         }
@@ -160,7 +160,7 @@ pub fn draw_pagination(
     total_pages: usize,
     theme: &KitTheme,
 ) -> (Rect, Rect) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let bw = 30u32;
     let prev = Rect::new(rect.x, rect.y, bw, rect.height);
@@ -170,12 +170,22 @@ pub fn draw_pagination(
         page.saturating_add(1).min(total_pages.max(1)),
         total_pages.max(1)
     );
-    canvas.fill_rounded_rect(sr(prev, s), 7.0 * sf, theme.control_bg, Some(theme.divider));
-    canvas.fill_rounded_rect(sr(next, s), 7.0 * sf, theme.control_bg, Some(theme.divider));
+    canvas.fill_rounded_rect(
+        sr(prev, s),
+        7.0 * sf,
+        theme.control_bg(),
+        Some(theme.divider()),
+    );
+    canvas.fill_rounded_rect(
+        sr(next, s),
+        7.0 * sf,
+        theme.control_bg(),
+        Some(theme.divider()),
+    );
     canvas.draw_text_ttf_centered(
         sr(prev, s),
         "<",
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         12.0 * sf,
         false,
@@ -183,7 +193,7 @@ pub fn draw_pagination(
     canvas.draw_text_ttf_centered(
         sr(next, s),
         ">",
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         12.0 * sf,
         false,
@@ -197,7 +207,7 @@ pub fn draw_pagination(
     canvas.draw_text_ttf_centered(
         sr(mid, s),
         &label,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::Mono,
         11.5 * sf,
         false,
@@ -216,12 +226,12 @@ pub fn draw_bottom_nav(
     if items.is_empty() {
         return Vec::new();
     }
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.fill_rect(sr(rect, s), ColorRgba::rgba(26, 28, 38, 224));
     canvas.fill_rect(
         sr(Rect::new(rect.x, rect.y, rect.width, 1), s),
-        theme.divider,
+        theme.divider(),
     );
     let seg_w = rect.width / items.len() as u32;
     let mut hits = Vec::with_capacity(items.len());
@@ -234,9 +244,9 @@ pub fn draw_bottom_nav(
         );
         let active = item.id == active_id;
         let fg = if active {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         } else {
-            theme.resolved.colors.text.secondary
+            theme.resolved().colors.text.secondary
         };
         crate::icon_system::draw_bootstrap_compat(
             canvas,
@@ -283,27 +293,27 @@ pub fn draw_workspace_pills(
         let r = Rect::new(x, rect.y, pw, rect.height.min(26));
         let is_cur = i == active;
         let bg = if is_cur {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
         let fg = if is_cur {
-            theme.resolved.colors.accent.primary.on_color()
+            theme.resolved().colors.accent.primary.on_color()
         } else {
-            theme.resolved.colors.text.secondary
+            theme.resolved().colors.text.secondary
         };
         canvas.fill_rounded_rect(
-            sr(r, theme.scale),
-            10.0 * theme.scale as f32,
+            sr(r, theme.scale()),
+            10.0 * theme.scale() as f32,
             bg,
-            if is_cur { None } else { Some(theme.divider) },
+            if is_cur { None } else { Some(theme.divider()) },
         );
         canvas.draw_text_ttf_centered(
-            sr(r, theme.scale),
+            sr(r, theme.scale()),
             &(i + 1).to_string(),
             fg,
             FontFace::SansBold,
-            11.0 * theme.scale as f32,
+            11.0 * theme.scale() as f32,
             false,
         );
         hits.push(HitEntry { rect: r, action: i });

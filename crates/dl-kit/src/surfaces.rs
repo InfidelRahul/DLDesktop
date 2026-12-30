@@ -16,7 +16,7 @@ use crate::widgets::{draw_card, sr};
     note = "Use retained dl_kit::components::glass::GlassPanel instead."
 )]
 pub fn draw_panel(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.fill_rounded_rect_shadow(sr(rect, s), radius * sf, 12.0 * sf, s, 84);
     draw_card(canvas, rect, radius, theme);
@@ -27,10 +27,10 @@ pub fn draw_panel(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme
     note = "Use retained dl_kit::components::glass::* instead."
 )]
 pub fn draw_inset_surface(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
-    let bg = theme.resolved.colors.interaction.hover;
-    canvas.fill_rounded_rect(sr(rect, s), radius * sf, bg, Some(theme.divider));
+    let bg = theme.resolved().colors.interaction.hover;
+    canvas.fill_rounded_rect(sr(rect, s), radius * sf, bg, Some(theme.divider()));
 }
 
 #[deprecated(
@@ -44,13 +44,13 @@ pub fn draw_section_header(
     subtitle: Option<&str>,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.draw_text_ttf(
         rect.x * s,
         rect.y * s,
         title,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         14.0 * sf,
         Some(rect.width * s as u32),
@@ -60,7 +60,7 @@ pub fn draw_section_header(
             rect.x * s,
             (rect.y + 20) * s,
             sub,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::Sans,
             11.5 * sf,
             Some(rect.width * s as u32),
@@ -74,13 +74,13 @@ pub fn draw_section_header(
     note = "Use retained dl_kit::components::glass::GlassCard instead."
 )]
 pub fn draw_group_box(canvas: &mut Canvas, rect: Rect, title: &str, theme: &KitTheme) -> Rect {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.draw_text_ttf(
         rect.x * s,
         rect.y * s,
         title,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::SansBold,
         11.0 * sf,
         Some(rect.width * s as u32),
@@ -107,7 +107,7 @@ pub fn draw_accordion_header(
     expanded: bool,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     draw_card(canvas, rect, 10.0, theme);
     let bold = FontAtlas::for_face(FontFace::SansBold);
@@ -116,7 +116,7 @@ pub fn draw_accordion_header(
         (rect.x + 14) * s,
         ty,
         title,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         12.5 * sf,
         Some(rect.width.saturating_sub(42) * s as u32),
@@ -138,7 +138,7 @@ pub fn draw_accordion_header(
             s,
         ),
         icon,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
     );
 }
 
@@ -154,7 +154,7 @@ pub fn draw_empty_state(
     hint: &str,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let cx = rect.x + (rect.width as i32 / 2);
     let cy = rect.y + (rect.height as i32 / 2);
@@ -162,7 +162,7 @@ pub fn draw_empty_state(
         canvas,
         sr(Rect::new(cx - 18, cy - 38, 36, 36), s),
         icon,
-        theme.resolved.colors.text.tertiary,
+        theme.resolved().colors.text.tertiary,
     );
     canvas.draw_text_ttf_centered(
         sr(
@@ -170,7 +170,7 @@ pub fn draw_empty_state(
             s,
         ),
         title,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         14.0 * sf,
         false,
@@ -181,7 +181,7 @@ pub fn draw_empty_state(
             s,
         ),
         hint,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::Sans,
         12.0 * sf,
         false,
@@ -193,8 +193,8 @@ pub fn draw_empty_state(
     note = "Use retained dl_kit::components::SkeletonComponent instead."
 )]
 pub fn draw_skeleton_placeholder(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
-    let c = theme.resolved.colors.surface.control;
+    let c = theme.resolved().colors.surface.control;
     canvas.fill_rounded_rect(sr(rect, s), radius * sf, c, None);
 }

@@ -32,9 +32,9 @@ pub(crate) fn sr(r: Rect, s: i32) -> Rect {
 
 #[deprecated(since = "0.2.0", note = "Use retained dl_kit::components::* instead.")]
 pub fn draw_card(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
-    let dark = theme.mode == dl_core::ThemeMode::Dark;
+    let dark = theme.mode() == dl_core::ThemeMode::Dark;
     let top = if dark {
         ColorRgba::rgba(255, 255, 255, 16)
     } else {
@@ -49,7 +49,7 @@ pub fn draw_card(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme)
         if dark { 255 } else { 18 },
         if dark { 255 } else { 22 },
         if dark { 255 } else { 40 },
-        (theme.surface_card.border_alpha * 255.0).round() as u8,
+        (theme.surface_card().border_alpha * 255.0).round() as u8,
     );
     canvas.fill_rounded_rect_gradient(sr(rect, s), radius * sf, top, bot, Some(border), None);
 }
@@ -67,33 +67,38 @@ pub fn draw_button(
     state: WidgetState,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let bg = if state.disabled {
-        theme.control_bg.with_alpha(theme.control_bg.a / 2)
+        theme.control_bg().with_alpha(theme.control_bg().a / 2)
     } else if primary {
         if state.pressed {
-            theme.resolved.colors.accent.primary.scale_brightness(0.84)
+            theme
+                .resolved()
+                .colors
+                .accent
+                .primary
+                .scale_brightness(0.84)
         } else {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         }
     } else if state.pressed || state.hovered {
-        theme.control_hover
+        theme.control_hover()
     } else {
-        theme.control_bg
+        theme.control_bg()
     };
     let border = if state.focused {
-        Some(theme.resolved.colors.accent.primary)
+        Some(theme.resolved().colors.accent.primary)
     } else {
-        Some(theme.divider)
+        Some(theme.divider())
     };
     canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, bg, border);
     let fg = if primary {
-        theme.resolved.colors.accent.primary.on_color()
+        theme.resolved().colors.accent.primary.on_color()
     } else if state.disabled {
-        theme.resolved.colors.text.tertiary
+        theme.resolved().colors.text.tertiary
     } else {
-        theme.resolved.colors.text.primary
+        theme.resolved().colors.text.primary
     };
     let face = if primary {
         FontFace::SansBold
@@ -133,10 +138,10 @@ pub fn draw_button(
 )]
 pub fn draw_switch(canvas: &mut Canvas, rect: Rect, on: bool, theme: &KitTheme) {
     canvas.draw_toggle_switch(
-        sr(rect, theme.scale),
+        sr(rect, theme.scale()),
         on,
-        theme.resolved.colors.accent.primary,
-        theme.track_off,
+        theme.resolved().colors.accent.primary,
+        theme.track_off(),
     );
 }
 
@@ -145,18 +150,18 @@ pub fn draw_switch(canvas: &mut Canvas, rect: Rect, on: bool, theme: &KitTheme) 
     note = "Use retained dl_kit::components::SliderComponent instead."
 )]
 pub fn draw_slider(canvas: &mut Canvas, track_area: Rect, frac: f32, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let th = 4u32;
     let ty = track_area.y + ((track_area.height.saturating_sub(th)) / 2) as i32;
     let track = Rect::new(track_area.x, ty, track_area.width, th);
-    canvas.fill_rounded_rect(sr(track, s), 2.0 * sf, theme.track_off, None);
+    canvas.fill_rounded_rect(sr(track, s), 2.0 * sf, theme.track_off(), None);
     let fw = ((track_area.width as f32) * frac.clamp(0.0, 1.0)).round() as u32;
     if fw > 0 {
         canvas.fill_rounded_rect(
             sr(Rect::new(track.x, track.y, fw, th), s),
             2.0 * sf,
-            theme.resolved.colors.accent.primary,
+            theme.resolved().colors.accent.primary,
             None,
         );
     }
@@ -185,7 +190,7 @@ pub fn draw_badge(
     color: ColorRgba,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.fill_rounded_rect(sr(rect, s), 7.0 * sf, color, None);
     let id = (rect.width.min(rect.height) * 58 / 100).max(12);
@@ -205,7 +210,7 @@ pub fn draw_badge(
     note = "Use retained dl_kit::components::ListItemComponent instead."
 )]
 pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     draw_card(canvas, rect, 10.0, theme);
     let bold = FontAtlas::for_face(FontFace::SansBold);
@@ -217,7 +222,7 @@ pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, th
         (rect.x + 14) * s,
         ky,
         key,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::SansBold,
         12.0 * sf,
         Some(key_w * s as u32),
@@ -226,7 +231,7 @@ pub fn draw_list_row(canvas: &mut Canvas, rect: Rect, key: &str, value: &str, th
         (rect.x + 14 + key_w as i32 + 12) * s,
         vy,
         value,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::Sans,
         12.0 * sf,
         Some(rect.width.saturating_sub(key_w + 38) * s as u32),
@@ -245,23 +250,23 @@ pub fn draw_checkbox(
     state: WidgetState,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let box_d = 20u32;
     let bx = rect.x + 2;
     let by = rect.y + ((rect.height.saturating_sub(box_d)) / 2) as i32;
     let box_r = Rect::new(bx, by, box_d, box_d);
     let fill = if checked {
-        theme.resolved.colors.accent.primary
+        theme.resolved().colors.accent.primary
     } else {
-        theme.control_bg
+        theme.control_bg()
     };
     let border = if state.focused {
-        Some(theme.resolved.colors.accent.primary)
+        Some(theme.resolved().colors.accent.primary)
     } else if checked {
         None
     } else {
-        Some(theme.divider)
+        Some(theme.divider())
     };
     canvas.fill_rounded_rect(sr(box_r, s), 6.0 * sf, fill, border);
     if checked {
@@ -269,16 +274,16 @@ pub fn draw_checkbox(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
-            theme.resolved.colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.primary.on_color(),
         );
     }
     let sans = FontAtlas::for_face(FontFace::Sans);
     let px = 12.5 * sf;
     let ly = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
     let fg = if state.disabled {
-        theme.resolved.colors.text.tertiary
+        theme.resolved().colors.text.tertiary
     } else {
-        theme.resolved.colors.text.primary
+        theme.resolved().colors.text.primary
     };
     canvas.draw_text_ttf(
         (bx + box_d as i32 + 10) * s,
@@ -303,20 +308,20 @@ pub fn draw_radio(
     state: WidgetState,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let d = 20u32;
     let rx = rect.x + 2;
     let ry = rect.y + ((rect.height.saturating_sub(d)) / 2) as i32;
     let border = if selected || state.focused {
-        Some(theme.resolved.colors.accent.primary)
+        Some(theme.resolved().colors.accent.primary)
     } else {
-        Some(theme.divider)
+        Some(theme.divider())
     };
     canvas.fill_rounded_rect(
         sr(Rect::new(rx, ry, d, d), s),
         d as f32 * 0.5 * sf,
-        theme.control_bg,
+        theme.control_bg(),
         border,
     );
     if selected {
@@ -324,7 +329,7 @@ pub fn draw_radio(
         canvas.fill_rounded_rect(
             sr(Rect::new(rx + 5, ry + 5, dot, dot), s),
             dot as f32 * 0.5 * sf,
-            theme.resolved.colors.accent.primary,
+            theme.resolved().colors.accent.primary,
             None,
         );
     }
@@ -332,9 +337,9 @@ pub fn draw_radio(
     let px = 12.5 * sf;
     let ly = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
     let fg = if state.disabled {
-        theme.resolved.colors.text.tertiary
+        theme.resolved().colors.text.tertiary
     } else {
-        theme.resolved.colors.text.primary
+        theme.resolved().colors.text.primary
     };
     canvas.draw_text_ttf(
         (rx + d as i32 + 10) * s,
@@ -361,13 +366,13 @@ pub fn draw_tabs(
     if labels.is_empty() {
         return Vec::new();
     }
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.fill_rounded_rect(
         sr(rect, s),
         10.0 * sf,
-        theme.control_bg,
-        Some(theme.divider),
+        theme.control_bg(),
+        Some(theme.divider()),
     );
     let pad = 3i32;
     let inner_w = rect.width.saturating_sub((pad * 2) as u32);
@@ -387,14 +392,14 @@ pub fn draw_tabs(
             canvas.fill_rounded_rect(
                 sr(seg, s),
                 8.0 * sf,
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
                 None,
             );
         }
         let fg = if active {
-            theme.resolved.colors.accent.primary.on_color()
+            theme.resolved().colors.accent.primary.on_color()
         } else {
-            theme.resolved.colors.text.secondary
+            theme.resolved().colors.text.secondary
         };
         canvas.draw_text_ttf_centered(
             sr(seg, s),
@@ -489,24 +494,24 @@ impl TextField {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
-        let s = theme.scale;
+        let s = theme.scale();
         let sf = s as f32;
         let border = if self.focused {
-            Some(theme.resolved.colors.accent.primary)
+            Some(theme.resolved().colors.accent.primary)
         } else {
-            Some(theme.divider)
+            Some(theme.divider())
         };
-        canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg, border);
+        canvas.fill_rounded_rect(sr(rect, s), 9.0 * sf, theme.control_bg(), border);
         let sans = FontAtlas::for_face(FontFace::Sans);
         let px = 12.5 * sf;
         let ty = sans.centered_text_y(rect.y * s, rect.height * s as u32, px);
         let (display, fg) = if self.text.is_empty() {
             (
                 self.placeholder.as_str(),
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
             )
         } else {
-            (self.text.as_str(), theme.resolved.colors.text.primary)
+            (self.text.as_str(), theme.resolved().colors.text.primary)
         };
         let tx = (rect.x + 12) * s;
         canvas.draw_text_ttf(
@@ -526,7 +531,7 @@ impl TextField {
             let cy = rect.y * s + ((rect.height * s as u32 - ch) / 2) as i32;
             canvas.fill_rect(
                 Rect::new(cx.min(max_cx), cy, (2 * s).max(1) as u32, ch),
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
             );
         }
     }
@@ -538,7 +543,7 @@ impl TextField {
     note = "Use retained dl_kit::components::PopoverComponent instead."
 )]
 pub fn draw_popover(canvas: &mut Canvas, rect: Rect, theme: &KitTheme) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.fill_rounded_rect_shadow(sr(rect, s), 14.0 * sf, 12.0 * sf, s, 96);
     draw_card(canvas, rect, 14.0, theme);
@@ -560,7 +565,7 @@ pub fn draw_dialog(
     primary_label: &str,
     theme: &KitTheme,
 ) -> (Rect, Rect, Rect) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     canvas.fill_rect(sr(viewport, s), ColorRgba::rgba(8, 10, 18, 132));
     let dw = viewport.width.saturating_sub(40).clamp(240, 380);
@@ -574,7 +579,7 @@ pub fn draw_dialog(
         (dx + 20) * s,
         (dy + 20) * s,
         title,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         15.0 * sf,
         Some(dw.saturating_sub(40) * s as u32),
@@ -583,7 +588,7 @@ pub fn draw_dialog(
         (dx + 20) * s,
         (dy + 52) * s,
         body,
-        theme.resolved.colors.text.secondary,
+        theme.resolved().colors.text.secondary,
         FontFace::Sans,
         12.5 * sf,
         Some(dw.saturating_sub(40) * s as u32),
@@ -667,7 +672,7 @@ mod tests {
             &mut canvas,
             Rect::new(300, 140, 28, 28),
             BootstrapIcon::Cpu,
-            theme.resolved.colors.accent.primary,
+            theme.resolved().colors.accent.primary,
             &theme,
         );
         let non_zero = canvas

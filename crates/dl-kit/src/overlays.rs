@@ -51,7 +51,7 @@ pub fn draw_menu(
     let height = pad * 2 + items.len() as u32 * row_h;
     let rect = Rect::new(origin.0, origin.1, width, height);
     draw_popover(canvas, rect, theme);
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let sans = FontAtlas::for_face(FontFace::Sans);
     let mut hits = Vec::with_capacity(items.len());
@@ -59,9 +59,9 @@ pub fn draw_menu(
     for item in items {
         let r = Rect::new(origin.0 + 6, y, width.saturating_sub(12), row_h);
         let fg = if item.disabled {
-            theme.resolved.colors.text.tertiary
+            theme.resolved().colors.text.tertiary
         } else {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         };
         let mut tx = r.x + 8;
         if let Some(ic) = item.icon {
@@ -88,7 +88,7 @@ pub fn draw_menu(
                 (r.right() - 46) * s,
                 ly,
                 sc,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
                 FontFace::Mono,
                 10.0 * sf,
                 Some(40 * s as u32),
@@ -98,7 +98,7 @@ pub fn draw_menu(
                 canvas,
                 sr(Rect::new(r.right() - 18, r.y + 10, 12, 12), s),
                 BootstrapIcon::ChevronRight,
-                theme.resolved.colors.text.secondary,
+                theme.resolved().colors.text.secondary,
             );
         }
         if item.separator_after {
@@ -107,7 +107,7 @@ pub fn draw_menu(
                     Rect::new(r.x + 4, r.bottom() - 1, r.width.saturating_sub(8), 1),
                     s,
                 ),
-                theme.divider,
+                theme.divider(),
             );
         }
         if !item.disabled {
@@ -132,7 +132,7 @@ pub fn draw_tooltip(
     text: &str,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let sans = FontAtlas::for_face(FontFace::SansBold);
     let tw = (sans.measure_width(text, 11.0 * sf).ceil() as i32 / s).max(24) as u32 + 16;
@@ -147,7 +147,7 @@ pub fn draw_tooltip(
     canvas.draw_text_ttf_centered(
         sr(r, s),
         text,
-        theme.resolved.colors.text.primary,
+        theme.resolved().colors.text.primary,
         FontFace::SansBold,
         11.0 * sf,
         false,
@@ -194,14 +194,14 @@ pub fn draw_typed_dialog(
 pub fn draw_sheet(canvas: &mut Canvas, viewport: Rect, height: u32, theme: &KitTheme) -> Rect {
     let h = height.min(viewport.height.saturating_sub(24));
     let r = Rect::new(viewport.x, viewport.bottom() - h as i32, viewport.width, h);
-    canvas.fill_rect(sr(viewport, theme.scale), ColorRgba::rgba(6, 8, 16, 120));
+    canvas.fill_rect(sr(viewport, theme.scale()), ColorRgba::rgba(6, 8, 16, 120));
     draw_popover(canvas, r, theme);
     // Grab handle pill at top center for touch drag dismiss.
     let handle = Rect::new(r.x + (r.width as i32 - 44) / 2, r.y + 8, 44, 4);
     canvas.fill_rounded_rect(
-        sr(handle, theme.scale),
-        2.0 * theme.scale as f32,
-        theme.divider,
+        sr(handle, theme.scale()),
+        2.0 * theme.scale() as f32,
+        theme.divider(),
         None,
     );
     r

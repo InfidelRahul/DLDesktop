@@ -19,13 +19,13 @@ pub fn draw_color_swatch(
     selected: bool,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let r = (rect.width.min(rect.height) as f32 * 0.5) * sf;
     let border = if selected {
         Some(ColorRgba::rgb(255, 255, 255))
     } else {
-        Some(theme.divider)
+        Some(theme.divider())
     };
     canvas.fill_rounded_rect(sr(rect, s), r, color, border);
     if selected {
@@ -57,7 +57,7 @@ pub fn draw_avatar(
     bg: ColorRgba,
     theme: &KitTheme,
 ) {
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let r = (rect.width.min(rect.height) as f32 * 0.5) * sf;
     canvas.fill_rounded_rect(sr(rect, s), r, bg, Some(ColorRgba::rgba(255, 255, 255, 48)));
@@ -118,7 +118,7 @@ pub fn draw_media_controls(
     let prev = Rect::new(mid - bw as i32 - 8, rect.y, bw, rect.height);
     let play = Rect::new(mid, rect.y, bw, rect.height);
     let next = Rect::new(mid + bw as i32 + 8, rect.y, bw, rect.height);
-    let s = theme.scale;
+    let s = theme.scale();
     let sf = s as f32;
     let items = [
         (prev, crate::icon_system::IconName::PreviousTrack, false),
@@ -135,16 +135,16 @@ pub fn draw_media_controls(
     ];
     for (r, icon, active) in items {
         let bg = if active {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
         let fg = if active {
-            theme.resolved.colors.accent.primary.on_color()
+            theme.resolved().colors.accent.primary.on_color()
         } else {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         };
-        canvas.fill_rounded_rect(sr(r, s), 9.0 * sf, bg, Some(theme.divider));
+        canvas.fill_rounded_rect(sr(r, s), 9.0 * sf, bg, Some(theme.divider()));
         let id = (r.width.min(r.height) * 54 / 100).clamp(12, 22);
         let ir = Rect::new(
             r.x + ((r.width.saturating_sub(id)) / 2) as i32,
