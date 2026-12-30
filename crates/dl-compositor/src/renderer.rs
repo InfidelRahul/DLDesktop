@@ -410,6 +410,8 @@ pub struct EglPresenter {
     last_scene: Vec<SceneCommand>,
     last_buf_scale: i32,
     cached_layers: Vec<CachedLayer>,
+    cached_kit_gen: u64,
+    cached_kit_layers: Vec<(Rect, MemoryRenderBuffer)>,
     gl_vendor: String,
     gl_renderer: String,
     gl_version: String,
@@ -527,6 +529,8 @@ impl EglPresenter {
                 last_scene: Vec::new(),
                 last_buf_scale: 0,
                 cached_layers: Vec::new(),
+                cached_kit_gen: u64::MAX,
+                cached_kit_layers: Vec::new(),
                 gl_vendor,
                 gl_renderer,
                 gl_version,
@@ -794,31 +798,41 @@ impl EglPresenter {
                 }
             }
         }
-        // Composite unified DLKit-backed Shell chrome (Top Bar, Dock, active overlay).
-        let kit_layers = state.build_shell_kit_layers();
-        for (layer_rect, layer_canvas) in [
-            Some(kit_layers.top_bar),
-            Some(kit_layers.dock),
-            kit_layers.overlay,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let buf = MemoryRenderBuffer::from_slice(
-                layer_canvas.as_bytes(),
-                Fourcc::Abgr8888,
-                (layer_canvas.width() as i32, layer_canvas.height() as i32),
-                1,
-                Transform::Normal,
-                None,
-            );
+        // Composite unified DLKit-backed Shell chrome (Top Bar, Dock, active overlay)
+        // using O(1) generation caching so unchanged frames avoid re-rasterizing.
+        let kit_gen = state.shell_chrome_generation();
+        if kit_gen != self.cached_kit_gen || self.cached_kit_layers.is_empty() {
+            let kit_layers = state.build_shell_kit_layers();
+            let mut next_kit = Vec::with_capacity(3);
+            for (layer_rect, layer_canvas) in [
+                Some(kit_layers.top_bar),
+                Some(kit_layers.dock),
+                kit_layers.overlay,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let buf = MemoryRenderBuffer::from_slice(
+                    layer_canvas.as_bytes(),
+                    Fourcc::Abgr8888,
+                    (layer_canvas.width() as i32, layer_canvas.height() as i32),
+                    1,
+                    Transform::Normal,
+                    None,
+                );
+                next_kit.push((layer_rect, buf));
+            }
+            self.cached_kit_gen = kit_layers.generation;
+            self.cached_kit_layers = next_kit;
+        }
+        for (layer_rect, buf) in &self.cached_kit_layers {
             if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
                 &mut self.renderer,
                 Point::<f64, Physical>::from((
                     layer_rect.x as f64 * scale,
                     layer_rect.y as f64 * scale,
                 )),
-                &buf,
+                buf,
                 None,
                 None,
                 Some(SmSize::from((

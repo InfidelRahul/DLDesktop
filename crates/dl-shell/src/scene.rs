@@ -7,6 +7,7 @@ use dl_core::{
     ColorRgba, LayoutClass, MaterialQuality, Rect, ThemeMode, UiStyle, WindowId, WindowRecord,
     Workspace, WorkspaceId,
 };
+use dl_design::{IconTilePalette, NeutralPalette};
 
 use crate::state::{QuickToggle, ShellMode, ShellState, SystemMenuItem};
 
@@ -55,6 +56,19 @@ pub enum GlassSurface {
     ClockPill,
     Panel,
     Window,
+}
+
+impl GlassSurface {
+    /// Maps legacy scene glass slot names onto the canonical `dl-design` role.
+    pub const fn material_role(self) -> dl_design::MaterialRole {
+        match self {
+            Self::TopBar => dl_design::MaterialRole::TopBar,
+            Self::Dock => dl_design::MaterialRole::Dock,
+            Self::ClockPill => dl_design::MaterialRole::Frosted,
+            Self::Panel => dl_design::MaterialRole::Panel,
+            Self::Window => dl_design::MaterialRole::Floating,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,25 +185,45 @@ impl SceneBuilder {
         let dark = shell.theme_mode == ThemeMode::Dark;
         let blur = policy.quality != MaterialQuality::Solid;
 
-        // Specular sheen layered over GLES2 GlassBackdrop (which supplies real tint, saturate(1.6), blur).
+        let resolved_sys = dl_design::DesignSystem {
+            appearance: if dark {
+                dl_design::AppearancePreference::Dark
+            } else {
+                dl_design::AppearancePreference::Light
+            },
+            system_mode: shell.theme_mode,
+            accent: shell.accent_color,
+            high_contrast: policy.high_contrast,
+            reduce_motion: policy.reduced_motion,
+            glass_opacity_pct: shell.glass_opacity_pct,
+            blur_enabled: blur,
+            hardware_accelerated: policy.quality != MaterialQuality::Solid,
+            ..dl_design::DesignSystem::default()
+        }
+        .resolve();
+        let panel_mat = resolved_sys.material(dl_design::MaterialRole::Panel);
         let (panel_top, panel_bot) = match policy.quality {
-            MaterialQuality::GlassBlur | MaterialQuality::TranslucentFlat => {
-                if dark {
-                    (
-                        ColorRgba::rgba(255, 255, 255, 16),
-                        ColorRgba::rgba(200, 218, 248, 4),
-                    )
-                } else {
-                    (
-                        ColorRgba::rgba(255, 255, 255, 42),
-                        ColorRgba::rgba(232, 240, 252, 14),
-                    )
-                }
-            }
-            MaterialQuality::Solid => (tokens.surface_elevated, tokens.surface),
+            MaterialQuality::GlassBlur | MaterialQuality::TranslucentFlat => (
+                panel_mat
+                    .params
+                    .tint
+                    .scale_brightness(if dark { 1.48 } else { 1.04 })
+                    .with_alpha(if dark { 18 } else { 44 }),
+                panel_mat.params.tint.with_alpha(if dark { 6 } else { 16 }),
+            ),
+            MaterialQuality::Solid => (
+                resolved_sys.colors.surface.elevated,
+                resolved_sys.colors.surface.card,
+            ),
         };
-        let border = Some(tokens.border_strong);
-        let top_hl = Some(ColorRgba::rgba(255, 255, 255, if dark { 20 } else { 130 }));
+        let border = Some(resolved_sys.colors.border.strong);
+        let rim_a = (panel_mat.params.specular_top_highlight * 255.0)
+            .round()
+            .clamp(
+                if dark { 24.0 } else { 115.0 },
+                if dark { 72.0 } else { 205.0 },
+            ) as u8;
+        let top_hl = Some(dl_design::NeutralPalette::WHITE.with_alpha(rim_a));
         let full = Rect::new(
             0,
             0,
@@ -319,9 +353,9 @@ impl SceneBuilder {
                         rect: Rect::new(tile.x, icon_box.bottom() + 4, tile.width, 22),
                         text: short_label,
                         color: if dark {
-                            ColorRgba::rgb(255, 255, 255)
+                            NeutralPalette::WHITE
                         } else {
-                            ColorRgba::rgb(18, 24, 38)
+                            NeutralPalette::INK_900
                         },
                         centered: true,
                         bold: true,
@@ -614,7 +648,7 @@ impl SceneBuilder {
                         rect: Rect::new(pill.x + 3, pill.y + 3, btn_d - 6, btn_d - 6),
                         glyph,
                         color: if win.focused && matches!(glyph, IconGlyph::Close) {
-                            ColorRgba::rgb(255, 255, 255)
+                            NeutralPalette::WHITE
                         } else if win.focused {
                             tokens.text_primary
                         } else {
@@ -799,7 +833,7 @@ impl SceneBuilder {
                     cmds.push(SceneCommand::Icon {
                         rect: Rect::new(close_btn.x + 6, close_btn.y + 6, 16, 16),
                         glyph: IconGlyph::Close,
-                        color: ColorRgba::rgb(255, 255, 255),
+                        color: NeutralPalette::WHITE,
                     });
                 }
             }
@@ -847,7 +881,7 @@ impl SceneBuilder {
                                     search_rect.height,
                                 ),
                                 text: search_label,
-                                color: ColorRgba::rgb(255, 255, 255),
+                                color: NeutralPalette::WHITE,
                                 centered: false,
                                 bold: false,
                                 dimmed: shell.search_query.is_empty(),
@@ -899,7 +933,7 @@ impl SceneBuilder {
                                     20,
                                 ),
                                 text: name,
-                                color: ColorRgba::rgb(255, 255, 255),
+                                color: NeutralPalette::WHITE,
                                 centered: true,
                                 bold: true,
                                 dimmed: false,
@@ -993,7 +1027,7 @@ impl SceneBuilder {
                                         18,
                                     ),
                                     text: label,
-                                    color: ColorRgba::rgb(255, 255, 255),
+                                    color: NeutralPalette::WHITE,
                                     centered: false,
                                     bold: active,
                                     dimmed: !active,
@@ -1010,7 +1044,7 @@ impl SceneBuilder {
                                 cmds.push(SceneCommand::Text {
                                     rect: add,
                                     text: "+ New Workspace".into(),
-                                    color: ColorRgba::rgb(255, 255, 255),
+                                    color: NeutralPalette::WHITE,
                                     centered: true,
                                     bold: false,
                                     dimmed: false,
@@ -1553,10 +1587,10 @@ impl SceneBuilder {
                 regions.top_bar.y + ((regions.top_bar.height.saturating_sub(logo_d)) / 2) as i32;
             cmds.push(SceneCommand::GradientRect {
                 rect: Rect::new(regions.btn_system_menu.x, logo_y, logo_d, logo_d),
-                top: ColorRgba::rgb(0x3B, 0x9E, 0xFF),
-                bottom: ColorRgba::rgb(0x0A, 0x84, 0xFF),
-                border: Some(ColorRgba::rgba(255, 255, 255, 84)),
-                top_highlight: Some(ColorRgba::rgba(255, 255, 255, 110)),
+                top: IconTilePalette::SYSTEM_BADGE.0,
+                bottom: IconTilePalette::SYSTEM_BADGE.1,
+                border: Some(NeutralPalette::WHITE.with_alpha(84)),
+                top_highlight: Some(NeutralPalette::WHITE.with_alpha(110)),
                 radius: (logo_d / 2) as u16,
                 shadow_spread: 0,
                 shadow_offset_y: 0,
@@ -1570,7 +1604,7 @@ impl SceneBuilder {
                     logo_d.saturating_sub(8),
                 ),
                 glyph: IconGlyph::Layers,
-                color: ColorRgba::rgb(255, 255, 255),
+                color: IconTilePalette::SYSTEM_BADGE.2,
             });
             cmds.push(SceneCommand::Text {
                 rect: Rect::new(
@@ -1788,17 +1822,17 @@ impl SceneBuilder {
             cmds.push(SceneCommand::GradientRect {
                 rect: regions.dock_launcher_btn,
                 top: if shell.mode == ShellMode::Launcher {
-                    ColorRgba::rgb(0x40, 0x9C, 0xFF)
+                    IconTilePalette::LAUNCHER_ACTIVE
                 } else {
-                    ColorRgba::rgb(0x52, 0x7A, 0xE8)
+                    IconTilePalette::LAUNCHER.0
                 },
                 bottom: if shell.mode == ShellMode::Launcher {
                     tokens.accent
                 } else {
-                    ColorRgba::rgb(0x36, 0x4E, 0xC2)
+                    IconTilePalette::LAUNCHER.1
                 },
-                border: Some(ColorRgba::rgba(255, 255, 255, 86)),
-                top_highlight: Some(ColorRgba::rgba(255, 255, 255, 118)),
+                border: Some(NeutralPalette::WHITE.with_alpha(86)),
+                top_highlight: Some(NeutralPalette::WHITE.with_alpha(118)),
                 radius: 12,
                 shadow_spread: 4,
                 shadow_offset_y: 2,
@@ -1807,23 +1841,23 @@ impl SceneBuilder {
             cmds.push(SceneCommand::Icon {
                 rect: dock_glyph_rect(regions.dock_launcher_btn),
                 glyph: IconGlyph::Launcher,
-                color: ColorRgba::rgb(255, 255, 255),
+                color: NeutralPalette::WHITE,
             });
 
             cmds.push(SceneCommand::GradientRect {
                 rect: regions.dock_overview_btn,
                 top: if shell.mode == ShellMode::Overview {
-                    ColorRgba::rgb(0x40, 0x9C, 0xFF)
+                    IconTilePalette::LAUNCHER_ACTIVE
                 } else {
-                    ColorRgba::rgb(0x50, 0x62, 0x82)
+                    IconTilePalette::OVERVIEW.0
                 },
                 bottom: if shell.mode == ShellMode::Overview {
                     tokens.accent
                 } else {
-                    ColorRgba::rgb(0x2E, 0x3A, 0x54)
+                    IconTilePalette::OVERVIEW.1
                 },
-                border: Some(ColorRgba::rgba(255, 255, 255, 76)),
-                top_highlight: Some(ColorRgba::rgba(255, 255, 255, 108)),
+                border: Some(NeutralPalette::WHITE.with_alpha(76)),
+                top_highlight: Some(NeutralPalette::WHITE.with_alpha(108)),
                 radius: 12,
                 shadow_spread: 4,
                 shadow_offset_y: 2,
@@ -1832,7 +1866,7 @@ impl SceneBuilder {
             cmds.push(SceneCommand::Icon {
                 rect: dock_glyph_rect(regions.dock_overview_btn),
                 glyph: IconGlyph::Overview,
-                color: ColorRgba::rgb(255, 255, 255),
+                color: NeutralPalette::WHITE,
             });
 
             let div_x = regions
@@ -1950,8 +1984,8 @@ fn draw_slider_row(
             (track_x + fill_w as i32 - 7).clamp(track_x - 2, track_x + track_w as i32 - 12);
         cmds.push(SceneCommand::RoundedRect {
             rect: Rect::new(knob_x, cy - 7, 14, 14),
-            color: ColorRgba::rgb(255, 255, 255),
-            border: Some(ColorRgba::rgba(0, 0, 0, 40)),
+            color: NeutralPalette::WHITE,
+            border: Some(NeutralPalette::BLACK.with_alpha(40)),
             radius: 7,
             blur_hint: false,
         });
@@ -1980,90 +2014,50 @@ fn app_icon_style(
         label.to_ascii_lowercase()
     );
     if key.contains("files") || key.contains("file-manager") || key.contains("nautilus") {
-        (
-            ColorRgba::rgb(86, 178, 255),
-            ColorRgba::rgb(24, 108, 232),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Files,
-        )
+        let (t, b, fg) = IconTilePalette::FILES;
+        (t, b, fg, IconGlyph::Files)
     } else if key.contains("terminal") || key.contains("shell") || key.contains("konsole") {
-        (
-            ColorRgba::rgb(46, 56, 76),
-            ColorRgba::rgb(18, 24, 36),
-            ColorRgba::rgb(98, 236, 168),
-            IconGlyph::Terminal,
-        )
+        let (t, b, fg) = IconTilePalette::TERMINAL;
+        (t, b, fg, IconGlyph::Terminal)
     } else if key.contains("settings") || key.contains("preferences") {
-        (
-            ColorRgba::rgb(138, 152, 174),
-            ColorRgba::rgb(72, 82, 102),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Settings,
-        )
+        let (t, b, fg) = IconTilePalette::SETTINGS;
+        (t, b, fg, IconGlyph::Settings)
     } else if key.contains("monitor") || key.contains("system") {
-        (
-            ColorRgba::rgb(44, 212, 184),
-            ColorRgba::rgb(12, 146, 134),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Monitor,
-        )
+        let (t, b, fg) = IconTilePalette::MONITOR;
+        (t, b, fg, IconGlyph::Monitor)
     } else if key.contains("browser")
         || key.contains("web")
         || key.contains("firefox")
         || key.contains("chrom")
     {
-        (
-            ColorRgba::rgb(64, 196, 255),
-            ColorRgba::rgb(38, 110, 240),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Globe,
-        )
+        let (t, b, fg) = IconTilePalette::BROWSER;
+        (t, b, fg, IconGlyph::Globe)
     } else if key.contains("editor")
         || key.contains("text")
         || key.contains("note")
         || key.contains("vim")
     {
-        (
-            ColorRgba::rgb(255, 204, 72),
-            ColorRgba::rgb(232, 148, 22),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::TextDoc,
-        )
+        let (t, b, fg) = IconTilePalette::EDITOR;
+        (t, b, fg, IconGlyph::TextDoc)
     } else if key.contains("image") || key.contains("photo") || key.contains("gallery") {
-        (
-            ColorRgba::rgb(255, 118, 148),
-            ColorRgba::rgb(212, 62, 128),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Image,
-        )
+        let (t, b, fg) = IconTilePalette::IMAGES;
+        (t, b, fg, IconGlyph::Image)
     } else if key.contains("music") || key.contains("audio") {
-        (
-            ColorRgba::rgb(255, 92, 112),
-            ColorRgba::rgb(220, 42, 76),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Music,
-        )
+        let (t, b, fg) = IconTilePalette::AUDIO;
+        (t, b, fg, IconGlyph::Music)
     } else if key.contains("video")
         || key.contains("media")
         || key.contains("mpv")
         || key.contains("vlc")
     {
-        (
-            ColorRgba::rgb(164, 108, 255),
-            ColorRgba::rgb(104, 52, 224),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::Video,
-        )
+        let (t, b, fg) = IconTilePalette::VIDEO;
+        (t, b, fg, IconGlyph::Video)
     } else {
         let ch = label
             .chars()
             .find(|c| c.is_ascii_alphanumeric())
             .unwrap_or('A');
-        (
-            ColorRgba::rgb(138, 112, 232),
-            ColorRgba::rgb(82, 58, 192),
-            ColorRgba::rgb(255, 255, 255),
-            IconGlyph::AppBadge(ch),
-        )
+        let (t, b, fg) = IconTilePalette::DEFAULT_APP;
+        (t, b, fg, IconGlyph::AppBadge(ch))
     }
 }

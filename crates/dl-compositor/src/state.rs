@@ -316,11 +316,11 @@ impl DlCompositorState {
     /// Returns the O(1) structural generation counter for live DLKit shell chrome
     /// (zero pixel-buffer hashing).
     pub fn shell_chrome_generation(&self) -> u64 {
-        let running: Vec<(WindowId, String)> = self
+        let running: Vec<(WindowId, String, String, dl_core::WorkspaceId)> = self
             .wm
             .all_windows()
             .into_iter()
-            .map(|w| (w.id, w.app_id.clone()))
+            .map(|w| (w.id, w.app_id.clone(), w.title.clone(), w.workspace))
             .collect();
         let active_ws_idx = self
             .wm
@@ -328,7 +328,7 @@ impl DlCompositorState {
             .iter()
             .position(|ws| ws.id == self.wm.active_workspace())
             .unwrap_or(0);
-        dl_shell::kit_view::shell_chrome_signature(
+        dl_shell::kit_view::shell_chrome_signature_with_windows(
             &self.shell,
             self.wm.workspaces(),
             &running,
@@ -339,11 +339,11 @@ impl DlCompositorState {
     /// Renders Top Bar, Dock, and active overlay layers directly from `dl_shell::kit_view`
     /// and publishes the matching `ShellA11yNode` snapshot whenever generation changes.
     pub fn build_shell_kit_layers(&self) -> dl_shell::kit_view::ShellKitLayers {
-        let running: Vec<(WindowId, String)> = self
+        let running: Vec<(WindowId, String, String, dl_core::WorkspaceId)> = self
             .wm
             .all_windows()
             .into_iter()
-            .map(|w| (w.id, w.app_id.clone()))
+            .map(|w| (w.id, w.app_id.clone(), w.title.clone(), w.workspace))
             .collect();
         let active_ws_idx = self
             .wm
@@ -351,7 +351,7 @@ impl DlCompositorState {
             .iter()
             .position(|ws| ws.id == self.wm.active_workspace())
             .unwrap_or(0);
-        let layers = dl_shell::kit_view::render_shell_kit_layers(
+        let layers = dl_shell::kit_view::render_shell_kit_layers_with_windows(
             &self.shell,
             self.wm.workspaces(),
             &running,
@@ -361,7 +361,7 @@ impl DlCompositorState {
             .shared_a11y_gen
             .load(std::sync::atomic::Ordering::Relaxed);
         if layers.generation != prev {
-            let snap = dl_shell::kit_view::build_shell_a11y_snapshot(
+            let snap = dl_shell::kit_view::build_shell_a11y_snapshot_with_windows(
                 &self.shell,
                 self.wm.workspaces(),
                 &running,
@@ -380,11 +380,11 @@ impl DlCompositorState {
     /// (Top Bar, Dock, and overlays: `QuickSettings`, `Launcher`, `Overview`,
     /// `Notifications`, `SystemMenu`).
     pub fn dispatch_shell_kit_tap(&mut self, pos: DlPoint) -> bool {
-        let running: Vec<(WindowId, String)> = self
+        let running: Vec<(WindowId, String, String, dl_core::WorkspaceId)> = self
             .wm
             .all_windows()
             .into_iter()
-            .map(|w| (w.id, w.app_id.clone()))
+            .map(|w| (w.id, w.app_id.clone(), w.title.clone(), w.workspace))
             .collect();
         let active_ws_idx = self
             .wm
@@ -392,7 +392,7 @@ impl DlCompositorState {
             .iter()
             .position(|ws| ws.id == self.wm.active_workspace())
             .unwrap_or(0);
-        let cmds = dl_shell::kit_view::hit_test_shell_kit_commands(
+        let cmds = dl_shell::kit_view::hit_test_shell_kit_commands_with_windows(
             &self.shell,
             self.wm.workspaces(),
             &running,

@@ -1119,7 +1119,7 @@ impl ShellState {
         let titlebar = Rect::new(frame.x, frame.y, frame.width, bar_h.min(frame.height));
         let btn = CONTROL_HIT_SIZE;
         let btn_y = titlebar.y + ((titlebar.height.saturating_sub(btn)) as i32) / 2;
-        // §9: 12px traffic-light dots with 8px gap => 20px center pitch inside 20px hit boxes.
+        // Horizon Glass rounded-square pill window control hit boxes.
         let close_btn = Rect::new(titlebar.x + 12, btn_y, btn, btn);
         let min_btn = Rect::new(close_btn.right(), btn_y, btn, btn);
         let max_btn = Rect::new(min_btn.right(), btn_y, btn, btn);
