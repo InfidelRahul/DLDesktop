@@ -58,14 +58,14 @@ impl Component for TitleBarComponent {
         painter.fill_rect(
             bounds,
             if self.active {
-                theme.control_hover
+                theme.control_hover()
             } else {
-                theme.control_bg
+                theme.control_bg()
             },
         );
         painter.fill_rect(
             Rect::new(bounds.x, bounds.bottom() - 1, bounds.width, 1),
-            theme.divider,
+            theme.divider(),
         );
         painter.draw_text_vcentered(
             Rect::new(
@@ -75,25 +75,32 @@ impl Component for TitleBarComponent {
                 bounds.height,
             ),
             &self.title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
         if self.show_controls {
-            let cy = bounds.y + (bounds.height as i32 - 22) / 2;
+            let wc_r = theme.recipes().window_chrome;
+            let ctrl_h = wc_r.control_size_px;
+            let cy = bounds.y + (bounds.height as i32 - ctrl_h as i32) / 2;
             let specs = [
                 (bounds.right() - 96, IconName::WindowMinimize),
                 (bounds.right() - 66, IconName::WindowMaximize),
                 (bounds.right() - 36, IconName::WindowClose),
             ];
             for (x, icon) in specs {
-                let r = Rect::new(x, cy, 26, 22);
-                painter.fill_rounded_rect(r, 6.0, theme.control_bg, Some(theme.divider));
+                let r = Rect::new(x, cy, ctrl_h + 4, ctrl_h);
+                painter.fill_rounded_rect(
+                    r,
+                    wc_r.radius_px.min(6.0),
+                    theme.control_bg(),
+                    Some(theme.divider()),
+                );
                 painter.draw_icon(
                     Rect::new(r.x + 6, r.y + 4, 14, 14),
                     icon,
                     IconVariant::Outline,
-                    theme.resolved.colors.text.primary,
+                    theme.resolved().colors.text.primary,
                 );
             }
         }
@@ -158,7 +165,7 @@ impl Component for SnapPreviewComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         if let Some(zone) = self.zone {
             let zr = zone.rect_in(bounds);
-            let a = painter.theme().resolved.colors.accent.primary;
+            let a = painter.theme().resolved().colors.accent.primary;
             painter.fill_rounded_rect(zr, 14.0, a.with_alpha(52), Some(a));
         }
     }
@@ -211,26 +218,27 @@ impl Component for WorkspaceSelectorComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
+        let tab_r = theme.recipes().tab;
         for i in 0..self.count {
             let r = Rect::new(bounds.x + i as i32 * 38, bounds.y, 32, bounds.height);
             let active = i == self.active;
             painter.fill_rounded_rect(
                 r,
-                8.0,
+                tab_r.radius_px,
                 if active {
-                    theme.resolved.colors.accent.primary
+                    theme.resolved().colors.accent.primary
                 } else {
-                    theme.control_bg
+                    theme.control_bg()
                 },
-                Some(theme.divider),
+                Some(theme.divider()),
             );
             painter.draw_text_centered(
                 r,
                 &(i + 1).to_string(),
                 if active {
-                    theme.resolved.colors.accent.primary.on_color()
+                    theme.resolved().colors.accent.primary.on_color()
                 } else {
-                    theme.resolved.colors.text.primary
+                    theme.resolved().colors.text.primary
                 },
                 FontFace::SansBold,
                 12.0,
@@ -254,6 +262,12 @@ impl Component for WorkspaceSelectorComponent {
             }
         }
         EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::TabList, "Workspaces", bounds);
+        n.value_text = Some(format!("{} of {}", self.active + 1, self.count.max(1)));
+        Some(n)
     }
 }
 
@@ -314,7 +328,7 @@ impl Component for DockItemComponent {
             painter.fill_rounded_rect(
                 pill,
                 1.5,
-                painter.theme().resolved.colors.accent.primary,
+                painter.theme().resolved().colors.accent.primary,
                 None,
             );
         }

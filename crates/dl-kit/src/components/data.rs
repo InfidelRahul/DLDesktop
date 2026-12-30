@@ -71,22 +71,22 @@ impl Component for ListItemComponent {
         let theme = *painter.theme();
         let lt = theme.recipes().list_table;
         let bg = if self.selected {
-            theme.resolved.colors.accent.primary.with_alpha(52)
+            theme.resolved().colors.accent.primary.with_alpha(52)
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
         painter.fill_rounded_rect(
             bounds,
-            theme.resolved.radii.control,
+            theme.resolved().radii.control,
             bg,
-            Some(theme.divider),
+            Some(theme.divider()),
         );
         let key_w = (bounds.width * 36 / 100).clamp(96, 180);
         let pad_x = lt.cell_pad_x_px as i32;
         painter.draw_text_vcentered(
             Rect::new(bounds.x + pad_x, bounds.y, key_w, bounds.height),
             &self.title,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -98,7 +98,7 @@ impl Component for ListItemComponent {
                 bounds.height,
             ),
             &self.value,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -153,9 +153,13 @@ impl Component for ListViewComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        self.scroll.content_len_px = self.items.len() as u32 * self.row_height;
+        let lt = env.resolved_theme().recipes.list_table;
+        let row_h = self
+            .row_height
+            .max(lt.row_height_px.min(self.row_height.max(36)));
+        self.scroll.content_len_px = self.items.len() as u32 * row_h;
         let h = self
             .scroll
             .content_len_px
@@ -183,15 +187,15 @@ impl Component for ListViewComponent {
             let y = bounds.y + (idx as u32 * self.row_height) as i32 - sc.offset_px as i32;
             let row = Rect::new(bounds.x, y, bounds.width, self.row_height.saturating_sub(2));
             let bg = if self.selection.contains(idx) {
-                theme.resolved.colors.accent.primary.with_alpha(58)
+                theme.resolved().colors.accent.primary.with_alpha(58)
             } else {
-                theme.control_bg
+                theme.control_bg()
             };
-            painter.fill_rounded_rect(row, 8.0, bg, Some(theme.divider));
+            painter.fill_rounded_rect(row, 8.0, bg, Some(theme.divider()));
             painter.draw_text_vcentered(
                 Rect::new(row.x + 12, row.y, row.width * 4 / 10, row.height),
                 title,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 FontFace::SansBold,
                 env.text_base_px,
             );
@@ -203,7 +207,7 @@ impl Component for ListViewComponent {
                     row.height,
                 ),
                 subtitle,
-                theme.resolved.colors.text.secondary,
+                theme.resolved().colors.text.secondary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -278,9 +282,10 @@ impl Component for DataTableComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        let h = 34 + self.rows.len() as u32 * 32;
+        let lt = env.resolved_theme().recipes.list_table;
+        let h = lt.header_height_px + self.rows.len() as u32 * lt.row_height_px.min(36);
         MeasureResult::new(constraints.max_w, h.min(constraints.max_h))
     }
 
@@ -292,9 +297,17 @@ impl Component for DataTableComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        let hdr = Rect::new(bounds.x, bounds.y, bounds.width, 32);
-        painter.fill_rounded_rect(hdr, 8.0, theme.control_hover, Some(theme.divider));
-        let mut x = hdr.x + 8;
+        let lt = theme.recipes().list_table;
+        let hdr_h = lt.header_height_px.min(34);
+        let pad_x = lt.cell_pad_x_px.min(12) as i32;
+        let hdr = Rect::new(bounds.x, bounds.y, bounds.width, hdr_h);
+        painter.fill_rounded_rect(
+            hdr,
+            theme.resolved().radii.control,
+            theme.control_hover(),
+            Some(theme.divider()),
+        );
+        let mut x = hdr.x + pad_x;
         for (ci, col) in self.columns.iter().enumerate() {
             let label = match self.sort {
                 Some((sc, SortOrder::Ascending)) if sc == ci => format!("{} ^", col.title),
@@ -304,7 +317,7 @@ impl Component for DataTableComponent {
             painter.draw_text_vcentered(
                 Rect::new(x, hdr.y, col.width_px, hdr.height),
                 &label,
-                theme.resolved.colors.text.secondary,
+                theme.resolved().colors.text.secondary,
                 FontFace::SansBold,
                 11.5,
             );
@@ -320,7 +333,7 @@ impl Component for DataTableComponent {
                 painter.fill_rounded_rect(
                     rr,
                     6.0,
-                    theme.resolved.colors.accent.primary.with_alpha(52),
+                    theme.resolved().colors.accent.primary.with_alpha(52),
                     None,
                 );
             }
@@ -330,7 +343,7 @@ impl Component for DataTableComponent {
                     painter.draw_text_vcentered(
                         Rect::new(rx, rr.y, col.width_px, rr.height),
                         cell,
-                        theme.resolved.colors.text.primary,
+                        theme.resolved().colors.text.primary,
                         FontFace::Sans,
                         (env.text_base_px - 0.5).max(11.0),
                     );
@@ -425,7 +438,7 @@ impl Component for TreeViewComponent {
                 painter.fill_rounded_rect(
                     Rect::new(bounds.x, y, bounds.width, 28),
                     6.0,
-                    theme.resolved.colors.accent.primary.with_alpha(54),
+                    theme.resolved().colors.accent.primary.with_alpha(54),
                     None,
                 );
             }
@@ -438,7 +451,7 @@ impl Component for TreeViewComponent {
                         IconName::ChevronRight
                     },
                     IconVariant::Outline,
-                    theme.resolved.colors.text.secondary,
+                    theme.resolved().colors.text.secondary,
                 );
             }
             painter.draw_text_vcentered(
@@ -449,7 +462,7 @@ impl Component for TreeViewComponent {
                     28,
                 ),
                 &row.label,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -469,6 +482,12 @@ impl Component for TreeViewComponent {
             }
         }
         EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(id.raw(), A11yRole::List, "Tree View", bounds);
+        n.value_text = Some(format!("{} rows", self.rows.len()));
+        Some(n)
     }
 }
 
@@ -507,17 +526,17 @@ impl Component for TimelineComponent {
             painter.fill_rounded_rect(
                 Rect::new(bounds.x + 8, y + 10, 10, 10),
                 5.0,
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
                 None,
             );
             if i + 1 < self.items.len() {
-                painter.fill_rect(Rect::new(bounds.x + 12, y + 22, 2, 32), theme.divider);
+                painter.fill_rect(Rect::new(bounds.x + 12, y + 22, 2, 32), theme.divider());
             }
             painter.draw_text(
                 bounds.x + 28,
                 y + 4,
                 &it.title,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 FontFace::SansBold,
                 env.text_base_px,
                 Some(bounds.width.saturating_sub(110)),
@@ -526,7 +545,7 @@ impl Component for TimelineComponent {
                 bounds.x + 28,
                 y + 24,
                 &it.detail,
-                theme.resolved.colors.text.secondary,
+                theme.resolved().colors.text.secondary,
                 FontFace::Sans,
                 11.5,
                 Some(bounds.width.saturating_sub(40)),
@@ -535,7 +554,7 @@ impl Component for TimelineComponent {
                 bounds.right() - 78,
                 y + 4,
                 &it.timestamp,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
                 FontFace::Mono,
                 10.5,
                 Some(72),
@@ -582,19 +601,19 @@ impl Component for EmptyStateComponent {
             Rect::new(cx - ic as i32 / 2, bounds.y + 16, ic, ic),
             self.icon,
             IconVariant::Outline,
-            painter.theme().resolved.colors.text.tertiary,
+            painter.theme().resolved().colors.text.tertiary,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x, bounds.y + 60, bounds.width, 24),
             &self.title,
-            painter.theme().resolved.colors.text.primary,
+            painter.theme().resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x, bounds.y + 84, bounds.width, 22),
             &self.subtitle,
-            painter.theme().resolved.colors.text.secondary,
+            painter.theme().resolved().colors.text.secondary,
             FontFace::Sans,
             12.0,
         );
@@ -627,7 +646,7 @@ impl Component for SkeletonComponent {
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.xs,
-            painter.theme().control_hover,
+            painter.theme().control_hover(),
             None,
         );
     }
@@ -670,13 +689,13 @@ impl Component for ProgressBarComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
         let r = bounds.height as f32 * 0.5;
-        painter.fill_rounded_rect(bounds, r, theme.track_off, None);
+        painter.fill_rounded_rect(bounds, r, theme.track_off(), None);
         let fw = (bounds.width as f32 * self.fraction.clamp(0.0, 1.0)).round() as u32;
         if fw > 0 {
             painter.fill_rounded_rect(
                 Rect::new(bounds.x, bounds.y, fw, bounds.height),
                 r,
-                self.color.unwrap_or(theme.resolved.colors.accent.primary),
+                self.color.unwrap_or(theme.resolved().colors.accent.primary),
                 None,
             );
         }
@@ -733,7 +752,7 @@ impl Component for SpinnerComponent {
             2.5,
             0.0,
             std::f32::consts::TAU,
-            painter.theme().track_off,
+            painter.theme().track_off(),
         );
         painter.draw_arc_ring(
             center,
@@ -741,7 +760,7 @@ impl Component for SpinnerComponent {
             2.5,
             self.phase_rad,
             std::f32::consts::PI * 0.9,
-            painter.theme().resolved.colors.accent.primary,
+            painter.theme().resolved().colors.accent.primary,
         );
     }
 
@@ -779,11 +798,12 @@ impl Component for LoadingStateComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
+        let sv = env.resolved_theme().recipes.state_view;
         MeasureResult::new(
             constraints.max_w.min(280).max(constraints.min_w),
-            constraints.min_h.max(96),
+            constraints.min_h.max(sv.padding_px.saturating_mul(2) + 56),
         )
     }
 
@@ -804,7 +824,7 @@ impl Component for LoadingStateComponent {
             2.5,
             0.0,
             std::f32::consts::TAU,
-            theme.track_off,
+            theme.track_off(),
         );
         painter.draw_arc_ring(
             center,
@@ -812,12 +832,12 @@ impl Component for LoadingStateComponent {
             2.5,
             self.phase_rad,
             std::f32::consts::PI * 0.9,
-            theme.resolved.colors.accent.primary,
+            theme.resolved().colors.accent.primary,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x + 12, cy + 20, bounds.width.saturating_sub(24), 24),
             &self.message,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -882,11 +902,12 @@ impl Component for ErrorStateComponent {
         &mut self,
         constraints: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
+        let sv = env.resolved_theme().recipes.state_view;
         MeasureResult::new(
             constraints.max_w.min(340).max(constraints.min_w),
-            constraints.min_h.max(132),
+            constraints.min_h.max(sv.padding_px.saturating_mul(2) + 92),
         )
     }
 
@@ -901,7 +922,7 @@ impl Component for ErrorStateComponent {
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.card,
-            theme.control_bg,
+            theme.control_bg(),
             Some(dl_core::ColorRgba::rgba(220, 62, 62, 120)),
         );
         painter.draw_icon(
@@ -913,7 +934,7 @@ impl Component for ErrorStateComponent {
             ),
             IconName::Warning,
             IconVariant::Outline,
-            theme.resolved.colors.status.error,
+            theme.resolved().colors.status.error,
         );
         painter.draw_text_centered(
             Rect::new(
@@ -923,7 +944,7 @@ impl Component for ErrorStateComponent {
                 20,
             ),
             &self.title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
         );
@@ -935,16 +956,21 @@ impl Component for ErrorStateComponent {
                 20,
             ),
             &self.detail,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::Sans,
             env.text_base_px - 1.0,
         );
         if self.retry_command.is_some() || self.on_retry.is_some() {
             let rr = self.retry_rect(bounds, env);
             let bg = if state.pressed {
-                theme.resolved.colors.accent.primary.scale_brightness(0.84)
+                theme
+                    .resolved()
+                    .colors
+                    .accent
+                    .primary
+                    .scale_brightness(0.84)
             } else {
-                theme.resolved.colors.accent.primary
+                theme.resolved().colors.accent.primary
             };
             painter.fill_rounded_rect(rr, RadiusScale::DEFAULT.control, bg, None);
             painter.draw_text_centered(
@@ -1091,14 +1117,14 @@ impl Component for CalendarGridComponent {
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.card,
-            theme.control_bg,
-            Some(theme.divider),
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let hdr = format!("<   {:04}-{:02}   >", self.year, self.month);
         painter.draw_text_centered(
             Rect::new(bounds.x, bounds.y + 6, bounds.width, 28),
             &hdr,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1113,7 +1139,7 @@ impl Component for CalendarGridComponent {
                     20,
                 ),
                 d,
-                theme.resolved.colors.text.tertiary,
+                theme.resolved().colors.text.tertiary,
                 FontFace::SansBold,
                 11.0,
             );
@@ -1131,11 +1157,11 @@ impl Component for CalendarGridComponent {
                 26,
             );
             if day == self.selected_day {
-                painter.fill_rounded_rect(r, 6.0, theme.resolved.colors.accent.primary, None);
+                painter.fill_rounded_rect(r, 6.0, theme.resolved().colors.accent.primary, None);
                 painter.draw_text_centered(
                     r,
                     &day.to_string(),
-                    theme.resolved.colors.accent.primary.on_color(),
+                    theme.resolved().colors.accent.primary.on_color(),
                     FontFace::SansBold,
                     12.0,
                 );
@@ -1143,7 +1169,7 @@ impl Component for CalendarGridComponent {
                 painter.draw_text_centered(
                     r,
                     &day.to_string(),
-                    theme.resolved.colors.text.primary,
+                    theme.resolved().colors.text.primary,
                     FontFace::Sans,
                     12.0,
                 );
@@ -1284,12 +1310,12 @@ impl Component for SparklineComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        let tint = self.color.unwrap_or(theme.resolved.colors.accent.primary);
+        let tint = self.color.unwrap_or(theme.resolved().colors.accent.primary);
         painter.fill_rounded_rect(
             bounds,
             8.0,
-            theme.track_off.with_alpha(90),
-            Some(theme.divider),
+            theme.track_off().with_alpha(90),
+            Some(theme.divider()),
         );
         if self.samples.is_empty() || bounds.width <= 8 || bounds.height <= 8 {
             return;

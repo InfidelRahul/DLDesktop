@@ -650,7 +650,7 @@ fn component_recipes_drive_density_theme_contrast_and_rendered_output() {
         let theme = env.to_kit_theme();
         let mut canvas = dl_ui::Canvas::new(360, 260, dl_ui::PixelFormat::Argb8888);
         let mut painter = Painter::new(&mut canvas, &theme, None, None);
-        painter.clear(theme.resolved.colors.surface.canvas);
+        painter.clear(theme.resolved().colors.surface.canvas);
         tree.paint(&mut painter);
         (btn_b, nav_b, canvas.as_bytes().to_vec())
     };
@@ -713,4 +713,205 @@ fn component_recipes_drive_density_theme_contrast_and_rendered_output() {
     assert_ne!(px_ptr, px_touch);
     assert_ne!(px_ptr, px_light);
     assert_ne!(px_ptr, px_hc);
+}
+
+#[test]
+fn all_seven_recipe_and_policy_integration_contracts() {
+    use dl_kit::sdk::prelude::*;
+    use dl_kit::sdk::{ButtonVariant, FallbackMode, IconName, NavEntry};
+
+    // 1. Changing button padding changes measured button dimensions.
+    let base_env = Environment {
+        touch_first: false,
+        ..Environment::default()
+    };
+    let mut wide_recipes = base_env.resolved_theme().recipes;
+    wide_recipes.button.pad_x_px = 42;
+    let wide_env = Environment {
+        recipe_override: Some(wide_recipes),
+        ..base_env
+    };
+    let mut b_base = ButtonComponent::new("Save").variant(ButtonVariant::Primary);
+    let mut b_wide = ButtonComponent::new("Save").variant(ButtonVariant::Primary);
+    let m_base = b_base.measure(
+        LayoutConstraints::loose(Size::new(300, 100)),
+        &[],
+        &base_env,
+    );
+    let m_wide = b_wide.measure(
+        LayoutConstraints::loose(Size::new(300, 100)),
+        &[],
+        &wide_env,
+    );
+    assert!(
+        m_wide.size.width > m_base.size.width + 40,
+        "button pad_x_px must expand measured width ({} -> {})",
+        m_base.size.width,
+        m_wide.size.width
+    );
+
+    // 2. Changing radius changes actual rendered component pixels (and GlassCard radius).
+    let mut round_recipes = base_env.resolved_theme().recipes;
+    round_recipes.button.radius_px = 2.0;
+    round_recipes.card.radius_px = 2.0;
+    let sharp_env = Environment {
+        recipe_override: Some(round_recipes),
+        ..base_env
+    };
+    let render_button_and_card = |env: Environment| -> Vec<u8> {
+        let mut tree = ComponentTree::new(env);
+        let root = tree.insert(StackComponent::column(8).padding(InsetsPx::all(10)));
+        let card = tree.insert(GlassCard::new().label("Card"));
+        let btn = tree.insert(ButtonComponent::new("OK").variant(ButtonVariant::Primary));
+        tree.try_set_children(card, vec![btn]).unwrap();
+        tree.try_set_children(root, vec![card]).unwrap();
+        tree.try_set_root(root).unwrap();
+        tree.layout(Size::new(220, 120));
+        let theme = env.to_kit_theme();
+        let mut c = dl_ui::Canvas::new(220, 120, dl_ui::PixelFormat::Argb8888);
+        let mut p = Painter::new(&mut c, &theme, None, None);
+        p.clear(theme.resolved().colors.surface.canvas);
+        tree.paint(&mut p);
+        c.as_bytes().to_vec()
+    };
+    assert_ne!(
+        render_button_and_card(base_env),
+        render_button_and_card(sharp_env),
+        "button/card recipe radius changes must alter rendered pixels"
+    );
+
+    // 3. Changing navigation recipes changes measured navigation geometry.
+    let mut tall_nav_recipes = base_env.resolved_theme().recipes;
+    tall_nav_recipes.nav_entry.height_px = 64;
+    tall_nav_recipes.tab.height_px = 58;
+    tall_nav_recipes.toolbar.height_px = 62;
+    let tall_nav_env = Environment {
+        recipe_override: Some(tall_nav_recipes),
+        ..base_env
+    };
+    let items = vec![NavEntry {
+        id: 1,
+        label: "Home".into(),
+        icon: IconName::Settings,
+        badge: 0,
+    }];
+    let mut nav_a = SidebarNavComponent::new(items.clone(), 1);
+    let mut nav_b = SidebarNavComponent::new(items, 1);
+    let mut tab_a = TabBarComponent::new(vec!["One".into(), "Two".into()], 0);
+    let mut tab_b = TabBarComponent::new(vec!["One".into(), "Two".into()], 0);
+    let mut tb_a = ToolbarComponent { actions: vec![] };
+    let mut tb_b = ToolbarComponent { actions: vec![] };
+    let c = LayoutConstraints::loose(Size::new(320, 200));
+    assert!(
+        nav_b.measure(c, &[], &tall_nav_env).size.height
+            > nav_a.measure(c, &[], &base_env).size.height
+    );
+    assert!(
+        tab_b.measure(c, &[], &tall_nav_env).size.height
+            > tab_a.measure(c, &[], &base_env).size.height
+    );
+    assert!(
+        tb_b.measure(c, &[], &tall_nav_env).size.height
+            > tb_a.measure(c, &[], &base_env).size.height
+    );
+
+    // 4. Changing density changes touch-control dimensions across controls.
+    let touch_env = Environment {
+        touch_first: true,
+        ..Environment::default()
+    };
+    let mut radio_p = RadioGroupComponent::new(vec!["A".into(), "B".into()], 0);
+    let mut radio_t = RadioGroupComponent::new(vec!["A".into(), "B".into()], 0);
+    assert!(
+        radio_t.measure(c, &[], &touch_env).size.height
+            > radio_p.measure(c, &[], &base_env).size.height
+    );
+
+    // 5. Changing material policy changes rendering and FallbackMode selection.
+    let glass_env = Environment {
+        material_policy: dl_core::MaterialPolicy {
+            quality: dl_core::MaterialQuality::GlassBlur,
+            reduced_motion: false,
+            high_contrast: false,
+        },
+        ..base_env
+    };
+    let sw_env = Environment {
+        material_policy: dl_core::MaterialPolicy {
+            quality: dl_core::MaterialQuality::Solid,
+            reduced_motion: false,
+            high_contrast: false,
+        },
+        ..base_env
+    };
+    let noblur_env = Environment {
+        material_policy: dl_core::MaterialPolicy {
+            quality: dl_core::MaterialQuality::TranslucentFlat,
+            reduced_motion: false,
+            high_contrast: false,
+        },
+        ..base_env
+    };
+    assert_eq!(
+        glass_env
+            .to_kit_theme()
+            .resolve_role(MaterialRole::Panel)
+            .fallback,
+        FallbackMode::None
+    );
+    assert_eq!(
+        noblur_env
+            .to_kit_theme()
+            .resolve_role(MaterialRole::Panel)
+            .fallback,
+        FallbackMode::TranslucentNoBlur
+    );
+    assert_eq!(
+        sw_env
+            .to_kit_theme()
+            .resolve_role(MaterialRole::Panel)
+            .fallback,
+        FallbackMode::SolidSoftware
+    );
+    assert_ne!(
+        render_button_and_card(glass_env),
+        render_button_and_card(sw_env),
+        "software material policy fallback must change rendered pixels"
+    );
+
+    // 6. Changing appearance changes semantic colors and rendered pixels.
+    let light_env = Environment {
+        theme_mode: ThemeMode::Light,
+        ..base_env
+    };
+    assert_ne!(
+        base_env.resolved_theme().colors.surface.canvas,
+        light_env.resolved_theme().colors.surface.canvas
+    );
+    assert_ne!(
+        render_button_and_card(base_env),
+        render_button_and_card(light_env)
+    );
+
+    // 7. Reduced-motion policy collapses animated scheduler transitions immediately.
+    let mut normal = dl_kit::runtime::AnimationScheduler::new(false);
+    let mut reduced = dl_kit::runtime::AnimationScheduler::new(true);
+    let id_n = normal.start_tween(
+        "panel.fade",
+        0.0,
+        1.0,
+        240,
+        dl_kit::tokens::MotionCurve::EaseOut,
+    );
+    let id_r = reduced.start_tween(
+        "panel.fade",
+        0.0,
+        1.0,
+        240,
+        dl_kit::tokens::MotionCurve::EaseOut,
+    );
+    let _ = normal.tick(16.0);
+    let _ = reduced.tick(16.0);
+    assert!(normal.value(id_n).unwrap() < 0.99);
+    assert!((reduced.value(id_r).unwrap() - 1.0).abs() < 1e-4);
 }

@@ -150,6 +150,9 @@ pub struct Environment {
     pub safe_area: InsetsPx,
     pub responsive: ResponsiveClass,
     pub touch_first: bool,
+    /// Optional subtree-scoped canonical `ComponentRecipes` override applied on
+    /// top of `DesignSystem`'s density-derived recipes during theme resolution.
+    pub recipe_override: Option<dl_design::ComponentRecipes>,
 }
 
 impl Default for Environment {
@@ -168,6 +171,7 @@ impl Default for Environment {
             safe_area: InsetsPx::ZERO,
             responsive: ResponsiveClass::Expanded,
             touch_first: true,
+            recipe_override: None,
         }
     }
 }
@@ -202,6 +206,9 @@ impl Environment {
     /// Resolves the authoritative `dl_design::ResolvedTheme` for this subtree.
     pub fn resolved_theme(&self) -> dl_design::ResolvedTheme {
         let mut r = self.design_system().resolve();
+        if let Some(custom) = self.recipe_override {
+            r.recipes = custom;
+        }
         r.material_policy = MaterialPolicy {
             reduced_motion: self.reduce_motion || self.material_policy.reduced_motion,
             high_contrast: self.high_contrast || self.material_policy.high_contrast,

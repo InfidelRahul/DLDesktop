@@ -94,13 +94,14 @@ impl Component for FabComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let h = env.min_hit_target().max(52);
+        let btn_r = env.resolved_theme().recipes.button;
+        let h = env.min_hit_target().max(btn_r.min_height_px.max(52));
         let w = match &self.label {
             Some(lbl) if !lbl.is_empty() => {
                 let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold)
                     .measure_width(lbl, env.text_base_px)
                     .ceil() as u32;
-                tw + 56
+                tw + 20 + btn_r.icon_gap_px + btn_r.pad_x_px.saturating_mul(2)
             }
             _ => h,
         };
@@ -117,13 +118,23 @@ impl Component for FabComponent {
     ) {
         let theme = *painter.theme();
         let base = if !state.enabled {
-            theme.resolved.colors.interaction.disabled
+            theme.resolved().colors.interaction.disabled
         } else if state.pressed {
-            theme.resolved.colors.accent.primary.scale_brightness(0.84)
+            theme
+                .resolved()
+                .colors
+                .accent
+                .primary
+                .scale_brightness(0.84)
         } else if state.hovered {
-            theme.resolved.colors.accent.primary.scale_brightness(1.08)
+            theme
+                .resolved()
+                .colors
+                .accent
+                .primary
+                .scale_brightness(1.08)
         } else {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         };
         let fg = base.on_color();
         let radius = (bounds.height as f32 * 0.5).min(RadiusScale::DEFAULT.pill);
@@ -261,13 +272,18 @@ impl Component for ToggleButtonComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let btn_r = env.resolved_theme().recipes.button;
         let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold)
             .measure_width(&self.label, env.text_base_px)
             .ceil() as u32;
-        let ic_w = if self.icon.is_some() { 22 } else { 0 };
+        let ic_w = if self.icon.is_some() {
+            16 + btn_r.icon_gap_px
+        } else {
+            0
+        };
         let sz = constraints.clamp(
-            (tw + ic_w + 26).max(env.min_hit_target()),
-            env.min_hit_target().max(36),
+            (tw + ic_w + btn_r.pad_x_px.saturating_mul(2)).max(env.min_hit_target()),
+            env.min_hit_target().max(btn_r.min_height_px),
         );
         MeasureResult::new(sz.width, sz.height)
     }
@@ -282,28 +298,33 @@ impl Component for ToggleButtonComponent {
         let theme = *painter.theme();
         let (bg, fg, border) = if self.selected {
             let b = if state.pressed {
-                theme.resolved.colors.accent.primary.scale_brightness(0.86)
+                theme
+                    .resolved()
+                    .colors
+                    .accent
+                    .primary
+                    .scale_brightness(0.86)
             } else {
-                theme.resolved.colors.accent.primary
+                theme.resolved().colors.accent.primary
             };
             (b, b.on_color(), None)
         } else {
             (
                 if state.hovered || state.pressed {
-                    theme.control_hover
+                    theme.control_hover()
                 } else {
-                    theme.control_bg
+                    theme.control_bg()
                 },
-                theme.resolved.colors.text.primary,
-                Some(theme.divider),
+                theme.resolved().colors.text.primary,
+                Some(theme.divider()),
             )
         };
         let fg = if state.enabled {
             fg
         } else {
-            theme.resolved.colors.text.tertiary
+            theme.resolved().colors.text.tertiary
         };
-        painter.fill_rounded_rect(bounds, RadiusScale::DEFAULT.control, bg, border);
+        painter.fill_rounded_rect(bounds, theme.recipes().button.radius_px, bg, border);
         if let Some(ic) = self.icon {
             let iy = bounds.y + (bounds.height as i32 - 16) / 2;
             painter.draw_icon(
@@ -411,10 +432,14 @@ impl Component for BadgeComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let chip_r = env.resolved_theme().recipes.chip;
         let tw = dl_ui::FontAtlas::for_face(FontFace::SansBold)
             .measure_width(&self.text, env.type_scale().label)
             .ceil() as u32;
-        MeasureResult::new((tw + 14).max(22).min(constraints.max_w), 22)
+        MeasureResult::new(
+            (tw + chip_r.pad_x_px).max(22).min(constraints.max_w),
+            chip_r.height_px.min(26),
+        )
     }
 
     fn paint(
@@ -425,17 +450,23 @@ impl Component for BadgeComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let chip_r = theme.recipes().chip;
         let bg = self
             .tint
-            .unwrap_or_else(|| theme.resolved.colors.accent.primary.with_alpha(56));
+            .unwrap_or_else(|| theme.resolved().colors.accent.primary.with_alpha(56));
         let fg = if self.tint.is_some() {
             bg.on_color()
-        } else if theme.mode == dl_core::ThemeMode::Dark {
-            theme.resolved.colors.text.primary
+        } else if theme.mode() == dl_core::ThemeMode::Dark {
+            theme.resolved().colors.text.primary
         } else {
-            theme.resolved.colors.accent.ink
+            theme.resolved().colors.accent.ink
         };
-        painter.fill_rounded_rect(bounds, bounds.height as f32 * 0.5, bg, None);
+        painter.fill_rounded_rect(
+            bounds,
+            (bounds.height as f32 * 0.5).min(chip_r.radius_px),
+            bg,
+            None,
+        );
         painter.draw_text_centered(
             bounds,
             &self.text,
@@ -524,29 +555,36 @@ impl Component for ChipComponent {
     ) {
         let theme = *painter.theme();
         let bg = if self.selected {
-            theme.resolved.colors.accent.soft
+            theme.resolved().colors.accent.soft
         } else if state.hovered {
-            theme.control_hover
+            theme.control_hover()
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
         let border = if self.selected {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         } else {
-            theme.divider
+            theme.divider()
         };
         let fg = if self.selected {
-            theme.resolved.colors.accent.ink
+            theme.resolved().colors.accent.ink
         } else {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         };
-        painter.fill_rounded_rect(bounds, bounds.height as f32 * 0.5, bg, Some(border));
+        let chip_r = theme.recipes().chip;
+        painter.fill_rounded_rect(
+            bounds,
+            (bounds.height as f32 * 0.5).min(chip_r.radius_px),
+            bg,
+            Some(border),
+        );
         let close_w = if self.closable { 20 } else { 0 };
+        let pad_x = chip_r.pad_x_px.min(16) as i32;
         painter.draw_text_vcentered(
             Rect::new(
-                bounds.x + 11,
+                bounds.x + pad_x,
                 bounds.y,
-                bounds.width.saturating_sub(20 + close_w),
+                bounds.width.saturating_sub(pad_x as u32 + 8 + close_w),
                 bounds.height,
             ),
             &self.label,
@@ -658,8 +696,8 @@ impl Component for AvatarComponent {
             side,
             side,
         );
-        let bg = self.tint.unwrap_or(theme.resolved.colors.accent.primary);
-        painter.fill_rounded_rect(circle, side as f32 * 0.5, bg, Some(theme.divider));
+        let bg = self.tint.unwrap_or(theme.resolved().colors.accent.primary);
+        painter.fill_rounded_rect(circle, side as f32 * 0.5, bg, Some(theme.divider()));
         painter.draw_text_centered(
             circle,
             &self.initials,
@@ -676,15 +714,15 @@ impl Component for AvatarComponent {
                 dot,
             );
             let c = if online {
-                theme.resolved.colors.status.success
+                theme.resolved().colors.status.success
             } else {
-                theme.resolved.colors.text.tertiary
+                theme.resolved().colors.text.tertiary
             };
             painter.fill_rounded_rect(
                 dr,
                 dot as f32 * 0.5,
                 c,
-                Some(theme.resolved.colors.surface.canvas),
+                Some(theme.resolved().colors.surface.canvas),
             );
         }
     }
@@ -740,7 +778,7 @@ impl Component for IconComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let fg = self
             .tint
-            .unwrap_or_else(|| painter.theme().resolved.colors.text.primary);
+            .unwrap_or_else(|| painter.theme().resolved().colors.text.primary);
         let side = self.size_px.min(bounds.width).min(bounds.height);
         let dst = Rect::new(
             bounds.x + (bounds.width as i32 - side as i32) / 2,
@@ -823,7 +861,12 @@ impl Component for ImageContainerComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, self.radius, theme.control_bg, Some(theme.divider));
+        painter.fill_rounded_rect(
+            bounds,
+            self.radius,
+            theme.control_bg(),
+            Some(theme.divider()),
+        );
         if let Some(ref data) = self.rgba {
             if self.width > 0 && self.height > 0 {
                 painter.draw_image_rgba(bounds, self.width as usize, self.height as usize, data);
@@ -841,7 +884,7 @@ impl Component for ImageContainerComponent {
             ir,
             IconName::ImageFile,
             IconVariant::Outline,
-            theme.resolved.colors.text.tertiary,
+            theme.resolved().colors.text.tertiary,
         );
     }
 

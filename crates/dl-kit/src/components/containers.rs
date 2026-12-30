@@ -122,8 +122,8 @@ impl Component for SurfaceComponent {
             painter.fill_rounded_rect(
                 bounds,
                 self.radius,
-                painter.theme().control_bg,
-                Some(painter.theme().divider),
+                painter.theme().control_bg(),
+                Some(painter.theme().divider()),
             );
         }
         if let Some(t) = &self.title {
@@ -131,7 +131,7 @@ impl Component for SurfaceComponent {
                 bounds.x + self.padding.left as i32,
                 bounds.y + 8,
                 t,
-                painter.theme().resolved.colors.text.secondary,
+                painter.theme().resolved().colors.text.secondary,
                 FontFace::SansBold,
                 12.0,
                 Some(bounds.width.saturating_sub(24)),
@@ -492,7 +492,7 @@ impl Component for ScrollContainerComponent {
             2.0,
             painter
                 .theme()
-                .resolved
+                .resolved()
                 .colors
                 .text
                 .tertiary
@@ -617,7 +617,7 @@ impl Component for SplitContainerComponent {
                 1,
             ),
         };
-        painter.fill_rect(div, painter.theme().divider);
+        painter.fill_rect(div, painter.theme().divider());
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -745,8 +745,8 @@ impl Component for AccordionComponent {
         painter.fill_rounded_rect(
             hdr,
             10.0,
-            painter.theme().control_bg,
-            Some(painter.theme().divider),
+            painter.theme().control_bg(),
+            Some(painter.theme().divider()),
         );
         let ic = if self.expanded {
             IconName::ChevronDown
@@ -757,12 +757,12 @@ impl Component for AccordionComponent {
             Rect::new(hdr.x + 12, hdr.y + (hdr_h as i32 - 14) / 2, 14, 14),
             ic,
             IconVariant::Outline,
-            painter.theme().resolved.colors.text.secondary,
+            painter.theme().resolved().colors.text.secondary,
         );
         painter.draw_text_vcentered(
             Rect::new(hdr.x + 34, hdr.y, hdr.width.saturating_sub(44), hdr_h),
             &self.title,
-            painter.theme().resolved.colors.text.primary,
+            painter.theme().resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -837,7 +837,7 @@ impl Component for ResizableRegionComponent {
         painter.fill_rounded_rect(
             Rect::new(bounds.right() - 12, bounds.bottom() - 12, 10, 10),
             2.0,
-            painter.theme().resolved.colors.text.tertiary,
+            painter.theme().resolved().colors.text.tertiary,
             None,
         );
     }
@@ -942,7 +942,7 @@ impl Component for DividerComponent {
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
-        painter.fill_rect(bounds, painter.theme().divider);
+        painter.fill_rect(bounds, painter.theme().divider());
     }
 }
 
@@ -1067,11 +1067,11 @@ impl Component for DisclosureComponent {
         let hdr_h = env.min_hit_target().max(34);
         let hdr = Rect::new(bounds.x, bounds.y, bounds.width, hdr_h);
         let bg = if state.hovered || state.pressed {
-            theme.control_hover
+            theme.control_hover()
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
-        painter.fill_rounded_rect(hdr, 8.0, bg, Some(theme.divider));
+        painter.fill_rounded_rect(hdr, 8.0, bg, Some(theme.divider()));
         let icon = if self.expanded {
             IconName::ChevronDown
         } else {
@@ -1081,12 +1081,12 @@ impl Component for DisclosureComponent {
             Rect::new(hdr.x + 10, hdr.y + (hdr_h as i32 - 14) / 2, 14, 14),
             icon,
             IconVariant::Outline,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
         );
         painter.draw_text_vcentered(
             Rect::new(hdr.x + 30, hdr.y, hdr.width.saturating_sub(38), hdr_h),
             &self.title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1191,7 +1191,7 @@ impl Component for InspectorPanelComponent {
             bounds.x + 14,
             bounds.y + 10,
             &self.title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px + 1.0,
             Some(bounds.width.saturating_sub(28)),
@@ -1203,7 +1203,7 @@ impl Component for InspectorPanelComponent {
                 bounds.width.saturating_sub(20),
                 1,
             ),
-            theme.divider,
+            theme.divider(),
         );
         for (i, (k, v)) in self.rows.iter().enumerate() {
             let y = bounds.y + 42 + i as i32 * 30;
@@ -1214,7 +1214,7 @@ impl Component for InspectorPanelComponent {
             painter.draw_text_vcentered(
                 Rect::new(bounds.x + 14, y, kw, 24),
                 k,
-                theme.resolved.colors.text.secondary,
+                theme.resolved().colors.text.secondary,
                 FontFace::Sans,
                 env.text_base_px - 1.0,
             );
@@ -1226,7 +1226,7 @@ impl Component for InspectorPanelComponent {
                     24,
                 ),
                 v,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 FontFace::Mono,
                 env.text_base_px - 1.5,
             );

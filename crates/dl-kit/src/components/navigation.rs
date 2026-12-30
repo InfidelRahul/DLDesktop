@@ -16,7 +16,6 @@ use crate::runtime::painter::Painter;
 use crate::runtime::tree::{
     Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
 };
-use crate::tokens::RadiusScale;
 
 #[derive(Clone, Debug)]
 pub struct NavEntry {
@@ -76,8 +75,8 @@ impl Component for TabBarComponent {
         painter.fill_rounded_rect(
             bounds,
             tab_r.radius_px,
-            theme.control_bg,
-            Some(theme.divider),
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         if self.tabs.is_empty() {
             return;
@@ -95,7 +94,7 @@ impl Component for TabBarComponent {
                 painter.fill_rounded_rect(
                     r,
                     (tab_r.radius_px - 2.0).max(4.0),
-                    theme.resolved.colors.accent.primary,
+                    theme.resolved().colors.accent.primary,
                     None,
                 );
             }
@@ -103,9 +102,9 @@ impl Component for TabBarComponent {
                 r,
                 t,
                 if active {
-                    theme.resolved.colors.accent.primary.on_color()
+                    theme.resolved().colors.accent.primary.on_color()
                 } else {
-                    theme.resolved.colors.text.secondary
+                    theme.resolved().colors.text.secondary
                 },
                 if active {
                     FontFace::SansBold
@@ -237,14 +236,14 @@ impl Component for SidebarNavComponent {
                 painter.fill_rounded_rect(
                     r,
                     nav_r.radius_px,
-                    theme.resolved.colors.accent.primary,
+                    theme.resolved().colors.accent.primary,
                     None,
                 );
             }
             let fg = if active {
-                theme.resolved.colors.accent.primary.on_color()
+                theme.resolved().colors.accent.primary.on_color()
             } else {
-                theme.resolved.colors.text.primary
+                theme.resolved().colors.text.primary
             };
             if self.rail_mode {
                 let ic_sz = nav_r.icon_size_px.min(20);
@@ -295,17 +294,18 @@ impl Component for SidebarNavComponent {
                     painter.fill_rounded_rect(
                         b,
                         9.0,
-                        theme.resolved.colors.accent.primary.with_alpha(if active {
-                            90
-                        } else {
-                            220
-                        }),
+                        theme
+                            .resolved()
+                            .colors
+                            .accent
+                            .primary
+                            .with_alpha(if active { 90 } else { 220 }),
                         None,
                     );
                     painter.draw_text_centered(
                         b,
                         &item.badge.min(99).to_string(),
-                        theme.resolved.colors.accent.primary.on_color(),
+                        theme.resolved().colors.accent.primary.on_color(),
                         FontFace::SansBold,
                         10.0,
                     );
@@ -371,7 +371,11 @@ impl Component for BreadcrumbComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w, env.min_hit_target().max(32))
+        let nav_r = env.resolved_theme().recipes.nav_entry;
+        MeasureResult::new(
+            constraints.max_w,
+            env.min_hit_target().max(nav_r.height_px.min(40)),
+        )
     }
 
     fn paint(
@@ -390,9 +394,9 @@ impl Component for BreadcrumbComponent {
                 Rect::new(x, bounds.y, w, bounds.height),
                 seg,
                 if last {
-                    painter.theme().resolved.colors.text.primary
+                    painter.theme().resolved().colors.text.primary
                 } else {
-                    painter.theme().resolved.colors.text.secondary
+                    painter.theme().resolved().colors.text.secondary
                 },
                 if last {
                     FontFace::SansBold
@@ -407,7 +411,7 @@ impl Component for BreadcrumbComponent {
                     Rect::new(x, bounds.y + (bounds.height as i32 - 12) / 2, 12, 12),
                     IconName::ChevronRight,
                     IconVariant::Outline,
-                    painter.theme().resolved.colors.text.tertiary,
+                    painter.theme().resolved().colors.text.tertiary,
                 );
                 x += 16;
             }
@@ -483,9 +487,9 @@ impl Component for ToolbarComponent {
         let tb_r = theme.recipes().toolbar;
         painter.fill_rounded_rect(
             bounds,
-            theme.resolved.radii.control,
-            theme.control_bg,
-            Some(theme.divider),
+            theme.resolved().radii.control,
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let mut x = bounds.x + tb_r.pad_x_px.min(12) as i32;
         for act in &self.actions {
@@ -499,12 +503,12 @@ impl Component for ToolbarComponent {
                 Rect::new(r.x + 8, r.y + (r.height as i32 - 14) / 2, 14, 14),
                 act.icon,
                 IconVariant::Outline,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
             );
             painter.draw_text_vcentered(
                 Rect::new(r.x + 28, r.y, r.width.saturating_sub(32), r.height),
                 &act.label,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 FontFace::Sans,
                 (env.text_base_px - 0.5).max(11.0),
             );
@@ -565,7 +569,11 @@ impl Component for PaginationComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(180), env.min_hit_target().max(36))
+        let btn_r = env.resolved_theme().recipes.button;
+        MeasureResult::new(
+            constraints.max_w.min(180),
+            env.min_hit_target().max(btn_r.min_height_px),
+        )
     }
 
     fn paint(
@@ -576,11 +584,12 @@ impl Component for PaginationComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let btn_r = theme.recipes().button;
         painter.fill_rounded_rect(
             bounds,
-            RadiusScale::DEFAULT.control,
-            theme.control_bg,
-            Some(theme.divider),
+            btn_r.radius_px,
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let bw = 36i32;
         painter.draw_icon(
@@ -592,7 +601,7 @@ impl Component for PaginationComponent {
             ),
             IconName::ChevronLeft,
             IconVariant::Outline,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
         );
         painter.draw_icon(
             Rect::new(
@@ -603,13 +612,13 @@ impl Component for PaginationComponent {
             ),
             IconName::ChevronRight,
             IconVariant::Outline,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
         );
         let label = format!("{} / {}", self.page + 1, self.total_pages.max(1));
         painter.draw_text_centered(
             bounds,
             &label,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -690,10 +699,11 @@ impl Component for NavDrawerComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         if self.open {
-            painter.fill_rect(bounds, painter.theme().control_bg);
+            let sb = painter.theme().recipes().sidebar;
+            painter.draw_material_role(bounds, 0.0, sb.role, sb.elevation);
             painter.fill_rect(
                 Rect::new(bounds.right() - 1, bounds.y, 1, bounds.height),
-                painter.theme().divider,
+                painter.theme().divider(),
             );
         }
     }
@@ -721,12 +731,22 @@ impl Component for HistoryControlsComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(constraints.max_w.min(84), env.min_hit_target().max(36))
+        let btn_r = env.resolved_theme().recipes.button;
+        MeasureResult::new(
+            constraints.max_w.min(84),
+            env.min_hit_target().max(btn_r.min_height_px),
+        )
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, 9.0, theme.control_bg, Some(theme.divider));
+        let btn_r = theme.recipes().button;
+        painter.fill_rounded_rect(
+            bounds,
+            btn_r.radius_px,
+            theme.control_bg(),
+            Some(theme.divider()),
+        );
         let half = bounds.width as i32 / 2;
         painter.draw_icon(
             Rect::new(
@@ -738,9 +758,9 @@ impl Component for HistoryControlsComponent {
             IconName::ArrowLeft,
             IconVariant::Outline,
             if self.can_back {
-                theme.resolved.colors.text.primary
+                theme.resolved().colors.text.primary
             } else {
-                theme.resolved.colors.text.tertiary
+                theme.resolved().colors.text.tertiary
             },
         );
         painter.draw_icon(
@@ -753,9 +773,9 @@ impl Component for HistoryControlsComponent {
             IconName::ArrowRight,
             IconVariant::Outline,
             if self.can_forward {
-                theme.resolved.colors.text.primary
+                theme.resolved().colors.text.primary
             } else {
-                theme.resolved.colors.text.tertiary
+                theme.resolved().colors.text.tertiary
             },
         );
     }
@@ -773,5 +793,14 @@ impl Component for HistoryControlsComponent {
             }
         }
         EventOutcome::Ignored
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
+        Some(A11yNode::new(
+            id.raw(),
+            A11yRole::Toolbar,
+            "Navigation History",
+            bounds,
+        ))
     }
 }

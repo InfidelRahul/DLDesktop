@@ -134,34 +134,44 @@ impl Component for ButtonComponent {
         let (bg, fg, border) = match self.variant {
             ButtonVariant::Primary => {
                 let b = if state.pressed {
-                    theme.resolved.colors.accent.primary.scale_brightness(0.84)
+                    theme
+                        .resolved()
+                        .colors
+                        .accent
+                        .primary
+                        .scale_brightness(0.84)
                 } else if state.hovered {
-                    theme.resolved.colors.accent.primary.scale_brightness(1.08)
+                    theme
+                        .resolved()
+                        .colors
+                        .accent
+                        .primary
+                        .scale_brightness(1.08)
                 } else {
-                    theme.resolved.colors.accent.primary
+                    theme.resolved().colors.accent.primary
                 };
                 (b, b.on_color(), None)
             }
             ButtonVariant::Secondary => (
                 if state.pressed || state.hovered {
-                    theme.control_hover
+                    theme.control_hover()
                 } else {
-                    theme.control_bg
+                    theme.control_bg()
                 },
-                theme.resolved.colors.text.primary,
-                Some(theme.divider),
+                theme.resolved().colors.text.primary,
+                Some(theme.divider()),
             ),
             ButtonVariant::Tertiary => (
                 if state.pressed || state.hovered {
-                    theme.control_bg
+                    theme.control_bg()
                 } else {
                     ColorRgba::rgba(0, 0, 0, 0)
                 },
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
                 None,
             ),
             ButtonVariant::Destructive => {
-                let red = theme.resolved.colors.status.error;
+                let red = theme.resolved().colors.status.error;
                 let b = if state.pressed {
                     red.scale_brightness(0.84)
                 } else {
@@ -176,7 +186,7 @@ impl Component for ButtonComponent {
             bg
         };
         let fg = if !state.enabled {
-            theme.resolved.colors.text.tertiary
+            theme.resolved().colors.text.tertiary
         } else {
             fg
         };
@@ -198,7 +208,7 @@ impl Component for ButtonComponent {
             FontFace::Sans
         };
         if let Some(ic) = self.icon.filter(|_| !self.loading) {
-            let id = theme.resolved.icons.sm;
+            let id = theme.resolved().icons.sm;
             let iy = bounds.y + ((bounds.height.saturating_sub(id)) / 2) as i32;
             if text.is_empty() {
                 let ix = bounds.x + ((bounds.width.saturating_sub(id)) / 2) as i32;
@@ -324,22 +334,22 @@ impl Component for SplitButtonComponent {
         let drop_r = Rect::new(main_r.right() + 1, bounds.y, drop_w, bounds.height);
         let theme = *painter.theme();
         let bg = match self.variant {
-            ButtonVariant::Primary => theme.resolved.colors.accent.primary,
-            ButtonVariant::Destructive => theme.resolved.colors.status.error,
-            _ => theme.control_bg,
+            ButtonVariant::Primary => theme.resolved().colors.accent.primary,
+            ButtonVariant::Destructive => theme.resolved().colors.status.error,
+            _ => theme.control_bg(),
         };
         let fg = bg.on_color();
         painter.fill_rounded_rect(
             main_r,
             RadiusScale::DEFAULT.control,
             bg,
-            Some(theme.divider),
+            Some(theme.divider()),
         );
         painter.fill_rounded_rect(
             drop_r,
             RadiusScale::DEFAULT.control,
             bg,
-            Some(theme.divider),
+            Some(theme.divider()),
         );
         painter.draw_text_centered(
             main_r,
@@ -508,9 +518,9 @@ impl Component for SwitchComponent {
         };
         let text_w = bounds.width.saturating_sub(sw_w + 14);
         let fg = if state.enabled {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         } else {
-            theme.resolved.colors.text.tertiary
+            theme.resolved().colors.text.tertiary
         };
         if let Some(desc) = &self.description {
             painter.draw_text(
@@ -526,7 +536,7 @@ impl Component for SwitchComponent {
                 text_x,
                 bounds.y + 26,
                 desc,
-                theme.resolved.colors.text.secondary,
+                theme.resolved().colors.text.secondary,
                 FontFace::Sans,
                 (env.text_base_px - 1.5).max(10.0),
                 Some(text_w),
@@ -550,8 +560,8 @@ impl Component for SwitchComponent {
         painter.canvas_mut().draw_toggle_switch(
             phys,
             self.checked,
-            theme.resolved.colors.accent.primary,
-            theme.track_off,
+            theme.resolved().colors.accent.primary,
+            theme.track_off(),
         );
     }
 
@@ -662,35 +672,35 @@ impl Component for CheckboxComponent {
         let by = bounds.y + (bounds.height as i32 - d as i32) / 2;
         let active = !matches!(self.state, CheckState::Unchecked);
         let fill = if active {
-            theme.resolved.colors.accent.primary
+            theme.resolved().colors.accent.primary
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
         painter.fill_rounded_rect(
             Rect::new(bx, by, d, d),
             tg.checkbox_radius_px,
             fill,
-            if active { None } else { Some(theme.divider) },
+            if active { None } else { Some(theme.divider()) },
         );
         match self.state {
             CheckState::Checked => painter.draw_icon(
                 Rect::new(bx + 3, by + 3, 14, 14),
                 IconName::Check,
                 IconVariant::Outline,
-                theme.resolved.colors.accent.primary.on_color(),
+                theme.resolved().colors.accent.primary.on_color(),
             ),
             CheckState::Indeterminate => painter.draw_icon(
                 Rect::new(bx + 3, by + 3, 14, 14),
                 IconName::Remove,
                 IconVariant::Outline,
-                theme.resolved.colors.accent.primary.on_color(),
+                theme.resolved().colors.accent.primary.on_color(),
             ),
             CheckState::Unchecked => {}
         }
         let fg = if state.enabled {
-            theme.resolved.colors.text.primary
+            theme.resolved().colors.text.primary
         } else {
-            theme.resolved.colors.text.tertiary
+            theme.resolved().colors.text.tertiary
         };
         painter.draw_text_vcentered(
             Rect::new(
@@ -797,7 +807,8 @@ impl Component for RadioGroupComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let row_h = env.min_hit_target().max(32);
+        let tg = env.resolved_theme().recipes.toggle;
+        let row_h = tg.min_hit_target_px.max(32);
         let h = row_h * self.options.len().max(1) as u32;
         let sz = constraints.clamp(constraints.max_w.clamp(120, 320), h);
         MeasureResult::new(sz.width, sz.height)
@@ -811,34 +822,43 @@ impl Component for RadioGroupComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let tg = theme.recipes().toggle;
         let row_h = (bounds.height / self.options.len().max(1) as u32).max(24);
+        let d = tg.radio_size_px;
+        let rad = d as f32 * 0.5;
+        let inner_d = (d / 2).max(6);
+        let inset = (d.saturating_sub(inner_d) / 2) as i32;
         for (i, label) in self.options.iter().enumerate() {
             let ry = bounds.y + (i as u32 * row_h) as i32;
-            let d = 20u32;
             let cy = ry + (row_h as i32 - d as i32) / 2;
             let sel = i == self.selected;
             painter.fill_rounded_rect(
                 Rect::new(bounds.x + 2, cy, d, d),
-                10.0,
-                theme.control_bg,
+                rad,
+                theme.control_bg(),
                 Some(if sel {
-                    theme.resolved.colors.accent.primary
+                    theme.resolved().colors.accent.primary
                 } else {
-                    theme.divider
+                    theme.divider()
                 }),
             );
             if sel {
                 painter.fill_rounded_rect(
-                    Rect::new(bounds.x + 7, cy + 5, 10, 10),
-                    5.0,
-                    theme.resolved.colors.accent.primary,
+                    Rect::new(bounds.x + 2 + inset, cy + inset, inner_d, inner_d),
+                    inner_d as f32 * 0.5,
+                    theme.resolved().colors.accent.primary,
                     None,
                 );
             }
             painter.draw_text_vcentered(
-                Rect::new(bounds.x + 30, ry, bounds.width.saturating_sub(34), row_h),
+                Rect::new(
+                    bounds.x + d as i32 + 10,
+                    ry,
+                    bounds.width.saturating_sub(d + 14),
+                    row_h,
+                ),
                 label,
-                theme.resolved.colors.text.primary,
+                theme.resolved().colors.text.primary,
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -973,7 +993,7 @@ impl Component for SliderComponent {
         painter.fill_rounded_rect(
             Rect::new(bounds.x, ty, bounds.width, th),
             th as f32 * 0.5,
-            theme.track_off,
+            theme.track_off(),
             None,
         );
         let fw = (bounds.width as f32 * self.value).round() as u32;
@@ -981,7 +1001,7 @@ impl Component for SliderComponent {
             painter.fill_rounded_rect(
                 Rect::new(bounds.x, ty, fw, th),
                 th as f32 * 0.5,
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
                 None,
             );
         }
@@ -1123,28 +1143,31 @@ impl Component for RangeSliderComponent {
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
-        let ty = bounds.y + (bounds.height as i32 - 4) / 2;
+        let tg = theme.recipes().toggle;
+        let th = tg.slider_track_h_px;
+        let ty = bounds.y + (bounds.height as i32 - th as i32) / 2;
         painter.fill_rounded_rect(
-            Rect::new(bounds.x, ty, bounds.width, 4),
-            2.0,
-            theme.track_off,
+            Rect::new(bounds.x, ty, bounds.width, th),
+            th as f32 * 0.5,
+            theme.track_off(),
             None,
         );
         let x0 = bounds.x + (bounds.width as f32 * self.start).round() as i32;
         let x1 = bounds.x + (bounds.width as f32 * self.end).round() as i32;
         painter.fill_rounded_rect(
-            Rect::new(x0, ty, (x1 - x0).max(2) as u32, 4),
-            2.0,
-            theme.resolved.colors.accent.primary,
+            Rect::new(x0, ty, (x1 - x0).max(2) as u32, th),
+            th as f32 * 0.5,
+            theme.resolved().colors.accent.primary,
             None,
         );
-        let ky = bounds.y + (bounds.height as i32 - 16) / 2;
-        for kx in [x0 - 8, x1 - 8] {
+        let thumb = tg.slider_thumb_px.clamp(14, 24);
+        let ky = bounds.y + (bounds.height as i32 - thumb as i32) / 2;
+        for kx in [x0 - thumb as i32 / 2, x1 - thumb as i32 / 2] {
             painter.fill_rounded_rect(
-                Rect::new(kx, ky, 16, 16),
-                8.0,
-                ColorRgba::rgb(255, 255, 255),
-                Some(ColorRgba::rgba(0, 0, 0, 38)),
+                Rect::new(kx, ky, thumb, thumb),
+                thumb as f32 * 0.5,
+                dl_design::palette::NeutralPalette::WHITE,
+                Some(theme.divider()),
             );
         }
     }
@@ -1259,7 +1282,8 @@ impl Component for StepperComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let sz = constraints.clamp(132, env.min_hit_target().max(36));
+        let btn_r = env.resolved_theme().recipes.button;
+        let sz = constraints.clamp(132, env.min_hit_target().max(btn_r.min_height_px));
         MeasureResult::new(sz.width, sz.height)
     }
 
@@ -1271,11 +1295,12 @@ impl Component for StepperComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let btn_r = theme.recipes().button;
         painter.fill_rounded_rect(
             bounds,
-            RadiusScale::DEFAULT.control,
-            theme.control_bg,
-            Some(theme.divider),
+            btn_r.radius_px,
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let bw = 36u32.min(bounds.width / 3);
         let dec = Rect::new(bounds.x, bounds.y, bw, bounds.height);
@@ -1295,7 +1320,7 @@ impl Component for StepperComponent {
             ),
             IconName::Remove,
             IconVariant::Outline,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
         );
         painter.draw_icon(
             Rect::new(
@@ -1306,12 +1331,12 @@ impl Component for StepperComponent {
             ),
             IconName::Add,
             IconVariant::Outline,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
         );
         painter.draw_text_centered(
             mid,
             &self.value.to_string(),
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1415,9 +1440,10 @@ impl Component for SegmentedControlComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let tab_r = env.resolved_theme().recipes.tab;
         let sz = constraints.clamp(
             (self.segments.len().max(1) as u32 * 96).min(constraints.max_w),
-            env.min_hit_target().max(36),
+            env.min_hit_target().max(tab_r.height_px),
         );
         MeasureResult::new(sz.width, sz.height)
     }
@@ -1430,7 +1456,13 @@ impl Component for SegmentedControlComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, Some(theme.divider));
+        let tab_r = theme.recipes().tab;
+        painter.fill_rounded_rect(
+            bounds,
+            tab_r.radius_px,
+            theme.control_bg(),
+            Some(theme.divider()),
+        );
         if self.segments.is_empty() {
             return;
         }
@@ -1444,12 +1476,12 @@ impl Component for SegmentedControlComponent {
             );
             let active = i == self.active;
             if active {
-                painter.fill_rounded_rect(sr, 7.0, theme.resolved.colors.accent.primary, None);
+                painter.fill_rounded_rect(sr, 7.0, theme.resolved().colors.accent.primary, None);
             }
             let fg = if active {
-                theme.resolved.colors.accent.primary.on_color()
+                theme.resolved().colors.accent.primary.on_color()
             } else {
-                theme.resolved.colors.text.secondary
+                theme.resolved().colors.text.secondary
             };
             painter.draw_text_centered(
                 sr,
@@ -1547,9 +1579,10 @@ impl Component for SelectComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let base_h = env.min_hit_target().max(36);
+        let p_r = env.resolved_theme().recipes.picker;
+        let base_h = p_r.min_hit_target_px.max(36);
         let h = if self.open {
-            base_h + self.options.len() as u32 * 34 + 6
+            base_h + self.options.len() as u32 * p_r.row_height_px.min(44) + 6
         } else {
             base_h
         };
@@ -1565,16 +1598,17 @@ impl Component for SelectComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        let pill_h = env.min_hit_target().max(36).min(bounds.height);
+        let p_r = theme.recipes().picker;
+        let pill_h = p_r.min_hit_target_px.max(36).min(bounds.height);
         let pill = Rect::new(bounds.x, bounds.y, bounds.width, pill_h);
         painter.fill_rounded_rect(
             pill,
-            RadiusScale::DEFAULT.control,
-            theme.control_bg,
+            p_r.item_radius_px,
+            theme.control_bg(),
             Some(if self.open {
-                theme.resolved.colors.accent.primary
+                theme.resolved().colors.accent.primary
             } else {
-                theme.divider
+                theme.divider()
             }),
         );
         let shown = self
@@ -1590,7 +1624,7 @@ impl Component for SelectComponent {
                 pill.height,
             ),
             shown,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -1603,7 +1637,7 @@ impl Component for SelectComponent {
             ),
             IconName::ChevronDown,
             IconVariant::Outline,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
         );
         if self.open && bounds.height > pill_h + 10 {
             let menu_r = Rect::new(
@@ -1615,8 +1649,8 @@ impl Component for SelectComponent {
             painter.fill_rounded_rect(
                 menu_r,
                 RadiusScale::DEFAULT.menu,
-                theme.control_bg,
-                Some(theme.divider),
+                theme.control_bg(),
+                Some(theme.divider()),
             );
             for (i, opt) in self.options.iter().enumerate() {
                 let row = Rect::new(
@@ -1629,14 +1663,14 @@ impl Component for SelectComponent {
                     painter.fill_rounded_rect(
                         row,
                         6.0,
-                        theme.resolved.colors.accent.primary.with_alpha(48),
+                        theme.resolved().colors.accent.primary.with_alpha(48),
                         None,
                     );
                 }
                 painter.draw_text_vcentered(
                     Rect::new(row.x + 8, row.y, row.width.saturating_sub(16), row.height),
                     opt,
-                    theme.resolved.colors.text.primary,
+                    theme.resolved().colors.text.primary,
                     FontFace::Sans,
                     env.text_base_px,
                 );
@@ -1748,11 +1782,11 @@ impl Component for HoldToConfirmComponent {
         _: NodeInteraction,
         env: &Environment,
     ) {
-        let red = painter.theme().resolved.colors.status.error;
+        let red = painter.theme().resolved().colors.status.error;
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.control,
-            painter.theme().control_bg,
+            painter.theme().control_bg(),
             Some(red),
         );
         let prog_w = (bounds.width as f32 * self.model.progress()).round() as u32;
@@ -1767,7 +1801,7 @@ impl Component for HoldToConfirmComponent {
         painter.draw_text_centered(
             bounds,
             &self.label,
-            painter.theme().resolved.colors.text.primary,
+            painter.theme().resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1871,20 +1905,20 @@ impl Component for RepeatButtonComponent {
     ) {
         let theme = *painter.theme();
         let bg = if state.pressed || self.holding {
-            theme.control_hover
+            theme.control_hover()
         } else {
-            theme.control_bg
+            theme.control_bg()
         };
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.control,
             bg,
-            Some(theme.divider),
+            Some(theme.divider()),
         );
         painter.draw_text_centered(
             bounds,
             &self.label,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -1971,9 +2005,9 @@ impl Component for RatingControlComponent {
         for i in 0..self.max {
             let filled = i < self.value;
             let color = if filled {
-                theme.resolved.colors.status.warning
+                theme.resolved().colors.status.warning
             } else {
-                theme.resolved.colors.text.tertiary
+                theme.resolved().colors.text.tertiary
             };
             let r = Rect::new(
                 bounds.x + i as i32 * step + 4,
@@ -2080,9 +2114,10 @@ impl Component for ColorWellComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let p_r = env.resolved_theme().recipes.picker;
         MeasureResult::new(
             constraints.max_w.clamp(48, 160),
-            env.min_hit_target().max(34),
+            p_r.min_hit_target_px.max(34),
         )
     }
 
@@ -2094,8 +2129,14 @@ impl Component for ColorWellComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let p_r = theme.recipes().picker;
         let sw = Rect::new(bounds.x, bounds.y + (bounds.height as i32 - 24) / 2, 32, 24);
-        painter.fill_rounded_rect(sw, 6.0, self.current(), Some(theme.divider));
+        painter.fill_rounded_rect(
+            sw,
+            p_r.item_radius_px.min(8.0),
+            self.current(),
+            Some(theme.divider()),
+        );
         painter.draw_text_vcentered(
             Rect::new(
                 bounds.x + 40,
@@ -2104,7 +2145,7 @@ impl Component for ColorWellComponent {
                 bounds.height,
             ),
             &self.label,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Sans,
             env.text_base_px,
         );
@@ -2166,9 +2207,10 @@ impl Component for DatePickerComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let p_r = env.resolved_theme().recipes.picker;
         MeasureResult::new(
             constraints.max_w.clamp(120, 180),
-            env.min_hit_target().max(36),
+            p_r.min_hit_target_px.max(36),
         )
     }
 
@@ -2180,11 +2222,12 @@ impl Component for DatePickerComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let p_r = theme.recipes().picker;
         painter.fill_rounded_rect(
             bounds,
-            RadiusScale::DEFAULT.control,
-            theme.control_bg,
-            Some(theme.divider),
+            p_r.item_radius_px,
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let txt = format!(
             "{:04}-{:02}-{:02}",
@@ -2193,7 +2236,7 @@ impl Component for DatePickerComponent {
         painter.draw_text_centered(
             bounds,
             &txt,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Mono,
             env.text_base_px,
         );
@@ -2261,9 +2304,10 @@ impl Component for TimePickerComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
+        let p_r = env.resolved_theme().recipes.picker;
         MeasureResult::new(
             constraints.max_w.clamp(90, 130),
-            env.min_hit_target().max(36),
+            p_r.min_hit_target_px.max(36),
         )
     }
 
@@ -2275,17 +2319,18 @@ impl Component for TimePickerComponent {
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let p_r = theme.recipes().picker;
         painter.fill_rounded_rect(
             bounds,
-            RadiusScale::DEFAULT.control,
-            theme.control_bg,
-            Some(theme.divider),
+            p_r.item_radius_px,
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         let txt = format!("{:02}:{:02}", self.value.hour, self.value.minute);
         painter.draw_text_centered(
             bounds,
             &txt,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Mono,
             env.text_base_px,
         );
@@ -2389,8 +2434,8 @@ impl Component for MediaControlsComponent {
         painter.fill_rounded_rect(
             bounds,
             RadiusScale::DEFAULT.card,
-            theme.control_bg,
-            Some(theme.divider),
+            theme.control_bg(),
+            Some(theme.divider()),
         );
         painter.draw_text_vcentered(
             Rect::new(
@@ -2400,7 +2445,7 @@ impl Component for MediaControlsComponent {
                 22,
             ),
             &self.title,
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::SansBold,
             env.text_base_px - 0.5,
         );
@@ -2408,7 +2453,7 @@ impl Component for MediaControlsComponent {
         painter.draw_text_centered(
             Rect::new(bounds.right() - 56, bounds.y + 4, 48, 22),
             mute_txt,
-            theme.resolved.colors.text.secondary,
+            theme.resolved().colors.text.secondary,
             FontFace::Sans,
             11.0,
         );
@@ -2419,13 +2464,13 @@ impl Component for MediaControlsComponent {
             bounds.width.saturating_sub(24),
             6,
         );
-        painter.fill_rounded_rect(track, 3.0, theme.track_off, None);
+        painter.fill_rounded_rect(track, 3.0, theme.track_off(), None);
         let fill_w = (track.width as f32 * self.progress.clamp(0.0, 1.0)) as u32;
         if fill_w > 0 {
             painter.fill_rounded_rect(
                 Rect::new(track.x, track.y, fill_w, 6),
                 3.0,
-                theme.resolved.colors.accent.primary,
+                theme.resolved().colors.accent.primary,
                 None,
             );
         }
@@ -2435,39 +2480,39 @@ impl Component for MediaControlsComponent {
         painter.fill_rounded_rect(
             Rect::new(bounds.x + 10, by, bw, 28),
             6.0,
-            theme.control_hover,
+            theme.control_hover(),
             None,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x + 10, by, bw, 28),
             "Prev",
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Sans,
             11.5,
         );
         painter.fill_rounded_rect(
             Rect::new(bounds.x + 16 + bw as i32, by, bw, 28),
             6.0,
-            theme.resolved.colors.accent.primary,
+            theme.resolved().colors.accent.primary,
             None,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x + 16 + bw as i32, by, bw, 28),
             if self.playing { "Pause" } else { "Play" },
-            theme.resolved.colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.primary.on_color(),
             FontFace::SansBold,
             11.5,
         );
         painter.fill_rounded_rect(
             Rect::new(bounds.x + 22 + (bw * 2) as i32, by, bw, 28),
             6.0,
-            theme.control_hover,
+            theme.control_hover(),
             None,
         );
         painter.draw_text_centered(
             Rect::new(bounds.x + 22 + (bw * 2) as i32, by, bw, 28),
             "Next",
-            theme.resolved.colors.text.primary,
+            theme.resolved().colors.text.primary,
             FontFace::Sans,
             11.5,
         );

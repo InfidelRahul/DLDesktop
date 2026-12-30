@@ -22,6 +22,23 @@ use crate::runtime::layout_engine::{LayoutConstraints, MeasureResult};
 use crate::runtime::painter::Painter;
 use crate::runtime::tree::{Component, Environment, NodeId, NodeInteraction};
 
+/// Resolves `role` from the active `ResolvedTheme::recipes` snapshot so
+/// theme-level recipe overrides automatically propagate to all glass primitives.
+fn active_material_recipe(theme: &crate::KitTheme, role: MaterialRole) -> MaterialRecipe {
+    let r = theme.recipes();
+    match role {
+        MaterialRole::Card => r.card,
+        MaterialRole::Panel => r.panel,
+        MaterialRole::Floating => r.floating,
+        MaterialRole::Modal => r.modal,
+        MaterialRole::Popover => r.popover,
+        MaterialRole::Dock => r.dock,
+        MaterialRole::Sidebar => r.sidebar,
+        MaterialRole::Notification => r.notification,
+        _ => MaterialRecipe::for_role(role),
+    }
+}
+
 /// Shared internal paint helper used by every Horizon Glass surface primitive.
 fn paint_glass_recipe(
     painter: &mut Painter<'_>,
@@ -129,7 +146,11 @@ impl Component for GlassSurface {
         arrange_padded(bounds, children.len(), self.padding)
     }
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
-        paint_glass_recipe(painter, bounds, self.recipe(), self.radius_override);
+        let mut recipe = active_material_recipe(painter.theme(), self.role);
+        if let Some(el) = self.elevation_override {
+            recipe.elevation = el;
+        }
+        paint_glass_recipe(painter, bounds, recipe, self.radius_override);
     }
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
         self.a11y_label
