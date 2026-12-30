@@ -20,7 +20,6 @@ mod tests;
 use std::cell::RefCell;
 use std::env;
 use std::io::Read;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -36,10 +35,7 @@ use crate::chrome::{
 use crate::cli::{
     parse_args, resolve_cli_path, usage_text, CliAction, LaunchOptions, WindowPolicy,
 };
-use crate::ipc::{
-    notify_closed, peer_disconnected, reply_err, reply_ok, resolve_socket_path, try_forward,
-    IpcBindError, IpcServer, OpenRequest, MAX_WAIT_WATCHERS,
-};
+use crate::ipc::{resolve_socket_path, try_forward, IpcBindError, IpcServer, OpenRequest};
 use crate::prefs::PreviewMode;
 use crate::privileged::{is_running_as_root, run_sudo_handoff};
 use crate::state::*;
@@ -66,7 +62,6 @@ pub struct DlEditApp {
     startup_opts: Option<LaunchOptions>,
     startup_stdin: Option<Vec<u8>>,
     ipc_server: Option<IpcServer>,
-    wait_watchers: Vec<(Vec<u64>, UnixStream)>,
     window_id: Option<WindowId>,
     nodes: Option<EditNodes>,
     autosave_accum_ms: f32,
@@ -83,7 +78,6 @@ impl DlEditApp {
             startup_opts: Some(opts),
             startup_stdin: stdin_bytes,
             ipc_server,
-            wait_watchers: Vec::new(),
             window_id: None,
             nodes: None,
             autosave_accum_ms: 0.0,
@@ -97,7 +91,6 @@ impl DlEditApp {
             startup_opts: None,
             startup_stdin: None,
             ipc_server: None,
-            wait_watchers: Vec::new(),
             window_id: None,
             nodes: None,
             autosave_accum_ms: 0.0,
@@ -139,24 +132,15 @@ impl DlEditApp {
     }
 
     fn notify_closed_waiters(&mut self) {
-        let open_ids: Vec<u64> = self.shared.borrow().tabs.iter().map(|t| t.id).collect();
-        let mut kept = Vec::with_capacity(self.wait_watchers.len());
-        for (ids, mut stream) in self.wait_watchers.drain(..) {
-            if peer_disconnected(&stream) {
-                continue;
-            }
-            if ids.iter().any(|id| open_ids.contains(id)) {
-                kept.push((ids, stream));
-            } else {
-                notify_closed(&mut stream);
-            }
+        if let Some(ref mut srv) = self.ipc_server {
+            let open_ids: Vec<u64> = self.shared.borrow().tabs.iter().map(|t| t.id).collect();
+            srv.notify_closed_for_tabs(&open_ids);
         }
-        self.wait_watchers = kept;
     }
 
     fn notify_all_waiters_on_exit(&mut self) {
-        for (_, mut stream) in self.wait_watchers.drain(..) {
-            notify_closed(&mut stream);
+        if let Some(ref mut srv) = self.ipc_server {
+            srv.shutdown_all();
         }
     }
 
@@ -631,37 +615,49 @@ impl Application for DlEditApp {
     fn on_tick(&mut self, ctx: &mut AppContext, dt_ms: f32) -> bool {
         let mut changed = false;
 
-        // 1. Drain non-blocking single-instance IPC open requests (bounded per tick).
-        let incoming = self
+        // 1. Advance incremental non-blocking IPC within bounded per-tick budgets.
+        let ready = self
             .ipc_server
-            .as_ref()
-            .map(IpcServer::poll_incoming)
+            .as_mut()
+            .map(IpcServer::poll_tick)
             .unwrap_or_default();
-        for mut inc in incoming {
-            if inc.request.wait && self.wait_watchers.len() >= MAX_WAIT_WATCHERS {
-                let _ = reply_err(&mut inc.stream, "too many waiting IPC clients");
-                continue;
-            }
-            match self.apply_open_request(&inc.request) {
-                Ok(tab_ids) => {
-                    if reply_ok(&mut inc.stream, &tab_ids).is_ok()
-                        && inc.request.wait
-                        && !tab_ids.is_empty()
-                    {
-                        self.wait_watchers.push((tab_ids, inc.stream));
+        if !ready.is_empty() {
+            let mut avail_waiters = self
+                .ipc_server
+                .as_ref()
+                .map(|srv| {
+                    srv.limits()
+                        .max_wait_watchers
+                        .saturating_sub(srv.waiter_count())
+                })
+                .unwrap_or(0);
+            let mut outcomes = Vec::with_capacity(ready.len());
+            for item in ready {
+                if item.request.wait {
+                    if avail_waiters == 0 {
+                        outcomes.push((
+                            item.id,
+                            false,
+                            Err("too many waiting IPC clients".to_owned()),
+                        ));
+                        continue;
                     }
+                    avail_waiters -= 1;
+                }
+                let res = self.apply_open_request(&item.request);
+                if res.is_ok() {
                     changed = true;
                 }
-                Err(e) => {
-                    let _ = reply_err(&mut inc.stream, &e);
+                outcomes.push((item.id, item.request.wait, res));
+            }
+            if let Some(ref mut srv) = self.ipc_server {
+                for (id, wait, res) in outcomes {
+                    match res {
+                        Ok(tab_ids) => srv.respond_ok(id, &tab_ids, wait),
+                        Err(e) => srv.respond_err(id, &e),
+                    }
                 }
             }
-        }
-
-        // Prune any disconnected `--wait` clients safely without blocking UI.
-        if !self.wait_watchers.is_empty() {
-            self.wait_watchers
-                .retain(|(_, stream)| !peer_disconnected(stream));
         }
 
         // 2. Debounced document-state persistence (2s idle, bounded retry backoff on error;

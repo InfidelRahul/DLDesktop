@@ -1015,12 +1015,17 @@ fn ime_survives_focus_loss_handle_drag_is_isolated_from_scroll_and_shutdown_unbl
     });
     for _ in 0..50 {
         let _ = h.runtime.tick(100.0);
-        if h.runtime.app.wait_watchers.len() == 2 {
+        if h.runtime
+            .app
+            .ipc_server
+            .as_ref()
+            .is_some_and(|srv| srv.waiter_count() == 2)
+        {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert_eq!(h.runtime.app.wait_watchers.len(), 2);
+    assert_eq!(h.runtime.app.ipc_server.as_ref().unwrap().waiter_count(), 2);
     assert!(h
         .runtime
         .app
@@ -1028,6 +1033,74 @@ fn ime_survives_focus_loss_handle_drag_is_isolated_from_scroll_and_shutdown_unbl
     assert_eq!(c1.join().unwrap().unwrap(), Some(()));
     assert_eq!(c2.join().unwrap().unwrap(), Some(()));
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn app_runtime_stays_responsive_with_slow_ipc_clients_and_delivers_valid_request() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let dir = temp_dir("ipc_app_responsive");
+    let st = isolated_state(&dir);
+    let mut h = TestHarness::new(DlEditApp::with_state(st), Size::new(640, 480));
+    let sock = dir.join("dl-edit.sock");
+    let limits = crate::ipc::IpcLimits {
+        max_idle_time: Duration::from_millis(150),
+        max_request_time: Duration::from_millis(400),
+        ..crate::ipc::IpcLimits::default()
+    };
+    h.runtime.app.ipc_server =
+        Some(crate::ipc::IpcServer::bind_with_limits(sock.clone(), limits).unwrap());
+
+    // Open 6 stalled clients sending partial headers.
+    let mut stalled = Vec::new();
+    for _ in 0..6 {
+        let mut s = UnixStream::connect(&sock).unwrap();
+        s.write_all(b"DLEDIT_IPC_V1\nfile=/tmp/st").unwrap();
+        stalled.push(s);
+    }
+
+    // Main loop tick remains non-blocking and fast despite 6 incomplete clients.
+    let t0 = Instant::now();
+    assert!(!h.runtime.tick(16.0));
+    assert!(
+        t0.elapsed() < Duration::from_millis(50),
+        "tick stalled on slow clients: {:?}",
+        t0.elapsed()
+    );
+
+    // Valid client opens a real document on the very next tick without waiting for stalled peers.
+    let valid_doc = dir.join("fast.txt");
+    fs::write(&valid_doc, "opened immediately\n").unwrap();
+    let mut fast_client = UnixStream::connect(&sock).unwrap();
+    fast_client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    fast_client
+        .write_all(format!("DLEDIT_IPC_V1\nfile={}\nEND\n", valid_doc.display()).as_bytes())
+        .unwrap();
+
+    let t1 = Instant::now();
+    assert!(h.runtime.tick(16.0));
+    assert!(t1.elapsed() < Duration::from_millis(50));
+    let mut reply = String::new();
+    let _ = fast_client.read_to_string(&mut reply);
+    assert!(reply.starts_with("OK "), "got {reply:?}");
+    assert_eq!(h.runtime.app.shared.borrow().current().title, "fast.txt");
+
+    // Shutting down with stalled pending clients cleans up immediately without blocking.
+    let wid = h.runtime.ctx.active_window().unwrap();
+    assert!(h
+        .runtime
+        .app
+        .on_window_close_requested(&mut h.runtime.ctx, wid));
+    assert_eq!(
+        h.runtime.app.ipc_server.as_ref().unwrap().pending_count(),
+        0
+    );
+    drop(stalled);
     let _ = fs::remove_dir_all(&dir);
 }
 
