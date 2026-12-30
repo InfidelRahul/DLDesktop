@@ -9,7 +9,7 @@ use std::fs;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
-use dl_core::{ColorRgba, Size};
+use dl_core::Size;
 use dl_graphics::GpuDiagnosticsReport;
 use dl_kit::components::*;
 use dl_kit::data::{SortOrder, TableColumn};
@@ -704,6 +704,7 @@ impl Application for MonitorApp {
         let int_label = format!("Refresh: {}", interval_label(self.refresh_interval_ms()));
         let rows = self.proc_rows();
         let sort_label = self.sort.label().to_owned();
+        let success_color = ctx.environment.resolved_theme().colors.status.success;
 
         if let Some(win) = ctx.window_mut(wid) {
             let root = win
@@ -731,7 +732,7 @@ impl Application for MonitorApp {
             win.tree.add_child(hdr, interval_btn);
             win.tree.add_child(hdr, sort_btn);
 
-            let cpu_card = win.tree.insert(SurfaceComponent::card());
+            let cpu_card = win.tree.insert(GlassCard::new());
             let cpu_stack = win.tree.insert(StackComponent::column(6));
             let cpu_label = win.tree.insert(LabelComponent::new(cpu_t));
             let cpu_bar = win
@@ -745,14 +746,14 @@ impl Application for MonitorApp {
             win.tree.add_child(cpu_stack, cpu_spark);
             win.tree.add_child(cpu_card, cpu_stack);
 
-            let mem_card = win.tree.insert(SurfaceComponent::card());
+            let mem_card = win.tree.insert(GlassCard::new());
             let mem_stack = win.tree.insert(StackComponent::column(6));
             let mem_label = win.tree.insert(LabelComponent::new(mem_t));
             let mut mem_bar_comp = ProgressBarComponent::new("Memory Usage", mem_f);
-            mem_bar_comp.color = Some(ColorRgba::rgb(48, 209, 88));
+            mem_bar_comp.color = Some(success_color);
             let mem_bar = win.tree.insert(mem_bar_comp);
             let mut mem_spark_comp = SparklineComponent::new("Memory History", mem_hist);
-            mem_spark_comp.color = Some(ColorRgba::rgb(48, 209, 88));
+            mem_spark_comp.color = Some(success_color);
             let mem_spark = win.tree.insert(mem_spark_comp);
             win.tree.add_child(mem_stack, mem_label);
             win.tree.add_child(mem_stack, mem_bar);
@@ -760,7 +761,7 @@ impl Application for MonitorApp {
             win.tree.add_child(mem_card, mem_stack);
 
             let meta_label = win.tree.insert(LabelComponent::muted(meta_t));
-            let gpu_card = win.tree.insert(SurfaceComponent::card());
+            let gpu_card = win.tree.insert(GlassCard::new());
             let gpu_diag_label =
                 win.tree
                     .insert(LabelComponent::muted(format_gpu_diagnostics_summary(
@@ -771,7 +772,7 @@ impl Application for MonitorApp {
             let detail_label = win.tree.insert(LabelComponent::new(detail_t));
 
             let proc_card = win.tree.insert_with_style(
-                SurfaceComponent::card(),
+                GlassCard::new(),
                 LayoutStyle {
                     height: LengthSpec::Grow(1.0),
                     ..LayoutStyle::default()

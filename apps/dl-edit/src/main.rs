@@ -862,17 +862,18 @@ impl Component for EditorViewportComponent {
 }
 
 fn token_color(tok: SyntaxToken, theme: &dl_kit::KitTheme) -> ColorRgba {
+    let c = theme.resolved.colors;
     match tok {
-        SyntaxToken::Heading => theme.tokens.accent,
-        SyntaxToken::Keyword => ColorRgba::rgb(191, 90, 242),
-        SyntaxToken::StringLit => ColorRgba::rgb(48, 209, 88),
-        SyntaxToken::Number => ColorRgba::rgb(255, 159, 10),
-        SyntaxToken::Comment => theme.tokens.text_tertiary,
-        SyntaxToken::Key => ColorRgba::rgb(100, 210, 255),
-        SyntaxToken::ErrorLevel => ColorRgba::rgb(255, 69, 58),
-        SyntaxToken::WarnLevel => ColorRgba::rgb(255, 214, 10),
-        SyntaxToken::Punct => theme.tokens.text_secondary,
-        SyntaxToken::Plain => theme.tokens.text_primary,
+        SyntaxToken::Heading => c.accent.primary,
+        SyntaxToken::Keyword => dl_core::AccentColor::Purple.color(theme.mode),
+        SyntaxToken::StringLit => c.status.success,
+        SyntaxToken::Number => dl_core::AccentColor::Orange.color(theme.mode),
+        SyntaxToken::Comment => c.text.tertiary,
+        SyntaxToken::Key => c.status.info,
+        SyntaxToken::ErrorLevel => c.status.error,
+        SyntaxToken::WarnLevel => c.status.warning,
+        SyntaxToken::Punct => c.text.secondary,
+        SyntaxToken::Plain => c.text.primary,
     }
 }
 

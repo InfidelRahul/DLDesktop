@@ -699,13 +699,14 @@ impl TerminalState {
             (28, "SplitV", UiAction::SplitVertical, false),
             (28, "+", UiAction::NewTab, false),
         ];
+        let ui_surface = dl_kit::sdk::DesignSystem::default().resolve().colors;
         let mut right_limit = rx;
         for (bw, label, action, active) in header_actions {
             let br = Rect::new(rx - bw as i32, cur_y + 4, bw, HEADER_H - 8);
             let bg = if active {
-                ColorRgba::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 85)
+                theme.accent.with_alpha(85)
             } else {
-                ColorRgba::rgba(0xFF, 0xFF, 0xFF, 16)
+                ui_surface.surface.control
             };
             canvas.fill_rounded_rect(phys(br), 5.0 * sf, bg, Some(theme.border));
             match label {
@@ -808,7 +809,7 @@ impl TerminalState {
             let bg = if active {
                 theme.tab_active_background
             } else {
-                ColorRgba::rgba(0xFF, 0xFF, 0xFF, 8)
+                ui_surface.surface.control
             };
             canvas.fill_rounded_rect(phys(tr), 5.0 * sf, bg, Some(theme.border));
             if active {
@@ -912,7 +913,7 @@ impl TerminalState {
                 canvas.fill_rounded_rect(
                     phys(r),
                     4.0 * sf,
-                    ColorRgba::rgba(0xFF, 0xFF, 0xFF, 16),
+                    ui_surface.surface.control,
                     Some(theme.border),
                 );
                 canvas.draw_text_ttf_centered(

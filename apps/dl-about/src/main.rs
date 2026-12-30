@@ -166,7 +166,7 @@ impl Application for AboutApp {
                 },
                 Some(NodeKey("about-list".into())),
             );
-            let card = win.tree.insert(SurfaceComponent::card());
+            let card = win.tree.insert(GlassCard::new());
             win.tree.add_child(card, list);
 
             win.tree.add_child(root, header);
