@@ -789,6 +789,248 @@ impl Canvas {
         }
     }
 
+    /// Renders a Horizon Luminous Glass (HLG) surface directly onto the canvas:
+    /// - Optional **independent** separable backdrop blur (`blur_radius_px == 0.0` leaves
+    ///   the background razor-sharp; never coupled to `tint_alpha`).
+    /// - Optional **independent** optical tint fill (`tint_alpha == 0.0` leaves pure glass).
+    /// - Three-layer **Crystal Edge**:
+    ///   1. Permanent razor-thin neutral-white hairline (`permanent_edge_alpha`, always visible).
+    ///   2. Environmental upper-left ambient sheen (`env_reflection`, never cancels permanent edge).
+    ///   3. Corner refraction boost + context-sensitive `interaction_highlight`.
+    /// - Subtle luminous exterior shadow strictly outside the rounded box.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_rounded_rect_crystal_glass(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        tint: ColorRgba,
+        tint_alpha: f32,
+        blur_radius_px: f32,
+        permanent_edge_alpha: f32,
+        env_reflection: f32,
+        interaction_highlight: f32,
+        corner_refraction: f32,
+        luminous_shadow_alpha: f32,
+        edge_tint_intensity: f32,
+    ) {
+        let x0 = rect.x.max(0);
+        let y0 = rect.y.max(0);
+        let x1 = rect.right().min(self.width as i32);
+        let y1 = rect.bottom().min(self.height as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let rw = (x1 - x0) as usize;
+        let rh = (y1 - y0) as usize;
+        let hw = rect.width as f32 * 0.5;
+        let hh = rect.height as f32 * 0.5;
+        let cx = rect.x as f32 + hw;
+        let cy = rect.y as f32 + hh;
+        let r = radius.clamp(0.0, hw.min(hh));
+
+        // Single luminous exterior depth shadow is drawn by `Painter::draw_elevation_shadow`
+        // matching the exact panel radius so no double-offset shadow step appears.
+        let _ = luminous_shadow_alpha;
+
+        // 2. Real independent separable backdrop blur (only when blur_radius_px > 0.25).
+        let blurred_buf: Option<Vec<u8>> = if blur_radius_px > 0.25 {
+            let rad = (blur_radius_px.round() as usize).clamp(1, 28);
+            let pad = rad.min(16);
+            let bx0 = (x0 as usize).saturating_sub(pad);
+            let by0 = (y0 as usize).saturating_sub(pad);
+            let bx1 = (x1 as usize + pad).min(self.width);
+            let by1 = (y1 as usize + pad).min(self.height);
+            let bw = bx1 - bx0;
+            let bh = by1 - by0;
+            let mut tmp = vec![0u8; bw * bh * 4];
+            for row in 0..bh {
+                let src_off = ((by0 + row) * self.width + bx0) * 4;
+                let dst_off = row * bw * 4;
+                tmp[dst_off..dst_off + bw * 4]
+                    .copy_from_slice(&self.pixels[src_off..src_off + bw * 4]);
+            }
+            // Two separable box-blur passes yield a smooth Gaussian-like diffusion.
+            let mut scratch = vec![0u8; bw * bh * 4];
+            let pass_rad = ((rad as f32 * 0.65).round() as usize).max(1);
+            for _ in 0..2 {
+                // Horizontal pass.
+                for y in 0..bh {
+                    let row_off = y * bw * 4;
+                    let mut acc = [0u32; 4];
+                    let mut cnt = 0u32;
+                    let hi0 = pass_rad.min(bw - 1);
+                    for kx in 0..=hi0 {
+                        let si = row_off + kx * 4;
+                        for c in 0..4 {
+                            acc[c] += tmp[si + c] as u32;
+                        }
+                        cnt += 1;
+                    }
+                    for x in 0..bw {
+                        let di = row_off + x * 4;
+                        for c in 0..4 {
+                            scratch[di + c] = (acc[c] / cnt) as u8;
+                        }
+                        let rem_x = x as isize - pass_rad as isize;
+                        if rem_x >= 0 {
+                            let ri = row_off + rem_x as usize * 4;
+                            for c in 0..4 {
+                                acc[c] -= tmp[ri + c] as u32;
+                            }
+                            cnt -= 1;
+                        }
+                        let add_x = x + pass_rad + 1;
+                        if add_x < bw {
+                            let ai = row_off + add_x * 4;
+                            for c in 0..4 {
+                                acc[c] += tmp[ai + c] as u32;
+                            }
+                            cnt += 1;
+                        }
+                    }
+                }
+                // Vertical pass.
+                for x in 0..bw {
+                    let mut acc = [0u32; 4];
+                    let mut cnt = 0u32;
+                    let hi0 = pass_rad.min(bh - 1);
+                    for ky in 0..=hi0 {
+                        let si = (ky * bw + x) * 4;
+                        for c in 0..4 {
+                            acc[c] += scratch[si + c] as u32;
+                        }
+                        cnt += 1;
+                    }
+                    for y in 0..bh {
+                        let di = (y * bw + x) * 4;
+                        for c in 0..4 {
+                            tmp[di + c] = (acc[c] / cnt) as u8;
+                        }
+                        let rem_y = y as isize - pass_rad as isize;
+                        if rem_y >= 0 {
+                            let ri = (rem_y as usize * bw + x) * 4;
+                            for c in 0..4 {
+                                acc[c] -= scratch[ri + c] as u32;
+                            }
+                            cnt -= 1;
+                        }
+                        let add_y = y + pass_rad + 1;
+                        if add_y < bh {
+                            let ai = (add_y * bw + x) * 4;
+                            for c in 0..4 {
+                                acc[c] += scratch[ai + c] as u32;
+                            }
+                            cnt += 1;
+                        }
+                    }
+                }
+            }
+            // Extract cropped rect region matching (x0..x1, y0..y1).
+            let mut crop = vec![0u8; rw * rh * 4];
+            let ox = x0 as usize - bx0;
+            let oy = y0 as usize - by0;
+            for row in 0..rh {
+                let si = ((oy + row) * bw + ox) * 4;
+                let di = row * rw * 4;
+                crop[di..di + rw * 4].copy_from_slice(&tmp[si..si + rw * 4]);
+            }
+            Some(crop)
+        } else {
+            None
+        };
+
+        // 3. Composite blur (if any) + independent optical tint + 3-layer crystal edge.
+        let k = edge_tint_intensity.clamp(0.0, 0.25);
+        let edge_rgb = ColorRgba::rgb(
+            (255.0 * (1.0 - k) + tint.r as f32 * k).round() as u8,
+            (255.0 * (1.0 - k) + tint.g as f32 * k).round() as u8,
+            (255.0 * (1.0 - k) + tint.b as f32 * k).round() as u8,
+        );
+        let ta = tint_alpha.clamp(0.0, 1.0);
+        let tint_col = tint.with_alpha((ta * 255.0).round() as u8);
+        let perm = permanent_edge_alpha.clamp(0.0, 1.0);
+        let env_r = env_reflection.clamp(0.0, 0.6);
+        let inter = interaction_highlight.clamp(0.0, 0.6);
+        let corner_r = corner_refraction.clamp(0.0, 0.8);
+        let inv_w = 1.0 / rect.width.max(1) as f32;
+        let inv_h = 1.0 / rect.height.max(1) as f32;
+
+        for py in y0..y1 {
+            let ly = (py - rect.y) as f32 * inv_h;
+            let dy = (py as f32 + 0.5 - cy).abs() - (hh - r);
+            let row_local = (py - y0) as usize;
+            let top_catch = (1.0 - ((py - rect.y) as f32 / 2.2).clamp(0.0, 1.0)) * (perm * 0.44);
+            for px in x0..x1 {
+                let dx = (px as f32 + 0.5 - cx).abs() - (hw - r);
+                let qx = dx.max(0.0);
+                let qy = dy.max(0.0);
+                let dist = (qx * qx + qy * qy).sqrt() + dx.max(dy).min(0.0) - r;
+                if dist >= 0.6 {
+                    continue;
+                }
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov <= 0.001 {
+                    continue;
+                }
+                // Copy blurred backdrop sample inside mask.
+                if let Some(ref bbuf) = blurred_buf {
+                    let si = (row_local * rw + (px - x0) as usize) * 4;
+                    let di = (py as usize * self.width + px as usize) * 4;
+                    if cov >= 0.99 {
+                        self.pixels[di..di + 4].copy_from_slice(&bbuf[si..si + 4]);
+                    } else {
+                        let inv_c = 1.0 - cov;
+                        for c in 0..4 {
+                            self.pixels[di + c] =
+                                (bbuf[si + c] as f32 * cov + self.pixels[di + c] as f32 * inv_c)
+                                    .round()
+                                    .clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                }
+                // Independent tint layer (strictly skipped when opacity == 0%).
+                if tint_col.a > 0 {
+                    self.blend_pixel(px, py, tint_col, cov);
+                }
+                // Environmental upper-left reflection sheen + interaction wash (never cancels edge).
+                let lx = (px - rect.x) as f32 * inv_w;
+                let diag = (1.0 - (lx * 0.52 + ly * 0.85)).clamp(0.0, 1.0);
+                let sheen = (diag * diag * env_r + inter * 0.24).clamp(0.0, 0.55);
+                if sheen > 0.004 {
+                    self.blend_pixel(
+                        px,
+                        py,
+                        edge_rgb.with_alpha((sheen * 255.0).round() as u8),
+                        cov,
+                    );
+                }
+                // Razor-thin permanent crystal edge hairline + corner refraction.
+                let corner_fac = ((qx * qx + qy * qy).sqrt() / r.max(1.0)).clamp(0.0, 1.0);
+                if dist > -1.7 {
+                    let hairline = (1.0 - ((dist + 0.45).abs() / 0.95)).clamp(0.0, 1.0);
+                    let edge_a =
+                        (perm + corner_fac * corner_r * 0.38 + inter * 0.30).clamp(0.0, 1.0);
+                    if hairline * edge_a > 0.004 {
+                        self.blend_pixel(
+                            px,
+                            py,
+                            edge_rgb.with_alpha((edge_a * 255.0).round() as u8),
+                            hairline * cov,
+                        );
+                    }
+                }
+                if top_catch > 0.005 && dist < -0.5 && dist > -2.2 && corner_fac < 0.15 {
+                    self.blend_pixel(
+                        px,
+                        py,
+                        edge_rgb.with_alpha((top_catch * 255.0).round() as u8),
+                        cov,
+                    );
+                }
+            }
+        }
+    }
+
     /// Draws an anti-aliased supersampled Bootstrap Icon tinted to `color`.
     pub fn draw_bootstrap_icon(&mut self, rect: Rect, icon: BootstrapIcon, color: ColorRgba) {
         if rect.width == 0 || rect.height == 0 || color.a == 0 {

@@ -25,15 +25,15 @@ void main() {\n\
 //   0 = RGBA premul (dl-ui Canvas)
 //   1 = BGRA -> RGBA premul (wl_shm Argb8888)
 //   2 = BGRX -> RGB1 (wl_shm Xrgb8888)
-//   3 = Dual-texture Horizon Glass backdrop (sharp + blur + saturate + tint + inset rim)
+//   3 = Dual-texture Horizon Luminous Glass backdrop (independent blur + tint + crystal edge + 3-layer lighting)
 //   4 = Gaussian blur pass (horizontal/vertical via u_blur_dir)
 //   5 = Wallpaper photo (subtle saturation lift)
 //   6 = BGRA -> RGBA premul clipped to bottom-rounded window corners
 //   7 = BGRX -> RGB1 clipped to bottom-rounded window corners
 //   8 = zero-copy RGBA/DMA-BUF clipped to bottom-rounded window corners
 //   9 = zero-copy opaque RGB1/DMA-BUF clipped to bottom-rounded window corners
-//  10 = GPU SDF rounded gradient rect + optional 1px hairline border + top specular rim
-//  11 = GPU SDF soft exterior ambient drop shadow (strictly outside inner rounded box)
+//  10 = GPU SDF rounded HLG crystal glass panel (tint + 3-layer polished crystal edge + corner refraction)
+//  11 = GPU SDF soft exterior ambient & luminous shadow (strictly outside inner rounded box)
 pub const HORIZON_FRAG_GLES2: &[u8] = b"\
 precision mediump float;\n\
 varying vec2 v_uv;\n\
@@ -51,6 +51,7 @@ uniform vec4 u_adaptive_tint;\n\
 uniform vec4 u_sharp_uv;\n\
 uniform float u_blur_mix;\n\
 uniform float u_top_hl;\n\
+uniform vec4 u_lighting;\n\
 float sdRoundBox(vec2 p, vec2 b, float r) {\n\
     vec2 q = abs(p) - b + vec2(r);\n\
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n\
@@ -89,9 +90,19 @@ void main() {\n\
         sat = clamp((sat - 0.5) * 1.06 + 0.5, 0.0, 1.0);\n\
         vec3 tinted = mix(sat, u_adaptive_tint.rgb, u_adaptive_tint.a);\n\
         tinted = mix(tinted, u_tint.rgb, u_tint.a);\n\
-        float top_edge = (1.0 - smoothstep(0.0, 1.0, v_local.y * u_rect_size.y)) * u_top_hl;\n\
-        float rim = smoothstep(-1.0, 0.0, d) * 0.20;\n\
-        gl_FragColor = vec4(clamp(tinted + vec3(top_edge + rim), 0.0, 1.0) * cov, cov);\n\
+        float perm_a = (u_lighting.x > 0.001) ? u_lighting.x : max(u_top_hl, 0.56);\n\
+        float env_a = (u_lighting.y > 0.001) ? u_lighting.y : 0.16;\n\
+        float int_a = u_lighting.z;\n\
+        float corner_r = (u_lighting.w > 0.001) ? u_lighting.w : 0.34;\n\
+        vec2 cvec = max(abs(p) - (halfSz - vec2(r)), vec2(0.0));\n\
+        float corner_fac = clamp(length(cvec) / max(r, 1.0), 0.0, 1.0);\n\
+        float hairline = clamp(1.0 - abs(d + 0.55) / 0.85, 0.0, 1.0);\n\
+        vec3 crystal_rgb = mix(vec3(1.0), u_tint.rgb, 0.0957);\n\
+        float env_sheen = (1.0 - clamp((v_local.x * 0.45 + v_local.y * 0.75), 0.0, 1.0)) * env_a;\n\
+        float top_edge = (1.0 - smoothstep(0.0, 1.6, v_local.y * u_rect_size.y)) * (perm_a * 0.45);\n\
+        float edge_light = hairline * (perm_a + corner_fac * corner_r * 0.45 + int_a * 0.35);\n\
+        vec3 out_col = clamp(tinted + crystal_rgb * (env_sheen + top_edge + edge_light + int_a * 0.12), 0.0, 1.0);\n\
+        gl_FragColor = vec4(out_col * cov, cov);\n\
     } else if (u_swizzle == 4) {\n\
         vec3 sum = texture2D(u_tex, v_uv).rgb * 0.227027;\n\
         sum += texture2D(u_tex, v_uv + u_blur_dir * 1.384615).rgb * 0.316216;\n\
@@ -126,13 +137,19 @@ void main() {\n\
         vec4 col = mix(u_tint, u_adaptive_tint, clamp(v_local.y, 0.0, 1.0));\n\
         vec3 out_rgb = col.rgb * col.a * cov;\n\
         float out_a = col.a * cov;\n\
+        vec2 cvec = max(abs(p) - (halfSz - vec2(r)), vec2(0.0));\n\
+        float corner_fac = clamp(length(cvec) / max(r, 1.0), 0.0, 1.0);\n\
+        float perm_a = (u_lighting.x > 0.001) ? u_lighting.x : u_sharp_uv.a;\n\
+        float int_a = u_lighting.z;\n\
+        float corner_r = (u_lighting.w > 0.001) ? u_lighting.w : 0.28;\n\
         if (u_blur_mix > 0.5) {\n\
-            float ring = clamp(0.5 - abs(d + 0.5), 0.0, 1.0) * u_sharp_uv.a;\n\
-            out_rgb = u_sharp_uv.rgb * ring + out_rgb * (1.0 - ring);\n\
+            float ring = clamp(1.0 - abs(d + 0.55) / 0.85, 0.0, 1.0) * clamp(perm_a + corner_fac * corner_r * 0.42 + int_a * 0.35, 0.0, 1.0);\n\
+            vec3 edge_c = mix(vec3(1.0), u_sharp_uv.rgb, 0.0957);\n\
+            out_rgb = edge_c * ring + out_rgb * (1.0 - ring);\n\
             out_a = ring + out_a * (1.0 - ring);\n\
         }\n\
         if (u_top_hl > 0.001) {\n\
-            float rim = (1.0 - smoothstep(0.0, 1.0, v_local.y * u_rect_size.y)) * cov * u_top_hl;\n\
+            float rim = (1.0 - smoothstep(0.0, 1.5, v_local.y * u_rect_size.y)) * cov * (u_top_hl + int_a * 0.16);\n\
             out_rgb = vec3(rim) + out_rgb * (1.0 - rim);\n\
             out_a = rim + out_a * (1.0 - rim);\n\
         }\n\

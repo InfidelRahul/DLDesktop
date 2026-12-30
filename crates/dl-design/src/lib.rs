@@ -17,15 +17,22 @@ pub mod system;
 pub mod typography;
 
 pub use density::{DensityMetrics, DensityMode};
-pub use dl_core::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
-pub use dl_graphics::{FallbackMode, MaterialClass, MaterialConfig, MaterialParams, MaterialStyle};
+pub use dl_core::{
+    AccentColor, ColorRgba, DockPosition, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle,
+};
+pub use dl_graphics::{
+    FallbackMode, HlgLighting, MaterialClass, MaterialConfig, MaterialParams, MaterialStyle,
+    HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY,
+};
 pub use geometry::{
     BorderWidthScale, ControlHeightScale, ElevationToken, IconSizeScale, RadiusScale, SpacingScale,
     ZLayerTokens,
 };
 pub use materials::{MaterialRecipe, MaterialRole};
 pub use motion::{MotionCurve, MotionSpec, SpringSpec};
-pub use palette::{accent_swatch, IconTilePalette, NeutralPalette, StatusPalette};
+pub use palette::{
+    accent_swatch, HlgOpticalTokens, IconTilePalette, NeutralPalette, StatusPalette,
+};
 pub use recipes::{
     BannerRecipe, ButtonRecipe, ChipRecipe, ComponentRecipes, DialogRecipe, DockItemRecipe,
     InputRecipe, InspectorRecipe, ListTableRecipe, MenuRecipe, NavEntryRecipe, PickerRecipe,

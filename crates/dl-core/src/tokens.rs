@@ -8,7 +8,7 @@
 
 use crate::capabilities::PlatformCapabilities;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ColorRgba {
     pub r: u8,
     pub g: u8,

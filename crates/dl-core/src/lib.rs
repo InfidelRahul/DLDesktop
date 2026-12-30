@@ -21,7 +21,7 @@ pub use gesture::{
     GestureArbiter, GestureKind, GestureOwner, ScreenEdge, DEFAULT_EDGE_ZONE_PX,
     DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,
 };
-pub use layout::{LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
+pub use layout::{DockPosition, LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 #[allow(deprecated)]
 pub use tokens::DesignTokens;
 pub use tokens::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle};
@@ -45,6 +45,8 @@ mod tests {
             ),
             top_bar_height: 32,
             dock_reserved_height: 76,
+            dock_position: DockPosition::Bottom,
+            dock_reserved_width: 0,
             has_touch: true,
             has_pointer: false,
             has_keyboard: false,
@@ -96,6 +98,8 @@ mod tests {
                 ),
                 top_bar_height: 30,
                 dock_reserved_height: 80,
+                dock_position: DockPosition::Bottom,
+                dock_reserved_width: 0,
                 has_touch: true,
                 has_pointer: true,
                 has_keyboard: true,

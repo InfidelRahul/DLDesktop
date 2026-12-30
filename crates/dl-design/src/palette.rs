@@ -112,6 +112,21 @@ impl StatusPalette {
     pub const INFO: ColorRgba = ColorRgba::rgb(0x64, 0xD2, 0xFF);
 }
 
+/// Canonical optical glass tokens for Horizon Luminous Glass (HLG).
+pub struct HlgOpticalTokens;
+
+impl HlgOpticalTokens {
+    pub const DEFAULT_BLUR_PCT: u8 = dl_graphics::HLG_DEFAULT_BLUR_PCT;
+    pub const DEFAULT_OPACITY_PCT: u8 = dl_graphics::HLG_DEFAULT_OPACITY_PCT;
+    pub const EDGE_TINT_INTENSITY: f32 = dl_graphics::HLG_EDGE_TINT_INTENSITY;
+    /// Nearly colourless optical glass with whisper-cool ice-blue lens tint.
+    pub const OPTICAL_ICE_TINT: ColorRgba = ColorRgba::rgb(232, 241, 250);
+    /// Soft luminous outer halo tint for polished crystal edges.
+    pub const LUMINOUS_HALO: ColorRgba = ColorRgba::rgb(238, 245, 254);
+    /// Neutral-white permanent crystal hairline base color.
+    pub const CRYSTAL_EDGE_WHITE: ColorRgba = ColorRgba::rgb(252, 254, 255);
+}
+
 /// Resolves an `AccentColor` preset from the primitive accent palette.
 pub const fn accent_swatch(accent: AccentColor, mode: ThemeMode) -> ColorRgba {
     accent.color(mode)

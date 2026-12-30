@@ -2,8 +2,11 @@
 //! Authoritative `DesignSystem` configuration, `AppearancePreference`,
 //! `ResolvedTheme`, centralized `ThemeResolver`, and WCAG 2.x contrast helpers.
 
-use dl_core::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode};
-use dl_graphics::MaterialStyle;
+use dl_core::{AccentColor, ColorRgba, DockPosition, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_graphics::{
+    HlgLighting, MaterialConfig, MaterialStyle, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
+    HLG_DEFAULT_OPTICAL_TINT,
+};
 
 use crate::density::{DensityMetrics, DensityMode};
 use crate::geometry::{
@@ -43,7 +46,14 @@ pub struct DesignSystem {
     pub density: DensityMode,
     pub scale: i32,
     pub text_base_px: f32,
+    /// Independent HLG background blur percentage (`0..=100`, default `30%`).
+    pub glass_blur_pct: u8,
+    /// Independent HLG optical tint opacity percentage (`0..=100`, default `20%`).
     pub glass_opacity_pct: u8,
+    /// Optional custom optical tint colour (default: subtle ice-blue crystal lens tint).
+    pub glass_tint: Option<ColorRgba>,
+    /// Single configurable Dock position (`Bottom` default, `Left`, `Right`).
+    pub dock_position: DockPosition,
     pub blur_enabled: bool,
     pub hardware_accelerated: bool,
 }
@@ -59,7 +69,10 @@ impl Default for DesignSystem {
             density: DensityMode::TouchFirst,
             scale: 1,
             text_base_px: 13.0,
-            glass_opacity_pct: 76,
+            glass_blur_pct: HLG_DEFAULT_BLUR_PCT,
+            glass_opacity_pct: HLG_DEFAULT_OPACITY_PCT,
+            glass_tint: None,
+            dock_position: DockPosition::Bottom,
             blur_enabled: true,
             hardware_accelerated: true,
         }
@@ -117,13 +130,31 @@ pub struct ResolvedTheme {
     pub density: DensityMetrics,
     pub recipes: ComponentRecipes,
     pub material_policy: MaterialPolicy,
+    pub glass_blur_pct: u8,
     pub glass_opacity_pct: u8,
+    pub glass_tint: ColorRgba,
+    pub dock_position: DockPosition,
+    pub hlg_lighting: HlgLighting,
     pub scale: i32,
 }
 
 impl ResolvedTheme {
     pub fn material(&self, role: MaterialRole) -> MaterialStyle {
-        role.resolve_style(self.mode, self.glass_opacity_pct, self.material_policy)
+        self.material_with_interaction(role, 0)
+    }
+
+    pub fn material_with_interaction(
+        &self,
+        role: MaterialRole,
+        interaction_pct: u8,
+    ) -> MaterialStyle {
+        let mut cfg = MaterialConfig::new(role.graphics_class(), self.glass_opacity_pct)
+            .with_blur_pct(self.glass_blur_pct)
+            .with_interaction_pct(interaction_pct);
+        if self.glass_tint != HLG_DEFAULT_OPTICAL_TINT {
+            cfg = cfg.with_tint(self.glass_tint);
+        }
+        MaterialStyle::resolve_config(cfg, self.mode, self.material_policy)
     }
 
     /// Exports legacy `dl_core::DesignTokens` for sibling `DroidLinux` compatibility.
@@ -164,7 +195,15 @@ impl ThemeResolver {
             density,
             recipes: ComponentRecipes::for_density(density),
             material_policy: policy,
-            glass_opacity_pct: system.glass_opacity_pct.clamp(10, 100),
+            glass_blur_pct: if system.blur_enabled {
+                system.glass_blur_pct.min(100)
+            } else {
+                0
+            },
+            glass_opacity_pct: system.glass_opacity_pct.min(100),
+            glass_tint: system.glass_tint.unwrap_or(HLG_DEFAULT_OPTICAL_TINT),
+            dock_position: system.dock_position,
+            hlg_lighting: HlgLighting::default(),
             scale: system.scale.clamp(1, 4),
         }
     }

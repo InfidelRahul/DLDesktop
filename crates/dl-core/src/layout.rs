@@ -5,6 +5,57 @@
 
 use crate::geometry::{OutputInfo, Rect, Size};
 
+/// Dock placement edge on the desktop workspace.
+/// Visual appearance, material, opacity, blur, edge treatment, radius, and
+/// upright icon artwork remain identical across all three positions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DockPosition {
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+impl DockPosition {
+    pub const ALL: [Self; 3] = [Self::Bottom, Self::Left, Self::Right];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => Self::Bottom,
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Bottom => 0,
+            Self::Left => 1,
+            Self::Right => 2,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Left,
+            2 => Self::Right,
+            _ => Self::Bottom,
+        }
+    }
+
+    pub const fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutClass {
     /// Wide landscape desktop (`uw >= uh && uw >= 1180`, e.g. `1584x720`, `1280x720`, ultrawide).
@@ -31,6 +82,8 @@ pub struct LayoutInputs {
     pub output: OutputInfo,
     pub top_bar_height: u32,
     pub dock_reserved_height: u32,
+    pub dock_position: DockPosition,
+    pub dock_reserved_width: u32,
     pub has_touch: bool,
     pub has_pointer: bool,
     pub has_keyboard: bool,
@@ -42,11 +95,28 @@ impl LayoutInputs {
     pub fn work_area(&self) -> Rect {
         let safe = self.output.usable_bounds();
         let top = safe.y.saturating_add(self.top_bar_height as i32);
-        let height = safe.height.saturating_sub(
-            self.top_bar_height
-                .saturating_add(self.dock_reserved_height),
-        );
-        Rect::new(safe.x, top, safe.width, height)
+        let avail_h = safe.height.saturating_sub(self.top_bar_height);
+        match self.dock_position {
+            DockPosition::Bottom => Rect::new(
+                safe.x,
+                top,
+                safe.width,
+                avail_h.saturating_sub(self.dock_reserved_height),
+            ),
+            DockPosition::Left => {
+                let left_w = self.dock_reserved_width.min(safe.width);
+                Rect::new(
+                    safe.x.saturating_add(left_w as i32),
+                    top,
+                    safe.width.saturating_sub(left_w),
+                    avail_h,
+                )
+            }
+            DockPosition::Right => {
+                let right_w = self.dock_reserved_width.min(safe.width);
+                Rect::new(safe.x, top, safe.width.saturating_sub(right_w), avail_h)
+            }
+        }
     }
 
     /// Classifies the usable safe-area bounds into one of four aspect-aware desktop classes.
@@ -249,6 +319,8 @@ mod tests {
             output: out,
             top_bar_height: 30,
             dock_reserved_height: 76,
+            dock_position: DockPosition::Bottom,
+            dock_reserved_width: 0,
             has_touch: true,
             has_pointer: true,
             has_keyboard: true,
@@ -262,5 +334,39 @@ mod tests {
         );
         assert_eq!(r.width, 760);
         assert!(r.height >= 580 && r.height <= inputs.work_area().height);
+    }
+
+    #[test]
+    fn dock_position_recalculates_work_area_accurately() {
+        let out = OutputInfo::from_logical(
+            1,
+            Size::new(1280, 720),
+            120,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let base = LayoutInputs {
+            output: out,
+            top_bar_height: 32,
+            dock_reserved_height: 82,
+            dock_position: DockPosition::Bottom,
+            dock_reserved_width: 78,
+            has_touch: false,
+            has_pointer: true,
+            has_keyboard: true,
+            window_count: 1,
+        };
+        assert_eq!(base.work_area(), Rect::new(0, 32, 1280, 606));
+        let left = LayoutInputs {
+            dock_position: DockPosition::Left,
+            ..base
+        };
+        assert_eq!(left.work_area(), Rect::new(78, 32, 1202, 688));
+        let right = LayoutInputs {
+            dock_position: DockPosition::Right,
+            ..base
+        };
+        assert_eq!(right.work_area(), Rect::new(0, 32, 1202, 688));
     }
 }

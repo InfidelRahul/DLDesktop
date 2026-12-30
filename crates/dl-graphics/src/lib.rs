@@ -22,7 +22,9 @@ pub use backend::{
 pub use damage::{DamageRect, DamageTracker};
 pub use diagnostics::GpuDiagnosticsReport;
 pub use materials::{
-    FallbackMode, MaterialClass, MaterialConfig, MaterialParams, MaterialStyle, MaterialTransition,
+    FallbackMode, HlgLighting, MaterialClass, MaterialConfig, MaterialParams, MaterialStyle,
+    MaterialTransition, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT, HLG_DEFAULT_OPTICAL_TINT,
+    HLG_EDGE_TINT_INTENSITY,
 };
 pub use metrics::RenderMetrics;
 pub use presenter::{
