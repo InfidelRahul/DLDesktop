@@ -57,19 +57,19 @@ DLDesktop packages target standard Linux FHS locations (`/usr/bin`, `/usr/share/
 
 ## 4. SDK Separation Enforcement & Narrow Exceptions
 
-`scripts/check-architecture-boundaries.sh` enforces 12 genuinely distinct automated rules (`rule-1` through `rule-12`, self-tested by `scripts/test-architecture-boundaries.sh` with 18 negative violation fixtures + 3 positive domain-exception fixtures):
-- `rule-1`: Acyclic crate direction (`dl-core → dl-graphics → dl-design → dl-kit → dl-shell → dl-compositor / apps/*`).
-- `rule-2`: Zero direct `dl_design` internal module imports from `apps/*`.
-- `rule-3`: Zero hardcoded `ColorRgba::rgb/rgba` in shell or app UI.
-- `rule-4`: Zero active `DesignTokens` references outside deprecated compat shims.
-- `rule-5`: Zero duplicate `TypeScale`/`SpacingScale`/`RadiusScale`/`DensityMetrics`/`SemanticColors` outside `dl-design`.
-- `rule-6`: Zero direct `fill_rounded_rect_gradient/shadow` outside `Painter`/`dl-ui`.
-- `rule-7`: Zero reimplemented generic component structs outside `dl-kit`.
-- `rule-8`: Zero raw `dl_ui::Canvas` in non-exempt apps.
-- `rule-9`: Zero global `DesignSystem::default().resolve()` / `ThemeResolver::resolve(` inside apps or `scene.rs`.
-- `rule-10`: Apps consume `dl_kit::sdk` facade (no legacy `KitTheme.tokens.<field>`, `dl_core::tokens`, `BootstrapIcon`, or raw `dl_ui::FontFace` outside `dl-terminal/src/render.rs`).
-- `rule-11`: `ComponentRecipes` canonical ownership & active consumption (`crates/dl-kit/src/components/` must reference `.recipes`).
-- `rule-12`: Deprecated immediate-mode `draw_*` widget helpers and `draw_bootstrap_compat` stay unused outside `dl-kit`.
+`scripts/check-architecture-boundaries.sh` + `scripts/check_arch_rust.py` enforce 12 distinct rules (`rule-1` through `rule-12`, self-tested by `scripts/test-architecture-boundaries.sh` with 20 negative fixtures incl. 6 individual component recipe disconnects + 12 positive fixtures):
+- `rule-1`: Acyclic crate & app dependency direction (via `cargo metadata --no-deps --format-version 1`).
+- `rule-2`: Design-system ownership (apps never depend on `dl-design` or import `dl_design::*` internals).
+- `rule-3`: No app/scene global theme resolution (`DesignSystem::default().resolve()` / `ThemeResolver::resolve(`).
+- `rule-4`: No duplicated global palette (`ColorRgba::rgb/rgba` outside `dl-design/src/palette.rs`).
+- `rule-5`: No duplicated shared scales or `ComponentRecipes` definitions outside `dl-design`.
+- `rule-6`: No app/shell-level generic component recreation.
+- `rule-7`: Per-component canonical `ComponentRecipes` consumption inside each of the `47` mapped `impl Component` blocks (Rust-aware parser; see [COMPONENT_RECIPES.md](COMPONENT_RECIPES.md)).
+- `rule-8`: SDK facade usage for ordinary app UI (`dl_kit::sdk::*`; rejects direct `dl_kit::{components,runtime,layout,icon_system,overlays,data,a11y,...}`, `dl_core::tokens`, `BootstrapIcon`, or raw `dl_ui::FontFace` outside `dl-terminal/src/render.rs`).
+- `rule-9`: No new legacy immediate-mode UI (`draw_*`, `draw_bootstrap_compat`, `DesignTokens`, `KitTheme.tokens.<field>`).
+- `rule-10`: No app/shell-owned shared material rendering (`fill_rounded_rect_gradient/shadow`, raw `dl_ui::Canvas` in non-exempt apps).
+- `rule-11`: Platform separation (zero Android SDK/NDK/JNI/`AHardwareBuffer`/`EGLImageKHR`/`libandroid.so` leakage inside `crates/` or `apps/`).
+- `rule-12`: Accessibility ownership (interactive non-container `Component` impls in `dl-kit/src/components/*.rs` implement `fn semantics()`).
 - Documented narrow exceptions:
   - `crates/dl-core/src/{tokens,layout}.rs`, `crates/dl-design/src/system.rs::legacy_tokens`, `crates/dl-shell/src/state.rs::tokens`: `#[deprecated]` adapters retained strictly for sibling `DroidLinux` compatibility.
   - `apps/dl-terminal/src/{config,emulator,render}.rs`: intentional VT/ANSI/xterm 16/256/truecolor terminal palette math and monospace cell glyph rasterization (`dl_ui::FontFace` in `render.rs`, NOT window/tab/search/menu chrome).
