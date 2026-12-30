@@ -26,7 +26,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
 
-use dl_core::{DisplayPreset, DisplayScaleOverride, Insets, PlatformCapabilities, Rotation};
+use dl_core::{DisplayPreset, DisplayScaleOverride, Insets, PlatformCapabilities, Rect, Rotation};
 use dl_graphics::{is_software_renderer_name, GpuBackendKind, GpuDiagnosticsReport};
 use dl_platform_linux::{find_xwayland, LinuxHostProbe, RestartBackoff};
 use dl_shell::SceneCommand;
