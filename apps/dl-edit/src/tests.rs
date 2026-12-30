@@ -759,6 +759,278 @@ fn ime_preedit_preserved_and_touch_scroll_does_not_jump_cursor() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn scroll_restoration_15_step_regression_and_doc_state_failure_retry() {
+    let dir = temp_dir("scroll_15step");
+    let doc_a = dir.join("doc_a.md");
+    let doc_b = dir.join("doc_b.rs");
+    let mut text_a = String::from("# Architecture Notes\n\n");
+    for i in 1..=250 {
+        text_a.push_str(&format!(
+            "Line {i:03}: a fairly long horizontal line of content for testing horizontal and vertical scroll positions cleanly\n"
+        ));
+    }
+    fs::write(&doc_a, &text_a).unwrap();
+    fs::write(&doc_b, "fn helper() -> usize {\n    42\n}\n").unwrap();
+
+    let mut st = isolated_state(&dir);
+
+    // Step 1-2: Open A & B, set vertical + horizontal + preview scroll and selection on A.
+    st.open_path_opts(doc_a.clone(), None, false, None, None)
+        .unwrap();
+    {
+        let t = st.current_mut();
+        t.scroll_line = 90;
+        t.scroll_x = 120;
+        t.preview_scroll_y = 210;
+        t.preview_mode = PreviewMode::Split;
+        t.cursor_byte = t.buffer.line_col_to_byte(95, 8);
+        t.anchor_byte = Some(t.buffer.line_col_to_byte(95, 2));
+    }
+    st.preview_mode = PreviewMode::Split;
+    st.split_ratio = 0.6;
+    let saved_cursor_a = st.current().cursor_byte;
+    let saved_anchor_a = st.current().anchor_byte;
+
+    // Step 3-4: Open B, switch A -> B -> A, confirm A keeps exact state.
+    st.open_path_opts(doc_b.clone(), None, false, None, None)
+        .unwrap();
+    assert_eq!(st.active, 1);
+    st.switch_to_tab(0);
+    assert_eq!(st.current().scroll_line, 90);
+    assert_eq!(st.current().scroll_x, 120);
+    assert_eq!(st.current().preview_scroll_y, 210);
+    assert_eq!(st.current().preview_mode, PreviewMode::Split);
+    assert_eq!(st.current().cursor_byte, saved_cursor_a);
+    assert_eq!(st.current().anchor_byte, saved_anchor_a);
+
+    // Step 5-6: Save A and verify viewport/cursor stay anchored.
+    assert!(st.save_tab_at(0).unwrap());
+    assert_eq!(st.current().scroll_line, 90);
+    assert_eq!(st.current().scroll_x, 120);
+
+    // Step 7-8: Split-view resize updates split_ratio and persists cleanly.
+    st.split_ratio = 0.42;
+    st.mark_doc_state_dirty();
+    assert!(st.flush_doc_state().unwrap());
+
+    // Step 9-10: Close A and reopen A in same session.
+    st.force_close_tab(0);
+    st.open_path_opts(doc_a.clone(), None, false, None, None)
+        .unwrap();
+    assert_eq!(st.current().scroll_line, 90);
+    assert_eq!(st.current().scroll_x, 120);
+    assert_eq!(st.current().preview_scroll_y, 210);
+    assert_eq!(st.current().preview_mode, PreviewMode::Split);
+    assert!((st.split_ratio - 0.42).abs() < 0.01);
+
+    // Step 11: Simulate full restart by loading state from disk into fresh EditorSharedState.
+    let mut restarted = isolated_state(&dir);
+    restarted.doc_state =
+        crate::doc_state::DocumentStateStore::load_checked(&restarted.doc_state_path).unwrap();
+    restarted
+        .open_path_opts(doc_a.clone(), None, false, None, None)
+        .unwrap();
+    assert_eq!(restarted.current().scroll_line, 90);
+    assert_eq!(restarted.current().scroll_x, 120);
+    assert_eq!(restarted.current().preview_scroll_y, 210);
+    assert_eq!(restarted.current().preview_mode, PreviewMode::Split);
+
+    // Step 12: Switch to Markdown PreviewOnly and back to Split preserving preview scroll.
+    restarted.current_mut().preview_mode = PreviewMode::PreviewOnly;
+    restarted.preview_mode = PreviewMode::PreviewOnly;
+    restarted.current_mut().preview_scroll_y = 333;
+    assert!(restarted.flush_doc_state().unwrap());
+    restarted.current_mut().preview_mode = PreviewMode::Split;
+    restarted.preview_mode = PreviewMode::Split;
+    assert_eq!(restarted.current().preview_scroll_y, 333);
+
+    // Step 13: Edits strictly above viewport keep visible top line anchored.
+    let saved_scroll_before = restarted.current().scroll_line;
+    let top_text_before = restarted
+        .current_mut()
+        .buffer
+        .line_text(saved_scroll_before);
+    restarted.current_mut().cursor_byte = 0;
+    restarted.current_mut().anchor_byte = None;
+    restarted
+        .current_mut()
+        .insert_text("Added line 1\nAdded line 2\n");
+    assert_eq!(restarted.current().scroll_line, saved_scroll_before + 2);
+    let top_after_insert = restarted.current().scroll_line;
+    assert_eq!(
+        restarted.current_mut().buffer.line_text(top_after_insert),
+        top_text_before
+    );
+    // Deleting a newline strictly above viewport shifts scroll_line back up by 1.
+    restarted.current_mut().backspace();
+    assert_eq!(restarted.current().scroll_line, saved_scroll_before + 1);
+    let top_after_bs = restarted.current().scroll_line;
+    assert_eq!(
+        restarted.current_mut().buffer.line_text(top_after_bs),
+        top_text_before
+    );
+
+    // Step 14: External modification clamps cursor/selection/scroll cleanly.
+    fs::write(&doc_a, "tiny\nfile\n").unwrap();
+    let mut ext_state = isolated_state(&dir);
+    ext_state.doc_state =
+        crate::doc_state::DocumentStateStore::load_checked(&ext_state.doc_state_path).unwrap();
+    ext_state
+        .open_path_opts(doc_a.clone(), None, false, None, None)
+        .unwrap();
+    assert!(ext_state.current().cursor_byte <= ext_state.current().buffer.byte_len());
+    assert!(ext_state.current().anchor_byte.is_none());
+    let ext_scroll = ext_state.current().scroll_line;
+    let ext_lines = ext_state.current_mut().buffer.line_count();
+    assert!(ext_scroll < ext_lines);
+
+    // Step 15: Persistence failure retains dirty flag, preserves previous valid state,
+    //          backs off, and retries cleanly once writable.
+    let prev_bytes = fs::read(&ext_state.doc_state_path).unwrap();
+    // Point state path at a file inside a non-directory path to trigger deterministic write failure.
+    let blocker = dir.join("not_a_dir");
+    fs::write(&blocker, b"x").unwrap();
+    let orig_state_path = ext_state.doc_state_path.clone();
+    ext_state.doc_state_path = blocker.join("state.v1");
+    ext_state.mark_doc_state_dirty();
+    assert!(ext_state.flush_doc_state().is_err());
+    assert!(ext_state.doc_state_dirty);
+    assert!(ext_state.last_doc_state_error.is_some());
+    assert!(ext_state.doc_state_retry_after_ms >= 5_000.0);
+    // Previous valid state file remained completely intact!
+    assert_eq!(fs::read(&orig_state_path).unwrap(), prev_bytes);
+
+    // Restore writable state path and confirm retry clears dirty flag & error.
+    ext_state.doc_state_path = orig_state_path;
+    assert!(ext_state.flush_doc_state().unwrap());
+    assert!(!ext_state.doc_state_dirty);
+    assert!(ext_state.last_doc_state_error.is_none());
+    assert_eq!(ext_state.doc_state_retry_after_ms, 0.0);
+
+    // Verify background tick flush does NOT request a full document redraw on success.
+    let mut h = TestHarness::new(DlEditApp::with_state(ext_state), Size::new(640, 480));
+    h.runtime.app.shared.borrow_mut().mark_doc_state_dirty();
+    h.runtime.app.shared.borrow_mut().doc_state_dirty_ms = 2_100.0;
+    assert!(!h.runtime.tick(100.0));
+    assert!(!h.runtime.app.shared.borrow().doc_state_dirty);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ime_survives_focus_loss_handle_drag_is_isolated_from_scroll_and_shutdown_unblocks_waiters() {
+    let dir = temp_dir("ime_handle_shutdown");
+    let mut st = isolated_state(&dir);
+    let mut text = String::new();
+    for i in 1..=40 {
+        text.push_str(&format!("Line {i:02}: alpha beta gamma delta\n"));
+    }
+    st.current_mut().insert_text(&text);
+    st.current_mut().scroll_line = 0;
+    st.current_mut().anchor_byte = Some(0);
+    st.current_mut().cursor_byte = 10;
+
+    let mut h = TestHarness::new(DlEditApp::with_state(st), Size::new(640, 480));
+    let wid = h.runtime.ctx.active_window().unwrap();
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    h.render();
+
+    // IME preedit survives FocusLost and redraw without clearing or committing.
+    h.send(UiEvent::Ime(ImeEvent::Preedit {
+        text: "漢".into(),
+        cursor_start: 0,
+        cursor_end: 1,
+    }));
+    h.send(UiEvent::FocusLost);
+    h.render();
+    assert_eq!(
+        h.runtime.app.shared.borrow().current().ime_preedit,
+        Some(("漢".into(), 0, 1))
+    );
+
+    // Dragging the end selection handle updates selection WITHOUT triggering viewport scroll.
+    let end_handle = h
+        .runtime
+        .app
+        .shared
+        .borrow()
+        .selection_handle_end
+        .expect("end selection handle computed after render");
+    let scroll_before = h.runtime.app.shared.borrow().current().scroll_line;
+    h.send(UiEvent::TouchDown {
+        slot: 0,
+        pos: end_handle,
+    });
+    h.send(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: end_handle.x + 48,
+            y: end_handle.y + 40,
+        },
+    });
+    h.send(UiEvent::TouchUp {
+        slot: 0,
+        pos: Point {
+            x: end_handle.x + 48,
+            y: end_handle.y + 40,
+        },
+    });
+    assert_eq!(
+        h.runtime.app.shared.borrow().current().scroll_line,
+        scroll_before
+    );
+    assert!(h.runtime.app.shared.borrow().current().cursor_byte > 10);
+
+    // Multiple waiting IPC clients are cleanly unblocked on application shutdown.
+    let sock = dir.join("dl-edit.sock");
+    let srv = crate::ipc::IpcServer::bind(sock.clone()).unwrap();
+    let f1 = dir.join("w1.txt");
+    let f2 = dir.join("w2.txt");
+    fs::write(&f1, "one\n").unwrap();
+    fs::write(&f2, "two\n").unwrap();
+    h.runtime.app.ipc_server = Some(srv);
+
+    let s1 = sock.clone();
+    let c1 = std::thread::spawn(move || {
+        crate::ipc::try_forward(
+            &s1,
+            &crate::ipc::OpenRequest {
+                files: vec![f1],
+                wait: true,
+                ..Default::default()
+            },
+        )
+    });
+    let s2 = sock.clone();
+    let c2 = std::thread::spawn(move || {
+        crate::ipc::try_forward(
+            &s2,
+            &crate::ipc::OpenRequest {
+                files: vec![f2],
+                wait: true,
+                ..Default::default()
+            },
+        )
+    });
+    for _ in 0..50 {
+        let _ = h.runtime.tick(100.0);
+        if h.runtime.app.wait_watchers.len() == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(h.runtime.app.wait_watchers.len(), 2);
+    assert!(h
+        .runtime
+        .app
+        .on_window_close_requested(&mut h.runtime.ctx, wid));
+    assert_eq!(c1.join().unwrap().unwrap(), Some(()));
+    assert_eq!(c2.join().unwrap().unwrap(), Some(()));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(test)]
 fn crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;

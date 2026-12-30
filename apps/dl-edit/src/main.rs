@@ -37,7 +37,8 @@ use crate::cli::{
     parse_args, resolve_cli_path, usage_text, CliAction, LaunchOptions, WindowPolicy,
 };
 use crate::ipc::{
-    default_socket_path, notify_closed, reply_err, reply_ok, try_forward, IpcServer, OpenRequest,
+    notify_closed, peer_disconnected, reply_err, reply_ok, resolve_socket_path, try_forward,
+    IpcBindError, IpcServer, OpenRequest, MAX_WAIT_WATCHERS,
 };
 use crate::prefs::PreviewMode;
 use crate::privileged::{is_running_as_root, run_sudo_handoff};
@@ -141,6 +142,9 @@ impl DlEditApp {
         let open_ids: Vec<u64> = self.shared.borrow().tabs.iter().map(|t| t.id).collect();
         let mut kept = Vec::with_capacity(self.wait_watchers.len());
         for (ids, mut stream) in self.wait_watchers.drain(..) {
+            if peer_disconnected(&stream) {
+                continue;
+            }
             if ids.iter().any(|id| open_ids.contains(id)) {
                 kept.push((ids, stream));
             } else {
@@ -238,7 +242,12 @@ impl DlEditApp {
             let mut st = self.shared.borrow_mut();
             let active = st.active;
             match st.save_tab_at(active) {
-                Ok(true) => st.status = "Saved".into(),
+                Ok(true) => {
+                    st.status = match &st.last_doc_state_error {
+                        Some(err) => format!("Saved (state sync pending: {err})"),
+                        None => "Saved".into(),
+                    };
+                }
                 Ok(false) => {}
                 Err(e) => st.status = e,
             }
@@ -268,8 +277,10 @@ impl DlEditApp {
                         }
                         let active = st.active;
                         st.snapshot_tab_state(active);
-                        st.flush_doc_state();
-                        st.status = "Saved".into();
+                        st.status = match st.flush_doc_state() {
+                            Ok(_) => "Saved".into(),
+                            Err(err) => format!("Saved (state sync pending: {err})"),
+                        };
                     }
                     Err(e) => st.status = e,
                 }
@@ -620,17 +631,23 @@ impl Application for DlEditApp {
     fn on_tick(&mut self, ctx: &mut AppContext, dt_ms: f32) -> bool {
         let mut changed = false;
 
-        // 1. Drain non-blocking single-instance IPC open requests.
+        // 1. Drain non-blocking single-instance IPC open requests (bounded per tick).
         let incoming = self
             .ipc_server
             .as_ref()
             .map(IpcServer::poll_incoming)
             .unwrap_or_default();
         for mut inc in incoming {
+            if inc.request.wait && self.wait_watchers.len() >= MAX_WAIT_WATCHERS {
+                let _ = reply_err(&mut inc.stream, "too many waiting IPC clients");
+                continue;
+            }
             match self.apply_open_request(&inc.request) {
                 Ok(tab_ids) => {
-                    let _ = reply_ok(&mut inc.stream, &tab_ids);
-                    if inc.request.wait && !tab_ids.is_empty() {
+                    if reply_ok(&mut inc.stream, &tab_ids).is_ok()
+                        && inc.request.wait
+                        && !tab_ids.is_empty()
+                    {
                         self.wait_watchers.push((tab_ids, inc.stream));
                     }
                     changed = true;
@@ -641,13 +658,31 @@ impl Application for DlEditApp {
             }
         }
 
-        // 2. Debounced document-state persistence (2s idle after scroll/cursor change).
+        // Prune any disconnected `--wait` clients safely without blocking UI.
+        if !self.wait_watchers.is_empty() {
+            self.wait_watchers
+                .retain(|(_, stream)| !peer_disconnected(stream));
+        }
+
+        // 2. Debounced document-state persistence (2s idle, bounded retry backoff on error;
+        //    never triggers a full document redraw on successful background save).
         {
             let mut st = self.shared.borrow_mut();
             if st.doc_state_dirty {
                 st.doc_state_dirty_ms += dt_ms;
-                if st.doc_state_dirty_ms >= 2_000.0 {
-                    st.flush_doc_state();
+                let threshold = if st.doc_state_retry_after_ms > 0.0 {
+                    st.doc_state_retry_after_ms
+                } else {
+                    2_000.0
+                };
+                if st.doc_state_dirty_ms >= threshold {
+                    let had_err = st.last_doc_state_error.is_some();
+                    if let Err(err) = st.flush_doc_state() {
+                        if !had_err {
+                            eprintln!("dl-edit: failed to persist document state: {err}");
+                            changed = true;
+                        }
+                    }
                 }
             }
         }
@@ -677,7 +712,9 @@ impl Application for DlEditApp {
 
     fn on_window_close_requested(&mut self, _: &mut AppContext, _: WindowId) -> bool {
         let mut st = self.shared.borrow_mut();
-        st.flush_doc_state();
+        if let Err(err) = st.flush_doc_state() {
+            eprintln!("dl-edit: failed to persist document state on close: {err}");
+        }
         if st.prefs.autosave_enabled {
             let _ = st.autosave_all();
         }
@@ -688,7 +725,9 @@ impl Application for DlEditApp {
 
     fn on_shutdown(&mut self, _: &mut AppContext) {
         let mut st = self.shared.borrow_mut();
-        st.flush_doc_state();
+        if let Err(err) = st.flush_doc_state() {
+            eprintln!("dl-edit: failed to persist document state on shutdown: {err}");
+        }
         if st.prefs.autosave_enabled {
             let _ = st.autosave_all();
         }
@@ -1201,41 +1240,90 @@ fn main() {
         None
     };
 
-    // Attempt single-instance forwarding unless `--new-window` is explicitly requested.
-    let sock_path = default_socket_path();
-    let should_forward = opts.window_policy != WindowPolicy::NewWindow
-        && (!opts.files.is_empty() || stdin_bytes.is_some());
-    if should_forward {
-        let req = OpenRequest {
-            files: opts.files.clone(),
-            line: opts.line,
-            column: opts.column,
-            read_only: opts.read_only,
-            encoding: opts.encoding,
-            wait: opts.wait,
-            stdin_bytes: stdin_bytes.clone(),
-        };
-        match try_forward(&sock_path, &req) {
-            Ok(Some(())) => return,
-            Ok(None) => {}
-            Err(e) => {
-                eprintln!("dl-edit: failed to forward request to running instance: {e}");
-                if opts.window_policy == WindowPolicy::ReuseWindow {
-                    std::process::exit(1);
-                }
-            }
-        }
-    }
-
-    // Bind primary single-instance IPC socket (separate `--new-window` leaves existing owner alone).
+    // Resolve IPC socket path explicitly unless `--new-window` is requested.
+    let mut ipc_startup_warning: Option<String> = None;
     let ipc_server = if opts.window_policy == WindowPolicy::NewWindow {
         None
     } else {
-        IpcServer::bind(sock_path).ok()
+        let sock_path = match resolve_socket_path() {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("dl-edit: {e}");
+                if opts.window_policy == WindowPolicy::ReuseWindow {
+                    std::process::exit(1);
+                }
+                ipc_startup_warning = Some(format!("IPC unavailable: {e}"));
+                PathBuf::new()
+            }
+        };
+        if sock_path.as_os_str().is_empty() {
+            None
+        } else {
+            let req = OpenRequest {
+                files: opts.files.clone(),
+                line: opts.line,
+                column: opts.column,
+                read_only: opts.read_only,
+                encoding: opts.encoding,
+                wait: opts.wait,
+                stdin_bytes: stdin_bytes.clone(),
+            };
+            let should_forward = !opts.files.is_empty() || stdin_bytes.is_some();
+            if should_forward {
+                match try_forward(&sock_path, &req) {
+                    Ok(Some(())) => return,
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("dl-edit: failed to forward request to running instance: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            match IpcServer::bind(sock_path.clone()) {
+                Ok(srv) => Some(srv),
+                Err(IpcBindError::AlreadyRunning { .. }) => {
+                    // Race between initial probe and bind: forward if files/stdin exist,
+                    // otherwise refuse to silently duplicate an instance.
+                    if should_forward {
+                        match try_forward(&sock_path, &req) {
+                            Ok(Some(())) => return,
+                            Ok(None) => {
+                                eprintln!(
+                                    "dl-edit: running instance exited before request could be forwarded"
+                                );
+                                std::process::exit(1);
+                            }
+                            Err(e) => {
+                                eprintln!("dl-edit: failed to forward request: {e}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                    eprintln!(
+                        "dl-edit: another instance is already running at {} (use --new-window for a separate window)",
+                        sock_path.display()
+                    );
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    eprintln!("dl-edit: {e}");
+                    if opts.window_policy == WindowPolicy::ReuseWindow {
+                        std::process::exit(1);
+                    }
+                    ipc_startup_warning = Some(format!("Single-instance IPC disabled: {e}"));
+                    None
+                }
+            }
+        }
     };
 
+    let app = DlEditApp::with_launch(opts, stdin_bytes, ipc_server);
+    if let Some(warn) = ipc_startup_warning {
+        app.shared.borrow_mut().status = warn;
+    }
+
     let runtime = AppRuntime::new(
-        DlEditApp::with_launch(opts, stdin_bytes, ipc_server),
+        app,
         AppConfig {
             app_id: "org.dl.edit".into(),
             name: "DL-Edit".into(),

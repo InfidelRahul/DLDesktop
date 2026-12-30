@@ -284,6 +284,7 @@ impl EditorTab {
         self.buffer = PieceTableBuffer::from_bytes(&bytes);
         self.disk_mtime = mtime;
         self.external_conflict = false;
+        self.ime_preedit = None;
         let max_ln = self.buffer.line_count().saturating_sub(1);
         let target_ln = prev_line.min(max_ln);
         self.cursor_byte = self.buffer.line_col_to_byte(target_ln, prev_col);
@@ -395,10 +396,32 @@ impl EditorTab {
         Some(self.buffer.slice_byte_range(s.min(len), e.min(len)))
     }
 
+    /// Shifts `scroll_line` when an edit adds or removes lines strictly above
+    /// the current viewport top so visible content stays anchored.
+    pub fn adjust_scroll_for_edit(&mut self, edit_line: usize, old_line_count: usize) {
+        let new_line_count = self.buffer.line_count();
+        if edit_line < self.scroll_line {
+            let delta = new_line_count as isize - old_line_count as isize;
+            if delta != 0 {
+                let max_ln = new_line_count.saturating_sub(1) as isize;
+                self.scroll_line = (self.scroll_line as isize + delta).clamp(0, max_ln) as usize;
+            }
+        } else {
+            let max_ln = new_line_count.saturating_sub(1);
+            self.scroll_line = self.scroll_line.min(max_ln);
+        }
+    }
+
     pub fn insert_text(&mut self, text: &str) {
         if self.read_only {
             return;
         }
+        let old_lines = self.buffer.line_count();
+        let edit_pos = self
+            .selection_range()
+            .map(|(s, _)| s)
+            .unwrap_or(self.cursor_byte);
+        let (edit_line, _) = self.buffer.byte_to_line_col(edit_pos);
         if let Some((s, e)) = self.selection_range() {
             self.buffer.delete(s, e);
             self.cursor_byte = s;
@@ -408,6 +431,7 @@ impl EditorTab {
         self.buffer.insert(self.cursor_byte, text);
         let inserted = self.buffer.byte_len().saturating_sub(before_len);
         self.cursor_byte = (self.cursor_byte + inserted).min(self.buffer.byte_len());
+        self.adjust_scroll_for_edit(edit_line, old_lines);
         self.ime_preedit = None;
     }
 
@@ -433,9 +457,12 @@ impl EditorTab {
             e = next_grapheme_boundary(&raw, e);
         }
         if e > s {
+            let old_lines = self.buffer.line_count();
+            let (edit_line, _) = self.buffer.byte_to_line_col(s);
             self.buffer.delete(s, e);
             self.cursor_byte = s;
             self.anchor_byte = None;
+            self.adjust_scroll_for_edit(edit_line, old_lines);
         }
     }
 
@@ -444,9 +471,12 @@ impl EditorTab {
             return;
         }
         if let Some((s, e)) = self.selection_range() {
+            let old_lines = self.buffer.line_count();
+            let (edit_line, _) = self.buffer.byte_to_line_col(s);
             self.buffer.delete(s, e);
             self.cursor_byte = s;
             self.anchor_byte = None;
+            self.adjust_scroll_for_edit(edit_line, old_lines);
             return;
         }
         if self.cursor_byte == 0 {
@@ -454,8 +484,11 @@ impl EditorTab {
         }
         let raw = self.buffer.to_string_raw();
         let prev = prev_grapheme_boundary(&raw, self.cursor_byte);
+        let old_lines = self.buffer.line_count();
+        let (edit_line, _) = self.buffer.byte_to_line_col(prev);
         self.buffer.delete(prev, self.cursor_byte);
         self.cursor_byte = prev;
+        self.adjust_scroll_for_edit(edit_line, old_lines);
     }
 
     pub fn delete_forward(&mut self) {
@@ -463,15 +496,21 @@ impl EditorTab {
             return;
         }
         if let Some((s, e)) = self.selection_range() {
+            let old_lines = self.buffer.line_count();
+            let (edit_line, _) = self.buffer.byte_to_line_col(s);
             self.buffer.delete(s, e);
             self.cursor_byte = s;
             self.anchor_byte = None;
+            self.adjust_scroll_for_edit(edit_line, old_lines);
             return;
         }
         let raw = self.buffer.to_string_raw();
         let next = next_grapheme_boundary(&raw, self.cursor_byte);
         if next > self.cursor_byte {
+            let old_lines = self.buffer.line_count();
+            let (edit_line, _) = self.buffer.byte_to_line_col(self.cursor_byte);
             self.buffer.delete(self.cursor_byte, next);
+            self.adjust_scroll_for_edit(edit_line, old_lines);
         }
     }
 
@@ -850,6 +889,8 @@ pub struct EditorSharedState {
     pub doc_state_path: PathBuf,
     pub doc_state_dirty: bool,
     pub doc_state_dirty_ms: f32,
+    pub doc_state_retry_after_ms: f32,
+    pub last_doc_state_error: Option<String>,
     pub status: String,
     pub recovery_dir: PathBuf,
     pub confirm_action: Option<ConfirmAction>,
@@ -901,6 +942,8 @@ impl Default for EditorSharedState {
             doc_state_path,
             doc_state_dirty: false,
             doc_state_dirty_ms: 0.0,
+            doc_state_retry_after_ms: 0.0,
+            last_doc_state_error: None,
             status: "Ready".into(),
             recovery_dir,
             confirm_action: None,
@@ -954,12 +997,31 @@ impl EditorSharedState {
         }
     }
 
-    pub fn flush_doc_state(&mut self) {
+    pub fn flush_doc_state(&mut self) -> Result<bool, String> {
         self.snapshot_all_tabs();
-        if self.doc_state_dirty {
-            let _ = self.doc_state.save(&self.doc_state_path);
-            self.doc_state_dirty = false;
-            self.doc_state_dirty_ms = 0.0;
+        if !self.doc_state_dirty {
+            return Ok(false);
+        }
+        match self.doc_state.save(&self.doc_state_path) {
+            Ok(()) => {
+                self.doc_state_dirty = false;
+                self.doc_state_dirty_ms = 0.0;
+                self.doc_state_retry_after_ms = 0.0;
+                self.last_doc_state_error = None;
+                Ok(true)
+            }
+            Err(e) => {
+                self.doc_state_dirty = true;
+                self.doc_state_dirty_ms = 0.0;
+                self.doc_state_retry_after_ms = if self.doc_state_retry_after_ms <= 0.0 {
+                    5_000.0
+                } else {
+                    (self.doc_state_retry_after_ms * 2.0).min(30_000.0)
+                };
+                self.last_doc_state_error = Some(e.clone());
+                self.status = format!("State save failed: {e}");
+                Err(e)
+            }
         }
     }
 
@@ -1131,7 +1193,7 @@ impl EditorSharedState {
             let _ = self.persist_recent();
         }
         self.snapshot_tab_state(idx);
-        self.flush_doc_state();
+        let _ = self.flush_doc_state();
         Ok(true)
     }
 
@@ -1181,7 +1243,7 @@ impl EditorSharedState {
             self.active = 0;
         }
         self.preview_mode = self.tabs[self.active].preview_mode;
-        self.flush_doc_state();
+        let _ = self.flush_doc_state();
     }
 
     pub fn request_close_tab(&mut self, idx: usize) {
@@ -1221,7 +1283,7 @@ impl EditorSharedState {
         self.active = 0;
         self.tab_scroll = 0;
         self.preview_mode = self.tabs[0].preview_mode;
-        self.flush_doc_state();
+        let _ = self.flush_doc_state();
     }
 
     pub fn request_close_all(&mut self) {
@@ -1243,7 +1305,7 @@ impl EditorSharedState {
         self.active = 0;
         self.tab_scroll = 0;
         self.preview_mode = self.tabs[0].preview_mode;
-        self.flush_doc_state();
+        let _ = self.flush_doc_state();
     }
 
     pub fn update_find_stats(&mut self) {

@@ -8,7 +8,8 @@
 //! Temporary and privileged working-copy paths are never persisted.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +20,8 @@ use crate::prefs::{default_state_dir, PreviewMode};
 
 const STATE_MAGIC: &str = "DLDOCSTATE01";
 const MAX_ENTRIES: usize = 256;
+const MAX_STATE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PARSE_LINES: usize = 2048;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedDocumentState {
@@ -118,12 +121,43 @@ pub struct DocumentStateStore {
     by_path: BTreeMap<PathBuf, SavedDocumentState>,
 }
 
+fn sanitize_split_ratio(ratio: f32) -> f32 {
+    if ratio.is_finite() {
+        ratio.clamp(0.25, 0.75)
+    } else {
+        0.5
+    }
+}
+
 impl DocumentStateStore {
     pub fn load(path: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(path) else {
-            return Self::default();
+        Self::load_checked(path).unwrap_or_default()
+    }
+
+    /// Loads persisted document state with strict size, format-version, and
+    /// entry-count bounds. Missing files return an empty store (`Ok`).
+    pub fn load_checked(path: &Path) -> Result<Self, String> {
+        let file = match File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(format!("open document state {}: {e}", path.display())),
         };
-        Self::parse(&raw)
+        let mut buf = Vec::new();
+        file.take(MAX_STATE_FILE_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("read document state {}: {e}", path.display()))?;
+        if buf.len() as u64 > MAX_STATE_FILE_BYTES {
+            return Err(format!(
+                "document state {} exceeds {} byte limit",
+                path.display(),
+                MAX_STATE_FILE_BYTES
+            ));
+        }
+        let raw = std::str::from_utf8(&buf)
+            .map_err(|_| format!("document state {} is not valid UTF-8", path.display()))?;
+        Ok(Self::parse(raw))
     }
 
     pub fn parse(raw: &str) -> Self {
@@ -132,7 +166,7 @@ impl DocumentStateStore {
             return Self::default();
         }
         let mut by_path = BTreeMap::new();
-        for line in lines {
+        for line in lines.take(MAX_PARSE_LINES) {
             let cols: Vec<&str> = line.split('\t').collect();
             if cols.len() < 15 {
                 continue;
@@ -165,6 +199,9 @@ impl DocumentStateStore {
             let Ok(split_ratio) = cols[11].parse::<f32>() else {
                 continue;
             };
+            if !split_ratio.is_finite() {
+                continue;
+            }
             let read_only = cols[12] == "1";
             let Ok(content_hash) = u64::from_str_radix(cols[13], 16) else {
                 continue;
@@ -186,14 +223,31 @@ impl DocumentStateStore {
                     cursor_col: cc,
                     selection_anchor: anchor,
                     active_pane,
-                    split_ratio: split_ratio.clamp(0.25, 0.75),
+                    split_ratio: sanitize_split_ratio(split_ratio),
                     read_only,
                     content_hash,
                     updated_epoch_s,
                 },
             );
         }
-        Self { by_path }
+        let mut store = Self { by_path };
+        store.prune_to_limit();
+        store
+    }
+
+    fn prune_to_limit(&mut self) {
+        if self.by_path.len() > MAX_ENTRIES {
+            let mut keys: Vec<(PathBuf, u64)> = self
+                .by_path
+                .iter()
+                .map(|(k, v)| (k.clone(), v.updated_epoch_s))
+                .collect();
+            keys.sort_by_key(|(_, ts)| *ts);
+            let remove_n = self.by_path.len() - MAX_ENTRIES;
+            for (k, _) in keys.into_iter().take(remove_n) {
+                self.by_path.remove(&k);
+            }
+        }
     }
 
     pub fn serialize(&self) -> String {
@@ -218,7 +272,7 @@ impl DocumentStateStore {
                 e.cursor_col,
                 anchor_s,
                 e.active_pane.key(),
-                e.split_ratio.clamp(0.25, 0.75),
+                sanitize_split_ratio(e.split_ratio),
                 u8::from(e.read_only),
                 e.content_hash,
                 e.updated_epoch_s,
@@ -236,22 +290,11 @@ impl DocumentStateStore {
             return;
         }
         entry.updated_epoch_s = now_epoch_s();
-        entry.split_ratio = entry.split_ratio.clamp(0.25, 0.75);
+        entry.split_ratio = sanitize_split_ratio(entry.split_ratio);
         entry.horizontal_scroll = entry.horizontal_scroll.max(0);
         entry.preview_scroll_y = entry.preview_scroll_y.max(0);
         self.by_path.insert(entry.path.clone(), entry);
-        if self.by_path.len() > MAX_ENTRIES {
-            let mut keys: Vec<(PathBuf, u64)> = self
-                .by_path
-                .iter()
-                .map(|(k, v)| (k.clone(), v.updated_epoch_s))
-                .collect();
-            keys.sort_by_key(|(_, ts)| *ts);
-            let remove_n = self.by_path.len() - MAX_ENTRIES;
-            for (k, _) in keys.into_iter().take(remove_n) {
-                self.by_path.remove(&k);
-            }
-        }
+        self.prune_to_limit();
     }
 
     /// Looks up saved state by canonical path first, falling back to Unix
@@ -345,6 +388,45 @@ mod tests {
 
         // Wrong header version safely returns empty defaults.
         assert!(DocumentStateStore::parse("OLDMAGIC\n").by_path.is_empty());
+
+        // Non-finite split_ratio (NaN/inf) is rejected cleanly.
+        let nan_line = format!(
+            "{STATE_MAGIC}\n/tmp/x.rs\t1\t2\t3\t0\t0\t0\t0\t0\t-\teditor\tNaN\t0\t0000000000000000\t10\n"
+        );
+        assert!(DocumentStateStore::parse(&nan_line).by_path.is_empty());
+
+        // Invalid UTF-8 rejected cleanly by load_checked.
+        let bad_utf8 = dir.join("bad_utf8.v1");
+        fs::write(&bad_utf8, [0xffu8, 0xfe, 0xfd]).unwrap();
+        assert!(DocumentStateStore::load_checked(&bad_utf8).is_err());
+
+        // Oversized (> 4 MiB) state file rejected cleanly by load_checked.
+        let huge = dir.join("huge.v1");
+        let f = fs::File::create(&huge).unwrap();
+        f.set_len(MAX_STATE_FILE_BYTES + 16).unwrap();
+        assert!(DocumentStateStore::load_checked(&huge).is_err());
+
+        // MAX_ENTRIES bound enforced cleanly.
+        for i in 0..(MAX_ENTRIES + 20) {
+            store.upsert(SavedDocumentState {
+                path: PathBuf::from(format!("/tmp/doc_{i}.txt")),
+                dev: 1,
+                ino: i as u64 + 10,
+                vertical_scroll: i,
+                horizontal_scroll: 0,
+                preview_scroll_y: 0,
+                cursor_byte: 0,
+                cursor_line: 0,
+                cursor_col: 0,
+                selection_anchor: None,
+                active_pane: PreviewMode::EditorOnly,
+                split_ratio: 0.5,
+                read_only: false,
+                content_hash: 0,
+                updated_epoch_s: 0,
+            });
+        }
+        assert!(store.by_path.len() <= MAX_ENTRIES);
 
         let _ = fs::remove_dir_all(&dir);
     }
