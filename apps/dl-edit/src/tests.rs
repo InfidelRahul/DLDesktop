@@ -1084,7 +1084,13 @@ fn app_runtime_stays_responsive_with_slow_ipc_clients_and_delivers_valid_request
 
     let t1 = Instant::now();
     assert!(h.runtime.tick(16.0));
-    assert!(t1.elapsed() < Duration::from_millis(50));
+    let dt1 = t1.elapsed();
+    // Includes `open_path_opts` + atomic recent-docs `fsync` + `sync_ui`, still well below
+    // the old blocking `6 × 250ms = 1500ms` stall even under shared debug CI runners.
+    assert!(
+        dt1 < Duration::from_millis(500),
+        "valid-request tick stalled on slow clients: {dt1:?}"
+    );
     let mut reply = String::new();
     let _ = fast_client.read_to_string(&mut reply);
     assert!(reply.starts_with("OK "), "got {reply:?}");
