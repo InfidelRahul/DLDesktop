@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "dl-sdk-minimal"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Minimal DLDesktop application depending solely on dl-kit and importing only dl_kit::sdk::prelude"
+
+[workspace]
+
+[dependencies]
+dl-kit = { path = "../../../crates/dl-kit", default-features = false }

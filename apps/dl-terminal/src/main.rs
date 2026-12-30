@@ -27,16 +27,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dl_core::{Point, Rect, Size};
-use dl_kit::a11y::{A11yNode, A11yRole};
-use dl_kit::components::{
+use dl_kit::sdk::a11y::{A11yNode, A11yRole};
+use dl_kit::sdk::components::{
     ButtonComponent, LabelComponent, MenuViewComponent, StackComponent, TabBarComponent,
     TextFieldComponent, ZStackComponent,
 };
-use dl_kit::runtime::{
-    mount_root, std_commands, CrossAlign, ImeEvent, MainAlign, MeasureResult, ResolvedMenuEntry,
-};
 use dl_kit::sdk::{
+    app::{mount_root, std_commands, MeasureResult, ResolvedMenuEntry},
+    events::ImeEvent,
+    geometry::{Point, Rect, Size},
+    layout::{CrossAlign, MainAlign},
     AppConfig, AppContext, AppRuntime, Application, CommandDescriptor, CommandId, DirtyFlags,
     Environment, EventContext, EventOutcome, FocusPolicy, FontAtlas, FontFace, IconName,
     IconVariant, InsetsPx, LayoutConstraints, LayoutStyle, LengthSpec, MenuBarModel, MenuModel,
@@ -725,7 +725,7 @@ impl TerminalState {
                 };
                 canvas.fill_rounded_rect(phys(br), 5.0 * sf, bg, Some(theme.border));
                 match label {
-                    "+" => dl_kit::draw_glyph_cached(
+                    "+" => dl_kit::sdk::icons::draw_glyph_cached(
                         canvas,
                         phys(Rect::new(br.x + 7, br.y + 6, 14, 14)),
                         IconName::Plus,
@@ -733,7 +733,7 @@ impl TerminalState {
                         theme.foreground,
                         theme.accent,
                     ),
-                    "Find" => dl_kit::draw_glyph_cached(
+                    "Find" => dl_kit::sdk::icons::draw_glyph_cached(
                         canvas,
                         phys(Rect::new(br.x + 9, br.y + 6, 14, 14)),
                         IconName::Search,
@@ -798,7 +798,7 @@ impl TerminalState {
                 .unwrap_or_else(|| ("zsh".into(), "~".into()));
             let hdr_text = format!("Terminal  ·  {shell_label}  ·  {cwd_label}");
             let hdr_icon = phys(Rect::new(ox + 10, cur_y + 9, 15, 15));
-            dl_kit::draw_glyph_cached(
+            dl_kit::sdk::icons::draw_glyph_cached(
                 canvas,
                 hdr_icon,
                 IconName::Terminal,
@@ -848,7 +848,7 @@ impl TerminalState {
                         theme.accent,
                     );
                 }
-                dl_kit::draw_glyph_cached(
+                dl_kit::sdk::icons::draw_glyph_cached(
                     canvas,
                     phys(Rect::new(tr.x + 7, tr.y + 6, 13, 13)),
                     IconName::Terminal,
@@ -894,7 +894,7 @@ impl TerminalState {
                 );
                 if self.tabs.len() > 1 {
                     let cr = Rect::new(tr.right() - 20, tr.y + 4, 18, 18);
-                    dl_kit::draw_glyph_cached(
+                    dl_kit::sdk::icons::draw_glyph_cached(
                         canvas,
                         phys(Rect::new(cr.x + 3, cr.y + 3, 12, 12)),
                         IconName::WindowClose,
@@ -1219,7 +1219,7 @@ struct TerminalWorkspaceComponent {
     shared: Rc<RefCell<TerminalState>>,
 }
 
-impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
+impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -1252,7 +1252,7 @@ impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
         let mut inner = self.shared.borrow_mut();
         inner.scale = env.scale.clamp(1, 4);
         inner.window_focused = state.focused;
-        let ui_surface = painter.theme().resolved.colors;
+        let ui_surface = painter.theme().resolved().colors;
         inner.paint_workspace(painter.canvas_mut(), bounds, &ui_surface);
     }
 
@@ -1480,7 +1480,7 @@ impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
                         }
                         other => {
                             if let Some(ch) =
-                                dl_kit::runtime::event::keycode::evdev_to_char(other, inner.shift)
+                                dl_kit::sdk::events::keycode::evdev_to_char(other, inner.shift)
                             {
                                 if inner.rename_buf.len() < 32 {
                                     inner.rename_buf.push(ch);
@@ -1509,7 +1509,7 @@ impl dl_kit::runtime::Component for TerminalWorkspaceComponent {
                         }
                         other => {
                             if let Some(ch) =
-                                dl_kit::runtime::event::keycode::evdev_to_char(other, inner.shift)
+                                dl_kit::sdk::events::keycode::evdev_to_char(other, inner.shift)
                             {
                                 if inner.search_query.len() < 64 {
                                     inner.search_query.push(ch);
@@ -2079,7 +2079,7 @@ fn main() {
         Environment::default(),
         dl_platform_linux::services::linux_service_registry().with_in_memory_clipboard(),
     );
-    if let Err(err) = dl_kit::run_application(runtime, Some(Duration::from_millis(24))) {
+    if let Err(err) = dl_kit::sdk::run_application(runtime, Some(Duration::from_millis(24))) {
         eprintln!("dl-terminal: {err}");
         std::process::exit(1);
     }
@@ -2153,7 +2153,7 @@ mod tests {
 
         // Verify DLKit TestHarness startup + retained chrome + shortcut/search/tab routing.
         let mut harness =
-            dl_kit::runtime::TestHarness::new(TerminalRuntimeApp::new(state), Size::new(820, 520));
+            dl_kit::sdk::TestHarness::new(TerminalRuntimeApp::new(state), Size::new(820, 520));
         let _ = harness.render();
         let wid = harness.runtime.ctx.active_window().expect("active window");
         {

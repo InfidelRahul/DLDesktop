@@ -2,11 +2,7 @@
 //! `dl-about`: system-information and licensing app powered by the retained
 //! `dl-kit` application runtime, component tree, commands, and `SystemInfoService`.
 
-use dl_kit::components::*;
-use dl_kit::icon_system::IconName;
-use dl_kit::layout::InsetsPx;
-use dl_kit::runtime::*;
-use dl_kit::sdk::Size;
+use dl_kit::sdk::prelude::*;
 use dl_platform_linux::services::linux_service_registry;
 
 const CMD_TOGGLE_VIEW: &str = "about.toggle_licenses";
@@ -200,7 +196,7 @@ fn main() {
         Environment::default(),
         linux_service_registry(),
     );
-    if let Err(err) = dl_kit::run_application(runtime, None) {
+    if let Err(err) = dl_kit::sdk::run_application(runtime, None) {
         eprintln!("dl-about: {err}");
         std::process::exit(1);
     }

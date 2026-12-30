@@ -830,14 +830,14 @@ struct FilesRuntimeApp {
     active_tab: usize,
     split_enabled: bool,
     secondary_dir: PathBuf,
-    window_id: Option<dl_kit::runtime::WindowId>,
-    tabs_node: Option<dl_kit::runtime::NodeId>,
-    breadcrumb_node: Option<dl_kit::runtime::NodeId>,
-    list_node: Option<dl_kit::runtime::NodeId>,
-    secondary_list_node: Option<dl_kit::runtime::NodeId>,
-    preview_card: Option<dl_kit::runtime::NodeId>,
-    preview_label: Option<dl_kit::runtime::NodeId>,
-    status_node: Option<dl_kit::runtime::NodeId>,
+    window_id: Option<dl_kit::sdk::app::WindowId>,
+    tabs_node: Option<dl_kit::sdk::app::NodeId>,
+    breadcrumb_node: Option<dl_kit::sdk::app::NodeId>,
+    list_node: Option<dl_kit::sdk::app::NodeId>,
+    secondary_list_node: Option<dl_kit::sdk::app::NodeId>,
+    preview_card: Option<dl_kit::sdk::app::NodeId>,
+    preview_label: Option<dl_kit::sdk::app::NodeId>,
+    status_node: Option<dl_kit::sdk::app::NodeId>,
 }
 
 impl FilesRuntimeApp {
@@ -859,11 +859,11 @@ impl FilesRuntimeApp {
         }
     }
 
-    fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::{
+    fn sync_ui(&mut self, ctx: &mut dl_kit::sdk::app::AppContext) {
+        use dl_kit::sdk::app::DirtyFlags;
+        use dl_kit::sdk::components::{
             BreadcrumbComponent, LabelComponent, ListViewComponent, TabBarComponent,
         };
-        use dl_kit::runtime::DirtyFlags;
         let Some(wid) = self.window_id else { return };
         let (cur_dir, segments, rows, preview, status, title) = {
             let app = self.shared.borrow();
@@ -990,15 +990,17 @@ impl FilesRuntimeApp {
     }
 }
 
-impl dl_kit::runtime::Application for FilesRuntimeApp {
-    fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::*;
-        use dl_kit::icon_system::IconName;
-        use dl_kit::layout::InsetsPx;
-        use dl_kit::runtime::{
-            keycode, mount_root, CommandDescriptor, CommandId, LayoutStyle, LengthSpec,
-            MenuBarModel, MenuModel, MenuNode, Shortcut, UiNode, WindowOptions,
+impl dl_kit::sdk::app::Application for FilesRuntimeApp {
+    fn on_startup(&mut self, ctx: &mut dl_kit::sdk::app::AppContext) {
+        use dl_kit::sdk::app::{
+            mount_root, CommandDescriptor, CommandId, MenuBarModel, MenuModel, MenuNode, Shortcut,
+            UiNode, WindowOptions,
         };
+        use dl_kit::sdk::components::*;
+        use dl_kit::sdk::events::keycode;
+        use dl_kit::sdk::icons::IconName;
+        use dl_kit::sdk::layout::InsetsPx;
+        use dl_kit::sdk::layout::{LayoutStyle, LengthSpec};
         for (id, title, cat, sc) in [
             ("files.open_edit", "Open in DL-Edit", "File", None),
             (
@@ -1265,9 +1267,9 @@ impl dl_kit::runtime::Application for FilesRuntimeApp {
 
     fn on_command(
         &mut self,
-        ctx: &mut dl_kit::runtime::AppContext,
-        _: dl_kit::runtime::WindowId,
-        cmd: &dl_kit::runtime::CommandId,
+        ctx: &mut dl_kit::sdk::app::AppContext,
+        _: dl_kit::sdk::app::WindowId,
+        cmd: &dl_kit::sdk::app::CommandId,
     ) -> bool {
         let handled = match cmd.as_str() {
             "files.open_edit" => {
@@ -1435,18 +1437,18 @@ fn main() {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/"));
-    let runtime = dl_kit::runtime::AppRuntime::new(
+    let runtime = dl_kit::sdk::app::AppRuntime::new(
         FilesRuntimeApp::new(start),
-        dl_kit::runtime::AppConfig {
+        dl_kit::sdk::app::AppConfig {
             app_id: "org.dl.files".into(),
             name: "Files".into(),
             version: "0.2.0".into(),
             restore_session: true,
         },
-        dl_kit::runtime::Environment::default(),
+        dl_kit::sdk::app::Environment::default(),
         dl_platform_linux::services::linux_service_registry(),
     );
-    if let Err(err) = dl_kit::run_application(runtime, None) {
+    if let Err(err) = dl_kit::sdk::run_application(runtime, None) {
         eprintln!("dl-files: {err}");
         std::process::exit(1);
     }
@@ -1579,11 +1581,11 @@ mod tests {
 
     #[test]
     fn retained_files_runtime_executes_commands_and_renders() {
-        use dl_kit::runtime::Application;
+        use dl_kit::sdk::app::Application;
         let root = env::temp_dir().join(format!("dl_files_rt_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
-        let mut h = dl_kit::runtime::TestHarness::new(
+        let mut h = dl_kit::sdk::app::TestHarness::new(
             FilesRuntimeApp::new(root.clone()),
             dl_kit::sdk::Size::new(760, 540),
         );
@@ -1599,7 +1601,7 @@ mod tests {
         assert!(h.runtime.app.on_command(
             &mut h.runtime.ctx,
             wid,
-            &dl_kit::runtime::CommandId::new("files.new_folder")
+            &dl_kit::sdk::app::CommandId::new("files.new_folder")
         ));
         assert!(root.join("New Folder").is_dir());
 
@@ -1608,13 +1610,13 @@ mod tests {
         assert!(h.runtime.app.on_command(
             &mut h.runtime.ctx,
             wid,
-            &dl_kit::runtime::CommandId::new("files.new_tab")
+            &dl_kit::sdk::app::CommandId::new("files.new_tab")
         ));
         assert_eq!(h.runtime.app.tabs.len(), 2);
         assert!(h.runtime.app.on_command(
             &mut h.runtime.ctx,
             wid,
-            &dl_kit::runtime::CommandId::new("files.toggle_split")
+            &dl_kit::sdk::app::CommandId::new("files.toggle_split")
         ));
         assert!(h.runtime.app.split_enabled);
 
@@ -1634,14 +1636,14 @@ mod tests {
         assert!(h.runtime.app.on_command(
             &mut h.runtime.ctx,
             wid,
-            &dl_kit::runtime::CommandId::new("files.archive_zip")
+            &dl_kit::sdk::app::CommandId::new("files.archive_zip")
         ));
         assert!(root.join("hello.txt.zip").is_file());
         h.runtime.app.shared.borrow_mut().selected = Some(root.join("hello.txt.zip"));
         assert!(h.runtime.app.on_command(
             &mut h.runtime.ctx,
             wid,
-            &dl_kit::runtime::CommandId::new("files.extract")
+            &dl_kit::sdk::app::CommandId::new("files.extract")
         ));
 
         // Pure-Rust .zip round-trip and traversal rejection.

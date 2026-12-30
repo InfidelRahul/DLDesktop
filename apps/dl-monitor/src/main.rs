@@ -10,11 +10,7 @@ use std::mem::MaybeUninit;
 use std::time::Duration;
 
 use dl_graphics::GpuDiagnosticsReport;
-use dl_kit::components::*;
-use dl_kit::data::{SortOrder, TableColumn};
-use dl_kit::layout::InsetsPx;
-use dl_kit::runtime::*;
-use dl_kit::sdk::Size;
+use dl_kit::sdk::prelude::*;
 use dl_platform_linux::services::linux_service_registry;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -886,7 +882,7 @@ fn main() {
         Environment::default(),
         linux_service_registry(),
     );
-    if let Err(err) = dl_kit::run_application(runtime, Some(Duration::from_secs(1))) {
+    if let Err(err) = dl_kit::sdk::run_application(runtime, Some(Duration::from_secs(1))) {
         eprintln!("dl-monitor: {err}");
         std::process::exit(1);
     }

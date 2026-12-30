@@ -1,9 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Stable application-facing DLDesktop UI SDK facade.
+//! Official application-facing DLDesktop UI SDK facade.
 //!
-//! Applications should import from `dl_kit::sdk::*` (and `dl_kit::declarative::*`
-//! when using reactive view composition) rather than inventing local color
-//! palettes, typography systems, glass renderers, or competing runtimes.
+//! Ordinary applications should depend on `dl-kit` and import exclusively from
+//! `dl_kit::sdk::*` (or `dl_kit::sdk::prelude::*`) instead of reaching into
+//! internal `dl-kit` modules, `dl-core` tokens, `dl-design` internals, or
+//! `dl-ui` drawing primitives.
+//!
+//! ## Documented SDK Namespaces
+//! - [`prelude`] — recommended one-line import for ordinary DLDesktop apps.
+//! - [`app`] — application lifecycle, window management, commands, runtime, `TestHarness`.
+//! - [`components`] — retained Horizon Glass UI & layout components.
+//! - [`declarative`] — reactive `View` / `ViewHost` composition layer.
+//! - [`layout`] — constraints, flex specs, insets, scroll state, responsive helpers.
+//! - [`theme`] — canonical `dl-design` tokens, recipes, materials, and immutable `KitTheme`.
+//! - [`events`] — unified input events, modifiers, pointer kinds, evdev keycodes.
+//! - [`a11y`] — semantic roles, nodes, trees, and live regions.
+//! - [`icons`] — Horizon Glass `IconName`, `IconVariant`, `AppIconId`, typography faces.
+//! - [`overlays`] — menus, dialogs, and toast notification models.
+//! - [`services`] — platform-neutral OS service traits and capability descriptors.
+//! - [`geometry`] — shared `ColorRgba`, `Point`, `Rect`, `Size`.
+//! - [`editor`] — intentional escape hatch for document-editor piece-table/highlighting engines.
 
 pub use dl_core::{ColorRgba, Point, Rect, Size};
 pub use dl_design::{
@@ -17,19 +33,109 @@ pub use dl_design::{
     TabRecipe, TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe, ToolbarRecipe,
     TypeScale, WindowChromeRecipe, ZLayerTokens,
 };
+pub use dl_ui::{FontAtlas, FontFace};
+
+/// Geometry and color primitives shared across applications.
+pub mod geometry {
+    pub use dl_core::{ColorRgba, Point, Rect, Size};
+}
+
+/// Application lifecycle, runtime, command, menu, and window APIs.
+pub mod app {
+    pub use crate::runtime::{
+        mount_root, std_commands, AppConfig, AppContext, AppPhase, AppRuntime, Application,
+        Binding, CommandArg, CommandDescriptor, CommandDispatchResult, CommandId, CommandRegistry,
+        Component, ComponentTree, DirtyFlags, Document, DocumentController, Environment,
+        MeasureResult, MenuBarModel, MenuModel, MenuNode, NavigationStackState, NodeId,
+        NodeInteraction, NodeKey, Observable, Painter, ResolvedMenuEntry, Shortcut, State,
+        TestHarness, TreeError, UiNode, WindowId, WindowOptions,
+    };
+    #[cfg(feature = "wayland")]
+    pub use crate::wayland_host::run_application;
+}
+
+/// Retained Horizon Glass UI components and material surface primitives.
+pub mod components {
+    pub use crate::components::*;
+}
+
+/// Reactive declarative view DSL (`View`, `ViewHost`, layout helpers).
+pub mod declarative {
+    pub use crate::declarative::*;
+}
+
+/// Layout constraints, alignment, insets, and virtualization helpers.
+pub mod layout {
+    pub use crate::layout::{Axis, InsetsPx, ScrollState};
+    pub use crate::runtime::{CrossAlign, LayoutConstraints, LayoutStyle, LengthSpec, MainAlign};
+}
+
+/// Canonical `dl-design` theme resolution, recipes, materials, and immutable [`KitTheme`].
+pub mod theme {
+    pub use crate::theme::KitTheme;
+    pub use dl_design::{
+        accent_swatch, adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio,
+        AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonRecipe,
+        ChipRecipe, ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode,
+        DesignSystem, DialogRecipe, DockItemRecipe, ElevationToken, FallbackMode, FontFamilyRole,
+        FontWeight, IconSizeScale, InputRecipe, InspectorRecipe, ListTableRecipe, MaterialRecipe,
+        MaterialRole, MaterialStyle, MenuRecipe, MotionCurve, MotionSpec, NavEntryRecipe,
+        PickerRecipe, RadiusScale, ResolvedTheme, SearchFieldRecipe, SemanticColors, SpacingScale,
+        SpringSpec, StateViewRecipe, StatusPalette, TabRecipe, TextStyle, ThemeMode, ThemeResolver,
+        ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale, WindowChromeRecipe, ZLayerTokens,
+    };
+}
+
+/// Unified pointer, touch, keyboard, and focus event APIs.
+pub mod events {
+    pub use crate::runtime::{
+        keycode, EventContext, EventOutcome, EventPhase, FocusPolicy, ImeEvent, Modifiers,
+        PointerButton, PointerKind, UiEvent,
+    };
+}
+
+/// Semantic accessibility tree types.
+pub mod a11y {
+    pub use crate::a11y::{A11yNode, A11yRole, A11yTree, LiveRegion};
+}
+
+/// Horizon Glass icon enums and typography face/atlas types.
+pub mod icons {
+    pub use crate::icon_system::{draw_glyph_cached, AppIconId, IconName, IconVariant};
+    pub use dl_ui::{FontAtlas, FontFace};
+}
+
+/// Dialog, menu, toast, and input model types.
+pub mod overlays {
+    pub use crate::controls::ButtonVariant;
+    pub use crate::data::{SortOrder, TableColumn};
+    pub use crate::inputs::{DateValue, TimeValue, ValidationState};
+    pub use crate::overlays::{DialogKind, MenuItem, ToastItem};
+}
+
+/// Platform-neutral application services (clipboard, dialogs, URLs, printing, etc.).
+pub mod services {
+    pub use crate::runtime::{
+        FileDialogOptions, ServiceCapabilities, ServiceError, ServiceRegistry, SystemInfoSnapshot,
+    };
+}
+
+/// Intentional escape hatch exposing DLDesktop's piece-table/highlight/Markdown
+/// document editor engine for specialized editor applications such as `dl-edit`.
+pub mod editor {
+    pub use crate::editor::*;
+}
 
 /// Recommended one-line import for ordinary DLDesktop applications.
 pub mod prelude {
     pub use super::{
-        AccentColor, AppConfig, AppContext, AppRuntime, AppearancePreference, Application,
-        ColorRgba, CommandDescriptor, CommandId, Component, ComponentTree, DensityMode,
-        DesignSystem, Environment, EventContext, EventOutcome, LayoutConstraints, LengthSpec,
-        MaterialRole, NodeId, NodeInteraction, Painter, Point, Rect, ResolvedTheme, Size, State,
-        ThemeMode, UiEvent, UiNode, WindowId, WindowOptions,
+        a11y::*, app::*, events::*, geometry::*, icons::*, layout::*, overlays::*, services::*,
+        theme::*,
     };
     pub use crate::components::*;
 }
 
+// Flat convenience re-exports preserved for existing SDK callers.
 pub use crate::a11y::{A11yNode, A11yRole, A11yTree, LiveRegion};
 pub use crate::components::{
     clamp_overlay_rect, AccordionComponent, AspectRatioComponent, AutocompleteComponent,
@@ -59,19 +165,21 @@ pub use crate::controls::ButtonVariant;
 pub use crate::data::{SortOrder, TableColumn};
 pub use crate::icon_system::{AppIconId, IconName, IconVariant};
 pub use crate::inputs::{DateValue, TimeValue, ValidationState};
-pub use crate::layout::{InsetsPx, ScrollState};
+pub use crate::layout::{Axis, InsetsPx, ScrollState};
 pub use crate::overlays::{DialogKind, MenuItem, ToastItem};
 pub use crate::runtime::{
     keycode, AppConfig, AppContext, AppPhase, AppRuntime, Application, Binding, CommandArg,
     CommandDescriptor, CommandDispatchResult, CommandId, CommandRegistry, Component, ComponentTree,
     CrossAlign, DirtyFlags, Document, DocumentController, Environment, EventContext, EventOutcome,
     EventPhase, FocusPolicy, LayoutConstraints, LayoutStyle, LengthSpec, MainAlign, MenuBarModel,
-    MenuModel, MenuNode, Modifiers, NavigationStackState, NodeId, NodeInteraction, Observable,
-    Painter, PointerButton, PointerKind, ServiceCapabilities, ServiceError, ServiceRegistry, State,
-    TestHarness, TreeError, UiEvent, UiNode, WindowId, WindowOptions,
+    MenuModel, MenuNode, Modifiers, NavigationStackState, NodeId, NodeInteraction, NodeKey,
+    Observable, Painter, PointerButton, PointerKind, ResolvedMenuEntry, ServiceCapabilities,
+    ServiceError, ServiceRegistry, Shortcut, State, SystemInfoSnapshot, TestHarness, TreeError,
+    UiEvent, UiNode, WindowId, WindowOptions,
 };
 pub use crate::theme::KitTheme;
-pub use dl_ui::{FontAtlas, FontFace};
+#[cfg(feature = "wayland")]
+pub use crate::wayland_host::run_application;
 
 /// Standardized contract metadata summarizing how any SDK component declares
 /// identity, interactivity, modality, and accessibility role.

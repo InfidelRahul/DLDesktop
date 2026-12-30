@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `dl-edit`: first-party DLDesktop plain-text and Markdown document editor
-//! built entirely on `dl-kit`'s retained runtime, component library, and
-//! piece-table editing engine (`dl_kit::editor`).
+//! built on `dl_kit::sdk`'s retained runtime, component library, and
+//! piece-table editing engine (`dl_kit::sdk::editor`).
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -11,13 +11,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use dl_kit::components::*;
-use dl_kit::editor::*;
-use dl_kit::icon_system::IconName;
-use dl_kit::layout::InsetsPx;
-use dl_kit::overlays::DialogKind;
-use dl_kit::runtime::*;
-use dl_kit::sdk::{accent_swatch, AccentColor, ColorRgba, FontFace, Point, Rect, Size};
+use dl_kit::sdk::editor::*;
+use dl_kit::sdk::prelude::*;
 use dl_platform_linux::services::linux_service_registry;
 
 const CMD_NEW: &str = "file.new";
@@ -482,11 +477,11 @@ impl Component for EditorViewportComponent {
         let font_px = st.font_px;
         let wrap = st.word_wrap;
         let border = if state.focused {
-            Some(theme.resolved.colors.accent.primary)
+            Some(theme.resolved().colors.accent.primary)
         } else {
-            Some(theme.divider)
+            Some(theme.divider())
         };
-        painter.fill_rounded_rect(bounds, 10.0, theme.control_bg, border);
+        painter.fill_rounded_rect(bounds, 10.0, theme.control_bg(), border);
 
         let (editor_r, preview_r) = match preview_mode {
             PreviewMode::EditorOnly => (Some(bounds), None),
@@ -516,7 +511,7 @@ impl Component for EditorViewportComponent {
             if show_nums {
                 painter.fill_rect(
                     Rect::new(er.x + gutter_w, er.y + 4, 1, er.height.saturating_sub(8)),
-                    theme.divider,
+                    theme.divider(),
                 );
             }
             let vis = ((er.height as i32 - 16) / line_h).max(1) as usize;
@@ -538,7 +533,7 @@ impl Component for EditorViewportComponent {
                         er.x + 8,
                         y,
                         &format!("{:>4}", line_idx + 1),
-                        theme.resolved.colors.text.tertiary,
+                        theme.resolved().colors.text.tertiary,
                         FontFace::Mono,
                         font_px - 1.5,
                         Some(34),
@@ -572,7 +567,7 @@ impl Component for EditorViewportComponent {
 
         if let Some(pr) = preview_r {
             if preview_mode == PreviewMode::Split {
-                painter.fill_rect(Rect::new(pr.x - 1, pr.y, 1, pr.height), theme.divider);
+                painter.fill_rect(Rect::new(pr.x - 1, pr.y, 1, pr.height), theme.divider());
             }
             let raw = st.current().buffer.to_string_raw();
             let blocks = parse_markdown(&raw);
@@ -588,7 +583,7 @@ impl Component for EditorViewportComponent {
                             pr.x + 14,
                             y,
                             &text,
-                            theme.resolved.colors.accent.primary,
+                            theme.resolved().colors.accent.primary,
                             FontFace::SansBold,
                             px,
                             Some(pr.width.saturating_sub(28)),
@@ -600,7 +595,7 @@ impl Component for EditorViewportComponent {
                             pr.x + 22,
                             y,
                             &format!("• {text}"),
-                            theme.resolved.colors.text.primary,
+                            theme.resolved().colors.text.primary,
                             FontFace::Sans,
                             font_px,
                             Some(pr.width.saturating_sub(34)),
@@ -610,13 +605,13 @@ impl Component for EditorViewportComponent {
                     MarkdownBlock::BlockQuote(text) => {
                         painter.fill_rect(
                             Rect::new(pr.x + 14, y + 2, 3, (line_h - 4) as u32),
-                            theme.resolved.colors.accent.primary,
+                            theme.resolved().colors.accent.primary,
                         );
                         painter.draw_text(
                             pr.x + 24,
                             y,
                             &text,
-                            theme.resolved.colors.text.secondary,
+                            theme.resolved().colors.text.secondary,
                             FontFace::Sans,
                             font_px,
                             Some(pr.width.saturating_sub(36)),
@@ -628,15 +623,15 @@ impl Component for EditorViewportComponent {
                         painter.fill_rounded_rect(
                             Rect::new(pr.x + 14, y, pr.width.saturating_sub(28), h),
                             8.0,
-                            theme.control_hover,
-                            Some(theme.divider),
+                            theme.control_hover(),
+                            Some(theme.divider()),
                         );
                         for (i, cl) in code.lines().enumerate() {
                             painter.draw_text(
                                 pr.x + 22,
                                 y + 5 + i as i32 * line_h,
                                 cl,
-                                theme.resolved.colors.text.primary,
+                                theme.resolved().colors.text.primary,
                                 FontFace::Mono,
                                 font_px - 1.0,
                                 Some(pr.width.saturating_sub(42)),
@@ -647,7 +642,7 @@ impl Component for EditorViewportComponent {
                     MarkdownBlock::Rule => {
                         painter.fill_rect(
                             Rect::new(pr.x + 14, y + 6, pr.width.saturating_sub(28), 1),
-                            theme.divider,
+                            theme.divider(),
                         );
                         y += 14;
                     }
@@ -656,7 +651,7 @@ impl Component for EditorViewportComponent {
                             pr.x + 14,
                             y,
                             &text,
-                            theme.resolved.colors.text.primary,
+                            theme.resolved().colors.text.primary,
                             FontFace::Sans,
                             font_px,
                             Some(pr.width.saturating_sub(28)),
@@ -843,15 +838,10 @@ impl Component for EditorViewportComponent {
         }
     }
 
-    fn semantics(
-        &self,
-        id: NodeId,
-        bounds: Rect,
-        state: NodeInteraction,
-    ) -> Option<dl_kit::a11y::A11yNode> {
-        let mut n = dl_kit::a11y::A11yNode::new(
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let mut n = A11yNode::new(
             id.raw(),
-            dl_kit::a11y::A11yRole::TextArea,
+            A11yRole::TextArea,
             &self.shared.borrow().current().title,
             bounds,
         );
@@ -860,13 +850,13 @@ impl Component for EditorViewportComponent {
     }
 }
 
-fn token_color(tok: SyntaxToken, theme: &dl_kit::KitTheme) -> ColorRgba {
-    let c = theme.resolved.colors;
+fn token_color(tok: SyntaxToken, theme: &KitTheme) -> ColorRgba {
+    let c = theme.resolved().colors;
     match tok {
         SyntaxToken::Heading => c.accent.primary,
-        SyntaxToken::Keyword => accent_swatch(AccentColor::Purple, theme.mode),
+        SyntaxToken::Keyword => accent_swatch(AccentColor::Purple, theme.mode()),
         SyntaxToken::StringLit => c.status.success,
-        SyntaxToken::Number => accent_swatch(AccentColor::Orange, theme.mode),
+        SyntaxToken::Number => accent_swatch(AccentColor::Orange, theme.mode()),
         SyntaxToken::Comment => c.text.tertiary,
         SyntaxToken::Key => c.status.info,
         SyntaxToken::ErrorLevel => c.status.error,
@@ -1185,7 +1175,7 @@ impl Application for DlEditApp {
                         ))
                         .child(UiNode::new(
                             ButtonComponent::new("Discard")
-                                .variant(dl_kit::controls::ButtonVariant::Destructive)
+                                .variant(ButtonVariant::Destructive)
                                 .command(CMD_CONFIRM_DISCARD),
                         )),
                     )
@@ -1521,7 +1511,7 @@ fn main() {
         Environment::default(),
         linux_service_registry(),
     );
-    if let Err(err) = dl_kit::run_application(runtime, Some(Duration::from_secs(1))) {
+    if let Err(err) = dl_kit::sdk::run_application(runtime, Some(Duration::from_secs(1))) {
         eprintln!("dl-edit: {err}");
         std::process::exit(1);
     }

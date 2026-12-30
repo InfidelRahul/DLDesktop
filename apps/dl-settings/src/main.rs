@@ -589,8 +589,8 @@ impl SettingsCategory {
         }
     }
 
-    const fn icon(self) -> dl_kit::icon_system::IconName {
-        use dl_kit::icon_system::IconName;
+    const fn icon(self) -> dl_kit::sdk::icons::IconName {
+        use dl_kit::sdk::icons::IconName;
         match self {
             Self::Appearance => IconName::ColorProfile,
             Self::Display => IconName::Display,
@@ -613,7 +613,7 @@ impl SettingsCategory {
         }
     }
 
-    fn backend_boundary_note(self, caps: &dl_kit::runtime::ServiceCapabilities) -> String {
+    fn backend_boundary_note(self, caps: &dl_kit::sdk::services::ServiceCapabilities) -> String {
         let state = |ok: bool, svc: &str| {
             if ok {
                 format!("Connected via {svc}")
@@ -671,19 +671,19 @@ impl SettingsCategory {
 struct SettingsRuntimeApp {
     shared: std::rc::Rc<std::cell::RefCell<SettingsApp>>,
     selected_category: std::rc::Rc<std::cell::Cell<SettingsCategory>>,
-    window_id: Option<dl_kit::runtime::WindowId>,
-    sidebar_node: Option<dl_kit::runtime::NodeId>,
-    heading_node: Option<dl_kit::runtime::NodeId>,
-    detail_node: Option<dl_kit::runtime::NodeId>,
-    theme_node: Option<dl_kit::runtime::NodeId>,
-    ui_style_node: Option<dl_kit::runtime::NodeId>,
-    blur_node: Option<dl_kit::runtime::NodeId>,
-    dock_hide_node: Option<dl_kit::runtime::NodeId>,
-    motion_node: Option<dl_kit::runtime::NodeId>,
-    contrast_node: Option<dl_kit::runtime::NodeId>,
-    opacity_node: Option<dl_kit::runtime::NodeId>,
-    caps_node: Option<dl_kit::runtime::NodeId>,
-    status_node: Option<dl_kit::runtime::NodeId>,
+    window_id: Option<dl_kit::sdk::app::WindowId>,
+    sidebar_node: Option<dl_kit::sdk::app::NodeId>,
+    heading_node: Option<dl_kit::sdk::app::NodeId>,
+    detail_node: Option<dl_kit::sdk::app::NodeId>,
+    theme_node: Option<dl_kit::sdk::app::NodeId>,
+    ui_style_node: Option<dl_kit::sdk::app::NodeId>,
+    blur_node: Option<dl_kit::sdk::app::NodeId>,
+    dock_hide_node: Option<dl_kit::sdk::app::NodeId>,
+    motion_node: Option<dl_kit::sdk::app::NodeId>,
+    contrast_node: Option<dl_kit::sdk::app::NodeId>,
+    opacity_node: Option<dl_kit::sdk::app::NodeId>,
+    caps_node: Option<dl_kit::sdk::app::NodeId>,
+    status_node: Option<dl_kit::sdk::app::NodeId>,
 }
 
 impl SettingsRuntimeApp {
@@ -707,7 +707,7 @@ impl SettingsRuntimeApp {
         }
     }
 
-    fn format_capabilities_summary(caps: &dl_kit::runtime::ServiceCapabilities) -> String {
+    fn format_capabilities_summary(caps: &dl_kit::sdk::services::ServiceCapabilities) -> String {
         let flag = |b: bool| if b { "ready" } else { "unavailable" };
         format!(
             "Services: net={} · bt={} · power={} · audio={} · clip={} · print={} · at-spi={}",
@@ -721,9 +721,9 @@ impl SettingsRuntimeApp {
         )
     }
 
-    fn sync_ui(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::*;
-        use dl_kit::runtime::DirtyFlags;
+    fn sync_ui(&mut self, ctx: &mut dl_kit::sdk::app::AppContext) {
+        use dl_kit::sdk::app::DirtyFlags;
+        use dl_kit::sdk::components::*;
         let Some(wid) = self.window_id else { return };
         let selected_cat = self.selected_category.get();
         let (
@@ -898,14 +898,14 @@ impl SettingsRuntimeApp {
     }
 }
 
-impl dl_kit::runtime::Application for SettingsRuntimeApp {
-    fn on_startup(&mut self, ctx: &mut dl_kit::runtime::AppContext) {
-        use dl_kit::components::*;
-        use dl_kit::layout::InsetsPx;
-        use dl_kit::runtime::{
-            mount_root, CommandDescriptor, LengthSpec, MenuBarModel, MenuModel, MenuNode, UiNode,
-            WindowOptions,
+impl dl_kit::sdk::app::Application for SettingsRuntimeApp {
+    fn on_startup(&mut self, ctx: &mut dl_kit::sdk::app::AppContext) {
+        use dl_kit::sdk::app::{
+            mount_root, CommandDescriptor, MenuBarModel, MenuModel, MenuNode, UiNode, WindowOptions,
         };
+        use dl_kit::sdk::components::*;
+        use dl_kit::sdk::layout::InsetsPx;
+        use dl_kit::sdk::layout::LengthSpec;
         ctx.commands.register_descriptor(
             CommandDescriptor::new("settings.apply", "Apply Changes").category("Settings"),
         );
@@ -1133,9 +1133,9 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
 
     fn on_command(
         &mut self,
-        ctx: &mut dl_kit::runtime::AppContext,
-        _: dl_kit::runtime::WindowId,
-        cmd: &dl_kit::runtime::CommandId,
+        ctx: &mut dl_kit::sdk::app::AppContext,
+        _: dl_kit::sdk::app::WindowId,
+        cmd: &dl_kit::sdk::app::CommandId,
     ) -> bool {
         let handled = match cmd.as_str() {
             "settings.apply" => {
@@ -1178,18 +1178,18 @@ impl dl_kit::runtime::Application for SettingsRuntimeApp {
 }
 
 fn main() {
-    let runtime = dl_kit::runtime::AppRuntime::new(
+    let runtime = dl_kit::sdk::app::AppRuntime::new(
         SettingsRuntimeApp::new(default_config_dir()),
-        dl_kit::runtime::AppConfig {
+        dl_kit::sdk::app::AppConfig {
             app_id: "org.dl.settings".into(),
             name: "Settings".into(),
             version: "0.2.0".into(),
             restore_session: true,
         },
-        dl_kit::runtime::Environment::default(),
+        dl_kit::sdk::app::Environment::default(),
         dl_platform_linux::services::linux_service_registry(),
     );
-    if let Err(err) = dl_kit::run_application(runtime, None) {
+    if let Err(err) = dl_kit::sdk::run_application(runtime, None) {
         eprintln!("dl-settings: {err}");
         std::process::exit(1);
     }
@@ -1230,7 +1230,7 @@ mod tests {
     fn multipage_controls_stay_in_bounds_and_persist_changes() {
         let dir = env::temp_dir().join(format!("dl_settings_ui_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let h = dl_kit::runtime::TestHarness::new(
+        let h = dl_kit::sdk::app::TestHarness::new(
             SettingsRuntimeApp::new(dir.clone()),
             dl_kit::sdk::Size::new(640, 260),
         );
@@ -1261,11 +1261,11 @@ mod tests {
 
     #[test]
     fn wide_desktop_slider_and_search_work() {
-        use dl_kit::runtime::{Modifiers, PointerButton, PointerKind, UiEvent};
+        use dl_kit::sdk::events::{Modifiers, PointerButton, PointerKind, UiEvent};
         use dl_kit::sdk::{Point, Size};
         let dir = env::temp_dir().join(format!("dl_settings_wide_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut h = dl_kit::runtime::TestHarness::new(
+        let mut h = dl_kit::sdk::app::TestHarness::new(
             SettingsRuntimeApp::new(dir.clone()),
             Size::new(1180, 524),
         );
@@ -1321,11 +1321,11 @@ mod tests {
 
     #[test]
     fn touch_tap_inside_content_activates_controls() {
-        use dl_kit::runtime::UiEvent;
+        use dl_kit::sdk::events::UiEvent;
         use dl_kit::sdk::{Point, Size};
         let dir = env::temp_dir().join(format!("dl_settings_touch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut h = dl_kit::runtime::TestHarness::new(
+        let mut h = dl_kit::sdk::app::TestHarness::new(
             SettingsRuntimeApp::new(dir.clone()),
             Size::new(1180, 524),
         );
@@ -1360,7 +1360,7 @@ mod tests {
         for (w, h) in [(662u32, 900u32), (420, 700)] {
             let dir = env::temp_dir().join(format!("dl_settings_port_{w}_{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
-            let harness = dl_kit::runtime::TestHarness::new(
+            let harness = dl_kit::sdk::app::TestHarness::new(
                 SettingsRuntimeApp::new(dir.clone()),
                 dl_kit::sdk::Size::new(w, h),
             );
@@ -1422,10 +1422,10 @@ mod tests {
 
     #[test]
     fn retained_settings_runtime_toggles_blur_via_command() {
-        use dl_kit::runtime::Application;
+        use dl_kit::sdk::app::Application;
         let dir = env::temp_dir().join(format!("dl_settings_rt_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut h = dl_kit::runtime::TestHarness::new(
+        let mut h = dl_kit::sdk::app::TestHarness::new(
             SettingsRuntimeApp::new(dir.clone()),
             dl_kit::sdk::Size::new(760, 560),
         );
@@ -1442,7 +1442,7 @@ mod tests {
         assert!(h.runtime.app.on_command(
             &mut h.runtime.ctx,
             wid,
-            &dl_kit::runtime::CommandId::new("settings.toggle_blur")
+            &dl_kit::sdk::app::CommandId::new("settings.toggle_blur")
         ));
         assert_ne!(load_settings(&dir).blur_enabled, before);
         assert!(!h.render().is_empty());
