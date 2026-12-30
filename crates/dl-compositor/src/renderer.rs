@@ -11,7 +11,8 @@ use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::sync::Arc;
 use std::time::Instant;
 
-use dl_core::{ColorRgba, DesignTokens, Rect, ThemeMode};
+use dl_core::{ColorRgba, Rect, ThemeMode};
+use dl_design::{AppearancePreference, DesignSystem};
 use dl_graphics::{
     is_software_renderer_name, BufferFlowStage, ExtendedRenderMetrics, FramePacer, GpuBackendKind,
     GpuDiagnosticsReport, HORIZON_FRAG_GLES2, HORIZON_VERT_GLES2,
@@ -514,7 +515,18 @@ impl EglPresenter {
                 .unwrap_or_else(|_| (String::new(), String::new(), String::new(), None));
             let is_software = is_software_renderer_name(&gl_renderer);
 
-            let bg = DesignTokens::for_mode(mode).background;
+            let bg = DesignSystem {
+                appearance: match mode {
+                    ThemeMode::Light => AppearancePreference::Light,
+                    ThemeMode::Dark => AppearancePreference::Dark,
+                },
+                system_mode: mode,
+                ..DesignSystem::default()
+            }
+            .resolve()
+            .colors
+            .surface
+            .canvas;
             Ok(Self {
                 egl_display_raw: dpy,
                 egl_config_raw: config,
@@ -542,7 +554,19 @@ impl EglPresenter {
     }
 
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
-        self.clear_color = to_color32f(DesignTokens::for_mode(mode).background);
+        let bg = DesignSystem {
+            appearance: match mode {
+                ThemeMode::Light => AppearancePreference::Light,
+                ThemeMode::Dark => AppearancePreference::Dark,
+            },
+            system_mode: mode,
+            ..DesignSystem::default()
+        }
+        .resolve()
+        .colors
+        .surface
+        .canvas;
+        self.clear_color = to_color32f(bg);
         self.last_scene.clear();
     }
 
@@ -732,7 +756,7 @@ impl EglPresenter {
             self.last_scene = scene;
             self.last_buf_scale = buf_scale;
         }
-        self.clear_color = to_color32f(state.shell.tokens().background);
+        self.clear_color = to_color32f(state.shell.resolved_theme().colors.surface.canvas);
 
         let mut back_to_front: Vec<ShellRenderElement> =
             Vec::with_capacity(self.cached_layers.len());

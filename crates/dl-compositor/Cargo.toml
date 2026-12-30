@@ -25,6 +25,7 @@ native-linux = [
 
 [dependencies]
 dl-core = { path = "../dl-core" }
+dl-design = { path = "../dl-design" }
 dl-graphics = { path = "../dl-graphics" }
 dl-ipc = { path = "../dl-ipc" }
 dl-kit = { path = "../dl-kit" }

@@ -7,9 +7,9 @@
 use std::collections::VecDeque;
 
 use dl_core::{
-    AccentColor, DesignTokens, LayoutClass, LayoutEngine, LayoutInputs, MaterialPolicy,
-    MaterialQuality, OutputInfo, PlatformCapabilities, Point, Rect, Size, ThemeMode, UiStyle,
-    WindowId, WindowRecord, WindowState, Workspace, WorkspaceId,
+    AccentColor, LayoutClass, LayoutEngine, LayoutInputs, MaterialPolicy, MaterialQuality,
+    OutputInfo, PlatformCapabilities, Point, Rect, Size, ThemeMode, UiStyle, WindowId,
+    WindowRecord, WindowState, Workspace, WorkspaceId,
 };
 use dl_ipc::{AppEntry, PowerAction};
 
@@ -371,8 +371,41 @@ impl ShellState {
         (cols, tile_w, tile_h, gap_x, gap_y, start_x, max_scroll)
     }
 
-    pub fn tokens(&self) -> DesignTokens {
-        DesignTokens::for_mode(self.theme_mode).with_accent(self.accent_color)
+    /// Resolves the canonical `dl_design::ResolvedTheme` for the shell.
+    pub fn resolved_theme(&self) -> dl_design::ResolvedTheme {
+        let policy = self.material_policy();
+        dl_design::DesignSystem {
+            appearance: match self.theme_mode {
+                ThemeMode::Light => dl_design::AppearancePreference::Light,
+                ThemeMode::Dark => dl_design::AppearancePreference::Dark,
+            },
+            system_mode: self.theme_mode,
+            accent: self.accent_color,
+            high_contrast: policy.high_contrast,
+            reduce_motion: policy.reduced_motion,
+            density: if self.capabilities.input.touch {
+                dl_design::DensityMode::TouchFirst
+            } else {
+                dl_design::DensityMode::PointerFirst
+            },
+            scale: (self.output.scale_120 as f32 / 120.0)
+                .ceil()
+                .clamp(1.0, 4.0) as i32,
+            glass_opacity_pct: self.glass_opacity_pct,
+            blur_enabled: self.blur_enabled && !self.quick_settings.power_saver,
+            hardware_accelerated: policy.quality != MaterialQuality::Solid,
+            ..dl_design::DesignSystem::default()
+        }
+        .resolve()
+    }
+
+    #[deprecated(
+        since = "0.2.0",
+        note = "Use ShellState::resolved_theme() instead. Retained for sibling DroidLinux compatibility."
+    )]
+    #[allow(deprecated)]
+    pub fn tokens(&self) -> dl_core::DesignTokens {
+        dl_core::DesignTokens::for_mode(self.theme_mode).with_accent(self.accent_color)
     }
 
     pub fn material_policy(&self) -> MaterialPolicy {
@@ -1109,12 +1142,8 @@ impl ShellState {
     }
 
     pub fn window_chrome_rects(&self, win: &WindowRecord) -> WindowChrome {
-        let tokens = self.tokens();
-        let bar_h = if self.capabilities.input.touch {
-            tokens.titlebar_height_touch as u32
-        } else {
-            tokens.titlebar_height_pointer as u32
-        };
+        let resolved = self.resolved_theme();
+        let bar_h = resolved.recipes.window_chrome.titlebar_height_px;
         let frame = win.geometry;
         let titlebar = Rect::new(frame.x, frame.y, frame.width, bar_h.min(frame.height));
         let btn = CONTROL_HIT_SIZE;
@@ -1127,9 +1156,7 @@ impl ShellState {
         // Edge resize zones sit strictly below the titlebar so top-bar dragging never conflicts.
         let out = 12i32;
         let inn = 10i32;
-        let corner_in = (tokens.resize_handle_touch as i32)
-            .max(20)
-            .min((frame.width / 3) as i32);
+        let corner_in = 24i32.min((frame.width / 3) as i32);
         let body_top = titlebar.bottom();
         let body_h = frame.bottom().saturating_sub(body_top).max(0) as u32;
         let corner_span_y = corner_in.min(body_h as i32);

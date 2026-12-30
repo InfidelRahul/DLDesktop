@@ -186,7 +186,14 @@ impl NativeLoopState {
             .output
             .current_scale()
             .fractional_scale();
-        let clear = to_color32f(self.compositor_state.shell.tokens().background);
+        let clear = to_color32f(
+            self.compositor_state
+                .shell
+                .resolved_theme()
+                .colors
+                .surface
+                .canvas,
+        );
 
         let Some(gpu) = self.gpus.get_mut(&dev_id) else {
             return;

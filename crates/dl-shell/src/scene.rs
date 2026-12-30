@@ -7,7 +7,7 @@ use dl_core::{
     ColorRgba, LayoutClass, MaterialQuality, Rect, ThemeMode, UiStyle, WindowId, WindowRecord,
     Workspace, WorkspaceId,
 };
-use dl_design::{IconTilePalette, NeutralPalette};
+use dl_design::{IconTilePalette, NeutralPalette, StatusPalette};
 
 use crate::state::{QuickToggle, ShellMode, ShellState, SystemMenuItem};
 
@@ -180,27 +180,11 @@ impl SceneBuilder {
         z_order_bottom_first: &[WindowId],
         include_shell_chrome: bool,
     ) -> Vec<SceneCommand> {
-        let tokens = shell.tokens();
         let policy = shell.material_policy();
         let dark = shell.theme_mode == ThemeMode::Dark;
         let blur = policy.quality != MaterialQuality::Solid;
-
-        let resolved_sys = dl_design::DesignSystem {
-            appearance: if dark {
-                dl_design::AppearancePreference::Dark
-            } else {
-                dl_design::AppearancePreference::Light
-            },
-            system_mode: shell.theme_mode,
-            accent: shell.accent_color,
-            high_contrast: policy.high_contrast,
-            reduce_motion: policy.reduced_motion,
-            glass_opacity_pct: shell.glass_opacity_pct,
-            blur_enabled: blur,
-            hardware_accelerated: policy.quality != MaterialQuality::Solid,
-            ..dl_design::DesignSystem::default()
-        }
-        .resolve();
+        let resolved_sys = shell.resolved_theme();
+        let colors = resolved_sys.colors;
         let panel_mat = resolved_sys.material(dl_design::MaterialRole::Panel);
         let (panel_top, panel_bot) = match policy.quality {
             MaterialQuality::GlassBlur | MaterialQuality::TranslucentFlat => (
@@ -258,7 +242,7 @@ impl SceneBuilder {
         if dim_a > 0 {
             cmds.push(SceneCommand::RoundedRect {
                 rect: full,
-                color: ColorRgba::rgba(0, 0, 0, dim_a),
+                color: NeutralPalette::BLACK.with_alpha(dim_a),
                 border: None,
                 radius: 0,
                 blur_hint: false,
@@ -280,9 +264,9 @@ impl SceneBuilder {
                 cmds.push(SceneCommand::RoundedRect {
                     rect: work,
                     color: if dark {
-                        ColorRgba::rgba(10, 14, 24, 96)
+                        NeutralPalette::OBSIDIAN_950.with_alpha(96)
                     } else {
-                        ColorRgba::rgba(238, 243, 252, 92)
+                        NeutralPalette::CLOUD_150.with_alpha(92)
                     },
                     border: None,
                     radius: 0,
@@ -326,8 +310,8 @@ impl SceneBuilder {
                         rect: icon_box,
                         top: top_c,
                         bottom: bot_c,
-                        border: Some(ColorRgba::rgba(255, 255, 255, 92)),
-                        top_highlight: Some(ColorRgba::rgba(255, 255, 255, 118)),
+                        border: Some(NeutralPalette::WHITE.with_alpha(92)),
+                        top_highlight: Some(NeutralPalette::WHITE.with_alpha(118)),
                         radius: 15,
                         shadow_spread: 8,
                         shadow_offset_y: 4,
@@ -373,7 +357,7 @@ impl SceneBuilder {
                     let thumb_y = work.y + 12 + (scroll_y * travel) / max_scroll.max(1);
                     cmds.push(SceneCommand::RoundedRect {
                         rect: Rect::new(work.right().saturating_sub(8), thumb_y, 4, thumb_h),
-                        color: ColorRgba::rgba(255, 255, 255, 148),
+                        color: NeutralPalette::WHITE.with_alpha(148),
                         border: None,
                         radius: 2,
                         blur_hint: false,
@@ -426,82 +410,76 @@ impl SceneBuilder {
                 let (win_top, win_bot) = if blur {
                     if dark {
                         (
-                            ColorRgba::rgba(255, 255, 255, 10),
-                            ColorRgba::rgba(16, 20, 32, 16),
+                            NeutralPalette::WHITE.with_alpha(10),
+                            NeutralPalette::OBSIDIAN_900.with_alpha(16),
                         )
                     } else {
                         (
-                            ColorRgba::rgba(255, 255, 255, 28),
-                            ColorRgba::rgba(242, 240, 248, 30),
+                            NeutralPalette::WHITE.with_alpha(28),
+                            NeutralPalette::CLOUD_150.with_alpha(30),
                         )
                     }
                 } else {
-                    (tokens.surface, tokens.surface)
+                    (colors.surface.canvas, colors.surface.canvas)
                 };
                 let tb_a = ((shell.glass_opacity_pct.clamp(10, 100) as u16 * 145) / 100)
                     .clamp(24, 210) as u8;
                 let (tb_top, tb_bot) = if win.focused {
                     if dark {
                         (
-                            ColorRgba::rgba(22, 24, 34, if blur { tb_a } else { 248 }),
-                            ColorRgba::rgba(
-                                14,
-                                16,
-                                24,
-                                if blur { tb_a.saturating_sub(10) } else { 246 },
-                            ),
+                            NeutralPalette::OBSIDIAN_900.with_alpha(if blur { tb_a } else { 248 }),
+                            NeutralPalette::OBSIDIAN_950.with_alpha(if blur {
+                                tb_a.saturating_sub(10)
+                            } else {
+                                246
+                            }),
                         )
                     } else {
                         (
-                            ColorRgba::rgba(
-                                255,
-                                255,
-                                255,
-                                if blur { tb_a.saturating_add(24) } else { 250 },
-                            ),
-                            ColorRgba::rgba(
-                                244,
-                                246,
-                                251,
-                                if blur { tb_a.saturating_add(10) } else { 248 },
-                            ),
+                            NeutralPalette::WHITE.with_alpha(if blur {
+                                tb_a.saturating_add(24)
+                            } else {
+                                250
+                            }),
+                            NeutralPalette::CLOUD_100.with_alpha(if blur {
+                                tb_a.saturating_add(10)
+                            } else {
+                                248
+                            }),
                         )
                     }
                 } else if dark {
                     (
-                        ColorRgba::rgba(
-                            18,
-                            20,
-                            28,
-                            if blur { tb_a.saturating_sub(12) } else { 232 },
-                        ),
-                        ColorRgba::rgba(
-                            12,
-                            14,
-                            22,
-                            if blur { tb_a.saturating_sub(20) } else { 228 },
-                        ),
+                        NeutralPalette::OBSIDIAN_900.with_alpha(if blur {
+                            tb_a.saturating_sub(12)
+                        } else {
+                            232
+                        }),
+                        NeutralPalette::OBSIDIAN_950.with_alpha(if blur {
+                            tb_a.saturating_sub(20)
+                        } else {
+                            228
+                        }),
                     )
                 } else {
                     (
-                        ColorRgba::rgba(244, 246, 250, if blur { tb_a } else { 236 }),
-                        ColorRgba::rgba(
-                            232,
-                            236,
-                            242,
-                            if blur { tb_a.saturating_sub(10) } else { 234 },
-                        ),
+                        NeutralPalette::CLOUD_100.with_alpha(if blur { tb_a } else { 236 }),
+                        NeutralPalette::CLOUD_150.with_alpha(if blur {
+                            tb_a.saturating_sub(10)
+                        } else {
+                            234
+                        }),
                     )
                 };
                 let win_border = if win.focused {
-                    Some(tokens.border_strong)
+                    Some(colors.border.strong)
                 } else {
-                    Some(tokens.border_subtle)
+                    Some(colors.border.subtle)
                 };
                 if blur {
                     cmds.push(SceneCommand::GlassBackdrop {
                         rect: chrome.frame,
-                        radius: tokens.radius_window,
+                        radius: (resolved_sys.radii.window as u16),
                         surface: GlassSurface::Window,
                     });
                 }
@@ -510,13 +488,12 @@ impl SceneBuilder {
                     top: win_top,
                     bottom: win_bot,
                     border: win_border,
-                    top_highlight: Some(ColorRgba::rgba(
-                        255,
-                        255,
-                        255,
-                        if dark { 20 } else { 130 },
-                    )),
-                    radius: tokens.radius_window,
+                    top_highlight: Some(NeutralPalette::WHITE.with_alpha(if dark {
+                        20
+                    } else {
+                        130
+                    })),
+                    radius: (resolved_sys.radii.window as u16),
                     shadow_spread: if win.focused { 26 } else { 14 },
                     shadow_offset_y: if win.focused { 10 } else { 5 },
                     shadow_alpha: if win.focused { 108 } else { 72 },
@@ -526,13 +503,12 @@ impl SceneBuilder {
                     top: tb_top,
                     bottom: tb_bot,
                     border: None,
-                    top_highlight: Some(ColorRgba::rgba(
-                        255,
-                        255,
-                        255,
-                        if dark { 18 } else { 128 },
-                    )),
-                    radius: tokens.radius_window,
+                    top_highlight: Some(NeutralPalette::WHITE.with_alpha(if dark {
+                        18
+                    } else {
+                        128
+                    })),
+                    radius: (resolved_sys.radii.window as u16),
                     shadow_spread: 0,
                     shadow_offset_y: 0,
                     shadow_alpha: 0,
@@ -544,7 +520,7 @@ impl SceneBuilder {
                         chrome.titlebar.width.saturating_sub(2),
                         1,
                     ),
-                    color: tokens.border_subtle,
+                    color: colors.border.subtle,
                     border: None,
                     radius: 0,
                     blur_hint: false,
@@ -572,9 +548,9 @@ impl SceneBuilder {
                         rect: Rect::new(icon_x, iy, icon_d, icon_d),
                         glyph: app_glyph,
                         color: if win.focused {
-                            tokens.text_primary
+                            colors.text.primary
                         } else {
-                            tokens.text_secondary
+                            colors.text.secondary
                         },
                     });
                 }
@@ -592,9 +568,9 @@ impl SceneBuilder {
                     ),
                     text: title_str,
                     color: if win.focused {
-                        tokens.text_primary
+                        colors.text.primary
                     } else {
-                        tokens.text_secondary
+                        colors.text.secondary
                     },
                     centered: false,
                     bold: true,
@@ -607,17 +583,17 @@ impl SceneBuilder {
                     (
                         chrome.close_btn,
                         IconGlyph::Close,
-                        ColorRgba::rgba(0xE0, 0x52, 0x52, 210),
+                        StatusPalette::ERROR.with_alpha(210),
                     ),
                     (
                         chrome.min_btn,
                         IconGlyph::Dash,
-                        ColorRgba::rgba(255, 255, 255, if dark { 38 } else { 200 }),
+                        NeutralPalette::WHITE.with_alpha(if dark { 38 } else { 200 }),
                     ),
                     (
                         chrome.max_btn,
                         IconGlyph::Plus,
-                        ColorRgba::rgba(255, 255, 255, if dark { 38 } else { 200 }),
+                        NeutralPalette::WHITE.with_alpha(if dark { 38 } else { 200 }),
                     ),
                 ];
                 let btn_d = 16u32;
@@ -625,7 +601,7 @@ impl SceneBuilder {
                     let fill = if win.focused {
                         active_c
                     } else {
-                        ColorRgba::rgba(140, 148, 166, 72)
+                        NeutralPalette::SLATE_400.with_alpha(72)
                     };
                     let pill = Rect::new(
                         btn.x + ((btn.width.saturating_sub(btn_d)) / 2) as i32,
@@ -637,9 +613,9 @@ impl SceneBuilder {
                         rect: pill,
                         color: fill,
                         border: Some(if win.focused {
-                            tokens.border_strong
+                            colors.border.strong
                         } else {
-                            tokens.border_subtle
+                            colors.border.subtle
                         }),
                         radius: 5,
                         blur_hint: false,
@@ -650,9 +626,9 @@ impl SceneBuilder {
                         color: if win.focused && matches!(glyph, IconGlyph::Close) {
                             NeutralPalette::WHITE
                         } else if win.focused {
-                            tokens.text_primary
+                            colors.text.primary
                         } else {
-                            tokens.text_tertiary
+                            colors.text.tertiary
                         },
                     });
                 }
@@ -665,9 +641,9 @@ impl SceneBuilder {
                 // Subtle bottom-left, bottom-right, and bottom edge resize cues on focused floating windows.
                 if win.state == dl_core::WindowState::Mapped {
                     let cue = if win.focused {
-                        tokens.text_tertiary
+                        colors.text.tertiary
                     } else {
-                        tokens.border_subtle
+                        colors.border.subtle
                     };
                     if shell.capabilities.input.pointer || win.focused {
                         let gx = chrome.frame.right() - 16;
@@ -711,7 +687,7 @@ impl SceneBuilder {
                                 pw,
                                 2,
                             ),
-                            color: tokens.border_strong,
+                            color: colors.border.strong,
                             border: None,
                             radius: 1,
                             blur_hint: false,
@@ -733,9 +709,12 @@ impl SceneBuilder {
             cmds.push(SceneCommand::RoundedRect {
                 rect: full,
                 color: if shell.mode == ShellMode::Launcher {
-                    tokens.scrim.with_alpha(if dark { 150 } else { 112 })
+                    colors
+                        .overlay
+                        .scrim
+                        .with_alpha(if dark { 150 } else { 112 })
                 } else {
-                    tokens.scrim
+                    colors.overlay.scrim
                 },
                 border: None,
                 radius: 0,
@@ -755,11 +734,15 @@ impl SceneBuilder {
                         .unwrap_or_else(|| format!("WS {}", ws_id.0));
                     cmds.push(SceneCommand::GradientRect {
                         rect,
-                        top: if active { tokens.accent } else { panel_top },
-                        bottom: if active { tokens.accent_ink } else { panel_bot },
+                        top: if active {
+                            colors.accent.primary
+                        } else {
+                            panel_top
+                        },
+                        bottom: if active { colors.accent.ink } else { panel_bot },
                         border,
                         top_highlight: top_hl,
-                        radius: tokens.radius_pill,
+                        radius: 20u16,
                         shadow_spread: 6,
                         shadow_offset_y: 2,
                         shadow_alpha: 64,
@@ -768,9 +751,9 @@ impl SceneBuilder {
                         rect,
                         text: label,
                         color: if active {
-                            tokens.on_accent
+                            colors.accent.foreground
                         } else {
-                            tokens.text_primary
+                            colors.text.primary
                         },
                         centered: true,
                         bold: active,
@@ -784,7 +767,7 @@ impl SceneBuilder {
                         bottom: panel_bot,
                         border,
                         top_highlight: top_hl,
-                        radius: tokens.radius_pill,
+                        radius: 20u16,
                         shadow_spread: 0,
                         shadow_offset_y: 0,
                         shadow_alpha: 0,
@@ -792,22 +775,22 @@ impl SceneBuilder {
                     cmds.push(SceneCommand::Icon {
                         rect: Rect::new(add_btn.x + 8, add_btn.y + 7, 20, 20),
                         glyph: IconGlyph::Plus,
-                        color: tokens.text_primary,
+                        color: colors.text.primary,
                     });
                 }
                 for (card, close_btn, wid) in regions.overview_cards {
                     let focused = all_windows.iter().any(|w| w.id == wid && w.focused);
                     cmds.push(SceneCommand::GradientRect {
                         rect: card,
-                        top: tokens.surface_elevated,
-                        bottom: tokens.surface,
+                        top: colors.surface.elevated,
+                        bottom: colors.surface.canvas,
                         border: Some(if focused {
-                            tokens.accent
+                            colors.accent.primary
                         } else {
-                            tokens.border_subtle
+                            colors.border.subtle
                         }),
                         top_highlight: top_hl,
-                        radius: tokens.radius_window,
+                        radius: (resolved_sys.radii.window as u16),
                         shadow_spread: 12,
                         shadow_offset_y: 5,
                         shadow_alpha: 100,
@@ -825,8 +808,8 @@ impl SceneBuilder {
                     });
                     cmds.push(SceneCommand::RoundedRect {
                         rect: close_btn,
-                        color: tokens.danger,
-                        border: Some(ColorRgba::rgba(0, 0, 0, 48)),
+                        color: colors.status.error,
+                        border: Some(NeutralPalette::BLACK.with_alpha(48)),
                         radius: 14,
                         blur_hint: false,
                     });
@@ -848,25 +831,25 @@ impl SceneBuilder {
                             if blur {
                                 cmds.push(SceneCommand::GlassBackdrop {
                                     rect: search_rect,
-                                    radius: tokens.radius_pill,
+                                    radius: 20u16,
                                     surface: GlassSurface::Panel,
                                 });
                             }
                             cmds.push(SceneCommand::RoundedRect {
                                 rect: search_rect,
                                 color: if dark {
-                                    ColorRgba::rgba(255, 255, 255, 26)
+                                    NeutralPalette::WHITE.with_alpha(26)
                                 } else {
-                                    ColorRgba::rgba(255, 255, 255, 196)
+                                    NeutralPalette::WHITE.with_alpha(196)
                                 },
-                                border: Some(ColorRgba::rgba(255, 255, 255, 64)),
-                                radius: tokens.radius_pill,
+                                border: Some(NeutralPalette::WHITE.with_alpha(64)),
+                                radius: 20u16,
                                 blur_hint: false,
                             });
                             cmds.push(SceneCommand::Icon {
                                 rect: Rect::new(search_rect.x + 12, search_rect.y + 11, 16, 16),
                                 glyph: IconGlyph::Search,
-                                color: ColorRgba::rgba(255, 255, 255, 200),
+                                color: NeutralPalette::WHITE.with_alpha(200),
                             });
                             let search_label = if shell.search_query.is_empty() {
                                 String::from("Search applications...")
@@ -907,8 +890,8 @@ impl SceneBuilder {
                                 rect: icon_box,
                                 top: top_c,
                                 bottom: bot_c,
-                                border: Some(ColorRgba::rgba(255, 255, 255, 84)),
-                                top_highlight: Some(ColorRgba::rgba(255, 255, 255, 110)),
+                                border: Some(NeutralPalette::WHITE.with_alpha(84)),
+                                top_highlight: Some(NeutralPalette::WHITE.with_alpha(110)),
                                 radius: (icon_sz / 4) as u16,
                                 shadow_spread: 8,
                                 shadow_offset_y: 4,
@@ -946,7 +929,7 @@ impl SceneBuilder {
                             cmds.push(SceneCommand::Text {
                                 rect: Rect::new(first.x, panel.y + 14, first.width, 22),
                                 text: "Workspaces".into(),
-                                color: ColorRgba::rgba(255, 255, 255, 232),
+                                color: NeutralPalette::WHITE.with_alpha(232),
                                 centered: false,
                                 bold: true,
                                 dimmed: false,
@@ -958,16 +941,16 @@ impl SceneBuilder {
                                 cmds.push(SceneCommand::RoundedRect {
                                     rect: card,
                                     color: if dark {
-                                        ColorRgba::rgba(32, 36, 54, 196)
+                                        NeutralPalette::SLATE_800.with_alpha(196)
                                     } else {
-                                        ColorRgba::rgba(62, 74, 108, 178)
+                                        NeutralPalette::SLATE_700.with_alpha(178)
                                     },
                                     border: Some(if active {
-                                        tokens.accent
+                                        colors.accent.primary
                                     } else {
-                                        ColorRgba::rgba(255, 255, 255, 58)
+                                        NeutralPalette::WHITE.with_alpha(58)
                                     }),
-                                    radius: tokens.radius_card,
+                                    radius: (resolved_sys.radii.card as u16),
                                     blur_hint: false,
                                 });
                                 // Scaled live window rects with accent title strips.
@@ -997,7 +980,7 @@ impl SceneBuilder {
                                     let ry = my.clamp(card.y + 4, card.bottom() - mh as i32 - 4);
                                     cmds.push(SceneCommand::RoundedRect {
                                         rect: Rect::new(rx, ry, mw, mh),
-                                        color: ColorRgba::rgba(245, 246, 251, 210),
+                                        color: NeutralPalette::CLOUD_100.with_alpha(210),
                                         border: None,
                                         radius: 3,
                                         blur_hint: false,
@@ -1005,9 +988,9 @@ impl SceneBuilder {
                                     cmds.push(SceneCommand::RoundedRect {
                                         rect: Rect::new(rx, ry, mw, 4),
                                         color: if win.focused {
-                                            tokens.accent
+                                            colors.accent.primary
                                         } else {
-                                            tokens.text_tertiary
+                                            colors.text.tertiary
                                         },
                                         border: None,
                                         radius: 2,
@@ -1036,9 +1019,9 @@ impl SceneBuilder {
                             if let Some(add) = regions.launcher_ws_add {
                                 cmds.push(SceneCommand::RoundedRect {
                                     rect: add,
-                                    color: ColorRgba::rgba(255, 255, 255, 24),
-                                    border: Some(ColorRgba::rgba(255, 255, 255, 86)),
-                                    radius: tokens.radius_button,
+                                    color: NeutralPalette::WHITE.with_alpha(24),
+                                    border: Some(NeutralPalette::WHITE.with_alpha(86)),
+                                    radius: (resolved_sys.radii.control as u16),
                                     blur_hint: false,
                                 });
                                 cmds.push(SceneCommand::Text {
@@ -1058,7 +1041,7 @@ impl SceneBuilder {
                         if blur {
                             cmds.push(SceneCommand::GlassBackdrop {
                                 rect: panel,
-                                radius: tokens.radius_panel,
+                                radius: (resolved_sys.radii.panel as u16),
                                 surface: GlassSurface::Panel,
                             });
                         }
@@ -1066,9 +1049,9 @@ impl SceneBuilder {
                             rect: panel,
                             top: panel_top,
                             bottom: panel_bot,
-                            border: Some(tokens.border_subtle),
+                            border: Some(colors.border.subtle),
                             top_highlight: top_hl,
-                            radius: tokens.radius_panel,
+                            radius: (resolved_sys.radii.panel as u16),
                             shadow_spread: 22,
                             shadow_offset_y: 8,
                             shadow_alpha: 112,
@@ -1105,15 +1088,19 @@ impl SceneBuilder {
                             };
                             cmds.push(SceneCommand::RoundedRect {
                                 rect,
-                                color: if active { tokens.accent } else { tokens.card },
-                                border: Some(tokens.border_subtle),
-                                radius: tokens.radius_pill,
+                                color: if active {
+                                    colors.accent.primary
+                                } else {
+                                    colors.surface.card
+                                },
+                                border: Some(colors.border.subtle),
+                                radius: 20u16,
                                 blur_hint: false,
                             });
                             let fg = if active {
-                                tokens.on_accent
+                                colors.accent.foreground
                             } else {
-                                tokens.text_primary
+                                colors.text.primary
                             };
                             cmds.push(SceneCommand::Icon {
                                 rect: Rect::new(
@@ -1177,9 +1164,9 @@ impl SceneBuilder {
                         };
                         cmds.push(SceneCommand::RoundedRect {
                             rect,
-                            color: tokens.card,
-                            border: Some(tokens.border_subtle),
-                            radius: tokens.radius_card,
+                            color: colors.surface.card,
+                            border: Some(colors.border.subtle),
+                            radius: (resolved_sys.radii.card as u16),
                             blur_hint: false,
                         });
                         let badge =
@@ -1187,22 +1174,22 @@ impl SceneBuilder {
                         cmds.push(SceneCommand::RoundedRect {
                             rect: badge,
                             color: if available && active {
-                                tokens.accent
+                                colors.accent.primary
                             } else if dark {
-                                ColorRgba::rgba(255, 255, 255, 28)
+                                NeutralPalette::WHITE.with_alpha(28)
                             } else {
-                                ColorRgba::rgba(18, 22, 40, 22)
+                                NeutralPalette::OBSIDIAN_900.with_alpha(22)
                             },
                             border: None,
                             radius: 17,
                             blur_hint: false,
                         });
                         let icon_fg = if available && active {
-                            tokens.on_accent
+                            colors.accent.foreground
                         } else if available {
-                            tokens.text_primary
+                            colors.text.primary
                         } else {
-                            tokens.text_tertiary
+                            colors.text.tertiary
                         };
                         cmds.push(SceneCommand::Icon {
                             rect: Rect::new(badge.x + 9, badge.y + 9, 16, 16),
@@ -1218,9 +1205,9 @@ impl SceneBuilder {
                             ),
                             text: label.into(),
                             color: if available {
-                                tokens.text_primary
+                                colors.text.primary
                             } else {
-                                tokens.text_tertiary
+                                colors.text.tertiary
                             },
                             centered: false,
                             bold: true,
@@ -1238,7 +1225,7 @@ impl SceneBuilder {
                             (shell.quick_settings.screen_brightness_pct.clamp(25, 100) - 25) as f32
                                 / 75.0,
                             true,
-                            &tokens,
+                            &resolved_sys,
                         );
                     }
                     if let Some(track) = regions.qs_volume_slider {
@@ -1255,7 +1242,7 @@ impl SceneBuilder {
                             IconGlyph::Volume,
                             frac,
                             avail,
-                            &tokens,
+                            &resolved_sys,
                         );
                     }
 
@@ -1263,15 +1250,15 @@ impl SceneBuilder {
                     if let Some(card) = regions.qs_notif_card {
                         cmds.push(SceneCommand::RoundedRect {
                             rect: card,
-                            color: tokens.card,
-                            border: Some(tokens.border_subtle),
-                            radius: tokens.radius_card,
+                            color: colors.surface.card,
+                            border: Some(colors.border.subtle),
+                            radius: (resolved_sys.radii.card as u16),
                             blur_hint: false,
                         });
                         cmds.push(SceneCommand::Text {
                             rect: Rect::new(card.x + 10, card.y + 6, 160, 22),
                             text: "Notifications".into(),
-                            color: tokens.text_primary,
+                            color: colors.text.primary,
                             centered: false,
                             bold: true,
                             dimmed: false,
@@ -1280,7 +1267,7 @@ impl SceneBuilder {
                             cmds.push(SceneCommand::Text {
                                 rect: clear,
                                 text: "Clear All".into(),
-                                color: tokens.accent_ink,
+                                color: colors.accent.ink,
                                 centered: true,
                                 bold: false,
                                 dimmed: shell.notifications().is_empty(),
@@ -1295,7 +1282,7 @@ impl SceneBuilder {
                                     card.height.saturating_sub(42),
                                 ),
                                 text: "You're all caught up".into(),
-                                color: tokens.text_secondary,
+                                color: colors.text.secondary,
                                 centered: true,
                                 bold: false,
                                 dimmed: true,
@@ -1310,8 +1297,8 @@ impl SceneBuilder {
                                 );
                                 cmds.push(SceneCommand::RoundedRect {
                                     rect: row_rect,
-                                    color: tokens.hover,
-                                    border: Some(tokens.border_subtle),
+                                    color: colors.interaction.hover,
+                                    border: Some(colors.border.subtle),
                                     radius: 9,
                                     blur_hint: false,
                                 });
@@ -1321,7 +1308,7 @@ impl SceneBuilder {
                                     cmds.push(SceneCommand::Icon {
                                         rect: Rect::new(row_rect.x + 8, row_rect.y + 13, 18, 18),
                                         glyph: IconGlyph::Bell,
-                                        color: tokens.accent,
+                                        color: colors.accent.primary,
                                     });
                                     cmds.push(SceneCommand::Text {
                                         rect: Rect::new(
@@ -1335,7 +1322,7 @@ impl SceneBuilder {
                                         } else {
                                             notif.title.clone()
                                         },
-                                        color: tokens.text_primary,
+                                        color: colors.text.primary,
                                         centered: false,
                                         bold: false,
                                         dimmed: false,
@@ -1344,7 +1331,7 @@ impl SceneBuilder {
                                 cmds.push(SceneCommand::Icon {
                                     rect: Rect::new(close.x + 4, close.y + 4, 14, 14),
                                     glyph: IconGlyph::Close,
-                                    color: tokens.text_secondary,
+                                    color: colors.text.secondary,
                                 });
                             }
                         }
@@ -1355,7 +1342,7 @@ impl SceneBuilder {
                         if blur {
                             cmds.push(SceneCommand::GlassBackdrop {
                                 rect: panel,
-                                radius: tokens.radius_panel,
+                                radius: (resolved_sys.radii.panel as u16),
                                 surface: GlassSurface::Panel,
                             });
                         }
@@ -1363,9 +1350,9 @@ impl SceneBuilder {
                             rect: panel,
                             top: panel_top,
                             bottom: panel_bot,
-                            border: Some(tokens.border_subtle),
+                            border: Some(colors.border.subtle),
                             top_highlight: top_hl,
-                            radius: tokens.radius_panel,
+                            radius: (resolved_sys.radii.panel as u16),
                             shadow_spread: 18,
                             shadow_offset_y: 8,
                             shadow_alpha: 112,
@@ -1373,7 +1360,7 @@ impl SceneBuilder {
                         cmds.push(SceneCommand::Text {
                             rect: Rect::new(panel.x + 14, panel.y + 10, 180, 28),
                             text: format!("Notifications ({})", shell.notifications().len()),
-                            color: tokens.text_primary,
+                            color: colors.text.primary,
                             centered: false,
                             bold: true,
                             dimmed: false,
@@ -1382,15 +1369,15 @@ impl SceneBuilder {
                     if let Some(clear) = regions.notif_dismiss_all {
                         cmds.push(SceneCommand::RoundedRect {
                             rect: clear,
-                            color: tokens.card,
-                            border: Some(tokens.border_subtle),
-                            radius: tokens.radius_button,
+                            color: colors.surface.card,
+                            border: Some(colors.border.subtle),
+                            radius: (resolved_sys.radii.control as u16),
                             blur_hint: false,
                         });
                         cmds.push(SceneCommand::Text {
                             rect: clear,
                             text: "Clear".into(),
-                            color: tokens.text_primary,
+                            color: colors.text.primary,
                             centered: true,
                             bold: false,
                             dimmed: false,
@@ -1401,8 +1388,8 @@ impl SceneBuilder {
                             Rect::new(close.x.saturating_sub(256), close.y - 10, 290, 48);
                         cmds.push(SceneCommand::RoundedRect {
                             rect: row_rect,
-                            color: tokens.card,
-                            border: Some(tokens.border_subtle),
+                            color: colors.surface.card,
+                            border: Some(colors.border.subtle),
                             radius: 12,
                             blur_hint: false,
                         });
@@ -1410,7 +1397,7 @@ impl SceneBuilder {
                             cmds.push(SceneCommand::Icon {
                                 rect: Rect::new(row_rect.x + 10, row_rect.y + 14, 20, 20),
                                 glyph: IconGlyph::Bell,
-                                color: tokens.accent,
+                                color: colors.accent.primary,
                             });
                             cmds.push(SceneCommand::Text {
                                 rect: Rect::new(
@@ -1424,7 +1411,7 @@ impl SceneBuilder {
                                 } else {
                                     notif.title.clone()
                                 },
-                                color: tokens.text_primary,
+                                color: colors.text.primary,
                                 centered: false,
                                 bold: false,
                                 dimmed: false,
@@ -1433,7 +1420,7 @@ impl SceneBuilder {
                         cmds.push(SceneCommand::Icon {
                             rect: Rect::new(close.x + 5, close.y + 5, 16, 16),
                             glyph: IconGlyph::Close,
-                            color: tokens.text_secondary,
+                            color: colors.text.secondary,
                         });
                     }
                 }
@@ -1442,7 +1429,7 @@ impl SceneBuilder {
                         if blur {
                             cmds.push(SceneCommand::GlassBackdrop {
                                 rect: panel,
-                                radius: tokens.radius_menu,
+                                radius: (resolved_sys.radii.menu as u16),
                                 surface: GlassSurface::Panel,
                             });
                         }
@@ -1450,9 +1437,9 @@ impl SceneBuilder {
                             rect: panel,
                             top: panel_top,
                             bottom: panel_bot,
-                            border: Some(tokens.border_strong),
+                            border: Some(colors.border.strong),
                             top_highlight: top_hl,
-                            radius: tokens.radius_menu,
+                            radius: (resolved_sys.radii.menu as u16),
                             shadow_spread: 18,
                             shadow_offset_y: 8,
                             shadow_alpha: 112,
@@ -1486,7 +1473,7 @@ impl SceneBuilder {
                                         14,
                                     ),
                                     glyph: IconGlyph::Check,
-                                    color: tokens.accent,
+                                    color: colors.accent.primary,
                                 });
                             }
                             cmds.push(SceneCommand::Text {
@@ -1498,9 +1485,9 @@ impl SceneBuilder {
                                 ),
                                 text: label.into(),
                                 color: if item == SystemMenuItem::LogOut {
-                                    tokens.danger
+                                    colors.status.error
                                 } else {
-                                    tokens.text_primary
+                                    colors.text.primary
                                 },
                                 centered: false,
                                 bold: false,
@@ -1514,7 +1501,7 @@ impl SceneBuilder {
                                         panel.width.saturating_sub(20),
                                         1,
                                     ),
-                                    color: tokens.border_subtle,
+                                    color: colors.border.subtle,
                                     border: None,
                                     radius: 0,
                                     blur_hint: false,
@@ -1528,16 +1515,16 @@ impl SceneBuilder {
             // 3. Global Top Menu Bar (§5: 30px desktop / 34px <720px, 22px electric-blue logo, bold app name, exact right cluster).
             let (tb_top, tb_bot) = if dark {
                 (
-                    ColorRgba::rgba(12, 14, 22, if blur { 4 } else { 226 }),
-                    ColorRgba::rgba(12, 14, 22, if blur { 8 } else { 216 }),
+                    NeutralPalette::OBSIDIAN_950.with_alpha(if blur { 4 } else { 226 }),
+                    NeutralPalette::OBSIDIAN_950.with_alpha(if blur { 8 } else { 216 }),
                 )
             } else {
                 (
-                    ColorRgba::rgba(255, 255, 255, if blur { 16 } else { 232 }),
-                    ColorRgba::rgba(248, 250, 255, if blur { 8 } else { 224 }),
+                    NeutralPalette::WHITE.with_alpha(if blur { 16 } else { 232 }),
+                    NeutralPalette::CLOUD_50.with_alpha(if blur { 8 } else { 224 }),
                 )
             };
-            let top_fg = tokens.text_primary;
+            let top_fg = colors.text.primary;
             let top_bar_bg = Rect::new(0, 0, full.width, regions.top_bar.bottom().max(0) as u32);
             if blur {
                 cmds.push(SceneCommand::GlassBackdrop {
@@ -1564,7 +1551,7 @@ impl SceneBuilder {
                     top_bar_bg.width,
                     1,
                 ),
-                color: tokens.border_subtle,
+                color: colors.border.subtle,
                 border: None,
                 radius: 0,
                 blur_hint: false,
@@ -1628,7 +1615,7 @@ impl SceneBuilder {
                     rect: Rect::new(lx, ty, 14, 14),
                     glyph: IconGlyph::Launcher,
                     color: if shell.mode == ShellMode::Launcher {
-                        tokens.accent
+                        colors.accent.primary
                     } else {
                         top_fg
                     },
@@ -1640,7 +1627,7 @@ impl SceneBuilder {
                     rect: Rect::new(sx, ty, 14, 14),
                     glyph: IconGlyph::Volume,
                     color: if shell.quick_settings.muted {
-                        tokens.text_tertiary
+                        colors.text.tertiary
                     } else {
                         top_fg
                     },
@@ -1675,7 +1662,7 @@ impl SceneBuilder {
                     cmds.push(SceneCommand::Icon {
                         rect: Rect::new(qx, ty, 14, 14),
                         glyph: IconGlyph::Power,
-                        color: tokens.warning,
+                        color: colors.status.warning,
                     });
                 }
             } else {
@@ -1687,7 +1674,7 @@ impl SceneBuilder {
                         color: if wifi_on {
                             top_fg
                         } else {
-                            tokens.text_tertiary
+                            colors.text.tertiary
                         },
                     });
                     qx += 21;
@@ -1697,16 +1684,16 @@ impl SceneBuilder {
                     cmds.push(SceneCommand::Icon {
                         rect: Rect::new(qx, ty, 14, 14),
                         glyph: IconGlyph::Bluetooth,
-                        color: if bt_on { top_fg } else { tokens.text_tertiary },
+                        color: if bt_on { top_fg } else { colors.text.tertiary },
                     });
                 }
             }
             if let Some(pct) = shell.quick_settings.battery_pct {
                 if battery_w > 0 {
                     let bat_color = if pct <= 20 {
-                        tokens.danger
+                        colors.status.error
                     } else if shell.quick_settings.power_saver {
-                        tokens.success
+                        colors.status.success
                     } else {
                         top_fg
                     };
@@ -1758,7 +1745,7 @@ impl SceneBuilder {
             if show_badge {
                 cmds.push(SceneCommand::RoundedRect {
                     rect: Rect::new(bell_x + 9, ty - 2, 7, 7),
-                    color: tokens.danger,
+                    color: colors.status.error,
                     border: None,
                     radius: 4,
                     blur_hint: false,
@@ -1772,9 +1759,9 @@ impl SceneBuilder {
                 let av_x = av.x + ((av.width.saturating_sub(av_d)) / 2) as i32;
                 cmds.push(SceneCommand::GradientRect {
                     rect: Rect::new(av_x, av_y, av_d, av_d),
-                    top: tokens.accent,
-                    bottom: tokens.accent_ink,
-                    border: Some(ColorRgba::rgba(255, 255, 255, 96)),
+                    top: colors.accent.primary,
+                    bottom: colors.accent.ink,
+                    border: Some(NeutralPalette::WHITE.with_alpha(96)),
                     top_highlight: None,
                     radius: 12,
                     shadow_spread: 0,
@@ -1791,7 +1778,7 @@ impl SceneBuilder {
                 cmds.push(SceneCommand::Text {
                     rect: Rect::new(av_x, av_y, av_d, av_d),
                     text: init,
-                    color: tokens.on_accent,
+                    color: colors.accent.foreground,
                     centered: true,
                     bold: true,
                     dimmed: false,
@@ -1799,7 +1786,7 @@ impl SceneBuilder {
             }
 
             // 4. Floating Liquid Glass Dock (§8: radius 22, hairline separator, 4px running indicator).
-            let dock_rad = tokens.radius_dock;
+            let dock_rad = resolved_sys.radii.dock as u16;
             if blur {
                 cmds.push(SceneCommand::GlassBackdrop {
                     rect: regions.dock,
@@ -1811,7 +1798,7 @@ impl SceneBuilder {
                 rect: regions.dock,
                 top: panel_top,
                 bottom: panel_bot,
-                border: Some(tokens.border_strong),
+                border: Some(colors.border.strong),
                 top_highlight: top_hl,
                 radius: dock_rad,
                 shadow_spread: 18,
@@ -1827,7 +1814,7 @@ impl SceneBuilder {
                     IconTilePalette::LAUNCHER.0
                 },
                 bottom: if shell.mode == ShellMode::Launcher {
-                    tokens.accent
+                    colors.accent.primary
                 } else {
                     IconTilePalette::LAUNCHER.1
                 },
@@ -1852,7 +1839,7 @@ impl SceneBuilder {
                     IconTilePalette::OVERVIEW.0
                 },
                 bottom: if shell.mode == ShellMode::Overview {
-                    tokens.accent
+                    colors.accent.primary
                 } else {
                     IconTilePalette::OVERVIEW.1
                 },
@@ -1881,7 +1868,7 @@ impl SceneBuilder {
                     1,
                     regions.dock.height.saturating_sub(24),
                 ),
-                color: tokens.border_strong,
+                color: colors.border.strong,
                 border: None,
                 radius: 0,
                 blur_hint: false,
@@ -1894,11 +1881,11 @@ impl SceneBuilder {
                     top: top_c,
                     bottom: bot_c,
                     border: Some(if item.active {
-                        ColorRgba::rgba(255, 255, 255, 220)
+                        NeutralPalette::WHITE.with_alpha(220)
                     } else {
-                        ColorRgba::rgba(255, 255, 255, 96)
+                        NeutralPalette::WHITE.with_alpha(96)
                     }),
-                    top_highlight: Some(ColorRgba::rgba(255, 255, 255, 132)),
+                    top_highlight: Some(NeutralPalette::WHITE.with_alpha(132)),
                     radius: 12,
                     shadow_spread: 4,
                     shadow_offset_y: 2,
@@ -1918,8 +1905,9 @@ impl SceneBuilder {
                             4,
                             4,
                         ),
-                        color: tokens
-                            .text_primary
+                        color: colors
+                            .text
+                            .primary
                             .with_alpha(if item.active { 235 } else { 191 }),
                         border: None,
                         radius: 2,
@@ -1940,14 +1928,15 @@ fn draw_slider_row(
     right_icon: IconGlyph,
     frac: f32,
     available: bool,
-    tokens: &dl_core::DesignTokens,
+    resolved: &dl_design::ResolvedTheme,
 ) {
+    let colors = resolved.colors;
     let f = frac.clamp(0.0, 1.0);
     let cy = row.y + (row.height as i32) / 2;
     let icon_color = if available {
-        tokens.text_secondary
+        colors.text.secondary
     } else {
-        tokens.text_tertiary
+        colors.text.tertiary
     };
     cmds.push(SceneCommand::Icon {
         rect: Rect::new(row.x + 6, cy - 7, 14, 14),
@@ -1964,8 +1953,8 @@ fn draw_slider_row(
     let track_y = cy - 3;
     cmds.push(SceneCommand::RoundedRect {
         rect: Rect::new(track_x, track_y, track_w, 6),
-        color: tokens.hover,
-        border: Some(tokens.border_subtle),
+        color: colors.interaction.hover,
+        border: Some(colors.border.subtle),
         radius: 3,
         blur_hint: false,
     });
@@ -1973,7 +1962,7 @@ fn draw_slider_row(
     if available && fill_w > 0 {
         cmds.push(SceneCommand::RoundedRect {
             rect: Rect::new(track_x, track_y, fill_w.max(6), 6),
-            color: tokens.accent,
+            color: colors.accent.primary,
             border: None,
             radius: 3,
             blur_hint: false,

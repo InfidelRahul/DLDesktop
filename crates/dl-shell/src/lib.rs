@@ -82,7 +82,15 @@ mod tests {
         let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
         let all: Vec<_> = vec![wm.window(w1).unwrap().clone()];
         let chrome = shell.window_chrome_rects(&all[0]);
-        assert_eq!(chrome.titlebar.height, 40);
+        assert_eq!(
+            chrome.titlebar.height,
+            shell
+                .resolved_theme()
+                .recipes
+                .window_chrome
+                .titlebar_height_px
+        );
+        assert_eq!(chrome.titlebar.height, 42);
 
         // Dragging way off-screen from the center titlebar clamps into work area.
         let down = shell.on_pointer_down(
@@ -592,11 +600,11 @@ mod tests {
         let mut shell = ShellState::new(wide, touch_caps());
         shell.set_apps(sample_apps());
         shell.pin_app("org.dl.files.desktop");
-        let tokens = shell.tokens();
-        assert_eq!(tokens.radius_window, 14);
-        assert_eq!(tokens.radius_dock, 22);
-        assert_eq!(tokens.radius_panel, 19);
-        assert_eq!(tokens.radius_menu, 11);
+        let resolved = shell.resolved_theme();
+        assert_eq!(resolved.radii.window as u16, 14);
+        assert_eq!(resolved.radii.dock as u16, 22);
+        assert_eq!(resolved.radii.panel as u16, 19);
+        assert_eq!(resolved.radii.menu as u16, 11);
 
         // Focused dock item click minimizes the window.
         let r = shell.compute_regions(wm.workspaces(), &all, wm.active_workspace());
