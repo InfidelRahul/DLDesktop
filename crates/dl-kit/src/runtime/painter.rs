@@ -286,8 +286,11 @@ impl<'a> Painter<'a> {
         );
     }
 
-    /// Draws a fully resolved `dl_graphics::MaterialStyle`, honoring fallback
-    /// mode, tint, specular edge highlight, border alpha, and high-contrast mode.
+    /// Draws a fully resolved `dl_graphics::MaterialStyle` using Horizon Luminous
+    /// Glass optical rendering: independent backdrop blur (`blur_radius_px`),
+    /// independent tint opacity (`tint_alpha`), ultra-subtle ice-blue crystal tint,
+    /// permanent polished hairline edge, environmental sheen, corner refraction,
+    /// and context-sensitive interaction highlight.
     pub fn draw_material_style(
         &mut self,
         rect: Rect,
@@ -295,52 +298,66 @@ impl<'a> Painter<'a> {
         style: dl_graphics::MaterialStyle,
         elevation: ElevationToken,
     ) {
+        if self.clip_logical(rect).is_none() || self.current.opacity <= 0.002 {
+            return;
+        }
         let params: MaterialParams = style.params;
         let dark = self.theme.mode() == dl_core::ThemeMode::Dark;
-        let base_alpha = (params.tint_alpha * 255.0).round().clamp(40.0, 252.0) as u8;
-        let (top, bot, border, top_hl) = match style.fallback {
-            dl_graphics::FallbackMode::SolidHighContrast => (
-                params.tint.with_alpha(252),
-                params.tint.with_alpha(255),
-                self.theme.resolved().colors.border.strong,
-                None,
-            ),
-            dl_graphics::FallbackMode::SolidSoftware => (
-                params.tint.with_alpha(248),
-                params
-                    .tint
-                    .scale_brightness(if dark { 0.96 } else { 0.97 })
-                    .with_alpha(252),
-                self.theme.resolved().colors.border.subtle,
-                Some(dl_design::NeutralPalette::WHITE.with_alpha(if dark { 20 } else { 120 })),
-            ),
-            dl_graphics::FallbackMode::None | dl_graphics::FallbackMode::TranslucentNoBlur => {
-                // Luminous liquid-glass gradient with crisp top specular rim highlight.
-                let top = if dark {
-                    params.tint.scale_brightness(1.48).with_alpha(base_alpha)
-                } else {
-                    params.tint.scale_brightness(1.03).with_alpha(base_alpha)
-                };
-                let bot = params
-                    .tint
-                    .scale_brightness(if dark { 0.90 } else { 0.985 })
-                    .with_alpha(base_alpha.saturating_add(if dark { 14 } else { 6 }));
-                let rim_a = (params.specular_top_highlight * 255.0).round().clamp(
-                    if dark { 28.0 } else { 140.0 },
-                    if dark { 82.0 } else { 235.0 },
-                ) as u8;
-                let border = self.theme.resolved().colors.border.subtle.with_alpha(
-                    (params.border_alpha * 255.0).round().clamp(
-                        if dark { 38.0 } else { 22.0 },
-                        if dark { 255.0 } else { 36.0 },
-                    ) as u8,
+        let s = self.scale();
+        let sf = s as f32;
+        let abs = self.to_logical_abs(rect);
+        let phys = self.to_phys(abs);
+        let phys_rad = radius * sf;
+
+        match style.fallback {
+            dl_graphics::FallbackMode::SolidHighContrast => {
+                self.draw_elevation_shadow(rect, radius, elevation);
+                self.fill_rounded_gradient_glass(
+                    rect,
+                    radius,
+                    params.tint.with_alpha(252),
+                    params.tint.with_alpha(255),
+                    Some(self.theme.resolved().colors.border.strong),
+                    None,
                 );
-                let hl = dl_design::NeutralPalette::WHITE.with_alpha(rim_a);
-                (top, bot, border, Some(hl))
             }
-        };
-        self.draw_elevation_shadow(rect, radius, elevation);
-        self.fill_rounded_gradient_glass(rect, radius, top, bot, Some(border), top_hl);
+            dl_graphics::FallbackMode::SolidSoftware => {
+                self.draw_elevation_shadow(rect, radius, elevation);
+                self.fill_rounded_gradient_glass(
+                    rect,
+                    radius,
+                    params.tint.with_alpha(248),
+                    params
+                        .tint
+                        .scale_brightness(if dark { 0.96 } else { 0.97 })
+                        .with_alpha(252),
+                    Some(self.theme.resolved().colors.border.subtle),
+                    Some(dl_design::NeutralPalette::WHITE.with_alpha(if dark { 38 } else { 140 })),
+                );
+            }
+            dl_graphics::FallbackMode::None | dl_graphics::FallbackMode::TranslucentNoBlur => {
+                self.draw_elevation_shadow(rect, radius, elevation);
+                let l = params.lighting;
+                let eff_blur = if style.fallback == dl_graphics::FallbackMode::None {
+                    params.blur_radius_px * sf
+                } else {
+                    0.0
+                };
+                self.canvas.fill_rounded_rect_crystal_glass(
+                    phys,
+                    phys_rad,
+                    params.tint,
+                    (params.tint_alpha * self.current.opacity).clamp(0.0, 1.0),
+                    eff_blur,
+                    (l.permanent_edge_alpha * self.current.opacity).clamp(0.0, 1.0),
+                    l.environmental_reflection * self.current.opacity,
+                    l.interaction_highlight * self.current.opacity,
+                    l.corner_refraction,
+                    l.luminous_shadow_alpha * self.current.opacity,
+                    l.edge_tint_intensity,
+                );
+            }
+        }
     }
 
     /// Draws a semantic `dl_design::MaterialRole` resolved against `self.theme`.
@@ -352,6 +369,21 @@ impl<'a> Painter<'a> {
         elevation: ElevationToken,
     ) {
         let style = self.theme.resolve_role(role);
+        self.draw_material_style(rect, radius, style, elevation);
+    }
+
+    /// Draws a semantic `dl_design::MaterialRole` with interaction illumination (`0..=100`).
+    pub fn draw_material_role_interactive(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        role: dl_design::MaterialRole,
+        elevation: ElevationToken,
+        interaction_pct: u8,
+    ) {
+        let style = self
+            .theme
+            .resolve_role_with_interaction(role, interaction_pct);
         self.draw_material_style(rect, radius, style, elevation);
     }
 

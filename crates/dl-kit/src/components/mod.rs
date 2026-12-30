@@ -6,6 +6,7 @@ pub mod controls;
 pub mod data;
 pub mod elements;
 pub mod glass;
+pub mod hlg;
 pub mod navigation;
 pub mod overlays;
 pub mod text;
@@ -17,6 +18,11 @@ pub use elements::{
 };
 pub use glass::{
     DockSurface, FloatingSurface, GlassCard, GlassPanel, GlassPopover, GlassSurface, ModalSurface,
+};
+pub use hlg::{
+    ControlCenter, DesktopIcon, GlassButton, GlassDialog, GlassDock, GlassDockItem,
+    GlassIconButton, GlassInput, GlassMenu, GlassMenuItem, GlassNotification, GlassSearch,
+    GlassSlider, GlassToggle, GlassToolbar, GlassTooltip, GlassWindow, SystemBar,
 };
 
 pub use containers::{

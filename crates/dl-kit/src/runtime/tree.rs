@@ -150,6 +150,14 @@ pub struct Environment {
     pub safe_area: InsetsPx,
     pub responsive: ResponsiveClass,
     pub touch_first: bool,
+    /// Independent HLG background blur percentage (`0..=100`, default `30`).
+    pub glass_blur_pct: u8,
+    /// Independent HLG optical tint opacity percentage (`0..=100`, default `20`).
+    pub glass_opacity_pct: u8,
+    /// Optional custom optical glass tint color (default: nearly colourless ice-blue).
+    pub glass_tint: Option<dl_core::ColorRgba>,
+    /// Single configurable Dock position (`Bottom`, `Left`, `Right`).
+    pub dock_position: dl_core::DockPosition,
     /// Optional subtree-scoped canonical `ComponentRecipes` override applied on
     /// top of `DesignSystem`'s density-derived recipes during theme resolution.
     pub recipe_override: Option<dl_design::ComponentRecipes>,
@@ -171,6 +179,10 @@ impl Default for Environment {
             safe_area: InsetsPx::ZERO,
             responsive: ResponsiveClass::Expanded,
             touch_first: true,
+            glass_blur_pct: dl_design::HLG_DEFAULT_BLUR_PCT,
+            glass_opacity_pct: dl_design::HLG_DEFAULT_OPACITY_PCT,
+            glass_tint: None,
+            dock_position: dl_core::DockPosition::Bottom,
             recipe_override: None,
         }
     }
@@ -197,7 +209,10 @@ impl Environment {
             },
             scale: self.scale,
             text_base_px: self.text_base_px,
-            glass_opacity_pct: 76,
+            glass_blur_pct: self.glass_blur_pct.min(100),
+            glass_opacity_pct: self.glass_opacity_pct.min(100),
+            glass_tint: self.glass_tint,
+            dock_position: self.dock_position,
             blur_enabled: self.material_policy.quality == dl_core::MaterialQuality::GlassBlur,
             hardware_accelerated: self.material_policy.quality != dl_core::MaterialQuality::Solid,
         }

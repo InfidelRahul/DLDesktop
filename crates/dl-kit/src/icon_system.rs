@@ -502,16 +502,16 @@ pub fn draw_app_icon_direct(
     let spec = id.spec();
     let (gt, gb, rim_a) = match appearance {
         Appearance::Dark => (
-            mix_rgb(spec.grad_top, (14, 17, 26), 0.56),
-            mix_rgb(spec.grad_bottom, (7, 9, 15), 0.68),
-            0.28f32,
+            mix_rgb(spec.grad_top, (24, 34, 56), 0.22),
+            mix_rgb(spec.grad_bottom, (14, 20, 36), 0.28),
+            0.56f32,
         ),
         Appearance::Light => (
-            mix_rgb(spec.grad_top, (247, 249, 254), 0.58),
-            mix_rgb(spec.grad_bottom, (220, 228, 245), 0.42),
-            0.72f32,
+            mix_rgb(spec.grad_top, (247, 250, 255), 0.28),
+            mix_rgb(spec.grad_bottom, (220, 232, 248), 0.22),
+            0.78f32,
         ),
-        Appearance::Adaptive => (spec.grad_top, spec.grad_bottom, 0.48f32),
+        Appearance::Adaptive => (spec.grad_top, spec.grad_bottom, 0.62f32),
     };
     let size = rect.width.min(rect.height).clamp(16, 512);
     let ox = rect.x + ((rect.width.saturating_sub(size)) / 2) as i32;

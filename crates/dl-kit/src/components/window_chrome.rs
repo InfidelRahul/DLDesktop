@@ -303,7 +303,8 @@ impl Component for DockItemComponent {
         env: &Environment,
     ) -> MeasureResult {
         let dock_r = env.resolved_theme().recipes.dock_item;
-        MeasureResult::new(dock_r.tile_size_px + 8, dock_r.tile_size_px + 12)
+        let side = dock_r.tile_size_px.max(dock_r.icon_size_px + 4);
+        MeasureResult::new(side, side)
     }
 
     fn paint(
@@ -314,20 +315,21 @@ impl Component for DockItemComponent {
         _: &Environment,
     ) {
         let dock_r = painter.theme().recipes().dock_item;
-        let icon_sz = dock_r.icon_size_px;
-        let lift = if state.hovered { -4 } else { 0 };
+        let max_icon = bounds.width.min(bounds.height).saturating_sub(10);
+        let icon_sz = dock_r.icon_size_px.min(max_icon).max(16);
+        let lift = if state.hovered { -3 } else { 0 };
         let icon_r = Rect::new(
             bounds.x + (bounds.width as i32 - icon_sz as i32) / 2,
-            bounds.y + 4 + lift,
+            bounds.y + (bounds.height as i32 - icon_sz as i32) / 2 - 2 + lift,
             icon_sz,
             icon_sz,
         );
         painter.draw_app_icon(icon_r, self.icon_id);
         if self.running {
-            let dot_w = (dock_r.indicator_size_px.saturating_mul(3)).max(12);
+            let dot_w = dock_r.indicator_size_px.max(4);
             let pill = Rect::new(
                 bounds.x + (bounds.width as i32 - dot_w as i32) / 2,
-                bounds.bottom() - 5,
+                (icon_r.bottom() + 2).min(bounds.bottom() - 4),
                 dot_w,
                 3,
             );

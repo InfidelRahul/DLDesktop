@@ -8,12 +8,12 @@
 //! External code therefore cannot mutate cached state out of sync with
 //! `ResolvedTheme`.
 
-use dl_core::{AccentColor, ColorRgba, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_core::{AccentColor, ColorRgba, DockPosition, MaterialPolicy, MaterialQuality, ThemeMode};
 use dl_design::{
     AppearancePreference, ComponentRecipes, DensityMode, DesignSystem, MaterialRole, ResolvedTheme,
-    ThemeResolver,
+    ThemeResolver, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
 };
-use dl_graphics::{MaterialClass, MaterialParams, MaterialStyle};
+use dl_graphics::{MaterialClass, MaterialConfig, MaterialParams, MaterialStyle};
 
 #[derive(Clone, Copy, Debug)]
 pub struct KitTheme {
@@ -44,7 +44,10 @@ impl KitTheme {
             density: resolved.density.mode,
             scale: resolved.scale,
             text_base_px: resolved.typography.body,
+            glass_blur_pct: resolved.glass_blur_pct,
             glass_opacity_pct: resolved.glass_opacity_pct,
+            glass_tint: Some(resolved.glass_tint),
+            dock_position: resolved.dock_position,
             blur_enabled: resolved.material_policy.quality == MaterialQuality::GlassBlur,
             hardware_accelerated: resolved.material_policy.quality != MaterialQuality::Solid,
         };
@@ -74,7 +77,10 @@ impl KitTheme {
             reduce_motion: policy.reduced_motion,
             density: DensityMode::TouchFirst,
             scale,
-            glass_opacity_pct: 76,
+            glass_blur_pct: HLG_DEFAULT_BLUR_PCT,
+            glass_opacity_pct: HLG_DEFAULT_OPACITY_PCT,
+            glass_tint: None,
+            dock_position: DockPosition::Bottom,
             blur_enabled: policy.quality == MaterialQuality::GlassBlur,
             hardware_accelerated: policy.quality != MaterialQuality::Solid,
             ..DesignSystem::default()
@@ -109,6 +115,21 @@ impl KitTheme {
     #[inline]
     pub const fn glass_opacity_pct(&self) -> u8 {
         self.resolved.glass_opacity_pct
+    }
+
+    #[inline]
+    pub const fn glass_blur_pct(&self) -> u8 {
+        self.resolved.glass_blur_pct
+    }
+
+    #[inline]
+    pub const fn glass_tint(&self) -> ColorRgba {
+        self.resolved.glass_tint
+    }
+
+    #[inline]
+    pub const fn dock_position(&self) -> DockPosition {
+        self.resolved.dock_position
     }
 
     #[inline]
@@ -154,13 +175,36 @@ impl KitTheme {
 
     // --- Controlled resolver transitions (never mutate derived fields directly) ---
 
-    /// Re-resolves the entire immutable snapshot with a clamped glass opacity.
+    /// Re-resolves the entire immutable snapshot with an independent clamped glass opacity (`0..=100`).
     pub fn with_glass_opacity(self, opacity_pct: u8) -> Self {
         let mut sys = self.system;
-        sys.glass_opacity_pct = opacity_pct.clamp(10, 100);
+        sys.glass_opacity_pct = opacity_pct.min(100);
         let mut resolved = ThemeResolver::resolve(sys);
         resolved.material_policy = self.resolved.material_policy;
         Self::from_system_and_resolved(sys, resolved)
+    }
+
+    /// Re-resolves the entire immutable snapshot with an independent clamped background blur (`0..=100`).
+    pub fn with_glass_blur(self, blur_pct: u8) -> Self {
+        let mut sys = self.system;
+        sys.glass_blur_pct = blur_pct.min(100);
+        let mut resolved = ThemeResolver::resolve(sys);
+        resolved.material_policy = self.resolved.material_policy;
+        Self::from_system_and_resolved(sys, resolved)
+    }
+
+    /// Re-resolves with an optional custom optical glass tint color.
+    pub fn with_glass_tint(self, tint: Option<ColorRgba>) -> Self {
+        let mut sys = self.system;
+        sys.glass_tint = tint;
+        Self::from_system(sys)
+    }
+
+    /// Re-resolves with a new Dock position (`Bottom`, `Left`, `Right`).
+    pub fn with_dock_position(self, pos: DockPosition) -> Self {
+        let mut sys = self.system;
+        sys.dock_position = pos;
+        Self::from_system(sys)
     }
 
     /// Re-resolves with a new appearance preference (`Light`, `Dark`, or `System`).
@@ -231,21 +275,37 @@ impl KitTheme {
 
     /// Resolves full `MaterialStyle` including centralized `FallbackMode`.
     pub fn resolve_style(&self, class: MaterialClass) -> MaterialStyle {
-        MaterialStyle::resolve(
-            class,
-            self.resolved.mode,
-            self.resolved.glass_opacity_pct,
-            self.resolved.material_policy,
-        )
+        self.resolve_style_with_interaction(class, 0)
+    }
+
+    /// Resolves full `MaterialStyle` with optional interaction highlight boost (`0..=100`).
+    pub fn resolve_style_with_interaction(
+        &self,
+        class: MaterialClass,
+        interaction_pct: u8,
+    ) -> MaterialStyle {
+        let mut cfg = MaterialConfig::new(class, self.resolved.glass_opacity_pct)
+            .with_blur_pct(self.resolved.glass_blur_pct)
+            .with_interaction_pct(interaction_pct);
+        if self.system.glass_tint.is_some() {
+            cfg = cfg.with_tint(self.resolved.glass_tint);
+        }
+        MaterialStyle::resolve_config(cfg, self.resolved.mode, self.resolved.material_policy)
     }
 
     /// Resolves a semantic `dl_design::MaterialRole` against this theme.
     pub fn resolve_role(&self, role: MaterialRole) -> MaterialStyle {
-        role.resolve_style(
-            self.resolved.mode,
-            self.resolved.glass_opacity_pct,
-            self.resolved.material_policy,
-        )
+        self.resolved.material(role)
+    }
+
+    /// Resolves a semantic `dl_design::MaterialRole` with interaction illumination.
+    pub fn resolve_role_with_interaction(
+        &self,
+        role: MaterialRole,
+        interaction_pct: u8,
+    ) -> MaterialStyle {
+        self.resolved
+            .material_with_interaction(role, interaction_pct)
     }
 }
 
@@ -264,9 +324,11 @@ mod tests {
         assert_eq!(adjusted.resolved().glass_opacity_pct, 42);
         assert!(adjusted.is_consistent());
         assert_eq!(adjusted.recipes().button, base.recipes.button);
-        // Clamping holds for out-of-range inputs.
-        assert_eq!(theme.with_glass_opacity(0).glass_opacity_pct(), 10);
+        // Independent 0..=100 clamping holds for out-of-range inputs.
+        assert_eq!(theme.with_glass_opacity(0).glass_opacity_pct(), 0);
         assert_eq!(theme.with_glass_opacity(255).glass_opacity_pct(), 100);
+        assert_eq!(theme.with_glass_blur(0).glass_blur_pct(), 0);
+        assert_eq!(theme.with_glass_blur(255).glass_blur_pct(), 100);
     }
 
     #[test]
