@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Document tabs, editor state, command identifiers, search/replace, recovery,
-//! drag-and-drop URI parsing, and shared coordinate/hit-testing geometry.
+//! read-only guards, viewport/scroll state persistence, drag-and-drop URI
+//! parsing, and shared coordinate/hit-testing geometry.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,10 @@ use std::time::SystemTime;
 use dl_kit::sdk::editor::*;
 use dl_kit::sdk::prelude::*;
 
+use crate::doc_state::{
+    canonical_identity, content_fingerprint, default_doc_state_path, DocumentStateStore,
+    SavedDocumentState,
+};
 use crate::prefs::{
     default_prefs_path, default_recent_path, default_recovery_dir, load_prefs, save_prefs,
     EditorPrefs, PreviewMode,
@@ -40,6 +45,7 @@ pub const CMD_FIND_REPLACE: &str = "edit.find_replace";
 pub const CMD_FIND_NEXT: &str = "edit.find_next";
 pub const CMD_FIND_PREV: &str = "edit.find_prev";
 pub const CMD_FIND_CASE: &str = "edit.find_case";
+pub const CMD_FIND_WHOLE_WORD: &str = "edit.find_whole_word";
 pub const CMD_FIND_CLOSE: &str = "edit.find_close";
 pub const CMD_REPLACE_ONE: &str = "edit.replace_one";
 pub const CMD_REPLACE_ALL: &str = "edit.replace_all";
@@ -55,6 +61,7 @@ pub const CMD_ZOOM_RESET: &str = "view.zoom_reset";
 pub const CMD_TOGGLE_LE: &str = "format.toggle_line_ending";
 pub const CMD_CYCLE_ENCODING: &str = "format.cycle_encoding";
 pub const CMD_CYCLE_LANGUAGE: &str = "format.cycle_language";
+pub const CMD_TOGGLE_READONLY: &str = "format.toggle_readonly";
 
 pub const CMD_CONFLICT_RELOAD: &str = "conflict.reload";
 pub const CMD_CONFLICT_OVERWRITE: &str = "conflict.overwrite";
@@ -101,8 +108,7 @@ pub enum TouchHandle {
 }
 
 /// Visual layout line mapped back to exact UTF-8 byte offsets in the buffer,
-/// carrying syntax spans computed against the **full logical line** so wrapped
-/// comments, strings, and keywords keep accurate highlighting across breaks.
+/// carrying syntax spans computed against the **full logical line**.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisualLine {
     pub logical_line: usize,
@@ -122,6 +128,10 @@ pub struct EditorTab {
     pub cursor_byte: usize,
     pub anchor_byte: Option<usize>,
     pub scroll_line: usize,
+    pub scroll_x: i32,
+    pub preview_scroll_y: i32,
+    pub preview_mode: PreviewMode,
+    pub read_only: bool,
     pub disk_mtime: Option<SystemTime>,
     pub external_conflict: bool,
     pub ime_preedit: Option<(String, usize, usize)>,
@@ -141,30 +151,102 @@ impl EditorTab {
             cursor_byte: 0,
             anchor_byte: None,
             scroll_line: 0,
+            scroll_x: 0,
+            preview_scroll_y: 0,
+            preview_mode: prefs.default_preview_mode,
+            read_only: false,
             disk_mtime: None,
             external_conflict: false,
             ime_preedit: None,
         }
     }
 
+    pub fn from_bytes_labeled(
+        id: u64,
+        title: String,
+        bytes: &[u8],
+        encoding_override: Option<TextEncoding>,
+        read_only: bool,
+        prefs: &EditorPrefs,
+    ) -> Self {
+        let mut buffer = PieceTableBuffer::from_bytes(bytes);
+        if let Some(enc) = encoding_override {
+            buffer.encoding = enc;
+        }
+        let language = SyntaxLanguage::from_filename(&title);
+        Self {
+            id,
+            path: None,
+            title,
+            buffer,
+            language,
+            cursor_byte: 0,
+            anchor_byte: None,
+            scroll_line: 0,
+            scroll_x: 0,
+            preview_scroll_y: 0,
+            preview_mode: prefs.default_preview_mode,
+            read_only,
+            disk_mtime: None,
+            external_conflict: false,
+            ime_preedit: None,
+        }
+    }
+
+    #[cfg(test)]
     pub fn from_file(id: u64, path: PathBuf) -> Result<Self, String> {
-        let bytes = fs::read(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
-        let mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+        Self::from_file_opts(id, path, None, false, &EditorPrefs::default())
+    }
+
+    pub fn from_file_opts(
+        id: u64,
+        path: PathBuf,
+        encoding_override: Option<TextEncoding>,
+        read_only: bool,
+        prefs: &EditorPrefs,
+    ) -> Result<Self, String> {
+        let (bytes, mtime) = if path.exists() {
+            let meta = fs::metadata(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
+            if meta.is_dir() {
+                return Err(format!("cannot open directory: {}", path.display()));
+            }
+            let b = fs::read(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
+            (b, meta.modified().ok())
+        } else {
+            // Allow opening a new file path whose parent directory exists.
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                if !parent.is_dir() {
+                    return Err(format!(
+                        "parent directory does not exist: {}",
+                        parent.display()
+                    ));
+                }
+            }
+            (Vec::new(), None)
+        };
         let title = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("Document")
             .to_owned();
         let language = SyntaxLanguage::from_filename(&title);
+        let mut buffer = PieceTableBuffer::from_bytes(&bytes);
+        if let Some(enc) = encoding_override {
+            buffer.encoding = enc;
+        }
         Ok(Self {
             id,
             path: Some(path),
             title,
-            buffer: PieceTableBuffer::from_bytes(&bytes),
+            buffer,
             language,
             cursor_byte: 0,
             anchor_byte: None,
             scroll_line: 0,
+            scroll_x: 0,
+            preview_scroll_y: 0,
+            preview_mode: prefs.default_preview_mode,
+            read_only,
             disk_mtime: mtime,
             external_conflict: false,
             ime_preedit: None,
@@ -172,11 +254,9 @@ impl EditorTab {
     }
 
     pub fn tab_label(&self) -> String {
-        if self.buffer.is_dirty() {
-            format!("• {}", self.title)
-        } else {
-            self.title.clone()
-        }
+        let ro = if self.read_only { "[RO] " } else { "" };
+        let dirty = if self.buffer.is_dirty() { "• " } else { "" };
+        format!("{ro}{dirty}{}", self.title)
     }
 
     pub fn save_to(&mut self, path: &Path) -> Result<(), String> {
@@ -197,16 +277,18 @@ impl EditorTab {
         let Some(ref p) = self.path.clone() else {
             return Err("Document has not been saved to disk".into());
         };
+        let (prev_line, prev_col) = self.buffer.byte_to_line_col(self.cursor_byte);
+        let prev_scroll = self.scroll_line;
         let bytes = fs::read(p).map_err(|e| format!("reload {}: {e}", p.display()))?;
         let mtime = fs::metadata(p).ok().and_then(|m| m.modified().ok());
         self.buffer = PieceTableBuffer::from_bytes(&bytes);
         self.disk_mtime = mtime;
         self.external_conflict = false;
-        self.cursor_byte = self.cursor_byte.min(self.buffer.byte_len());
+        let max_ln = self.buffer.line_count().saturating_sub(1);
+        let target_ln = prev_line.min(max_ln);
+        self.cursor_byte = self.buffer.line_col_to_byte(target_ln, prev_col);
         self.anchor_byte = None;
-        self.scroll_line = self
-            .scroll_line
-            .min(self.buffer.line_count().saturating_sub(1));
+        self.scroll_line = prev_scroll.min(max_ln);
         Ok(())
     }
 
@@ -227,6 +309,77 @@ impl EditorTab {
         false
     }
 
+    /// Positions the cursor at **1-indexed** `(line, column)` clamped cleanly to document bounds.
+    pub fn goto_line_col(&mut self, line_1based: usize, col_1based: usize) {
+        let max_ln = self.buffer.line_count().saturating_sub(1);
+        let target_ln = line_1based.saturating_sub(1).min(max_ln);
+        let line_txt = self.buffer.line_text(target_ln);
+        let want_chars = col_1based.saturating_sub(1);
+        let mut byte_col = 0usize;
+        for (i, ch) in line_txt.chars().enumerate() {
+            if i >= want_chars {
+                break;
+            }
+            byte_col += ch.len_utf8();
+        }
+        self.cursor_byte = self.buffer.line_col_to_byte(target_ln, byte_col);
+        self.anchor_byte = None;
+        self.scroll_line = target_ln.saturating_sub(3);
+    }
+
+    pub fn capture_saved_state(&mut self, split_ratio: f32) -> Option<SavedDocumentState> {
+        let path = self.path.as_ref()?;
+        let (canon, dev, ino) = canonical_identity(path)?;
+        let (cursor_line, cursor_col) = self.buffer.byte_to_line_col(self.cursor_byte);
+        let raw = self.buffer.to_string_raw();
+        Some(SavedDocumentState {
+            path: canon,
+            dev,
+            ino,
+            vertical_scroll: self.scroll_line,
+            horizontal_scroll: self.scroll_x.max(0),
+            preview_scroll_y: self.preview_scroll_y.max(0),
+            cursor_byte: self.cursor_byte,
+            cursor_line,
+            cursor_col,
+            selection_anchor: self.anchor_byte,
+            active_pane: self.preview_mode,
+            split_ratio: split_ratio.clamp(0.25, 0.75),
+            read_only: self.read_only,
+            content_hash: content_fingerprint(raw.as_bytes()),
+            updated_epoch_s: 0,
+        })
+    }
+
+    /// Restores navigation state safely, clamping to valid line/byte boundaries
+    /// if the file shortened or changed substantially since last visit.
+    pub fn apply_saved_state(&mut self, saved: &SavedDocumentState) {
+        let raw = self.buffer.to_string_raw();
+        let len = raw.len();
+        let max_ln = self.buffer.line_count().saturating_sub(1);
+        let hash_matches = content_fingerprint(raw.as_bytes()) == saved.content_hash;
+
+        if hash_matches {
+            self.cursor_byte = clamp_to_char_boundary(&raw, saved.cursor_byte.min(len));
+            self.anchor_byte = saved
+                .selection_anchor
+                .map(|a| clamp_to_char_boundary(&raw, a.min(len)));
+            self.scroll_line = saved.vertical_scroll.min(max_ln);
+            self.scroll_x = saved.horizontal_scroll.max(0);
+            self.preview_scroll_y = saved.preview_scroll_y.max(0);
+        } else {
+            // Document changed externally: fall back to clamped (line, col) and scroll.
+            let target_ln = saved.cursor_line.min(max_ln);
+            let target_byte = self.buffer.line_col_to_byte(target_ln, saved.cursor_col);
+            self.cursor_byte = clamp_to_char_boundary(&raw, target_byte.min(len));
+            self.anchor_byte = None;
+            self.scroll_line = saved.vertical_scroll.min(max_ln);
+            self.scroll_x = 0;
+            self.preview_scroll_y = saved.preview_scroll_y.max(0);
+        }
+        self.preview_mode = saved.active_pane;
+    }
+
     pub fn selection_range(&self) -> Option<(usize, usize)> {
         let a = self.anchor_byte?;
         if a == self.cursor_byte {
@@ -243,6 +396,9 @@ impl EditorTab {
     }
 
     pub fn insert_text(&mut self, text: &str) {
+        if self.read_only {
+            return;
+        }
         if let Some((s, e)) = self.selection_range() {
             self.buffer.delete(s, e);
             self.cursor_byte = s;
@@ -256,11 +412,17 @@ impl EditorTab {
     }
 
     pub fn insert_indent(&mut self, prefs: &EditorPrefs) {
+        if self.read_only {
+            return;
+        }
         let ind = prefs.indent_text();
         self.insert_text(&ind);
     }
 
     pub fn delete_surrounding(&mut self, before_chars: usize, after_chars: usize) {
+        if self.read_only {
+            return;
+        }
         let raw = self.buffer.to_string_raw();
         let mut s = self.cursor_byte.min(raw.len());
         for _ in 0..before_chars {
@@ -278,6 +440,9 @@ impl EditorTab {
     }
 
     pub fn backspace(&mut self) {
+        if self.read_only {
+            return;
+        }
         if let Some((s, e)) = self.selection_range() {
             self.buffer.delete(s, e);
             self.cursor_byte = s;
@@ -294,6 +459,9 @@ impl EditorTab {
     }
 
     pub fn delete_forward(&mut self) {
+        if self.read_only {
+            return;
+        }
         if let Some((s, e)) = self.selection_range() {
             self.buffer.delete(s, e);
             self.cursor_byte = s;
@@ -335,6 +503,7 @@ impl EditorTab {
         self.apply_selection_extend(extend);
         let (ln, _) = self.buffer.byte_to_line_col(self.cursor_byte);
         self.cursor_byte = self.buffer.line_col_to_byte(ln, 0);
+        self.scroll_x = 0;
     }
 
     pub fn move_line_end(&mut self, extend: bool) {
@@ -349,6 +518,7 @@ impl EditorTab {
         self.apply_selection_extend(extend);
         self.cursor_byte = 0;
         self.scroll_line = 0;
+        self.scroll_x = 0;
     }
 
     pub fn move_doc_end(&mut self, extend: bool) {
@@ -442,18 +612,19 @@ impl EditorTab {
     }
 
     /// Maps screen pointer/touch coordinates to exact UTF-8 byte offsets using
-    /// `FontAtlas` glyph advances (honoring wrapping and grapheme boundaries).
+    /// `FontAtlas` glyph advances (honoring wrapping, horizontal scroll, and graphemes).
     pub fn point_to_byte(&mut self, pos: Point, editor_rect: Rect, prefs: &EditorPrefs) -> usize {
         let gutter_w = gutter_width_px(prefs.show_line_numbers);
         let line_h = line_height_px(prefs.font_px, prefs.line_spacing);
         let rel_row = ((pos.y - (editor_rect.y + 8)).max(0) / line_h) as usize;
         let max_cols = max_wrap_cols(editor_rect.width, gutter_w, prefs.font_px, prefs.word_wrap);
+        let scroll_x = if prefs.word_wrap { 0 } else { self.scroll_x };
         let vis_lines = self.visible_visual_lines(rel_row + 1, prefs.word_wrap, max_cols);
         let Some(vl) = vis_lines.get(rel_row).or_else(|| vis_lines.last()) else {
             return self.buffer.byte_len();
         };
         let atlas = FontAtlas::for_face(prefs.font_family.font_face());
-        let text_x0 = editor_rect.x + gutter_w + 12;
+        let text_x0 = editor_rect.x + gutter_w + 12 - scroll_x;
         let target_x = (pos.x - text_x0).max(0) as f32;
         let mut best_rel = 0usize;
         let mut cur_rel = 0usize;
@@ -470,6 +641,14 @@ impl EditorTab {
         }
         vl.start_byte + best_rel.min(vl.text.len())
     }
+}
+
+fn clamp_to_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
 }
 
 pub fn gutter_width_px(show_line_numbers: bool) -> i32 {
@@ -496,7 +675,7 @@ pub fn max_wrap_cols(width: u32, gutter_w: i32, font_px: f32, wrap: bool) -> usi
 }
 
 /// Wraps a logical line returning `(rel_start, rel_end)` byte offsets matching
-/// `dl_kit::sdk::editor::wrap_line` boundaries without losing leading/trailing offsets.
+/// word boundaries and hard-breaking overly long tokens.
 pub fn wrap_line_offsets(line: &str, max_cols: usize) -> Vec<(usize, usize)> {
     if max_cols == 0 || line.chars().count() <= max_cols {
         return vec![(0, line.len())];
@@ -542,8 +721,6 @@ pub fn wrap_line_offsets(line: &str, max_cols: usize) -> Vec<(usize, usize)> {
 }
 
 /// Computes `(editor_rect, preview_rect, divider_rect, is_vertical_split)`.
-/// On narrow/portrait widths (`bounds.width < 600`), Split mode automatically
-/// stacks vertically so both panes receive full readable width.
 pub fn editor_pane_rects(
     bounds: Rect,
     preview_mode: PreviewMode,
@@ -661,6 +838,7 @@ pub struct EditorSharedState {
     pub find_query: String,
     pub replace_query: String,
     pub find_case_sensitive: bool,
+    pub find_whole_word: bool,
     pub find_match_label: String,
     pub show_find: bool,
     pub show_replace: bool,
@@ -668,6 +846,10 @@ pub struct EditorSharedState {
     pub show_recent: bool,
     pub recent: RecentDocuments,
     pub recent_path: PathBuf,
+    pub doc_state: DocumentStateStore,
+    pub doc_state_path: PathBuf,
+    pub doc_state_dirty: bool,
+    pub doc_state_dirty_ms: f32,
     pub status: String,
     pub recovery_dir: PathBuf,
     pub confirm_action: Option<ConfirmAction>,
@@ -676,6 +858,9 @@ pub struct EditorSharedState {
     pub dragging_scrollbar: bool,
     pub dragging_split: bool,
     pub dragging_handle: Option<TouchHandle>,
+    pub touch_start_pos: Option<Point>,
+    pub touch_last_y: i32,
+    pub touch_scrolled: bool,
     pub split_ratio: f32,
     pub tab_scroll: usize,
     pub last_editor_rect: Rect,
@@ -690,6 +875,8 @@ impl Default for EditorSharedState {
         let prefs = load_prefs(&prefs_path);
         let recent_path = default_recent_path();
         let recent = RecentDocuments::load_from_file(&recent_path, 12);
+        let doc_state_path = default_doc_state_path();
+        let doc_state = DocumentStateStore::load(&doc_state_path);
         let recovery_dir = default_recovery_dir();
         let preview_mode = prefs.default_preview_mode;
         Self {
@@ -702,6 +889,7 @@ impl Default for EditorSharedState {
             find_query: String::new(),
             replace_query: String::new(),
             find_case_sensitive: false,
+            find_whole_word: false,
             find_match_label: String::new(),
             show_find: false,
             show_replace: false,
@@ -709,6 +897,10 @@ impl Default for EditorSharedState {
             show_recent: false,
             recent,
             recent_path,
+            doc_state,
+            doc_state_path,
+            doc_state_dirty: false,
+            doc_state_dirty_ms: 0.0,
             status: "Ready".into(),
             recovery_dir,
             confirm_action: None,
@@ -717,6 +909,9 @@ impl Default for EditorSharedState {
             dragging_scrollbar: false,
             dragging_split: false,
             dragging_handle: None,
+            touch_start_pos: None,
+            touch_last_y: 0,
+            touch_scrolled: false,
             split_ratio: 0.5,
             tab_scroll: 0,
             last_editor_rect: Rect::new(0, 0, 800, 480),
@@ -737,29 +932,162 @@ impl EditorSharedState {
         &mut self.tabs[idx]
     }
 
+    pub fn mark_doc_state_dirty(&mut self) {
+        self.doc_state_dirty = true;
+    }
+
+    /// Captures the active tab's navigation state into memory (cheap, zero disk I/O).
+    pub fn snapshot_tab_state(&mut self, idx: usize) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let ratio = self.split_ratio;
+        if let Some(saved) = self.tabs[idx].capture_saved_state(ratio) {
+            self.doc_state.upsert(saved);
+            self.doc_state_dirty = true;
+        }
+    }
+
+    pub fn snapshot_all_tabs(&mut self) {
+        for i in 0..self.tabs.len() {
+            self.snapshot_tab_state(i);
+        }
+    }
+
+    pub fn flush_doc_state(&mut self) {
+        self.snapshot_all_tabs();
+        if self.doc_state_dirty {
+            let _ = self.doc_state.save(&self.doc_state_path);
+            self.doc_state_dirty = false;
+            self.doc_state_dirty_ms = 0.0;
+        }
+    }
+
+    pub fn switch_to_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let prev = self.active.min(self.tabs.len() - 1);
+        if prev != idx {
+            self.snapshot_tab_state(prev);
+            self.active = idx;
+            self.preview_mode = self.tabs[idx].preview_mode;
+            self.update_find_stats();
+        }
+    }
+
     pub fn new_tab(&mut self) {
+        let prev = self.active.min(self.tabs.len() - 1);
+        self.snapshot_tab_state(prev);
         let id = self.next_id;
         self.next_id += 1;
         let tab = EditorTab::untitled(id, &self.prefs);
+        self.preview_mode = tab.preview_mode;
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.status = "Created new document".into();
     }
 
-    pub fn open_path(&mut self, path: PathBuf) -> Result<(), String> {
-        if let Some(existing) = self
-            .tabs
-            .iter()
-            .position(|t| t.path.as_ref() == Some(&path))
-        {
-            self.active = existing;
-            self.status = format!("Switched to {}", self.tabs[existing].title);
-            return Ok(());
-        }
-        let tab = EditorTab::from_file(self.next_id, path.clone())?;
+    pub fn open_stdin(
+        &mut self,
+        bytes: &[u8],
+        encoding: Option<TextEncoding>,
+        read_only: bool,
+    ) -> u64 {
+        let prev = self.active.min(self.tabs.len() - 1);
+        self.snapshot_tab_state(prev);
+        let id = self.next_id;
         self.next_id += 1;
-        self.recent.push(path);
-        let _ = self.persist_recent();
+        let tab = EditorTab::from_bytes_labeled(
+            id,
+            format!("stdin-{id}.txt"),
+            bytes,
+            encoding,
+            read_only,
+            &self.prefs,
+        );
+        self.preview_mode = tab.preview_mode;
+        let replace_empty = self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && self.tabs[0].buffer.is_empty()
+            && !self.tabs[0].buffer.is_dirty();
+        if replace_empty {
+            self.tabs[0] = tab;
+            self.active = 0;
+        } else {
+            self.tabs.push(tab);
+            self.active = self.tabs.len() - 1;
+        }
+        self.status = format!("Loaded {} bytes from stdin", bytes.len());
+        id
+    }
+
+    #[cfg(test)]
+    pub fn open_path(&mut self, path: PathBuf) -> Result<(), String> {
+        self.open_path_opts(path, None, false, None, None)
+            .map(|_| ())
+    }
+
+    pub fn open_path_opts(
+        &mut self,
+        path: PathBuf,
+        encoding: Option<TextEncoding>,
+        read_only: bool,
+        line: Option<usize>,
+        column: Option<usize>,
+    ) -> Result<u64, String> {
+        let norm = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if let Some(existing) = self.tabs.iter().position(|t| {
+            t.path
+                .as_ref()
+                .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+                == Some(norm.clone())
+        }) {
+            self.switch_to_tab(existing);
+            if read_only {
+                self.tabs[existing].read_only = true;
+            }
+            if let Some(enc) = encoding {
+                self.tabs[existing].buffer.encoding = enc;
+            }
+            if let Some(l) = line {
+                self.tabs[existing].goto_line_col(l, column.unwrap_or(1));
+                self.mark_doc_state_dirty();
+            }
+            let id = self.tabs[existing].id;
+            self.status = format!("Switched to {}", self.tabs[existing].title);
+            return Ok(id);
+        }
+
+        let prev = self.active.min(self.tabs.len() - 1);
+        self.snapshot_tab_state(prev);
+
+        let mut tab = EditorTab::from_file_opts(
+            self.next_id,
+            path.clone(),
+            encoding,
+            read_only,
+            &self.prefs,
+        )?;
+        let id = tab.id;
+        self.next_id += 1;
+
+        if let Some(saved) = self.doc_state.lookup(&path).cloned() {
+            tab.apply_saved_state(&saved);
+            self.split_ratio = saved.split_ratio;
+            if read_only {
+                tab.read_only = true;
+            }
+        }
+        if let Some(l) = line {
+            tab.goto_line_col(l, column.unwrap_or(1));
+        }
+
+        if !crate::doc_state::is_ephemeral_path(&path) {
+            self.recent.push(norm);
+            let _ = self.persist_recent();
+        }
+        self.preview_mode = tab.preview_mode;
         let replace_empty = self.tabs.len() == 1
             && self.tabs[0].path.is_none()
             && self.tabs[0].buffer.is_empty()
@@ -772,15 +1100,15 @@ impl EditorSharedState {
             self.active = self.tabs.len() - 1;
         }
         self.status = format!("Opened {}", self.current().title);
-        Ok(())
+        Ok(id)
     }
 
     pub fn open_dropped_payload(&mut self, payload: &str) -> usize {
         let paths = parse_dropped_paths(payload);
         let mut opened = 0usize;
         for p in paths {
-            match self.open_path(p) {
-                Ok(()) => opened += 1,
+            match self.open_path_opts(p, None, false, None, None) {
+                Ok(_) => opened += 1,
                 Err(e) => self.status = e,
             }
         }
@@ -791,12 +1119,19 @@ impl EditorSharedState {
         let Some(path) = self.tabs.get(idx).and_then(|t| t.path.clone()) else {
             return Ok(false);
         };
+        if self.tabs[idx].read_only {
+            return Err("Document is read-only; use Save As".into());
+        }
         let id = self.tabs[idx].id;
         self.tabs[idx].save_to(&path)?;
         let key = format!("tab_{id}");
         clear_recovery_snapshot(&self.recovery_dir, &key);
-        self.recent.push(path);
-        let _ = self.persist_recent();
+        if !crate::doc_state::is_ephemeral_path(&path) {
+            self.recent.push(path);
+            let _ = self.persist_recent();
+        }
+        self.snapshot_tab_state(idx);
+        self.flush_doc_state();
         Ok(true)
     }
 
@@ -804,7 +1139,7 @@ impl EditorSharedState {
         let mut saved = 0usize;
         let mut untitled_dirty = 0usize;
         for i in 0..self.tabs.len() {
-            if !self.tabs[i].buffer.is_dirty() {
+            if !self.tabs[i].buffer.is_dirty() || self.tabs[i].read_only {
                 continue;
             }
             if self.tabs[i].path.is_none() {
@@ -832,6 +1167,7 @@ impl EditorSharedState {
         if idx >= self.tabs.len() {
             return;
         }
+        self.snapshot_tab_state(idx);
         let key = format!("tab_{}", self.tabs[idx].id);
         clear_recovery_snapshot(&self.recovery_dir, &key);
         if self.tabs.len() > 1 {
@@ -844,6 +1180,8 @@ impl EditorSharedState {
             self.tabs[0] = EditorTab::untitled(id, &self.prefs);
             self.active = 0;
         }
+        self.preview_mode = self.tabs[self.active].preview_mode;
+        self.flush_doc_state();
     }
 
     pub fn request_close_tab(&mut self, idx: usize) {
@@ -874,6 +1212,7 @@ impl EditorSharedState {
         if keep_idx >= self.tabs.len() {
             return;
         }
+        self.snapshot_all_tabs();
         let keep = self.tabs.remove(keep_idx);
         for t in self.tabs.drain(..) {
             clear_recovery_snapshot(&self.recovery_dir, &format!("tab_{}", t.id));
@@ -881,6 +1220,8 @@ impl EditorSharedState {
         self.tabs.push(keep);
         self.active = 0;
         self.tab_scroll = 0;
+        self.preview_mode = self.tabs[0].preview_mode;
+        self.flush_doc_state();
     }
 
     pub fn request_close_all(&mut self) {
@@ -892,6 +1233,7 @@ impl EditorSharedState {
     }
 
     pub fn force_close_all(&mut self) {
+        self.snapshot_all_tabs();
         for t in self.tabs.drain(..) {
             clear_recovery_snapshot(&self.recovery_dir, &format!("tab_{}", t.id));
         }
@@ -900,6 +1242,8 @@ impl EditorSharedState {
         self.tabs.push(EditorTab::untitled(id, &self.prefs));
         self.active = 0;
         self.tab_scroll = 0;
+        self.preview_mode = self.tabs[0].preview_mode;
+        self.flush_doc_state();
     }
 
     pub fn update_find_stats(&mut self) {
@@ -907,10 +1251,11 @@ impl EditorSharedState {
             self.find_match_label.clear();
             return;
         }
-        let hits = self
-            .current()
-            .buffer
-            .find_all(&self.find_query, self.find_case_sensitive);
+        let hits = self.current().buffer.find_all_opts(
+            &self.find_query,
+            self.find_case_sensitive,
+            self.find_whole_word,
+        );
         if hits.is_empty() {
             self.find_match_label = "0/0".into();
         } else {
@@ -926,6 +1271,7 @@ impl EditorSharedState {
     pub fn find_next(&mut self) -> bool {
         let q = self.find_query.clone();
         let cs = self.find_case_sensitive;
+        let ww = self.find_whole_word;
         if q.is_empty() {
             self.status = "Enter search text".into();
             self.find_match_label.clear();
@@ -936,7 +1282,7 @@ impl EditorSharedState {
             .selection_range()
             .map(|(_, e)| e)
             .unwrap_or(self.current().cursor_byte);
-        let found = self.current().buffer.find_next(&q, from, cs);
+        let found = self.current().buffer.find_next_opts(&q, from, cs, ww);
         if let Some(((s, e), idx, total)) = found {
             let tab = self.current_mut();
             tab.anchor_byte = Some(s);
@@ -945,6 +1291,7 @@ impl EditorSharedState {
             tab.scroll_line = ln.saturating_sub(2);
             self.find_match_label = format!("{idx}/{total}");
             self.status = format!("Match {idx}/{total}");
+            self.mark_doc_state_dirty();
             true
         } else {
             self.find_match_label = "0/0".into();
@@ -956,6 +1303,7 @@ impl EditorSharedState {
     pub fn find_prev(&mut self) -> bool {
         let q = self.find_query.clone();
         let cs = self.find_case_sensitive;
+        let ww = self.find_whole_word;
         if q.is_empty() {
             self.status = "Enter search text".into();
             self.find_match_label.clear();
@@ -966,7 +1314,7 @@ impl EditorSharedState {
             .selection_range()
             .map(|(s, _)| s)
             .unwrap_or(self.current().cursor_byte);
-        let found = self.current().buffer.find_prev(&q, from, cs);
+        let found = self.current().buffer.find_prev_opts(&q, from, cs, ww);
         if let Some(((s, e), idx, total)) = found {
             let tab = self.current_mut();
             tab.anchor_byte = Some(s);
@@ -975,6 +1323,7 @@ impl EditorSharedState {
             tab.scroll_line = ln.saturating_sub(2);
             self.find_match_label = format!("{idx}/{total}");
             self.status = format!("Match {idx}/{total}");
+            self.mark_doc_state_dirty();
             true
         } else {
             self.find_match_label = "0/0".into();
@@ -984,6 +1333,10 @@ impl EditorSharedState {
     }
 
     pub fn replace_current(&mut self) -> bool {
+        if self.current().read_only {
+            self.status = "Read-only document".into();
+            return false;
+        }
         let q = self.find_query.clone();
         let r = self.replace_query.clone();
         let cs = self.find_case_sensitive;
@@ -1001,10 +1354,14 @@ impl EditorSharedState {
             return false;
         }
         if let Some((s, e)) = self.current().selection_range() {
+            let keep_scroll = self.current().scroll_line;
             let new_end = self.current_mut().buffer.replace_range(s, e, &r);
             let tab = self.current_mut();
             tab.cursor_byte = new_end;
             tab.anchor_byte = None;
+            let max_ln = tab.buffer.line_count().saturating_sub(1);
+            tab.scroll_line = keep_scroll.min(max_ln);
+            self.mark_doc_state_dirty();
             let _ = self.find_next();
             self.status = "Replaced match".into();
             return true;
@@ -1013,15 +1370,22 @@ impl EditorSharedState {
     }
 
     pub fn replace_all(&mut self) -> usize {
+        if self.current().read_only {
+            self.status = "Read-only document".into();
+            return 0;
+        }
         let q = self.find_query.clone();
         let r = self.replace_query.clone();
         let cs = self.find_case_sensitive;
-        let n = self.current_mut().buffer.replace_all(&q, &r, cs);
-        self.current_mut().cursor_byte = self
-            .current()
-            .cursor_byte
-            .min(self.current().buffer.byte_len());
-        self.current_mut().anchor_byte = None;
+        let ww = self.find_whole_word;
+        let keep_scroll = self.current().scroll_line;
+        let n = self.current_mut().buffer.replace_all_opts(&q, &r, cs, ww);
+        let tab = self.current_mut();
+        let max_ln = tab.buffer.line_count().saturating_sub(1);
+        tab.cursor_byte = tab.cursor_byte.min(tab.buffer.byte_len());
+        tab.anchor_byte = None;
+        tab.scroll_line = keep_scroll.min(max_ln);
+        self.mark_doc_state_dirty();
         self.update_find_stats();
         self.status = format!("Replaced {n} match(es)");
         n
@@ -1033,7 +1397,7 @@ impl EditorSharedState {
         }
         let mut count = 0usize;
         for tab in &self.tabs {
-            if tab.buffer.is_dirty() {
+            if tab.buffer.is_dirty() && !tab.read_only {
                 if let Ok(bytes) = tab.buffer.to_bytes() {
                     let key = format!("tab_{}", tab.id);
                     if write_recovery_snapshot_with_path(
@@ -1052,7 +1416,7 @@ impl EditorSharedState {
         count
     }
 
-    /// Restores any pending autosave crash-recovery drafts and reports corrupt count.
+    /// Restores any pending autosave crash-recovery drafts and reapplies saved viewport state.
     pub fn restore_recovery_drafts(&mut self) -> usize {
         let (drafts, corrupt) = list_recovery_snapshots_detailed(&self.recovery_dir);
         let mut restored = 0usize;
@@ -1074,25 +1438,34 @@ impl EditorSharedState {
                 .map(SyntaxLanguage::from_filename)
                 .unwrap_or(SyntaxLanguage::Plain);
             let mut buffer = PieceTableBuffer::from_bytes(&snap.bytes);
-            // Force dirty so user is prompted before closing a recovered draft.
             if !buffer.is_empty() {
                 let len = buffer.byte_len();
                 buffer.insert(len, " ");
                 buffer.delete(len, len + 1);
             }
-            let tab = EditorTab {
+            let mut tab = EditorTab {
                 id,
-                path: snap.original_path,
+                path: snap.original_path.clone(),
                 title,
                 buffer,
                 language: lang,
                 cursor_byte: 0,
                 anchor_byte: None,
                 scroll_line: 0,
+                scroll_x: 0,
+                preview_scroll_y: 0,
+                preview_mode: self.prefs.default_preview_mode,
+                read_only: false,
                 disk_mtime: None,
                 external_conflict: false,
                 ime_preedit: None,
             };
+            if let Some(ref op) = snap.original_path {
+                if let Some(saved) = self.doc_state.lookup(op).cloned() {
+                    tab.apply_saved_state(&saved);
+                }
+            }
+            self.preview_mode = tab.preview_mode;
             if self.tabs.len() == 1
                 && self.tabs[0].path.is_none()
                 && self.tabs[0].buffer.is_empty()
@@ -1127,7 +1500,9 @@ impl EditorSharedState {
         let tab = self.current_mut();
         let (line, col) = tab.buffer.byte_to_line_col(tab.cursor_byte);
         let (lines, words, chars) = tab.buffer.stats();
-        let modified = if tab.buffer.is_dirty() {
+        let modified = if tab.read_only {
+            "Read-Only"
+        } else if tab.buffer.is_dirty() {
             "Modified"
         } else {
             "Saved"

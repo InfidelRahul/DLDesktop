@@ -9,3 +9,4 @@ description = "First-party DLDesktop plain-text and Markdown document editor bui
 [dependencies]
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
 dl-platform-linux = { path = "../../crates/dl-platform-linux", features = ["services"] }
+libc = "0.2"

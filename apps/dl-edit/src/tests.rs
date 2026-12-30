@@ -26,10 +26,14 @@ fn isolated_state(dir: &Path) -> EditorSharedState {
     let prefs_path = dir.join("dl-edit.toml");
     let recent_path = dir.join("recent.txt");
     let recovery_dir = dir.join("recovery");
+    let doc_state_path = dir.join("docstate.v1");
+    let doc_state = crate::doc_state::DocumentStateStore::load(&doc_state_path);
     EditorSharedState {
         prefs_path,
         recent_path,
         recovery_dir,
+        doc_state,
+        doc_state_path,
         ..EditorSharedState::default()
     }
 }
@@ -541,6 +545,217 @@ fn markdown_preview_tables_emphasis_and_render_snapshots() {
     }
 
     let _ = wid;
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_only_whole_word_goto_stdin_and_scroll_state_preservation() {
+    let dir = temp_dir("state_preserve");
+    let doc_a = dir.join("alpha.md");
+    let doc_b = dir.join("beta.rs");
+    let mut big_md = String::from("# Big Doc\n\n");
+    for i in 1..=200 {
+        big_md.push_str(&format!("Line {i:03}: foo foobar Foo bar_foo\n"));
+    }
+    fs::write(&doc_a, &big_md).unwrap();
+    fs::write(&doc_b, "fn main() {\n    let x = 1;\n}\n").unwrap();
+
+    // 1. Whole-word search, read-only guards, stdin, and 1-indexed goto_line_col.
+    let mut st = isolated_state(&dir);
+    st.open_path_opts(doc_a.clone(), None, false, Some(50), Some(11))
+        .unwrap();
+    let cbyte = st.current().cursor_byte;
+    let (ln, col) = st.current_mut().buffer.byte_to_line_col(cbyte);
+    assert_eq!((ln + 1, col + 1), (50, 11));
+
+    st.find_query = "foo".into();
+    st.find_case_sensitive = false;
+    st.find_whole_word = true;
+    st.update_find_stats();
+    assert!(
+        st.find_match_label.ends_with("/400"),
+        "got {}",
+        st.find_match_label
+    );
+
+    st.current_mut().read_only = true;
+    let before = st.current().buffer.to_string_raw();
+    st.current_mut().insert_text("SHOULD_NOT_INSERT");
+    st.current_mut().backspace();
+    assert_eq!(st.replace_all(), 0);
+    assert_eq!(st.current().buffer.to_string_raw(), before);
+    st.current_mut().read_only = false;
+
+    // 2. Per-tab vertical/horizontal/preview scroll & pane preservation across tab switch,
+    //    save, opening another file, close, reopen, and restart.
+    {
+        let tab = st.current_mut();
+        tab.scroll_line = 80;
+        tab.scroll_x = 36;
+        tab.preview_scroll_y = 140;
+        tab.preview_mode = PreviewMode::Split;
+        tab.cursor_byte = tab.buffer.line_col_to_byte(85, 5);
+        tab.anchor_byte = Some(tab.buffer.line_col_to_byte(85, 2));
+    }
+    st.preview_mode = PreviewMode::Split;
+
+    // Opening doc_b must NOT disturb doc_a's saved navigation state.
+    st.open_path_opts(doc_b.clone(), None, false, None, None)
+        .unwrap();
+    assert_eq!(st.tabs[0].scroll_line, 80);
+    assert_eq!(st.tabs[0].scroll_x, 36);
+    assert_eq!(st.tabs[0].preview_scroll_y, 140);
+    assert_eq!(st.tabs[0].preview_mode, PreviewMode::Split);
+
+    // Switching back restores doc_a's active preview mode and viewport.
+    st.switch_to_tab(0);
+    assert_eq!(st.preview_mode, PreviewMode::Split);
+    assert_eq!(st.current().scroll_line, 80);
+    assert_eq!(st.current().preview_scroll_y, 140);
+
+    // Saving preserves scroll position and persists doc_state.
+    assert!(st.save_tab_at(0).unwrap());
+    assert_eq!(st.current().scroll_line, 80);
+    assert_eq!(st.current().preview_scroll_y, 140);
+
+    // Close and reopen in a brand-new EditorSharedState (simulates app restart!).
+    st.force_close_tab(0);
+    let mut restarted = isolated_state(&dir);
+    restarted.doc_state = crate::doc_state::DocumentStateStore::load(&restarted.doc_state_path);
+    restarted
+        .open_path_opts(doc_a.clone(), None, false, None, None)
+        .unwrap();
+    assert_eq!(restarted.current().scroll_line, 80);
+    assert_eq!(restarted.current().scroll_x, 36);
+    assert_eq!(restarted.current().preview_scroll_y, 140);
+    assert_eq!(restarted.current().preview_mode, PreviewMode::Split);
+    assert!(restarted.current().anchor_byte.is_some());
+
+    // Externally truncated file clamps restored cursor and scroll safely inside bounds.
+    fs::write(&doc_a, "short line\n").unwrap();
+    let mut restarted_short = isolated_state(&dir);
+    restarted_short.doc_state =
+        crate::doc_state::DocumentStateStore::load(&restarted_short.doc_state_path);
+    restarted_short
+        .open_path_opts(doc_a.clone(), None, false, None, None)
+        .unwrap();
+    assert!(restarted_short.current().cursor_byte <= restarted_short.current().buffer.byte_len());
+    // "short line\n" has 2 logical lines (0 and trailing empty 1), so max valid scroll_line is 1.
+    assert_eq!(restarted_short.current().scroll_line, 1);
+
+    // Stdin loading works cleanly without modifying files.
+    let sid = restarted_short.open_stdin(b"log1\nlog2\n", None, true);
+    assert!(sid > 0);
+    assert!(restarted_short.current().read_only);
+    assert_eq!(
+        restarted_short.current().buffer.to_string_raw(),
+        "log1\nlog2\n"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ime_preedit_preserved_and_touch_scroll_does_not_jump_cursor() {
+    let dir = temp_dir("ime_touch");
+    let mut st = isolated_state(&dir);
+    let mut text = String::new();
+    for i in 1..=80 {
+        text.push_str(&format!("Line {i}: नमस्ते مرحبا 日本語 🚀\n"));
+    }
+    st.current_mut().insert_text(&text);
+    st.current_mut().cursor_byte = 0;
+    st.current_mut().scroll_line = 0;
+
+    let mut h = TestHarness::new(DlEditApp::with_state(st), Size::new(600, 480));
+    let wid = h.runtime.ctx.active_window().unwrap();
+
+    // Preedit survives unrelated UI tick & repaint without being lost or committed.
+    h.send(UiEvent::Ime(ImeEvent::Preedit {
+        text: "क".into(),
+        cursor_start: 0,
+        cursor_end: 1,
+    }));
+    let _ = h.runtime.tick(100.0);
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    assert_eq!(
+        h.runtime.app.shared.borrow().current().ime_preedit,
+        Some(("क".into(), 0, 1))
+    );
+    // Commit applies text and clears preedit.
+    h.send(UiEvent::Ime(ImeEvent::Commit("की".into())));
+    assert!(h
+        .runtime
+        .app
+        .shared
+        .borrow()
+        .current()
+        .ime_preedit
+        .is_none());
+    assert!(h
+        .runtime
+        .app
+        .shared
+        .borrow()
+        .current()
+        .buffer
+        .to_string_raw()
+        .starts_with("की"));
+
+    // Touch drag scroll (> 8px vertically) scrolls viewport without moving cursor.
+    let cursor_before = h.runtime.app.shared.borrow().current().cursor_byte;
+    h.send(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point { x: 200, y: 300 },
+    });
+    h.send(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point { x: 200, y: 180 },
+    });
+    h.send(UiEvent::TouchUp {
+        slot: 0,
+        pos: Point { x: 200, y: 180 },
+    });
+    assert!(h.runtime.app.shared.borrow().current().scroll_line > 0);
+    assert_eq!(
+        h.runtime.app.shared.borrow().current().cursor_byte,
+        cursor_before
+    );
+
+    // Check IPC polling & --wait close notification end-to-end inside AppRuntime.
+    let sock = dir.join("dl-edit.sock");
+    let srv = crate::ipc::IpcServer::bind(sock.clone()).unwrap();
+    let fpath = dir.join("ipc_open.txt");
+    fs::write(&fpath, "hello ipc\n").unwrap();
+    h.runtime.app.ipc_server = Some(srv);
+
+    let req = crate::ipc::OpenRequest {
+        files: vec![fpath],
+        line: Some(1),
+        column: Some(7),
+        read_only: true,
+        encoding: None,
+        wait: true,
+        stdin_bytes: None,
+    };
+    let client = std::thread::spawn(move || crate::ipc::try_forward(&sock, &req));
+    for _ in 0..40 {
+        let _ = h.runtime.tick(100.0);
+        if h.runtime.app.shared.borrow().tabs.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(h.runtime.app.shared.borrow().tabs.len(), 2);
+    assert!(h.runtime.app.shared.borrow().current().read_only);
+
+    // Closing the opened tab sends CLOSED to unblock --wait client.
+    assert!(h
+        .runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CLOSE_TAB)));
+    assert_eq!(client.join().unwrap().unwrap(), Some(()));
+
     let _ = fs::remove_dir_all(&dir);
 }
 

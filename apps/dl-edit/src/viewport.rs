@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reusable editor viewport component providing:
 //! - per-span inline syntax highlighting across all 18 supported languages
-//! - current-line tint, multi-line selection highlight, search-match highlights
-//! - crisp cursor caret, IME preedit underline, and draggable touch selection handles
-//! - clickable/draggable proportional scrollbar and draggable split-pane divider
-//! - rich live Markdown preview (headings, lists, tasks, quotes, tables,
-//!   syntax-highlighted fenced code blocks, and inline bold/italic/code/links)
+//! - active-line band, multi-line selection overlay, search-match highlights
+//! - horizontal scrolling (`scroll_x`), independent Markdown preview scroll
+//! - cursor caret, IME preedit underline (preserved across unrelated updates)
+//! - draggable touch selection handles with scroll vs tap disambiguation
+//! - clickable/draggable scrollbar, draggable split divider (auto-stacked `<600px`)
+//! - read-only mode enforcement (navigation/selection/copy/search still allowed)
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -58,6 +59,7 @@ impl EditorViewportComponent {
         let track_h = er.height.saturating_sub(12).max(1) as f32;
         let frac = ((py - track_top) as f32 / track_h).clamp(0.0, 1.0);
         st.current_mut().scroll_line = (frac * max_scroll as f32).round() as usize;
+        st.mark_doc_state_dirty();
     }
 
     fn apply_split_drag(st: &mut EditorSharedState, pos: Point, stacked: bool) {
@@ -69,6 +71,7 @@ impl EditorViewportComponent {
             let w = vp.width.max(1) as f32;
             st.split_ratio = ((pos.x - vp.x) as f32 / w).clamp(0.25, 0.75);
         }
+        st.mark_doc_state_dirty();
     }
 
     fn paint_editor_pane(
@@ -85,7 +88,6 @@ impl EditorViewportComponent {
         let face = prefs.font_family.font_face();
         let font_px = prefs.font_px;
 
-        // Crisp readable surface without heavy blur behind text.
         let bg = if theme.mode() == ThemeMode::Light {
             c.surface.elevated
         } else {
@@ -108,21 +110,30 @@ impl EditorViewportComponent {
 
         let vis_rows = ((er.height as i32 - 16) / line_h).max(1) as usize;
         let max_cols = max_wrap_cols(er.width, gutter_w, font_px, prefs.word_wrap);
-        let text_x0 = er.x + gutter_w + 12;
+        let scroll_x = if prefs.word_wrap {
+            0
+        } else {
+            st.current().scroll_x.max(0)
+        };
+        let text_clip_x = er.x + gutter_w + 12;
+        let text_x0 = text_clip_x - scroll_x;
         let text_max_w = er.width.saturating_sub((gutter_w + 30) as u32);
+        let text_clip_r = Rect::new(text_clip_x, er.y, text_max_w, er.height);
+
         let find_q = if st.show_find {
             st.find_query.clone()
         } else {
             String::new()
         };
         let find_cs = st.find_case_sensitive;
+        let find_ww = st.find_whole_word;
 
-        let (cursor_byte, selection, scroll_line, total_lines, ime_preedit, search_hits) = {
+        let (cursor_byte, selection, scroll_line, total_lines, ime_preedit, read_only, search_hits) = {
             let tab = st.current_mut();
             let hits = if find_q.is_empty() {
                 Vec::new()
             } else {
-                tab.buffer.find_all(&find_q, find_cs)
+                tab.buffer.find_all_opts(&find_q, find_cs, find_ww)
             };
             (
                 tab.cursor_byte,
@@ -130,6 +141,7 @@ impl EditorViewportComponent {
                 tab.scroll_line,
                 tab.buffer.line_count(),
                 tab.ime_preedit.clone(),
+                tab.read_only,
                 hits,
             )
         };
@@ -148,7 +160,6 @@ impl EditorViewportComponent {
             if y + line_h > er.bottom() + 2 {
                 break;
             }
-            // Active line highlight band.
             if vl.logical_line == cursor_line && selection.is_none() {
                 painter.fill_rect(
                     Rect::new(
@@ -160,7 +171,6 @@ impl EditorViewportComponent {
                     c.interaction.hover,
                 );
             }
-            // Gutter line number (printed once per logical line on first wrapped segment).
             if prefs.show_line_numbers && vl.is_first_segment {
                 let num_fg = if vl.logical_line == cursor_line {
                     c.text.primary
@@ -179,26 +189,22 @@ impl EditorViewportComponent {
             }
 
             let text_y = y + ((line_h as f32 - font_px) * 0.22).round() as i32;
+            painter.push_clip(text_clip_r);
 
-            // Search match highlights.
             for &(hs, he) in &search_hits {
                 if he <= vl.start_byte || hs >= vl.end_byte {
                     continue;
                 }
-                let lo = hs.max(vl.start_byte) - vl.start_byte;
-                let hi = he.min(vl.end_byte) - vl.start_byte;
-                let lo_c = clamp_utf8(&vl.text, lo);
-                let hi_c = clamp_utf8(&vl.text, hi);
-                let x0 = text_x0
-                    + painter
-                        .measure_text(&vl.text[..lo_c], face, font_px)
-                        .round() as i32;
-                let x1 = text_x0
-                    + painter
-                        .measure_text(&vl.text[..hi_c], face, font_px)
-                        .round() as i32;
-                let active_match = selection == Some((hs, he));
-                let bg_m = if active_match {
+                let lo = clamp_utf8(&vl.text, hs.max(vl.start_byte) - vl.start_byte);
+                let hi = clamp_utf8(&vl.text, he.min(vl.end_byte) - vl.start_byte);
+                let x0 =
+                    text_x0 + painter.measure_text(&vl.text[..lo], face, font_px).round() as i32;
+                let x1 =
+                    text_x0 + painter.measure_text(&vl.text[..hi], face, font_px).round() as i32;
+                if x1 < text_clip_x || x0 > text_clip_r.right() {
+                    continue;
+                }
+                let bg_m = if selection == Some((hs, he)) {
                     c.accent.primary.with_alpha(98)
                 } else {
                     c.status.warning.with_alpha(72)
@@ -216,22 +222,14 @@ impl EditorViewportComponent {
                 );
             }
 
-            // Selection range highlight.
             if let Some((ss, se)) = selection {
-                let touches_seg = se > vl.start_byte && ss <= vl.end_byte;
-                if touches_seg && ss < vl.end_byte && se > vl.start_byte {
-                    let lo = ss.max(vl.start_byte) - vl.start_byte;
-                    let hi = se.min(vl.end_byte) - vl.start_byte;
-                    let lo_c = clamp_utf8(&vl.text, lo);
-                    let hi_c = clamp_utf8(&vl.text, hi);
+                if ss < vl.end_byte && se > vl.start_byte {
+                    let lo = clamp_utf8(&vl.text, ss.max(vl.start_byte) - vl.start_byte);
+                    let hi = clamp_utf8(&vl.text, se.min(vl.end_byte) - vl.start_byte);
                     let x0 = text_x0
-                        + painter
-                            .measure_text(&vl.text[..lo_c], face, font_px)
-                            .round() as i32;
+                        + painter.measure_text(&vl.text[..lo], face, font_px).round() as i32;
                     let mut x1 = text_x0
-                        + painter
-                            .measure_text(&vl.text[..hi_c], face, font_px)
-                            .round() as i32;
+                        + painter.measure_text(&vl.text[..hi], face, font_px).round() as i32;
                     if se > vl.end_byte && x1 == x0 {
                         x1 = x0 + 6;
                     }
@@ -246,13 +244,13 @@ impl EditorViewportComponent {
                         c.interaction.selection,
                         None,
                     );
-                    if ss >= vl.start_byte && ss <= vl.end_byte {
+                    if ss >= vl.start_byte && ss <= vl.end_byte && x0 >= text_clip_x - 4 {
                         handle_start = Some(Point {
                             x: x0,
                             y: y + line_h,
                         });
                     }
-                    if se >= vl.start_byte && se <= vl.end_byte {
+                    if se >= vl.start_byte && se <= vl.end_byte && x1 >= text_clip_x - 4 {
                         handle_end = Some(Point {
                             x: x1,
                             y: y + line_h,
@@ -261,7 +259,6 @@ impl EditorViewportComponent {
                 }
             }
 
-            // Per-span inline syntax highlighting sliced from the full logical line.
             let mut sx = text_x0;
             if prefs.syntax_highlighting {
                 for sp in &vl.spans {
@@ -271,13 +268,22 @@ impl EditorViewportComponent {
                         continue;
                     }
                     let slice = &vl.text[s0..s1];
-                    let fg = token_color(sp.token, theme);
-                    let rem = (text_x0 + text_max_w as i32 - sx).max(0) as u32;
-                    if rem == 0 {
-                        break;
+                    let adv = painter.measure_text(slice, face, font_px).round() as i32;
+                    if sx + adv >= text_clip_x && sx < text_clip_r.right() {
+                        let rem = (text_clip_r.right() - sx).max(0) as u32;
+                        if rem > 0 {
+                            painter.draw_text(
+                                sx,
+                                text_y,
+                                slice,
+                                token_color(sp.token, theme),
+                                face,
+                                font_px,
+                                Some(rem),
+                            );
+                        }
                     }
-                    painter.draw_text(sx, text_y, slice, fg, face, font_px, Some(rem));
-                    sx += painter.measure_text(slice, face, font_px).round() as i32;
+                    sx += adv;
                 }
             } else {
                 painter.draw_text(
@@ -287,37 +293,42 @@ impl EditorViewportComponent {
                     c.text.primary,
                     face,
                     font_px,
-                    Some(text_max_w),
+                    Some(text_max_w + scroll_x as u32),
                 );
             }
+            painter.restore();
 
-            // Record caret location when cursor sits inside this visual segment.
             let is_caret_line = cursor_byte >= vl.start_byte && cursor_byte <= vl.end_byte;
             if is_caret_line && caret_pos.is_none() {
                 let rel = clamp_utf8(&vl.text, cursor_byte - vl.start_byte);
                 let cx =
                     text_x0 + painter.measure_text(&vl.text[..rel], face, font_px).round() as i32;
-                caret_pos = Some((cx, y));
+                if cx >= text_clip_x - 2 && cx <= text_clip_r.right() {
+                    caret_pos = Some((cx, y));
+                }
             }
 
             y += line_h;
         }
 
-        // Empty-document placeholder hint.
         if st.current().buffer.is_empty() && ime_preedit.is_none() {
+            let msg = if read_only {
+                "Empty read-only document"
+            } else {
+                "Start typing or drop a file to edit..."
+            };
             painter.draw_text(
-                text_x0,
+                text_clip_x,
                 er.y + 8 + ((line_h as f32 - font_px) * 0.22).round() as i32,
-                "Start typing or drop a file to edit...",
+                msg,
                 c.text.tertiary,
                 FontFace::Sans,
                 font_px,
                 Some(text_max_w),
             );
-            caret_pos = Some((text_x0, er.y + 8));
+            caret_pos = Some((text_clip_x, er.y + 8));
         }
 
-        // Draw IME preedit underline if composing.
         if let (Some((preedit, _, _)), Some((cx, cy))) = (&ime_preedit, caret_pos) {
             if !preedit.is_empty() {
                 let pw = painter.measure_text(preedit, face, font_px).ceil() as u32;
@@ -338,9 +349,10 @@ impl EditorViewportComponent {
             }
         }
 
-        // Draw crisp cursor caret.
         if let Some((cx, cy)) = caret_pos {
-            let caret_c = if state.focused {
+            let caret_c = if read_only {
+                c.text.tertiary
+            } else if state.focused {
                 c.accent.primary
             } else {
                 c.text.tertiary
@@ -353,7 +365,6 @@ impl EditorViewportComponent {
             );
         }
 
-        // Touch selection handles (compact circles tucked cleanly below selection).
         if let Some(p) = handle_start {
             painter.fill_rounded_rect(
                 Rect::new(p.x - 4, p.y - 1, 9, 9),
@@ -371,7 +382,6 @@ impl EditorViewportComponent {
             );
         }
 
-        // Proportional scrollbar.
         if let Some((track, thumb)) = scrollbar_thumb_rect(er, scroll_line, total_lines, vis_rows) {
             painter.fill_rounded_rect(track, 3.0, c.border.subtle.with_alpha(90), None);
             let thumb_c = if st.dragging_scrollbar {
@@ -392,6 +402,7 @@ impl EditorViewportComponent {
         painter: &mut Painter<'_>,
         pr: Rect,
         raw: &str,
+        preview_scroll_y: i32,
         prefs: &EditorPrefs,
         theme: &KitTheme,
     ) {
@@ -409,7 +420,7 @@ impl EditorViewportComponent {
         let content_w = pr.width.saturating_sub(32);
 
         painter.push_clip(pr);
-        let mut y = pr.y + 14;
+        let mut y = pr.y + 14 - preview_scroll_y.max(0);
         for block in blocks {
             if y >= pr.bottom() - 12 {
                 break;
@@ -422,121 +433,134 @@ impl EditorViewportComponent {
                     } else {
                         c.text.primary
                     };
-                    painter.draw_text(
-                        content_x,
-                        y,
-                        &text,
-                        fg,
-                        FontFace::SansBold,
-                        px,
-                        Some(content_w),
-                    );
+                    if y + (px * 1.45).round() as i32 > pr.y {
+                        painter.draw_text(
+                            content_x,
+                            y,
+                            &text,
+                            fg,
+                            FontFace::SansBold,
+                            px,
+                            Some(content_w),
+                        );
+                    }
                     y += (px * 1.45).round() as i32;
                     if level <= 2 {
-                        painter.fill_rect(Rect::new(content_x, y, content_w, 1), c.border.subtle);
+                        if y > pr.y && y < pr.bottom() - 4 {
+                            painter
+                                .fill_rect(Rect::new(content_x, y, content_w, 1), c.border.subtle);
+                        }
                         y += 6;
                     }
                 }
                 MarkdownBlock::ListItem(text) => {
-                    painter.draw_text(
-                        content_x + 4,
-                        y,
-                        "•",
-                        c.accent.primary,
-                        FontFace::SansBold,
-                        prefs.font_px,
-                        Some(14),
-                    );
-                    draw_inline_spans(
-                        painter,
-                        content_x + 18,
-                        y,
-                        content_w.saturating_sub(18),
-                        &text,
-                        prefs.font_px,
-                        theme,
-                    );
+                    if y + line_h > pr.y {
+                        painter.draw_text(
+                            content_x + 4,
+                            y,
+                            "•",
+                            c.accent.primary,
+                            FontFace::SansBold,
+                            prefs.font_px,
+                            Some(14),
+                        );
+                        draw_inline_spans(
+                            painter,
+                            content_x + 18,
+                            y,
+                            content_w.saturating_sub(18),
+                            &text,
+                            prefs.font_px,
+                            theme,
+                        );
+                    }
                     y += line_h + 2;
                 }
                 MarkdownBlock::OrderedListItem { index, text } => {
-                    let marker = format!("{index}.");
-                    painter.draw_text(
-                        content_x,
-                        y,
-                        &marker,
-                        c.accent.primary,
-                        FontFace::SansBold,
-                        prefs.font_px,
-                        Some(24),
-                    );
-                    draw_inline_spans(
-                        painter,
-                        content_x + 24,
-                        y,
-                        content_w.saturating_sub(24),
-                        &text,
-                        prefs.font_px,
-                        theme,
-                    );
+                    if y + line_h > pr.y {
+                        let marker = format!("{index}.");
+                        painter.draw_text(
+                            content_x,
+                            y,
+                            &marker,
+                            c.accent.primary,
+                            FontFace::SansBold,
+                            prefs.font_px,
+                            Some(24),
+                        );
+                        draw_inline_spans(
+                            painter,
+                            content_x + 24,
+                            y,
+                            content_w.saturating_sub(24),
+                            &text,
+                            prefs.font_px,
+                            theme,
+                        );
+                    }
                     y += line_h + 2;
                 }
                 MarkdownBlock::TaskItem { checked, text } => {
-                    let box_r = Rect::new(content_x + 2, y + 3, 14, 14);
-                    painter.fill_rounded_rect(
-                        box_r,
-                        4.0,
+                    if y + line_h > pr.y {
+                        let box_r = Rect::new(content_x + 2, y + 3, 14, 14);
+                        painter.fill_rounded_rect(
+                            box_r,
+                            4.0,
+                            if checked {
+                                c.accent.primary
+                            } else {
+                                c.surface.control
+                            },
+                            Some(if checked {
+                                c.accent.primary
+                            } else {
+                                c.border.strong
+                            }),
+                        );
                         if checked {
-                            c.accent.primary
-                        } else {
-                            c.surface.control
-                        },
-                        Some(if checked {
-                            c.accent.primary
-                        } else {
-                            c.border.strong
-                        }),
-                    );
-                    if checked {
-                        painter.draw_icon(
-                            Rect::new(box_r.x + 2, box_r.y + 2, 10, 10),
-                            IconName::Check,
-                            IconVariant::Outline,
-                            c.accent.foreground,
+                            painter.draw_icon(
+                                Rect::new(box_r.x + 2, box_r.y + 2, 10, 10),
+                                IconName::Check,
+                                IconVariant::Outline,
+                                c.accent.foreground,
+                            );
+                        }
+                        draw_inline_spans(
+                            painter,
+                            content_x + 22,
+                            y,
+                            content_w.saturating_sub(22),
+                            &text,
+                            prefs.font_px,
+                            theme,
                         );
                     }
-                    draw_inline_spans(
-                        painter,
-                        content_x + 22,
-                        y,
-                        content_w.saturating_sub(22),
-                        &text,
-                        prefs.font_px,
-                        theme,
-                    );
                     y += line_h + 2;
                 }
                 MarkdownBlock::BlockQuote(text) => {
-                    painter.fill_rounded_rect(
-                        Rect::new(content_x, y, content_w, (line_h + 8) as u32),
-                        6.0,
-                        c.accent.soft.with_alpha(30),
-                        None,
-                    );
-                    painter.fill_rounded_rect(
-                        Rect::new(content_x, y + 2, 3, (line_h + 4) as u32),
-                        1.5,
-                        c.accent.primary,
-                        None,
-                    );
-                    draw_inline_spans(
-                        painter,
-                        content_x + 12,
-                        y + 4,
-                        content_w.saturating_sub(18),
-                        &text,
-                        prefs.font_px,
-                        theme,
-                    );
+                    if y + line_h + 8 > pr.y {
+                        painter.fill_rounded_rect(
+                            Rect::new(content_x, y, content_w, (line_h + 8) as u32),
+                            6.0,
+                            c.accent.soft.with_alpha(30),
+                            None,
+                        );
+                        painter.fill_rounded_rect(
+                            Rect::new(content_x, y + 2, 3, (line_h + 4) as u32),
+                            1.5,
+                            c.accent.primary,
+                            None,
+                        );
+                        draw_inline_spans(
+                            painter,
+                            content_x + 12,
+                            y + 4,
+                            content_w.saturating_sub(18),
+                            &text,
+                            prefs.font_px,
+                            theme,
+                        );
+                    }
                     y += line_h + 12;
                 }
                 MarkdownBlock::CodeBlock { lang, code } => {
@@ -546,136 +570,168 @@ impl EditorViewportComponent {
                         code.lines().collect()
                     };
                     let header_h = if lang.is_empty() { 0 } else { 18 };
-                    let box_h = (header_h + (code_lines.len() as i32) * line_h + 12)
-                        .min((pr.bottom() - y - 6).max(0));
-                    if box_h < 22 {
-                        break;
-                    }
-                    painter.fill_rounded_rect(
-                        Rect::new(content_x, y, content_w, box_h as u32),
-                        8.0,
-                        c.surface.control,
-                        Some(c.border.subtle),
-                    );
-                    let mut cy = y + 6;
-                    if !lang.is_empty() {
-                        painter.draw_text(
-                            content_x + 10,
-                            cy,
-                            &lang,
-                            c.text.tertiary,
-                            FontFace::Mono,
-                            (prefs.font_px - 2.0).max(9.0),
-                            Some(content_w.saturating_sub(20)),
-                        );
-                        cy += header_h;
-                    }
-                    let code_lang = SyntaxLanguage::from_name_or_ext(&lang);
-                    for cl in code_lines {
-                        if cy + line_h > pr.bottom() - 6 {
-                            break;
-                        }
-                        let mut cx = content_x + 10;
-                        for sp in highlight_line(code_lang, cl) {
-                            let s0 = clamp_utf8(cl, sp.start);
-                            let s1 = clamp_utf8(cl, sp.end);
-                            if s1 <= s0 {
-                                continue;
-                            }
-                            let tok_s = &cl[s0..s1];
-                            let rem = (content_x + content_w as i32 - 10 - cx).max(0) as u32;
-                            if rem == 0 {
-                                break;
-                            }
-                            painter.draw_text(
-                                cx,
-                                cy,
-                                tok_s,
-                                token_color(sp.token, theme),
-                                FontFace::Mono,
-                                (prefs.font_px - 1.0).max(9.5),
-                                Some(rem),
+                    let full_h = header_h + (code_lines.len() as i32) * line_h + 12;
+                    if y + full_h > pr.y {
+                        let top = y.max(pr.y + 4);
+                        let box_h = (y + full_h - top).min((pr.bottom() - top - 6).max(0));
+                        if box_h >= 22 {
+                            painter.fill_rounded_rect(
+                                Rect::new(content_x, top, content_w, box_h as u32),
+                                8.0,
+                                c.surface.control,
+                                Some(c.border.subtle),
                             );
-                            cx += painter
-                                .measure_text(tok_s, FontFace::Mono, (prefs.font_px - 1.0).max(9.5))
-                                .round() as i32;
+                            let mut cy = y + 6;
+                            if !lang.is_empty() {
+                                if cy >= pr.y + 4 && cy + 14 < pr.bottom() - 6 {
+                                    painter.draw_text(
+                                        content_x + 10,
+                                        cy,
+                                        &lang,
+                                        c.text.tertiary,
+                                        FontFace::Mono,
+                                        (prefs.font_px - 2.0).max(9.0),
+                                        Some(content_w.saturating_sub(20)),
+                                    );
+                                }
+                                cy += header_h;
+                            }
+                            let code_lang = SyntaxLanguage::from_name_or_ext(&lang);
+                            for cl in code_lines {
+                                if cy + line_h > pr.bottom() - 6 {
+                                    break;
+                                }
+                                if cy >= pr.y + 2 {
+                                    let mut cx = content_x + 10;
+                                    for sp in highlight_line(code_lang, cl) {
+                                        let s0 = clamp_utf8(cl, sp.start);
+                                        let s1 = clamp_utf8(cl, sp.end);
+                                        if s1 <= s0 {
+                                            continue;
+                                        }
+                                        let tok_s = &cl[s0..s1];
+                                        let rem =
+                                            (content_x + content_w as i32 - 10 - cx).max(0) as u32;
+                                        if rem == 0 {
+                                            break;
+                                        }
+                                        painter.draw_text(
+                                            cx,
+                                            cy,
+                                            tok_s,
+                                            token_color(sp.token, theme),
+                                            FontFace::Mono,
+                                            (prefs.font_px - 1.0).max(9.5),
+                                            Some(rem),
+                                        );
+                                        cx += painter
+                                            .measure_text(
+                                                tok_s,
+                                                FontFace::Mono,
+                                                (prefs.font_px - 1.0).max(9.5),
+                                            )
+                                            .round()
+                                            as i32;
+                                    }
+                                }
+                                cy += line_h;
+                            }
                         }
-                        cy += line_h;
                     }
-                    y += box_h + 10;
+                    y += full_h + 10;
                 }
                 MarkdownBlock::Table { headers, rows } => {
                     let cols = headers.len().max(1);
                     let col_w = (content_w / cols as u32).max(40);
                     let row_h = (line_h + 6) as u32;
                     let total_h = row_h * (1 + rows.len() as u32);
-                    let table_r = Rect::new(content_x, y, content_w, total_h);
-                    painter.fill_rounded_rect(
-                        table_r,
-                        6.0,
-                        c.surface.elevated,
-                        Some(c.border.subtle),
-                    );
-                    painter.fill_rounded_rect(
-                        Rect::new(content_x, y, content_w, row_h),
-                        6.0,
-                        c.accent.soft,
-                        None,
-                    );
-                    for (ci, htxt) in headers.iter().enumerate() {
-                        let cx = content_x + (ci as u32 * col_w) as i32 + 8;
-                        painter.draw_text(
-                            cx,
-                            y + 5,
-                            htxt,
-                            c.text.primary,
-                            FontFace::SansBold,
-                            (prefs.font_px - 0.5).max(10.0),
-                            Some(col_w.saturating_sub(14)),
+                    if y + total_h as i32 > pr.y && y >= pr.y + 2 {
+                        let table_r = Rect::new(
+                            content_x,
+                            y,
+                            content_w,
+                            total_h.min((pr.bottom() - y - 6).max(0) as u32),
                         );
-                        if ci > 0 {
-                            painter.fill_rect(
-                                Rect::new(content_x + (ci as u32 * col_w) as i32, y, 1, total_h),
-                                c.border.subtle,
+                        painter.fill_rounded_rect(
+                            table_r,
+                            6.0,
+                            c.surface.elevated,
+                            Some(c.border.subtle),
+                        );
+                        if y + row_h as i32 <= pr.bottom() - 6 {
+                            painter.fill_rounded_rect(
+                                Rect::new(content_x, y, content_w, row_h),
+                                6.0,
+                                c.accent.soft,
+                                None,
                             );
+                            for (ci, htxt) in headers.iter().enumerate() {
+                                let cx = content_x + (ci as u32 * col_w) as i32 + 8;
+                                painter.draw_text(
+                                    cx,
+                                    y + 5,
+                                    htxt,
+                                    c.text.primary,
+                                    FontFace::SansBold,
+                                    (prefs.font_px - 0.5).max(10.0),
+                                    Some(col_w.saturating_sub(14)),
+                                );
+                                if ci > 0 {
+                                    painter.fill_rect(
+                                        Rect::new(
+                                            content_x + (ci as u32 * col_w) as i32,
+                                            y,
+                                            1,
+                                            table_r.height,
+                                        ),
+                                        c.border.subtle,
+                                    );
+                                }
+                            }
                         }
-                    }
-                    let mut ry = y + row_h as i32;
-                    for row in rows {
-                        if ry + row_h as i32 > pr.bottom() - 6 {
-                            break;
+                        let mut ry = y + row_h as i32;
+                        for row in rows {
+                            if ry + row_h as i32 > pr.bottom() - 6 {
+                                break;
+                            }
+                            painter
+                                .fill_rect(Rect::new(content_x, ry, content_w, 1), c.border.subtle);
+                            for (ci, cell) in row.iter().take(cols).enumerate() {
+                                let cx = content_x + (ci as u32 * col_w) as i32 + 8;
+                                draw_inline_spans(
+                                    painter,
+                                    cx,
+                                    ry + 5,
+                                    col_w.saturating_sub(14),
+                                    cell,
+                                    (prefs.font_px - 0.5).max(10.0),
+                                    theme,
+                                );
+                            }
+                            ry += row_h as i32;
                         }
-                        painter.fill_rect(Rect::new(content_x, ry, content_w, 1), c.border.subtle);
-                        for (ci, cell) in row.iter().take(cols).enumerate() {
-                            let cx = content_x + (ci as u32 * col_w) as i32 + 8;
-                            draw_inline_spans(
-                                painter,
-                                cx,
-                                ry + 5,
-                                col_w.saturating_sub(14),
-                                cell,
-                                (prefs.font_px - 0.5).max(10.0),
-                                theme,
-                            );
-                        }
-                        ry += row_h as i32;
                     }
                     y += total_h as i32 + 10;
                 }
                 MarkdownBlock::Rule => {
-                    painter.fill_rect(Rect::new(content_x, y + 6, content_w, 1), c.border.strong);
+                    if y + 6 > pr.y && y + 6 < pr.bottom() - 4 {
+                        painter
+                            .fill_rect(Rect::new(content_x, y + 6, content_w, 1), c.border.strong);
+                    }
                     y += 14;
                 }
                 MarkdownBlock::Paragraph(text) => {
-                    draw_inline_spans(
-                        painter,
-                        content_x,
-                        y,
-                        content_w,
-                        &text,
-                        prefs.font_px,
-                        theme,
-                    );
+                    if y + line_h > pr.y {
+                        draw_inline_spans(
+                            painter,
+                            content_x,
+                            y,
+                            content_w,
+                            &text,
+                            prefs.font_px,
+                            theme,
+                        );
+                    }
                     y += line_h + 6;
                 }
             }
@@ -889,8 +945,9 @@ impl Component for EditorViewportComponent {
         }
         if let Some(pr) = preview_r {
             let raw = st.current().buffer.to_string_raw();
+            let preview_y = st.current().preview_scroll_y;
             let prefs = st.prefs.clone();
-            Self::paint_preview_pane(painter, pr, &raw, &prefs, &theme);
+            Self::paint_preview_pane(painter, pr, &raw, preview_y, &prefs, &theme);
         }
     }
 
@@ -906,7 +963,7 @@ impl Component for EditorViewportComponent {
             ctx.bounds.width.saturating_sub(2),
             ctx.bounds.height.saturating_sub(2),
         );
-        let (editor_r, _, divider_r, stacked) =
+        let (editor_r, preview_r, divider_r, stacked) =
             editor_pane_rects(inner, st.preview_mode, st.split_ratio);
 
         match event {
@@ -981,6 +1038,7 @@ impl Component for EditorViewportComponent {
                     st.dragging_selection = true;
                     ctx.capture_pointer = true;
                 }
+                st.mark_doc_state_dirty();
                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
@@ -1011,6 +1069,7 @@ impl Component for EditorViewportComponent {
                                     tab.cursor_byte = bp;
                                 }
                             }
+                            st.mark_doc_state_dirty();
                             ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                         }
                     }
@@ -1025,6 +1084,7 @@ impl Component for EditorViewportComponent {
                             tab.anchor_byte = Some(tab.cursor_byte);
                         }
                         tab.cursor_byte = bp;
+                        st.mark_doc_state_dirty();
                         ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                     }
                     return EventOutcome::StopPropagation;
@@ -1051,7 +1111,11 @@ impl Component for EditorViewportComponent {
                 ctx.request_focus = Some(ctx.node);
                 st.context_menu = None;
                 if let Some(dr) = divider_r {
-                    let hit_div = Rect::new(dr.x - 8, dr.y, dr.width + 16, dr.height);
+                    let hit_div = if stacked {
+                        Rect::new(dr.x, dr.y - 8, dr.width, dr.height + 16)
+                    } else {
+                        Rect::new(dr.x - 8, dr.y, dr.width + 16, dr.height)
+                    };
                     if hit_div.contains(*pos) {
                         st.dragging_split = true;
                         ctx.capture_pointer = true;
@@ -1063,16 +1127,10 @@ impl Component for EditorViewportComponent {
                     ctx.capture_pointer = true;
                     return EventOutcome::StopPropagation;
                 }
-                if let Some(er) = editor_r {
-                    if er.contains(*pos) {
-                        let prefs = st.prefs.clone();
-                        let bp = st.current_mut().point_to_byte(*pos, er, &prefs);
-                        let tab = st.current_mut();
-                        tab.anchor_byte = None;
-                        tab.cursor_byte = bp;
-                        ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-                    }
-                }
+                // Defer cursor placement until TouchUp so drag-scroll doesn't jump caret.
+                st.touch_start_pos = Some(*pos);
+                st.touch_last_y = pos.y;
+                st.touch_scrolled = false;
                 EventOutcome::StopPropagation
             }
             UiEvent::TouchMotion { pos, .. } => {
@@ -1097,24 +1155,88 @@ impl Component for EditorViewportComponent {
                                     tab.cursor_byte = bp;
                                 }
                             }
+                            st.mark_doc_state_dirty();
                             ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                         }
                     }
                     return EventOutcome::StopPropagation;
                 }
+                if let Some(start) = st.touch_start_pos {
+                    let dy = st.touch_last_y - pos.y;
+                    if (pos.y - start.y).abs() > 8 || st.touch_scrolled {
+                        st.touch_scrolled = true;
+                        st.touch_last_y = pos.y;
+                        if preview_r.is_some_and(|pr| pr.contains(start)) {
+                            let tab = st.current_mut();
+                            tab.preview_scroll_y = (tab.preview_scroll_y + dy).max(0);
+                        } else {
+                            let lh = line_height_px(st.prefs.font_px, st.prefs.line_spacing);
+                            let lines = dy / lh.max(1);
+                            if lines != 0 {
+                                let tab = st.current_mut();
+                                let max_l = tab.buffer.line_count().saturating_sub(1);
+                                tab.scroll_line = (tab.scroll_line as isize + lines as isize)
+                                    .clamp(0, max_l as isize)
+                                    as usize;
+                            }
+                        }
+                        st.mark_doc_state_dirty();
+                        ctx.request_repaint();
+                        return EventOutcome::StopPropagation;
+                    }
+                }
                 EventOutcome::Ignored
             }
-            UiEvent::TouchUp { .. } => {
+            UiEvent::TouchUp { pos, .. } => {
                 if st.dragging_split || st.dragging_handle.is_some() {
                     st.dragging_split = false;
                     st.dragging_handle = None;
+                    st.touch_start_pos = None;
+                    st.touch_scrolled = false;
                     ctx.release_pointer = true;
                     ctx.request_repaint();
                     return EventOutcome::StopPropagation;
                 }
-                EventOutcome::Ignored
+                let scrolled = st.touch_scrolled;
+                st.touch_start_pos = None;
+                st.touch_scrolled = false;
+                if !scrolled {
+                    if let Some(er) = editor_r {
+                        if er.contains(*pos) {
+                            let prefs = st.prefs.clone();
+                            let bp = st.current_mut().point_to_byte(*pos, er, &prefs);
+                            let tab = st.current_mut();
+                            tab.anchor_byte = None;
+                            tab.cursor_byte = bp;
+                            st.mark_doc_state_dirty();
+                            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                        }
+                    }
+                }
+                EventOutcome::StopPropagation
             }
-            UiEvent::Scroll { dy, .. } => {
+            UiEvent::Scroll {
+                pos,
+                dx,
+                dy,
+                modifiers,
+            } => {
+                if preview_r.is_some_and(|pr| pr.contains(*pos)) {
+                    let tab = st.current_mut();
+                    tab.preview_scroll_y = (tab.preview_scroll_y + (*dy).round() as i32).max(0);
+                    st.mark_doc_state_dirty();
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
+                let wrap = st.prefs.word_wrap;
+                if !wrap && (*dx != 0.0 || modifiers.shift) {
+                    let hdelta = if *dx != 0.0 { *dx } else { *dy };
+                    let tab = st.current_mut();
+                    tab.scroll_x = (tab.scroll_x + hdelta.round() as i32).max(0);
+                    st.mark_doc_state_dirty();
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
+                }
                 let tab = st.current_mut();
                 let max_l = tab.buffer.line_count().saturating_sub(1);
                 let step = if *dy == 0.0 {
@@ -1124,10 +1246,15 @@ impl Component for EditorViewportComponent {
                 };
                 tab.scroll_line =
                     (tab.scroll_line as isize + step).clamp(0, max_l as isize) as usize;
+                st.mark_doc_state_dirty();
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
             }
             UiEvent::Ime(ime_ev) => {
+                if st.current().read_only {
+                    st.status = "Read-only document".into();
+                    return EventOutcome::StopPropagation;
+                }
                 match ime_ev {
                     ImeEvent::Preedit {
                         text,
@@ -1139,6 +1266,7 @@ impl Component for EditorViewportComponent {
                     }
                     ImeEvent::Commit(txt) => {
                         st.current_mut().insert_text(txt);
+                        st.mark_doc_state_dirty();
                     }
                     ImeEvent::DeleteSurrounding {
                         before_chars,
@@ -1146,6 +1274,7 @@ impl Component for EditorViewportComponent {
                     } => {
                         st.current_mut()
                             .delete_surrounding(*before_chars, *after_chars);
+                        st.mark_doc_state_dirty();
                     }
                     ImeEvent::Cancel => {
                         st.current_mut().ime_preedit = None;
@@ -1172,19 +1301,29 @@ impl Component for EditorViewportComponent {
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_X => {
+                            if st.current().read_only {
+                                st.status = "Read-only document".into();
+                                return EventOutcome::StopPropagation;
+                            }
                             if let Some((s, e)) = st.current().selection_range() {
                                 ctx.clipboard_write = st.current().selected_text();
                                 let tab = st.current_mut();
                                 tab.buffer.delete(s, e);
                                 tab.cursor_byte = s;
                                 tab.anchor_byte = None;
+                                st.mark_doc_state_dirty();
                                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                             }
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_V => {
+                            if st.current().read_only {
+                                st.status = "Read-only document".into();
+                                return EventOutcome::StopPropagation;
+                            }
                             if let Some(p) = ctx.clipboard_read.clone() {
                                 st.current_mut().insert_text(&p);
+                                st.mark_doc_state_dirty();
                                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                             }
                             return EventOutcome::StopPropagation;
@@ -1196,31 +1335,46 @@ impl Component for EditorViewportComponent {
                             ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                             return EventOutcome::StopPropagation;
                         }
-                        keycode::LEFT => {
-                            st.current_mut().move_word_left(modifiers.shift);
-                        }
-                        keycode::RIGHT => {
-                            st.current_mut().move_word_right(modifiers.shift);
-                        }
-                        keycode::HOME => {
-                            st.current_mut().move_doc_start(modifiers.shift);
-                        }
-                        keycode::END => {
-                            st.current_mut().move_doc_end(modifiers.shift);
-                        }
+                        keycode::LEFT => st.current_mut().move_word_left(modifiers.shift),
+                        keycode::RIGHT => st.current_mut().move_word_right(modifiers.shift),
+                        keycode::HOME => st.current_mut().move_doc_start(modifiers.shift),
+                        keycode::END => st.current_mut().move_doc_end(modifiers.shift),
                         _ => return EventOutcome::Ignored,
                     }
+                    st.mark_doc_state_dirty();
                     ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                     return EventOutcome::StopPropagation;
                 }
                 match *code {
-                    keycode::ENTER => st.current_mut().insert_text("\n"),
-                    keycode::TAB => {
-                        let prefs = st.prefs.clone();
-                        st.current_mut().insert_indent(&prefs);
+                    keycode::ENTER => {
+                        if st.current().read_only {
+                            st.status = "Read-only document".into();
+                        } else {
+                            st.current_mut().insert_text("\n");
+                        }
                     }
-                    keycode::BACKSPACE => st.current_mut().backspace(),
-                    keycode::DELETE => st.current_mut().delete_forward(),
+                    keycode::TAB => {
+                        if st.current().read_only {
+                            st.status = "Read-only document".into();
+                        } else {
+                            let prefs = st.prefs.clone();
+                            st.current_mut().insert_indent(&prefs);
+                        }
+                    }
+                    keycode::BACKSPACE => {
+                        if st.current().read_only {
+                            st.status = "Read-only document".into();
+                        } else {
+                            st.current_mut().backspace();
+                        }
+                    }
+                    keycode::DELETE => {
+                        if st.current().read_only {
+                            st.status = "Read-only document".into();
+                        } else {
+                            st.current_mut().delete_forward();
+                        }
+                    }
                     keycode::LEFT => st.current_mut().move_left(modifiers.shift),
                     keycode::RIGHT => st.current_mut().move_right(modifiers.shift),
                     keycode::UP => st.current_mut().move_vertical(-1, modifiers.shift),
@@ -1230,7 +1384,9 @@ impl Component for EditorViewportComponent {
                     keycode::PAGE_UP => st.current_mut().move_vertical(-15, modifiers.shift),
                     keycode::PAGE_DOWN => st.current_mut().move_vertical(15, modifiers.shift),
                     _ => {
-                        if let Some(t) = text {
+                        if st.current().read_only {
+                            st.status = "Read-only document".into();
+                        } else if let Some(t) = text {
                             st.current_mut().insert_text(t);
                         } else if !modifiers.ctrl && !modifiers.alt {
                             if let Some(ch) = keycode::evdev_to_char(*code, modifiers.shift) {
@@ -1249,6 +1405,7 @@ impl Component for EditorViewportComponent {
                     let vis = ((er.height as i32 - 16) / lh).max(1) as usize;
                     st.current_mut().ensure_cursor_visible(vis);
                 }
+                st.mark_doc_state_dirty();
                 ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
@@ -1261,7 +1418,7 @@ impl Component for EditorViewportComponent {
         let tab = st.current_mut();
         let (ln, col) = tab.buffer.byte_to_line_col(tab.cursor_byte);
         let desc = format!(
-            "Line {}, Column {}, {}, {}, {}, {}",
+            "Line {}, Column {}, {}, {}, {}, {}{}",
             ln + 1,
             col + 1,
             tab.language.label(),
@@ -1271,7 +1428,8 @@ impl Component for EditorViewportComponent {
                 "modified"
             } else {
                 "saved"
-            }
+            },
+            if tab.read_only { ", read-only" } else { "" }
         );
         let mut n = A11yNode::new(id.raw(), A11yRole::TextArea, &tab.title, bounds);
         n.description = Some(desc);

@@ -50,29 +50,29 @@ impl CompactActionStrip {
                 cmd: CMD_SAVE,
                 icon: IconName::Save,
                 label: "Save",
-                active: tab.buffer.is_dirty(),
-                enabled: true,
+                active: tab.buffer.is_dirty() && !tab.read_only,
+                enabled: !tab.read_only,
             },
             StripItem {
                 cmd: CMD_SAVE_ALL,
                 icon: IconName::SaveAll,
                 label: "All",
                 active: false,
-                enabled: st.tabs.iter().any(|t| t.buffer.is_dirty()),
+                enabled: st.tabs.iter().any(|t| t.buffer.is_dirty() && !t.read_only),
             },
             StripItem {
                 cmd: CMD_UNDO,
                 icon: IconName::Undo,
                 label: "Undo",
                 active: false,
-                enabled: tab.buffer.can_undo(),
+                enabled: !tab.read_only && tab.buffer.can_undo(),
             },
             StripItem {
                 cmd: CMD_REDO,
                 icon: IconName::Redo,
                 label: "Redo",
                 active: false,
-                enabled: tab.buffer.can_redo(),
+                enabled: !tab.read_only && tab.buffer.can_redo(),
             },
             StripItem {
                 cmd: CMD_FIND,
@@ -396,9 +396,14 @@ impl Component for DocumentStrip {
                 tx += 12;
             }
             let text_w = (cr.x - tx - 4).max(16) as u32;
+            let disp_title = if tab.read_only {
+                format!("[RO] {}", tab.title)
+            } else {
+                tab.title.clone()
+            };
             painter.draw_text_vcentered(
                 Rect::new(tx, tr.y, text_w, tr.height),
-                &tab.title,
+                &disp_title,
                 if active {
                     c.text.primary
                 } else {
@@ -496,8 +501,7 @@ impl Component for DocumentStrip {
                         return EventOutcome::StopPropagation;
                     }
                     if tr.contains(*pos) {
-                        st.active = *idx;
-                        st.update_find_stats();
+                        st.switch_to_tab(*idx);
                         ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                         ctx.emit_command(CommandId::new("ui.sync"));
                         return EventOutcome::StopPropagation;
@@ -662,9 +666,11 @@ impl FindActionRow {
         bounds: Rect,
         show_replace: bool,
         cs: bool,
+        ww: bool,
     ) -> Vec<(Rect, String, &'static str, bool)> {
         let mut defs: Vec<(String, &'static str, bool)> = vec![
             (if cs { "Aa*" } else { "Aa" }.into(), CMD_FIND_CASE, cs),
+            (if ww { "W*" } else { "W" }.into(), CMD_FIND_WHOLE_WORD, ww),
             ("Prev".into(), CMD_FIND_PREV, false),
             ("Next".into(), CMD_FIND_NEXT, false),
         ];
@@ -678,7 +684,7 @@ impl FindActionRow {
         let bh = bounds.height.saturating_sub(6).max(24);
         let y = bounds.y + 3;
         let btn_w = ((bounds.width as i32 - gap * (defs.len() as i32)) / (defs.len() as i32 + 1))
-            .clamp(30, 56) as u32;
+            .clamp(26, 52) as u32;
         let mut x = bounds.x;
         defs.into_iter()
             .map(|(lbl, cmd, active)| {
@@ -708,7 +714,7 @@ impl Component for FindActionRow {
         env: &Environment,
     ) -> MeasureResult {
         let show_rep = self.shared.borrow().show_replace;
-        let w = if show_rep { 340 } else { 220 }.min(constraints.max_w);
+        let w = if show_rep { 386 } else { 264 }.min(constraints.max_w);
         let h = env.min_hit_target().max(34);
         MeasureResult::new(w, h)
     }
@@ -716,7 +722,12 @@ impl Component for FindActionRow {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let c = painter.theme().resolved().colors;
         let st = self.shared.borrow();
-        let ctrls = Self::controls(bounds, st.show_replace, st.find_case_sensitive);
+        let ctrls = Self::controls(
+            bounds,
+            st.show_replace,
+            st.find_case_sensitive,
+            st.find_whole_word,
+        );
         let mut last_r = bounds.x;
         for (r, label, _, active) in &ctrls {
             painter.fill_rounded_rect(
@@ -767,11 +778,11 @@ impl Component for FindActionRow {
             return EventOutcome::Ignored;
         }
         if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {
-            let (show_rep, cs) = {
+            let (show_rep, cs, ww) = {
                 let s = self.shared.borrow();
-                (s.show_replace, s.find_case_sensitive)
+                (s.show_replace, s.find_case_sensitive, s.find_whole_word)
             };
-            for (r, _, cmd, _) in Self::controls(ctx.bounds, show_rep, cs) {
+            for (r, _, cmd, _) in Self::controls(ctx.bounds, show_rep, cs, ww) {
                 if r.contains(*pos) {
                     ctx.emit_command(CommandId::new(cmd));
                     return EventOutcome::StopPropagation;
@@ -802,16 +813,19 @@ pub struct StatusStrip {
 }
 
 impl StatusStrip {
-    fn chip_rects(bounds: Rect) -> [(Rect, &'static str); 3] {
+    fn chip_rects(bounds: Rect) -> [(Rect, &'static str); 4] {
         let ch = bounds.height.saturating_sub(4).max(20);
         let y = bounds.y + 2;
-        let le_w = 52u32;
-        let enc_w = 82u32;
-        let lang_w = 88u32;
+        let le_w = 48u32;
+        let enc_w = 80u32;
+        let lang_w = 84u32;
+        let ro_w = 38u32;
         let le_r = Rect::new(bounds.right() - le_w as i32 - 4, y, le_w, ch);
         let enc_r = Rect::new(le_r.x - enc_w as i32 - 4, y, enc_w, ch);
         let lang_r = Rect::new(enc_r.x - lang_w as i32 - 4, y, lang_w, ch);
+        let ro_r = Rect::new(lang_r.x - ro_w as i32 - 4, y, ro_w, ch);
         [
+            (ro_r, CMD_TOGGLE_READONLY),
             (lang_r, CMD_CYCLE_LANGUAGE),
             (enc_r, CMD_CYCLE_ENCODING),
             (le_r, CMD_TOGGLE_LE),
@@ -853,7 +867,9 @@ impl Component for StatusStrip {
         let cursor = st.current().cursor_byte;
         let (ln, col) = st.current_mut().buffer.byte_to_line_col(cursor);
         let (lines, words, chars) = st.current_mut().buffer.stats();
-        let dirty = if st.current().buffer.is_dirty() {
+        let dirty = if st.current().read_only {
+            "Read-Only"
+        } else if st.current().buffer.is_dirty() {
             "Modified"
         } else {
             "Saved"
@@ -881,12 +897,27 @@ impl Component for StatusStrip {
         if show_chips {
             let tab = st.current();
             let labels = [
+                if tab.read_only { "RO" } else { "RW" },
                 tab.language.label(),
                 tab.buffer.encoding.label(),
                 tab.buffer.line_ending.label(),
             ];
             for ((r, _), lbl) in chips.iter().zip(labels.iter()) {
-                painter.fill_rounded_rect(*r, 5.0, c.surface.control, Some(c.border.subtle));
+                let active_ro = *lbl == "RO";
+                painter.fill_rounded_rect(
+                    *r,
+                    5.0,
+                    if active_ro {
+                        c.status.warning.with_alpha(64)
+                    } else {
+                        c.surface.control
+                    },
+                    Some(if active_ro {
+                        c.status.warning
+                    } else {
+                        c.border.subtle
+                    }),
+                );
                 painter.draw_text_centered(*r, lbl, c.text.primary, FontFace::Mono, 10.0);
             }
         }

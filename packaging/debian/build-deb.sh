@@ -178,6 +178,23 @@ build_app_pkg() {
     install -m 0755 "$bin" "$pkg_root/usr/bin/$pkg"
     install -m 0644 "$ROOT/packaging/linux/applications/$desktop_file" \
         "$pkg_root/usr/share/applications/$desktop_file"
+    if [[ "$pkg" == "dl-edit" ]]; then
+        cat > "$pkg_root/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+EOF
+        cat > "$pkg_root/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+EOF
+        chmod 0755 "$pkg_root/DEBIAN/postinst" "$pkg_root/DEBIAN/postrm"
+    fi
     pack_deb "$pkg_root" "$OUT_DIR/${pkg}_${VERSION}_${ARCH}.deb"
 }
 
