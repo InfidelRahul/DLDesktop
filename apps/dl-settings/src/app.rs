@@ -690,9 +690,22 @@ impl SettingsRuntimeApp {
                 "not detected on this host"
             }
         );
+        let disp_sc_120 = ctx
+            .window(wid)
+            .map(|w| w.tree.environment().effective_scale_120())
+            .unwrap_or(120);
+        let disp_size = ctx
+            .window(wid)
+            .map(|w| w.size)
+            .unwrap_or(Size::new(1180, 760));
+        let disp_class = dl_kit::sdk::DisplayClass::classify(disp_size, disp_sc_120);
         let disp_txt = format!(
-            "Active mode: {}  ·  Retina scale: {}  ·  Preset: {}",
+            "Active mode: {} · {} ({}×{} @ {:.2}×) · Scale: {} · Preset: {}",
             active_mode.label(),
+            disp_class.label(),
+            disp_size.width,
+            disp_size.height,
+            disp_sc_120 as f32 / 120.0,
             DisplayScaleOverride::from_id(s.scale_override).label(),
             DisplayPreset::from_id(s.resolution_preset).label()
         );
@@ -716,7 +729,7 @@ impl SettingsRuntimeApp {
             next_env.text_base_px = s.text_size_px as f32;
             win.tree.set_environment(next_env);
 
-            let narrow = win.size.width < 600;
+            let narrow = next_env.responsive_policy(win.size).use_sidebar_drawer;
             self.last_narrow = Some(narrow);
             win.tree.set_visible(nodes.sidebar_toggle, narrow);
             win.tree.set_visible(nodes.header_title, !narrow);
@@ -1486,7 +1499,7 @@ impl Application for SettingsRuntimeApp {
             .child(
                 UiNode::new(GridContainerComponent {
                     cols: 0,
-                    min_cell_w: 232,
+                    min_cell_w: 256,
                     item_h: 0,
                     gap: 10,
                     padding: InsetsPx::ZERO,
@@ -2095,7 +2108,11 @@ impl Application for SettingsRuntimeApp {
         // 2. React to live window orientation / width breakpoint changes.
         if let Some(wid) = self.window_id {
             if let Some(win) = ctx.window(wid) {
-                let narrow = win.size.width < 600;
+                let narrow = win
+                    .tree
+                    .environment()
+                    .responsive_policy(win.size)
+                    .use_sidebar_drawer;
                 if self.last_narrow != Some(narrow) {
                     changed = true;
                 }

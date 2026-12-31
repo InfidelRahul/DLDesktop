@@ -51,8 +51,13 @@ pub struct CellMetrics {
 }
 
 impl CellMetrics {
-    pub fn compute(base_font_px: f32, zoom_pct: u16, line_spacing: f32, scale: i32) -> Self {
-        let sf = scale.max(1) as f32;
+    pub fn compute_120(
+        base_font_px: f32,
+        zoom_pct: u16,
+        line_spacing: f32,
+        scale_120: u32,
+    ) -> Self {
+        let sf = scale_120.clamp(60, 480) as f32 / 120.0;
         let scaled_base = base_font_px * (zoom_pct as f32 / 100.0);
         let font_px = (scaled_base * sf).round().max(8.0);
         let mono = FontAtlas::for_face(FontFace::Mono);
@@ -67,10 +72,11 @@ impl CellMetrics {
         }
     }
 
-    pub fn grid_for_rect(self, phys_rect: Rect, scale: i32) -> (usize, usize) {
-        let s = scale.max(1);
-        let avail_w = (phys_rect.width as i32 - PANE_PAD_X * s * 2).max(40) as f32;
-        let avail_h = (phys_rect.height as i32 - PANE_PAD_Y * s * 2).max(20) as f32;
+    pub fn grid_for_rect_120(self, phys_rect: Rect, scale_120: u32) -> (usize, usize) {
+        let pad_x = dl_core::scale_120_to_phys_i32(PANE_PAD_X, scale_120);
+        let pad_y = dl_core::scale_120_to_phys_i32(PANE_PAD_Y, scale_120);
+        let avail_w = (phys_rect.width as i32 - pad_x * 2).max(40) as f32;
+        let avail_h = (phys_rect.height as i32 - pad_y * 2).max(20) as f32;
         let cols = (avail_w / self.cell_w).floor().max(10.0) as usize;
         let rows = (avail_h / self.cell_h).floor().max(4.0) as usize;
         (cols, rows)
@@ -83,7 +89,7 @@ pub struct PaneRenderParams<'a> {
     pub phys_rect: Rect,
     pub metrics: CellMetrics,
     pub theme: &'a ResolvedTheme,
-    pub scale: i32,
+    pub scale_120: u32,
     pub focused: bool,
     pub multi_pane: bool,
 }
@@ -93,15 +99,14 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
     let phys_rect = params.phys_rect;
     let metrics = params.metrics;
     let theme = params.theme;
-    let scale = params.scale;
+    let sc_120 = params.scale_120.clamp(60, 480);
     let focused = params.focused;
     let multi_pane = params.multi_pane;
-    let s = scale.max(1);
-    let sf = s as f32;
+    let sf = sc_120 as f32 / 120.0;
     canvas.fill_rect(phys_rect, theme.background);
 
-    let px0 = phys_rect.x + PANE_PAD_X * s;
-    let py0 = phys_rect.y + PANE_PAD_Y * s;
+    let px0 = phys_rect.x + dl_core::scale_120_to_phys_i32(PANE_PAD_X, sc_120);
+    let py0 = phys_rect.y + dl_core::scale_120_to_phys_i32(PANE_PAD_Y, sc_120);
     let cols = engine.cols;
     let rows = engine.rows;
     let mono = FontAtlas::for_face(FontFace::Mono);
@@ -268,18 +273,19 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
                 theme.cursor,
             );
         } else {
+            let inset = dl_core::scale_120_to_phys_i32(1, sc_120).max(1);
             match cursor_shape {
                 CursorKind::Beam => {
                     let bw = (2.0 * sf).round().max(2.0) as u32;
                     canvas.fill_rect(
-                        Rect::new(cx, cy + s, bw, ch.saturating_sub(2 * s as u32)),
+                        Rect::new(cx, cy + inset, bw, ch.saturating_sub((2 * inset) as u32)),
                         theme.accent,
                     );
                 }
                 CursorKind::Underline => {
                     let uh = (2.0 * sf).round().max(2.0) as u32;
                     canvas.fill_rect(
-                        Rect::new(cx, cy + ch as i32 - uh as i32 - s, cw, uh),
+                        Rect::new(cx, cy + ch as i32 - uh as i32 - inset, cw, uh),
                         theme.cursor,
                     );
                 }
@@ -289,7 +295,7 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
                         .is_some_and(|cl| cl.ch != ' ');
                     if !occupied {
                         canvas.fill_rect(
-                            Rect::new(cx, cy + s, cw, ch.saturating_sub(2 * s as u32)),
+                            Rect::new(cx, cy + inset, cw, ch.saturating_sub((2 * inset) as u32)),
                             theme.cursor,
                         );
                     }
@@ -302,16 +308,19 @@ pub fn render_pane(canvas: &mut Canvas, engine: &TermEngine, params: PaneRenderP
     // Subtle scrollback thumb when scrolled into history.
     let hist = engine.history_size();
     if hist > 0 && disp_off > 0 {
-        let track_h = phys_rect.height.saturating_sub(12 * s as u32);
+        let track_pad = dl_core::scale_120_to_phys_u32(12, sc_120);
+        let thumb_margin = dl_core::scale_120_to_phys_i32(6, sc_120);
+        let thumb_w = dl_core::scale_120_to_phys_u32(3, sc_120).max(2);
+        let track_h = phys_rect.height.saturating_sub(track_pad);
         let total = (hist + rows).max(1) as f32;
         let thumb_h = ((track_h as f32 * rows as f32) / total)
             .max(24.0 * sf)
             .min(track_h as f32) as u32;
         let max_travel = track_h.saturating_sub(thumb_h) as f32;
         let frac = 1.0 - (disp_off.min(hist) as f32 / hist.max(1) as f32);
-        let ty = phys_rect.y + 6 * s + (frac * max_travel).round() as i32;
+        let ty = phys_rect.y + thumb_margin + (frac * max_travel).round() as i32;
         canvas.fill_rounded_rect(
-            Rect::new(phys_rect.right() - 6 * s, ty, 3 * s as u32, thumb_h),
+            Rect::new(phys_rect.right() - thumb_margin, ty, thumb_w, thumb_h),
             1.5 * sf,
             ColorRgba::rgba(0xFF, 0xFF, 0xFF, 96),
             None,

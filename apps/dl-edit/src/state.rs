@@ -768,7 +768,7 @@ pub fn editor_pane_rects(
     match preview_mode {
         PreviewMode::EditorOnly => (Some(bounds), None, None, false),
         PreviewMode::PreviewOnly => (None, Some(bounds), None, false),
-        PreviewMode::Split if bounds.width < 600 => {
+        PreviewMode::Split if bounds.width < dl_kit::sdk::ResponsiveBreakpoints::SPLIT_MIN => {
             let div_h = 8u32;
             let usable = bounds.height.saturating_sub(div_h);
             let top_h = ((usable as f32) * split_ratio.clamp(0.25, 0.75)).round() as u32;

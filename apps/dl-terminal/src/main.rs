@@ -243,7 +243,7 @@ pub struct TerminalState {
     next_pane_id: PaneId,
     next_split_id: SplitId,
     zoom_pct: u16,
-    scale: i32,
+    scale_120: u32,
     window_focused: bool,
     search_open: bool,
     search_query: String,
@@ -282,7 +282,7 @@ impl TerminalState {
             next_pane_id: 2,
             next_split_id: 1,
             zoom_pct: 100,
-            scale: 1,
+            scale_120: 120,
             window_focused: true,
             search_open: false,
             search_query: String::new(),
@@ -317,11 +317,11 @@ impl TerminalState {
     }
 
     fn metrics(&self) -> CellMetrics {
-        CellMetrics::compute(
+        CellMetrics::compute_120(
             self.settings.config.font_size,
             self.zoom_pct,
             self.settings.config.line_spacing,
-            self.scale,
+            self.scale_120,
         )
     }
 
@@ -662,9 +662,13 @@ impl TerminalState {
 
     fn cell_coords(&self, pane_rect: Rect, logical_pos: Point) -> (usize, usize) {
         let metrics = self.metrics();
-        let s = self.scale.max(1);
-        let px = ((logical_pos.x - pane_rect.x) * s - PANE_PAD_X * s).max(0) as f32;
-        let py = ((logical_pos.y - pane_rect.y) * s - PANE_PAD_Y * s).max(0) as f32;
+        let sc = self.scale_120.clamp(60, 480);
+        let pad_x = dl_core::scale_120_to_phys_i32(PANE_PAD_X, sc);
+        let pad_y = dl_core::scale_120_to_phys_i32(PANE_PAD_Y, sc);
+        let px =
+            (dl_core::scale_120_to_phys_i32(logical_pos.x - pane_rect.x, sc) - pad_x).max(0) as f32;
+        let py =
+            (dl_core::scale_120_to_phys_i32(logical_pos.y - pane_rect.y, sc) - pad_y).max(0) as f32;
         let col = (px / metrics.cell_w).floor() as usize;
         let row = (py / metrics.cell_h).floor() as usize;
         (col, row)
@@ -677,17 +681,18 @@ impl TerminalState {
         ui_surface: &dl_kit::sdk::SemanticColors,
     ) {
         self.last_bounds = bounds;
-        let s = self.scale.max(1);
-        let sf = s as f32;
+        let sc_120 = self.scale_120.clamp(60, 480);
+        let sf = sc_120 as f32 / 120.0;
         let theme = self.theme;
         let ox = bounds.x;
         let oy = bounds.y;
         let lw = bounds.width.max(240);
         let lh = bounds.height.max(180);
 
-        let phys = |r: Rect| -> Rect {
-            Rect::new(r.x * s, r.y * s, r.width * s as u32, r.height * s as u32)
-        };
+        let phys = |r: Rect| -> Rect { dl_core::scale_120_rect(r, sc_120) };
+        let px = |v: i32| -> i32 { dl_core::scale_120_to_phys_i32(v, sc_120) };
+        let pu = |v: u32| -> u32 { dl_core::scale_120_to_phys_u32(v, sc_120) };
+        let stroke = pu(1).max(1);
 
         self.buttons.clear();
         self.menu_buttons.clear();
@@ -750,7 +755,7 @@ impl TerminalState {
                             Some(theme.foreground),
                         );
                         canvas.fill_rect(
-                            Rect::new(pr.x + (pr.width / 2) as i32, pr.y, s as u32, pr.height),
+                            Rect::new(pr.x + (pr.width / 2) as i32, pr.y, stroke, pr.height),
                             theme.foreground,
                         );
                     }
@@ -763,7 +768,7 @@ impl TerminalState {
                             Some(theme.foreground),
                         );
                         canvas.fill_rect(
-                            Rect::new(pr.x, pr.y + (pr.height / 2) as i32, pr.width, s as u32),
+                            Rect::new(pr.x, pr.y + (pr.height / 2) as i32, pr.width, stroke),
                             theme.foreground,
                         );
                     }
@@ -807,15 +812,15 @@ impl TerminalState {
                 theme.accent,
             );
             let max_hdr_w = (right_limit - (ox + 32)).max(40) as u32;
-            let hy = sans.centered_text_y(cur_y * s, HEADER_H * s as u32, 10.5 * sf);
+            let hy = sans.centered_text_y(px(cur_y), pu(HEADER_H), 10.5 * sf);
             canvas.draw_text_ttf(
-                (ox + 31) * s,
+                px(ox + 31),
                 hy,
                 &hdr_text,
                 theme.foreground,
                 FontFace::SansBold,
                 10.5 * sf,
-                Some(max_hdr_w * s as u32),
+                Some(pu(max_hdr_w)),
             );
             cur_y += HEADER_H as i32;
 
@@ -873,10 +878,10 @@ impl TerminalState {
                 } else {
                     format!("{} {}", tab.id, tab.name)
                 };
-                let ty = sans.centered_text_y(tr.y * s, tr.height * s as u32, 9.5 * sf);
+                let ty = sans.centered_text_y(px(tr.y), pu(tr.height), 9.5 * sf);
                 let close_space = if self.tabs.len() > 1 { 22 } else { 8 };
                 canvas.draw_text_ttf(
-                    (tr.x + 33) * s,
+                    px(tr.x + 33),
                     ty,
                     &label,
                     if active {
@@ -890,7 +895,7 @@ impl TerminalState {
                         FontFace::Sans
                     },
                     9.5 * sf,
-                    Some(tr.width.saturating_sub(33 + close_space) * s as u32),
+                    Some(pu(tr.width.saturating_sub(33 + close_space))),
                 );
                 if self.tabs.len() > 1 {
                     let cr = Rect::new(tr.right() - 20, tr.y + 4, 18, 18);
@@ -981,9 +986,9 @@ impl TerminalState {
                 } else {
                     self.search_query.as_str()
                 };
-                let qy = sans.centered_text_y(input_r.y * s, input_r.height * s as u32, 9.5 * sf);
+                let qy = sans.centered_text_y(px(input_r.y), pu(input_r.height), 9.5 * sf);
                 canvas.draw_text_ttf(
-                    (input_r.x + 8) * s,
+                    px(input_r.x + 8),
                     qy,
                     query_display,
                     if self.search_query.is_empty() {
@@ -993,7 +998,7 @@ impl TerminalState {
                     },
                     FontFace::Sans,
                     9.5 * sf,
-                    Some(input_r.width.saturating_sub(14) * s as u32),
+                    Some(pu(input_r.width.saturating_sub(14))),
                 );
                 cur_y += SEARCH_BAR_H as i32;
             }
@@ -1025,7 +1030,7 @@ impl TerminalState {
         if let Some(tab) = self.current_tab_mut() {
             for pl in &pane_layouts {
                 let pr = phys(pl.rect);
-                let (cols, rows) = metrics.grid_for_rect(pr, s);
+                let (cols, rows) = metrics.grid_for_rect_120(pr, sc_120);
                 if let Some(pane) = tab.panes.get_mut(&pl.pane_id) {
                     if (cols, rows) != pane.last_grid {
                         pane.last_grid = (cols, rows);
@@ -1042,7 +1047,7 @@ impl TerminalState {
                                 phys_rect: pr,
                                 metrics,
                                 theme: &theme,
-                                scale: s,
+                                scale_120: sc_120,
                                 focused: win_focused && pl.pane_id == active_pane_id,
                                 multi_pane,
                             },
@@ -1124,21 +1129,21 @@ impl TerminalState {
                     )
                 });
             let mono = FontAtlas::for_face(FontFace::Mono);
-            let sy = mono.centered_text_y(st_rect.y * s, STATUS_BAR_H * s as u32, 9.0 * sf);
+            let sy = mono.centered_text_y(px(st_rect.y), pu(STATUS_BAR_H), 9.0 * sf);
             let left_text = format!("{sh_name}  ·  {cwd}{sb_str}");
-            let dims_w = mono.measure_width(&dims_str, 9.0 * sf).ceil() as u32 / s as u32 + 12;
-            let state_w = mono.measure_width(&state_str, 9.0 * sf).ceil() as u32 / s as u32 + 12;
+            let dims_w = (mono.measure_width(&dims_str, 9.0 * sf) / sf).ceil() as u32 + 12;
+            let state_w = (mono.measure_width(&state_str, 9.0 * sf) / sf).ceil() as u32 + 12;
             canvas.draw_text_ttf(
-                (ox + 10) * s,
+                px(ox + 10),
                 sy,
                 &left_text,
                 theme.muted_foreground,
                 FontFace::Mono,
                 9.0 * sf,
-                Some(lw.saturating_sub(dims_w + state_w + 20) * s as u32),
+                Some(pu(lw.saturating_sub(dims_w + state_w + 20))),
             );
             canvas.draw_text_ttf(
-                (ox + lw as i32 - dims_w as i32 - state_w as i32) * s,
+                px(ox + lw as i32 - dims_w as i32 - state_w as i32),
                 sy,
                 &state_str,
                 state_color,
@@ -1147,7 +1152,7 @@ impl TerminalState {
                 None,
             );
             canvas.draw_text_ttf(
-                (ox + lw as i32 - dims_w as i32) * s,
+                px(ox + lw as i32 - dims_w as i32),
                 sy,
                 &dims_str,
                 theme.muted_foreground,
@@ -1192,9 +1197,9 @@ impl TerminalState {
             );
             for (i, (label, act)) in items.iter().enumerate() {
                 let ir = Rect::new(mx + 4, my + 4 + i as i32 * item_h as i32, mw - 8, item_h);
-                let iy = sans.centered_text_y(ir.y * s, ir.height * s as u32, 9.5 * sf);
+                let iy = sans.centered_text_y(px(ir.y), pu(ir.height), 9.5 * sf);
                 canvas.draw_text_ttf(
-                    (ir.x + 10) * s,
+                    px(ir.x + 10),
                     iy,
                     label,
                     if matches!(act, UiAction::MenuClosePane) {
@@ -1204,7 +1209,7 @@ impl TerminalState {
                     },
                     FontFace::Sans,
                     9.5 * sf,
-                    Some(ir.width.saturating_sub(14) * s as u32),
+                    Some(pu(ir.width.saturating_sub(14))),
                 );
                 self.menu_buttons.push(HitButton {
                     rect: ir,
@@ -1250,7 +1255,7 @@ impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
         env: &Environment,
     ) {
         let mut inner = self.shared.borrow_mut();
-        inner.scale = env.scale.clamp(1, 4);
+        inner.scale_120 = env.effective_scale_120();
         inner.window_focused = state.focused;
         let ui_surface = painter.theme().resolved().colors;
         inner.paint_workspace(painter.canvas_mut(), bounds, &ui_surface);
@@ -1576,7 +1581,11 @@ impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
                 }
             }
             UiEvent::WindowScaleChanged(sc) => {
-                inner.scale = (*sc).clamp(1, 4);
+                inner.scale_120 = ((*sc).clamp(1, 4) as u32) * 120;
+                handled = true;
+            }
+            UiEvent::WindowScale120Changed(sc_120) => {
+                inner.scale_120 = (*sc_120).clamp(60, 480);
                 handled = true;
             }
             _ => {}

@@ -23,7 +23,7 @@ use dl_kit::sdk::app::{
 use dl_kit::sdk::events::{
     keycode, EventContext, EventOutcome, EventPhase, FocusPolicy, PointerButton, UiEvent,
 };
-use dl_kit::sdk::geometry::{Point, Rect};
+use dl_kit::sdk::geometry::{Point, Rect, Size};
 use dl_kit::sdk::icons::{FontFace, IconName, IconVariant};
 use dl_kit::sdk::layout::LayoutConstraints;
 use dl_kit::sdk::{AccentColor, ThemeMode};
@@ -129,18 +129,10 @@ impl Component for SettingsSidebarComponent {
         &mut self,
         c: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        let w = if c.max_w <= 520 {
-            136
-        } else if c.max_w <= 760 {
-            184
-        } else if c.max_w >= 1400 {
-            248
-        } else {
-            216
-        };
-        MeasureResult::new(c.max_w.min(w), c.max_h.max(120))
+        let policy = env.responsive_policy(Size::new(c.max_w, c.max_h.max(120)));
+        MeasureResult::new(c.max_w.min(policy.sidebar_width_px), c.max_h.max(120))
     }
 
     fn paint(
@@ -765,9 +757,13 @@ impl Component for DesktopPreviewComponent {
         &mut self,
         c: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(c.max_w.min(440), 178)
+        let policy = env.responsive_policy(Size::new(c.max_w, c.max_h.max(120)));
+        MeasureResult::new(
+            c.max_w.min(policy.preview_max_width_px),
+            policy.preview_max_height_px.min(186),
+        )
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {

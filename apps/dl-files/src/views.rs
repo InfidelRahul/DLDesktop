@@ -17,7 +17,7 @@ use dl_kit::sdk::app::{
 use dl_kit::sdk::events::{
     keycode, DragEvent, EventContext, EventOutcome, EventPhase, FocusPolicy, PointerButton, UiEvent,
 };
-use dl_kit::sdk::geometry::{Point, Rect};
+use dl_kit::sdk::geometry::{Point, Rect, Size};
 use dl_kit::sdk::icons::{FontFace, IconName, IconVariant};
 use dl_kit::sdk::layout::LayoutConstraints;
 
@@ -125,9 +125,15 @@ impl Component for FilesSidebarComponent {
         &mut self,
         c: LayoutConstraints,
         _: &[MeasureResult],
-        _: &Environment,
+        env: &Environment,
     ) -> MeasureResult {
-        let w = self.shared.borrow().sidebar_width.clamp(140, 320);
+        let pref = self.shared.borrow().sidebar_width.clamp(140, 320);
+        let policy = env.responsive_policy(Size::new(c.max_w, c.max_h.max(120)));
+        let w = if policy.use_sidebar_drawer {
+            pref.min((c.max_w * 34 / 100).max(116))
+        } else {
+            pref.min(policy.sidebar_width_px.max(196))
+        };
         MeasureResult::new(w.min(c.max_w), c.max_h)
     }
 
@@ -341,7 +347,12 @@ pub struct FilesWorkspaceComponent {
 
 impl FilesWorkspaceComponent {
     fn grid_cols(bounds: Rect) -> usize {
-        ((bounds.width as i32 - 16) / (GRID_CELL_W + 8)).max(1) as usize
+        dl_kit::sdk::ResponsivePolicy::compute(
+            Size::new(bounds.width, bounds.height.max(1)),
+            120,
+            dl_kit::sdk::DensityMode::TouchFirst,
+        )
+        .file_grid_cols(bounds.width, GRID_CELL_W as u32, 8)
     }
 
     fn hit_entry(st: &FilesState, bounds: Rect, pos: Point) -> Option<usize> {

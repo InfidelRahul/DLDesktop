@@ -161,7 +161,7 @@ impl Component for CompactActionStrip {
         );
         let st = self.shared.borrow();
         let items = Self::items(&st);
-        let show_labels = bounds.width >= 680;
+        let show_labels = bounds.width >= dl_kit::sdk::ResponsiveBreakpoints::TOOLBAR_LABELS_MIN;
         let slots = Self::rects(bounds, items.len(), show_labels);
         for (item, r) in items.iter().zip(slots.iter()) {
             let bg = if item.active {
@@ -226,7 +226,8 @@ impl Component for CompactActionStrip {
         };
         let st = self.shared.borrow();
         let items = Self::items(&st);
-        let show_labels = ctx.bounds.width >= 680;
+        let show_labels =
+            ctx.bounds.width >= dl_kit::sdk::ResponsiveBreakpoints::TOOLBAR_LABELS_MIN;
         let slots = Self::rects(ctx.bounds, items.len(), show_labels);
         for (item, r) in items.iter().zip(slots.iter()) {
             if r.contains(pos) {
@@ -858,7 +859,7 @@ impl Component for StatusStrip {
         painter.fill_rounded_rect(bounds, 6.0, c.surface.sidebar, Some(c.border.subtle));
         let mut st = self.shared.borrow_mut();
         let chips = Self::chip_rects(bounds);
-        let show_chips = bounds.width >= 480;
+        let show_chips = bounds.width >= dl_kit::sdk::ResponsiveBreakpoints::STATUS_CHIPS_MIN;
         let text_max = if show_chips {
             (chips[0].0.x - bounds.x - 14).max(40) as u32
         } else {
@@ -924,7 +925,9 @@ impl Component for StatusStrip {
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase != EventPhase::Target || ctx.bounds.width < 480 {
+        if ctx.phase != EventPhase::Target
+            || ctx.bounds.width < dl_kit::sdk::ResponsiveBreakpoints::STATUS_CHIPS_MIN
+        {
             return EventOutcome::Ignored;
         }
         if let UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } = event {

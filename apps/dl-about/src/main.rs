@@ -68,6 +68,10 @@ impl AboutApp {
                     "Horizon Glass (532 glyphs, 40 app icons)".into(),
                 ),
                 ("Browser".into(), "Chromium 156 (Debian arm64)".into()),
+                (
+                    "Design Reference".into(),
+                    dl_kit::sdk::CANONICAL_DESIGN_REFERENCE.label.into(),
+                ),
             ]
         }
     }

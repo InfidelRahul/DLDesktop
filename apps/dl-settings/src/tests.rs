@@ -685,3 +685,116 @@ fn export_visual_snapshots() {
     save_ppm("settings_portrait_420x700.ppm", &h5, 0);
     let _ = fs::remove_dir_all(&d5);
 }
+
+#[test]
+fn display_matrix_and_fractional_scale_invariance() {
+    use dl_kit::sdk::{
+        scale_120_to_phys_u32, DesignSystem, MaterialRole, ResponsivePolicy,
+        CANONICAL_DESIGN_REFERENCE, VALIDATION_DISPLAY_MATRIX,
+    };
+
+    assert_eq!(CANONICAL_DESIGN_REFERENCE.width, 3840);
+    assert_eq!(CANONICAL_DESIGN_REFERENCE.height, 2160);
+
+    // HLG material properties remain identical in logical space across scales.
+    let base_mat = DesignSystem::default()
+        .with_scale_120(120)
+        .resolve()
+        .material(MaterialRole::Panel);
+    for sc in [120u32, 150, 180, 210, 240, 300, 360, 420, 480] {
+        let m = DesignSystem::default()
+            .with_scale_120(sc)
+            .resolve()
+            .material(MaterialRole::Panel);
+        assert_eq!(m.params.blur_radius_px, base_mat.params.blur_radius_px);
+        assert_eq!(m.params.tint_alpha, base_mat.params.tint_alpha);
+    }
+
+    // All 7 canonical display validation targets preserve bounds & feature access.
+    for target in VALIDATION_DISPLAY_MATRIX {
+        let logical = target.logical_size();
+        let d = temp_dir(&format!(
+            "matrix_{}x{}",
+            target.physical_width, target.physical_height
+        ));
+        let mut h = TestHarness::new(SettingsRuntimeApp::new(d.clone()), logical);
+        let wid = h.runtime.ctx.active_window().unwrap();
+        if let Some(win) = h.runtime.ctx.window_mut(wid) {
+            win.set_scale_120(target.test_scale_120);
+        }
+        h.runtime.app.on_tick(&mut h.runtime.ctx, 16.0);
+        let policy = ResponsivePolicy::compute(
+            logical,
+            target.test_scale_120,
+            dl_kit::sdk::DensityMode::TouchFirst,
+        );
+        assert_eq!(policy.display_class, target.expected_class);
+        let win = h.runtime.ctx.window(wid).unwrap();
+        assert_eq!(
+            win.tree
+                .is_visible(win.tree.find_by_key("sidebar_toggle").unwrap()),
+            policy.use_sidebar_drawer,
+            "drawer mismatch on {}",
+            target.name
+        );
+        assert_eq!(
+            win.tree.environment().effective_scale_120(),
+            target.test_scale_120
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    // Fractional 1.5x (2376x1080 -> 1584x720 logical) allocates exact physical buffer pixels.
+    assert_eq!(scale_120_to_phys_u32(1584, 180), 2376);
+    assert_eq!(scale_120_to_phys_u32(720, 180), 1080);
+    assert_eq!(scale_120_to_phys_u32(1584, 240), 3168);
+    assert_eq!(scale_120_to_phys_u32(720, 240), 1440);
+}
+
+#[test]
+#[ignore = "exports PNG/PPM matrix screenshots to DL_SNAP_DIR for visual review"]
+fn export_display_matrix_snapshots() {
+    use dl_kit::sdk::VALIDATION_DISPLAY_MATRIX;
+
+    let out_dir = std::env::var_os("DL_SNAP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target/display-matrix"));
+    let _ = fs::create_dir_all(&out_dir);
+
+    for (idx, target) in VALIDATION_DISPLAY_MATRIX.iter().enumerate() {
+        let logical = target.logical_size();
+        let d = temp_dir(&format!("msnap_{idx}"));
+        let mut h = TestHarness::new(SettingsRuntimeApp::new(d.clone()), logical);
+        h.runtime.app.core.borrow_mut().settings.theme_pref = if idx % 2 == 0 {
+            ThemePref::Light
+        } else {
+            ThemePref::Dark
+        };
+        let wid = h.runtime.ctx.active_window().unwrap();
+        if let Some(win) = h.runtime.ctx.window_mut(wid) {
+            win.set_scale_120(target.test_scale_120);
+        }
+        h.runtime.app.sync_ui(&mut h.runtime.ctx);
+        h.runtime.app.on_tick(&mut h.runtime.ctx, 16.0);
+
+        // Render at true physical resolution (including fractional 1.5x).
+        let _ = h.render_at_scale_120(target.test_scale_120);
+        let pw = h.canvas.width();
+        let ph = h.canvas.height();
+        let bytes = h.canvas.as_bytes();
+        let mut ppm = Vec::with_capacity(32 + pw * ph * 3);
+        ppm.extend_from_slice(format!("P6\n{pw} {ph}\n255\n").as_bytes());
+        for px in bytes.as_chunks::<4>().0 {
+            // ARGB8888 little-endian: B, G, R, A
+            ppm.push(px[2]);
+            ppm.push(px[1]);
+            ppm.push(px[0]);
+        }
+        let fname = format!(
+            "matrix_{idx}_{}x{}_s{}.ppm",
+            target.physical_width, target.physical_height, target.test_scale_120
+        );
+        fs::write(out_dir.join(fname), ppm).unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+}
