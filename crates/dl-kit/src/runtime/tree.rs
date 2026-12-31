@@ -160,6 +160,11 @@ pub struct Environment {
     pub glass_tint: Option<dl_core::ColorRgba>,
     /// Single configurable Dock position (`Bottom`, `Left`, `Right`).
     pub dock_position: dl_core::DockPosition,
+    /// When `false` (default), window controls render on the **left** side.
+    pub titlebar_buttons_right: bool,
+    /// When `true`, the Wayland compositor owns titlebar decorations (SSD) so
+    /// client `GlassWindow` containers omit duplicate titlebars and buttons.
+    pub server_side_decorations: bool,
     /// Optional subtree-scoped canonical `ComponentRecipes` override applied on
     /// top of `DesignSystem`'s density-derived recipes during theme resolution.
     pub recipe_override: Option<dl_design::ComponentRecipes>,
@@ -186,6 +191,8 @@ impl Default for Environment {
             glass_opacity_pct: dl_design::HLG_DEFAULT_OPACITY_PCT,
             glass_tint: None,
             dock_position: dl_core::DockPosition::Bottom,
+            titlebar_buttons_right: false,
+            server_side_decorations: false,
             recipe_override: None,
         }
     }
@@ -1681,6 +1688,7 @@ impl ComponentTree {
                     UiEvent::WindowResized(_)
                         | UiEvent::WindowScaleChanged(_)
                         | UiEvent::WindowScale120Changed(_)
+                        | UiEvent::WindowDecorationChanged(_)
                 ))
         {
             return EventOutcome::Ignored;

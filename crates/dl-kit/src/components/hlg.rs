@@ -34,7 +34,13 @@ use crate::runtime::tree::{
     Component, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
 };
 
-/// Floating translucent HLG application window frame with titlebar controls.
+/// Floating translucent HLG application window frame with single-owner decorations.
+///
+/// - When `env.server_side_decorations == true` (Wayland compositor owns SSD),
+///   renders the translucent HLG body without a duplicate titlebar or controls.
+/// - When `env.server_side_decorations == false` (standalone / CSD preview),
+///   renders **exactly one** rounded-square pill control group placed strictly
+///   on the **left** (default) or **right** according to `env.titlebar_buttons_right`.
 pub struct GlassWindow {
     pub title: String,
     pub active: bool,
@@ -61,6 +67,33 @@ impl GlassWindow {
         self.active = active;
         self
     }
+
+    fn effective_titlebar_h(&self, env: &Environment) -> u32 {
+        if env.server_side_decorations {
+            return 0;
+        }
+        let wc = env.resolved_theme().recipes.window_chrome;
+        self.titlebar_height_override
+            .unwrap_or(wc.titlebar_height_px.clamp(34, 40))
+    }
+
+    /// Returns `(close_btn, min_btn, max_btn)` in exact logical order for the single control group.
+    fn control_rects(bounds: Rect, tb_h: u32, on_right: bool) -> [Rect; 3] {
+        let sz = 18u32;
+        let gap = 6i32;
+        let cy = bounds.y + ((tb_h as i32 - sz as i32) / 2).max(0);
+        if on_right {
+            let close_r = Rect::new(bounds.right() - 12 - sz as i32, cy, sz, sz);
+            let max_r = Rect::new(close_r.x - gap - sz as i32, cy, sz, sz);
+            let min_r = Rect::new(max_r.x - gap - sz as i32, cy, sz, sz);
+            [close_r, min_r, max_r]
+        } else {
+            let close_l = Rect::new(bounds.x + 12, cy, sz, sz);
+            let min_l = Rect::new(close_l.right() + gap, cy, sz, sz);
+            let max_l = Rect::new(min_l.right() + gap, cy, sz, sz);
+            [close_l, min_l, max_l]
+        }
+    }
 }
 
 impl Component for GlassWindow {
@@ -76,10 +109,7 @@ impl Component for GlassWindow {
         children: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let wc = env.resolved_theme().recipes.window_chrome;
-        let tb_h = self
-            .titlebar_height_override
-            .unwrap_or(wc.titlebar_height_px.max(38));
+        let tb_h = self.effective_titlebar_h(env);
         let cw = children.iter().map(|c| c.size.width).max().unwrap_or(0);
         let ch: u32 = children.iter().map(|c| c.size.height).sum();
         let sz = constraints.clamp(cw.max(240), ch.saturating_add(tb_h).max(160));
@@ -91,11 +121,7 @@ impl Component for GlassWindow {
         children: &[MeasureResult],
         env: &Environment,
     ) -> Vec<Rect> {
-        let wc = env.resolved_theme().recipes.window_chrome;
-        let tb_h = self
-            .titlebar_height_override
-            .unwrap_or(wc.titlebar_height_px.max(38))
-            .min(bounds.height);
+        let tb_h = self.effective_titlebar_h(env).min(bounds.height);
         let body = Rect::new(
             bounds.x,
             bounds.y + tb_h as i32,
@@ -112,74 +138,139 @@ impl Component for GlassWindow {
         env: &Environment,
     ) {
         let wc = painter.theme().recipes().window_chrome;
-        let tb_h = self
-            .titlebar_height_override
-            .unwrap_or(wc.titlebar_height_px.max(38));
-        let inter = if state.hovered || self.active { 18 } else { 0 };
+        let tb_h = self.effective_titlebar_h(env);
+        let inter = if state.hovered || self.active { 14 } else { 0 };
+        let radius = if env.server_side_decorations {
+            0.0
+        } else {
+            wc.radius_px
+        };
         painter.draw_material_role_interactive(
             bounds,
-            wc.radius_px,
+            radius,
             MaterialRole::Floating,
-            ElevationToken::HIGH,
+            if env.server_side_decorations {
+                ElevationToken::NONE
+            } else {
+                ElevationToken::HIGH
+            },
             inter,
         );
+        if tb_h == 0 {
+            return;
+        }
         let colors = painter.theme().resolved().colors;
-        // Subtle separator below titlebar.
+        let dark = painter.theme().mode() == dl_core::ThemeMode::Dark;
+        // Subtle separator below single titlebar.
         let sep_y = bounds.y + tb_h as i32;
         painter.fill_rect(
             Rect::new(bounds.x + 12, sep_y, bounds.width.saturating_sub(24), 1),
             colors.border.subtle,
         );
-        // Original DLDesign window controls (left dots + right minimize/maximize/close).
-        let cy = bounds.y + (tb_h as i32 - 12) / 2;
-        let dots = [
-            StatusPalette::ERROR,
-            StatusPalette::WARNING,
-            StatusPalette::SUCCESS,
+        let on_right = env.titlebar_buttons_right;
+        let controls = Self::control_rects(bounds, tb_h, on_right);
+        let specs = [
+            (
+                controls[0],
+                IconName::WindowClose,
+                StatusPalette::ERROR.with_alpha(if self.active { 222 } else { 112 }),
+                true,
+            ),
+            (
+                controls[1],
+                IconName::Minus,
+                NeutralPalette::WHITE.with_alpha(if dark { 38 } else { 206 }),
+                false,
+            ),
+            (
+                controls[2],
+                IconName::WindowMaximize,
+                NeutralPalette::WHITE.with_alpha(if dark { 38 } else { 206 }),
+                false,
+            ),
         ];
-        for (i, c) in dots.into_iter().enumerate() {
+        for (r, glyph, fill, is_close) in specs {
             painter.fill_rounded_rect(
-                Rect::new(bounds.x + 16 + i as i32 * 20, cy, 12, 12),
-                6.0,
-                c,
-                None,
+                r,
+                5.0,
+                fill,
+                Some(if self.active {
+                    colors.border.strong
+                } else {
+                    colors.border.subtle
+                }),
+            );
+            let fg = if is_close && self.active {
+                NeutralPalette::WHITE
+            } else if self.active {
+                colors.text.primary
+            } else {
+                colors.text.tertiary
+            };
+            painter.draw_icon(
+                Rect::new(r.x + 4, r.y + 4, 10, 10),
+                glyph,
+                IconVariant::Outline,
+                fg,
             );
         }
-        let mut tx = bounds.x + 86;
+        let (title_x, avail_w) = if on_right {
+            let right_edge = controls[1].x - 12;
+            let start = bounds.x + 14;
+            (start, right_edge.saturating_sub(start).max(0) as u32)
+        } else {
+            let start = controls[2].right() + 14;
+            let right_edge = bounds.right() - 14;
+            (start, right_edge.saturating_sub(start).max(0) as u32)
+        };
+        let mut tx = title_x;
+        let mut tw = avail_w;
         if let Some(icon) = self.icon {
-            painter.draw_icon(
-                Rect::new(tx, bounds.y + (tb_h as i32 - 16) / 2, 16, 16),
-                icon,
-                IconVariant::Outline,
-                colors.text.primary,
-            );
-            tx += 24;
+            if tw >= 24 {
+                painter.draw_icon(
+                    Rect::new(tx, bounds.y + (tb_h as i32 - 15) / 2, 15, 15),
+                    icon,
+                    IconVariant::Outline,
+                    colors.text.primary,
+                );
+                tx += 22;
+                tw = tw.saturating_sub(22);
+            }
         }
         painter.draw_text_vcentered(
-            Rect::new(tx, bounds.y, bounds.width.saturating_sub(180), tb_h),
+            Rect::new(tx, bounds.y, tw, tb_h),
             &self.title,
             colors.text.primary,
             FontFace::SansBold,
             env.text_base_px.max(13.0),
         );
-        let right = bounds.right();
-        let icy = bounds.y + (tb_h as i32 - 14) / 2;
-        for (idx, glyph) in [
-            IconName::Minus,
-            IconName::WindowMaximize,
-            IconName::WindowClose,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let gx = right - 74 + idx as i32 * 24;
-            painter.draw_icon(
-                Rect::new(gx, icy, 14, 14),
-                glyph,
-                IconVariant::Outline,
-                colors.text.secondary,
-            );
+    }
+    fn handle_event(&mut self, ev: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target || ctx.env.server_side_decorations {
+            return EventOutcome::Ignored;
         }
+        let tb_h = self.effective_titlebar_h(ctx.env);
+        if tb_h == 0 {
+            return EventOutcome::Ignored;
+        }
+        let pos = match ev {
+            UiEvent::PointerUp { pos, .. } | UiEvent::TouchUp { pos, .. } => *pos,
+            _ => return EventOutcome::Ignored,
+        };
+        let controls = Self::control_rects(ctx.bounds, tb_h, ctx.env.titlebar_buttons_right);
+        for (idx, r) in controls.into_iter().enumerate() {
+            let hit = Rect::new(r.x - 4, r.y - 4, r.width + 8, r.height + 8);
+            if hit.contains(pos) {
+                let cmd = match idx {
+                    0 => "window.close",
+                    1 => "window.minimize",
+                    _ => "window.maximize",
+                };
+                ctx.emit_command(CommandId::new(cmd));
+                return EventOutcome::StopPropagation;
+            }
+        }
+        EventOutcome::Ignored
     }
     fn semantics(&self, id: NodeId, bounds: Rect, _: NodeInteraction) -> Option<A11yNode> {
         Some(A11yNode::new(

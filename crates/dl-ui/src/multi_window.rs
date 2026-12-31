@@ -24,6 +24,9 @@ use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3, zwp_text_input_v3,
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols::xdg::decoration::zv1::client::{
+    zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 use crate::canvas::{Canvas, PixelFormat};
@@ -74,6 +77,9 @@ pub trait MultiWindowApp {
             .clamp(1.0, 4.0)) as i32;
         self.on_window_scale(window_id, rounded);
     }
+    /// Delivered when compositor negotiates server-side (`true`) vs client-side (`false`)
+    /// window decorations via `xdg-decoration-unstable-v1`.
+    fn on_window_decoration_mode(&mut self, _window_id: u64, _server_side: bool) {}
     fn on_modifiers(&mut self, shift: bool, ctrl: bool, alt: bool, meta: bool);
     fn window_title(&self, window_id: u64) -> Option<String>;
     fn render_window(&mut self, window_id: u64, canvas: &mut Canvas) -> Vec<Rect>;
@@ -194,6 +200,7 @@ struct NativeWindow {
     toplevel: xdg_toplevel::XdgToplevel,
     viewport: Option<wp_viewport::WpViewport>,
     _frac: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+    decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
     pool: Option<NativePool>,
     canvas: Canvas,
     size: (u32, u32),
@@ -208,6 +215,9 @@ struct NativeWindow {
 
 impl Drop for NativeWindow {
     fn drop(&mut self) {
+        if let Some(d) = self.decoration.take() {
+            d.destroy();
+        }
         if let Some(vp) = self.viewport.take() {
             vp.destroy();
         }
@@ -227,6 +237,7 @@ struct MultiState {
     seat: Option<wl_seat::WlSeat>,
     fractional_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     viewporter: Option<wp_viewporter::WpViewporter>,
+    decoration_mgr: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     touch: Option<wl_touch::WlTouch>,
@@ -242,6 +253,7 @@ struct MultiState {
     released_buffers: Vec<wl_buffer::WlBuffer>,
     pending_sizes: HashMap<u64, (u32, u32)>,
     pending_scales: HashMap<u64, u32>,
+    pending_decorations: HashMap<u64, bool>,
     data_device_mgr: Option<wl_data_device_manager::WlDataDeviceManager>,
     data_device: Option<wl_data_device::WlDataDevice>,
     active_data_source: Option<(wl_data_source::WlDataSource, String)>,
@@ -269,6 +281,7 @@ impl Default for MultiState {
             seat: None,
             fractional_mgr: None,
             viewporter: None,
+            decoration_mgr: None,
             pointer: None,
             keyboard: None,
             touch: None,
@@ -284,6 +297,7 @@ impl Default for MultiState {
             released_buffers: Vec::new(),
             pending_sizes: HashMap::new(),
             pending_scales: HashMap::new(),
+            pending_decorations: HashMap::new(),
             data_device_mgr: None,
             data_device: None,
             active_data_source: None,
@@ -331,6 +345,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for MultiState {
                     st.fractional_mgr = Some(reg.bind(name, version.min(1), qh, ()))
                 }
                 "wp_viewporter" => st.viewporter = Some(reg.bind(name, version.min(1), qh, ())),
+                "zxdg_decoration_manager_v1" => {
+                    st.decoration_mgr = Some(reg.bind(name, version.min(1), qh, ()))
+                }
                 "wl_data_device_manager" => {
                     st.data_device_mgr = Some(reg.bind(name, version.min(3), qh, ()))
                 }
@@ -440,6 +457,35 @@ impl Dispatch<wp_viewporter::WpViewporter, ()> for MultiState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+impl Dispatch<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, ()> for MultiState {
+    fn event(
+        _: &mut Self,
+        _: &zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+        _: zxdg_decoration_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, u64> for MultiState {
+    fn event(
+        st: &mut Self,
+        _: &zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+        ev: zxdg_toplevel_decoration_v1::Event,
+        wid: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = ev {
+            let ssd = matches!(
+                mode,
+                WEnum::Value(zxdg_toplevel_decoration_v1::Mode::ServerSide)
+            );
+            st.pending_decorations.insert(*wid, ssd);
+        }
     }
 }
 impl Dispatch<wp_viewport::WpViewport, ()> for MultiState {
@@ -1067,6 +1113,11 @@ pub fn run_windows<A: MultiWindowApp>(
                     .map(|v| v.get_viewport(&surface, &qh, ()));
                 let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, desc.id);
                 let toplevel = xdg_surface.get_toplevel(&qh, desc.id);
+                let decoration = st.decoration_mgr.as_ref().map(|dm| {
+                    let dec = dm.get_toplevel_decoration(&toplevel, &qh, desc.id);
+                    dec.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+                    dec
+                });
                 toplevel.set_app_id(desc.app_id);
                 toplevel.set_title(desc.title.clone());
                 surface.commit();
@@ -1092,6 +1143,7 @@ pub fn run_windows<A: MultiWindowApp>(
                         toplevel,
                         viewport,
                         _frac: frac,
+                        decoration,
                         pool: None,
                         canvas: Canvas::new(bw, bh, PixelFormat::Argb8888),
                         size: sz,
@@ -1109,6 +1161,12 @@ pub fn run_windows<A: MultiWindowApp>(
         // Propagate scale updates and render any dirty configured windows.
         let ids: Vec<u64> = st.windows.keys().copied().collect();
         for wid in ids {
+            if let Some(ssd) = st.pending_decorations.remove(&wid) {
+                app.on_window_decoration_mode(wid, ssd);
+                if let Some(w) = st.windows.get_mut(&wid) {
+                    w.dirty = true;
+                }
+            }
             if let Some(raw_sc_120) = st.pending_scales.remove(&wid) {
                 if let Some(w) = st.windows.get_mut(&wid) {
                     // When wp_viewporter is unavailable, fall back honestly to integer buffer_scale

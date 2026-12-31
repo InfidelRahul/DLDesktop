@@ -146,6 +146,15 @@ impl WindowContent {
         }
     }
 
+    pub fn set_server_side_decorations(&mut self, ssd: bool) {
+        let mut env = *self.tree.environment();
+        if env.server_side_decorations != ssd {
+            env.server_side_decorations = ssd;
+            self.tree.set_environment(env);
+            self.dirty = true;
+        }
+    }
+
     pub fn set_environment(&mut self, env: Environment) {
         if *self.tree.environment() != env {
             self.tree.set_environment(env);
@@ -173,6 +182,10 @@ impl WindowContent {
             }
             UiEvent::WindowScale120Changed(scale_120) => {
                 self.set_scale_120(*scale_120);
+                return;
+            }
+            UiEvent::WindowDecorationChanged(ssd) => {
+                self.set_server_side_decorations(*ssd);
                 return;
             }
             UiEvent::WindowCloseRequested => {

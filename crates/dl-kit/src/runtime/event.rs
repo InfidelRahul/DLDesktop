@@ -215,6 +215,8 @@ pub enum UiEvent {
     WindowScaleChanged(i32),
     /// Exact fractional rendering scale update in 1/120th units (`180 = 1.5x`, `240 = 2.0x`).
     WindowScale120Changed(u32),
+    /// Compositor-negotiated decoration ownership (`true` = server-side decorations).
+    WindowDecorationChanged(bool),
     WindowCloseRequested,
     Accessibility(A11yAction),
 }

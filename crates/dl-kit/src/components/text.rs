@@ -62,6 +62,85 @@ impl LabelComponent {
             role: A11yRole::Label,
         }
     }
+
+    fn font_face(&self) -> FontFace {
+        if self.mono {
+            FontFace::Mono
+        } else if self.bold {
+            FontFace::SansBold
+        } else {
+            FontFace::Sans
+        }
+    }
+
+    fn effective_px(&self, env: &Environment) -> f32 {
+        if self.font_size_px > 0.0 {
+            self.font_size_px
+        } else {
+            env.text_base_px
+        }
+    }
+
+    fn wrap_lines(&self, face: FontFace, px: f32, max_w: u32) -> Vec<String> {
+        let atlas = FontAtlas::for_face(face);
+        let limit = max_w.saturating_sub(2) as f32;
+        let can_wrap = max_w >= 48 && self.role != A11yRole::Heading;
+        let mut out = Vec::new();
+        for para in self.text.split('\n') {
+            if !can_wrap || para.is_empty() || atlas.measure_width(para, px) <= limit {
+                out.push(para.to_owned());
+                continue;
+            }
+            let mut cur = String::new();
+            for word in para.split_whitespace() {
+                if cur.is_empty() {
+                    if atlas.measure_width(word, px) <= limit {
+                        cur.push_str(word);
+                    } else {
+                        for ch in word.chars() {
+                            let mut next = cur.clone();
+                            next.push(ch);
+                            if !cur.is_empty() && atlas.measure_width(&next, px) > limit {
+                                out.push(cur);
+                                cur = String::new();
+                            }
+                            cur.push(ch);
+                        }
+                    }
+                    continue;
+                }
+                let mut candidate = cur.clone();
+                candidate.push(' ');
+                candidate.push_str(word);
+                if atlas.measure_width(&candidate, px) <= limit {
+                    cur = candidate;
+                } else {
+                    out.push(cur);
+                    cur = String::new();
+                    if atlas.measure_width(word, px) <= limit {
+                        cur.push_str(word);
+                    } else {
+                        for ch in word.chars() {
+                            let mut next = cur.clone();
+                            next.push(ch);
+                            if !cur.is_empty() && atlas.measure_width(&next, px) > limit {
+                                out.push(cur);
+                                cur = String::new();
+                            }
+                            cur.push(ch);
+                        }
+                    }
+                }
+            }
+            if !cur.is_empty() {
+                out.push(cur);
+            }
+        }
+        if out.is_empty() {
+            out.push(String::new());
+        }
+        out
+    }
 }
 
 impl Component for LabelComponent {
@@ -78,23 +157,29 @@ impl Component for LabelComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let px = if self.font_size_px > 0.0 {
-            self.font_size_px
-        } else {
-            env.text_base_px
-        };
-        let face = if self.mono {
-            FontFace::Mono
-        } else if self.bold {
-            FontFace::SansBold
-        } else {
-            FontFace::Sans
-        };
-        let w = FontAtlas::for_face(face)
-            .measure_width(&self.text, px)
-            .ceil() as u32
-            + 2;
-        let h = (px * 1.4).ceil() as u32;
+        let px = self.effective_px(env);
+        let face = self.font_face();
+        let line_h = px * 1.4;
+        let atlas = FontAtlas::for_face(face);
+        let should_wrap = self.text.contains('\n')
+            || (self.role != A11yRole::Heading
+                && constraints.max_w >= 48
+                && constraints.max_w < u32::MAX / 2
+                && atlas.measure_width(&self.text, px).ceil() as u32 + 2 > constraints.max_w);
+        if should_wrap {
+            let lines = self.wrap_lines(face, px, constraints.max_w);
+            let w = lines
+                .iter()
+                .map(|l| atlas.measure_width(l, px).ceil() as u32)
+                .max()
+                .unwrap_or(0)
+                + 2;
+            let h = (lines.len().max(1) as f32 * line_h).ceil() as u32;
+            let sz = constraints.clamp(w, h);
+            return MeasureResult::with_baseline(sz.width, sz.height, (px * 1.05).round() as u32);
+        }
+        let w = atlas.measure_width(&self.text, px).ceil() as u32 + 2;
+        let h = line_h.ceil() as u32;
         let sz = constraints.clamp(w, h);
         MeasureResult::with_baseline(sz.width, sz.height, (px * 1.05).round() as u32)
     }
@@ -106,21 +191,37 @@ impl Component for LabelComponent {
         _: NodeInteraction,
         env: &Environment,
     ) {
-        let px = if self.font_size_px > 0.0 {
-            self.font_size_px
-        } else {
-            env.text_base_px
-        };
-        let face = if self.mono {
-            FontFace::Mono
-        } else if self.bold {
-            FontFace::SansBold
-        } else {
-            FontFace::Sans
-        };
+        let px = self.effective_px(env);
+        let face = self.font_face();
         let fg = self
             .color
             .unwrap_or(painter.theme().resolved().colors.text.primary);
+        let line_h = px * 1.4;
+        let should_wrap = self.text.contains('\n')
+            || (self.role != A11yRole::Heading
+                && bounds.width >= 48
+                && FontAtlas::for_face(face)
+                    .measure_width(&self.text, px)
+                    .ceil() as u32
+                    + 2
+                    > bounds.width);
+        if should_wrap {
+            let lines = self.wrap_lines(face, px, bounds.width);
+            if lines.len() > 1 {
+                for (i, line) in lines.iter().enumerate() {
+                    let y = bounds.y + (i as f32 * line_h).round() as i32;
+                    if y > bounds.bottom() {
+                        break;
+                    }
+                    painter.draw_text(bounds.x, y, line, fg, face, px, Some(bounds.width));
+                }
+                return;
+            }
+            if let Some(only) = lines.first() {
+                painter.draw_text_vcentered(bounds, only, fg, face, px);
+                return;
+            }
+        }
         painter.draw_text_vcentered(bounds, &self.text, fg, face, px);
     }
 

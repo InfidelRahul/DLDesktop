@@ -76,6 +76,13 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
         );
     }
 
+    fn on_window_decoration_mode(&mut self, window_id: u64, server_side: bool) {
+        self.runtime.dispatch_event(
+            WindowId(window_id),
+            UiEvent::WindowDecorationChanged(server_side),
+        );
+    }
+
     fn window_title(&self, window_id: u64) -> Option<String> {
         self.runtime
             .ctx

@@ -1815,9 +1815,15 @@ impl XdgDecorationHandler for DlCompositorState {
         });
     }
 
-    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: zxdg_toplevel_decoration_v1::Mode) {
+    fn request_mode(
+        &mut self,
+        toplevel: ToplevelSurface,
+        _mode: zxdg_toplevel_decoration_v1::Mode,
+    ) {
+        // DLDesktop compositor is the single authoritative owner of window decorations
+        // (left/right controls configured via AppearanceExtState.titlebar_buttons_side).
         toplevel.with_pending_state(|s| {
-            s.decoration_mode = Some(mode);
+            s.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
         toplevel.send_configure();
     }
