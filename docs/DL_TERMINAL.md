@@ -57,3 +57,7 @@ cargo fmt -p dl-terminal -- --check
 ```
 
 Covered by `12` automated unit/integration tests (`config` round-trip/clamping/PATH dedup, `keys` encoding & shortcuts, `pane` split/resize/collapse/serialization, `emulator` true-color/256-color/split-UTF-8/`OSC 7`, alternate-screen/cursor-shape/`DSR` replies, `10_000`-line search/selection, live `portable-pty` shell output + cleanup, and `DLKit` `TestHarness` rendering + command routing).
+
+## Responsive Display & Fractional Scaling
+
+Uses exact fractional `scale_120` via `CellMetrics::compute_120`, `grid_for_rect_120`, `PaneRenderParams.scale_120`, `dl_core::scale_120_rect`, and `UiEvent::WindowScale120Changed` (avoiding integer scale rounding blur at `1.25×`/`1.5×`/`1.75×`). See [DISPLAY_ARCHITECTURE.md](DISPLAY_ARCHITECTURE.md).

@@ -13,8 +13,10 @@ No proprietary Apple fonts, icon packs, or wallpapers are used or bundled.
 
 ## Window Controls & Layout Geometry
 
+- Canonical design reference: **`3840 × 2160` (4K UHD, 16:9)** (`CANONICAL_DESIGN_REFERENCE`), used strictly for design specifications and baselines — never hardcoded as runtime window sizes. See [DISPLAY_ARCHITECTURE.md](DISPLAY_ARCHITECTURE.md).
 - Window controls use original **Horizon Glass rounded-square pill controls** (`Close`, `Dash`, `Plus` glyphs from Bootstrap Icons), not colored circular traffic lights.
-- Settings uses a balanced `760px` wide container with a `200px` navigation rail on `WideDesktop`/`Tablet` layouts, collapsing cleanly on narrow portrait screens without distorting controls.
+- Centralized responsive breakpoints, display classes (`CompactPortrait`, `LargePortrait`, `CompactLandscape`, `Standard16x9`, `Standard16x10`, `Ultrawide`, `HighRes4K`), readable content widths, dynamic grid columns, and `VALIDATION_DISPLAY_MATRIX` live in `crates/dl-design/src/responsive.rs`.
+- Fractional HiDPI scaling uses exact `scale_120` (`60..=480`) through `DesignSystem` → `ResolvedTheme` → `KitTheme` → `Painter` (`dl_core::scale_120_rect`), keeping HLG blur/opacity/edge thickness invariant in logical units across densities.
 - Both portrait and landscape are first-class layouts derived from logical dimensions, `scale_120`, and safe-area insets.
 - All critical actions provide touch-friendly targets and do not rely on hover-only affordances.
 

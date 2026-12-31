@@ -19,7 +19,7 @@
 | `document.rs` / `history.rs` | `DocumentController` (dirty confirm, autosave, revert, snapshot) and `HistoryStack<Ctx>` (nested groups, coalescing, bounds). |
 | `session.rs` | `SessionSnapshot` atomic persistence (`SESSION_SCHEMA_VERSION = 1`, size clamping `120..=8192`, corrupt-file rejection). |
 | `services.rs` | Platform-neutral service traits (`ClipboardService`, `FileDialogService`, `DragDropService`, `NotificationService`, `PrintService`, `UrlOpener`, `AppLauncher`, `SettingsService`, `SystemInfoService`, `A11yBridge`, `TextInputBridge`) returning `ServiceError::Unsupported` honestly when unbacked. |
-| `painter.rs` | `Painter<'a>` over `dl_ui::Canvas` with clip/transform/opacity stacks, `TextLayoutCache`, Horizon Glass materials, shadows, icons, and focus rings. |
+| `painter.rs` | `Painter<'a>` over `dl_ui::Canvas` with clip/transform/opacity stacks, exact fractional `scale_120` coordinate conversion (`dl_core::scale_120_rect` / `scale_f32()`), `TextLayoutCache`, Horizon Glass materials, shadows, icons, and focus rings. |
 | `app.rs` / `window.rs` | `Application`, `AppRuntime`, `AppContext`, `WindowContent`, `WindowOptions`, `TestHarness`. |
 | `editor/` | `PieceTableBuffer` (zero whole-document flattening on `insert`/`delete`/`line_text`/`slice_lines`, Unicode-safe `find_all` preserving original UTF-8 byte offsets, word/grapheme stepping, `LineEnding`/`TextEncoding`), `highlight_line`, `parse_markdown`, durable `save_file_atomic` (`File::sync_all` + `rename` + parent dir `sync_all`), `list_recovery_snapshots`, `RecentDocuments`. |
 

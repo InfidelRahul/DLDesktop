@@ -90,3 +90,7 @@ Operations and settings are strictly gated at runtime by `BackendCapabilities::d
   - CLI password backends (`7z`, `unrar`, `unzip`) accept passwords via `-p<pw>`/`-P <pw>` argv (visible to same-UID `/proc/<pid>/cmdline` during execution) because non-TTY stdin password input is unsupported across those tools.
   - Built-in PNG decoder handles non-interlaced 8-bit images; interlaced/16-bit PNGs and JPEG/WebP/SVG/AVIF require optional CLI decoders (`djpeg`, `magick`, `rsvg-convert`, `ffmpeg`).
   - `Network` sidebar entry honestly reports when no SMB/SFTP/NFS shares are mounted via system tools (no built-in GVFS/Samba client).
+
+## Responsive Display & Fractional Scaling
+
+Consumes `dl_kit::sdk::ResponsivePolicy` for portrait sidebar width clamping (`use_sidebar_drawer`) and dynamic `file_grid_cols` calculation, plus exact fractional `scale_120` rendering via `Painter`. See [DISPLAY_ARCHITECTURE.md](DISPLAY_ARCHITECTURE.md).
