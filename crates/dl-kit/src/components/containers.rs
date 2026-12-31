@@ -367,7 +367,22 @@ impl Component for GridContainerComponent {
             ((avail_w + self.gap) / (self.min_cell_w.max(60) + self.gap)).max(1) as usize
         };
         let rows = children.len().div_ceil(c);
-        let h = rows as u32 * self.item_h + (rows.saturating_sub(1) as u32) * self.gap;
+        let h = if self.item_h > 0 {
+            rows as u32 * self.item_h + (rows.saturating_sub(1) as u32) * self.gap
+        } else {
+            let mut total = 0u32;
+            for r in 0..rows {
+                let start = r * c;
+                let end = (start + c).min(children.len());
+                let rh = children[start..end]
+                    .iter()
+                    .map(|ch| ch.size.height)
+                    .max()
+                    .unwrap_or(0);
+                total = total.saturating_add(rh);
+            }
+            total.saturating_add((rows.saturating_sub(1) as u32) * self.gap)
+        };
         let sz = constraints.clamp(
             constraints.max_w,
             h + self.padding.top + self.padding.bottom,
@@ -382,15 +397,52 @@ impl Component for GridContainerComponent {
         env: &Environment,
     ) -> Vec<Rect> {
         let inner = self.padding.apply(bounds);
-        solve_grid(
-            inner,
-            self.cols,
-            self.min_cell_w,
-            self.item_h,
-            self.gap,
-            children.len(),
-            env.direction,
-        )
+        if self.item_h > 0 {
+            return solve_grid(
+                inner,
+                self.cols,
+                self.min_cell_w,
+                self.item_h,
+                self.gap,
+                children.len(),
+                env.direction,
+            );
+        }
+        let count = children.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let c = if self.cols > 0 {
+            self.cols
+        } else {
+            let cell = self.min_cell_w.max(60);
+            ((inner.width + self.gap) / (cell + self.gap)).max(1) as usize
+        };
+        let total_gap = self.gap.saturating_mul(c.saturating_sub(1) as u32);
+        let cell_w = inner.width.saturating_sub(total_gap) / c as u32;
+        let rows = count.div_ceil(c);
+        let mut out = vec![Rect::new(0, 0, 0, 0); count];
+        let mut y = inner.y;
+        for r in 0..rows {
+            let start = r * c;
+            let end = (start + c).min(count);
+            let rh = children[start..end]
+                .iter()
+                .map(|ch| ch.size.height)
+                .max()
+                .unwrap_or(0);
+            for (offset, ch_rect) in out[start..end].iter_mut().enumerate() {
+                let col = if env.direction.is_rtl() {
+                    c - 1 - offset
+                } else {
+                    offset
+                } as u32;
+                let x = inner.x + (col * (cell_w + self.gap)) as i32;
+                *ch_rect = Rect::new(x, y, cell_w, rh);
+            }
+            y += (rh + self.gap) as i32;
+        }
+        out
     }
 }
 

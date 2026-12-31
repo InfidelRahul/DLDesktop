@@ -107,6 +107,7 @@ impl<'a> Painter<'a> {
             (canvas.width() as i32 / theme.scale().max(1)).max(1) as u32,
             (canvas.height() as i32 / theme.scale().max(1)).max(1) as u32,
         );
+        canvas.set_clip(None);
         Self {
             canvas,
             theme,
@@ -158,6 +159,8 @@ impl<'a> Painter<'a> {
     pub fn restore(&mut self) {
         if let Some(prev) = self.stack.pop() {
             self.current = prev;
+            let phys_clip = self.current.clip.map(|c| self.to_phys(c));
+            self.canvas.set_clip(phys_clip);
         }
     }
 
@@ -173,6 +176,8 @@ impl<'a> Painter<'a> {
             Some(c) => intersect_rect(c, abs),
             None => Some(abs),
         };
+        let phys_clip = self.current.clip.map(|c| self.to_phys(c));
+        self.canvas.set_clip(phys_clip);
     }
 
     pub fn push_opacity(&mut self, alpha: f32) {

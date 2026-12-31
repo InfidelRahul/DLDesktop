@@ -33,6 +33,7 @@ pub struct Canvas {
     height: usize,
     format: PixelFormat,
     pixels: Vec<u8>,
+    clip: Option<Rect>,
 }
 
 impl Canvas {
@@ -43,6 +44,21 @@ impl Canvas {
             height,
             format,
             pixels: vec![0; len],
+            clip: None,
+        }
+    }
+
+    pub fn set_clip(&mut self, clip: Option<Rect>) {
+        self.clip = clip;
+    }
+
+    #[inline]
+    fn clip_bounds(&self) -> (i32, i32, i32, i32) {
+        let w = self.width as i32;
+        let h = self.height as i32;
+        match self.clip {
+            Some(c) => (c.x.max(0), c.y.max(0), c.right().min(w), c.bottom().min(h)),
+            None => (0, 0, w, h),
         }
     }
 
@@ -72,7 +88,8 @@ impl Canvas {
 
     #[inline]
     pub fn blend_pixel(&mut self, x: i32, y: i32, color: ColorRgba, coverage: f32) {
-        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 || coverage <= 0.0 {
+        let (cx0, cy0, cx1, cy1) = self.clip_bounds();
+        if x < cx0 || y < cy0 || x >= cx1 || y >= cy1 || coverage <= 0.0 {
             return;
         }
         let cov = coverage.min(1.0);
@@ -99,10 +116,11 @@ impl Canvas {
     }
 
     pub fn fill_rect(&mut self, rect: Rect, color: ColorRgba) {
-        let x0 = rect.x.max(0);
-        let y0 = rect.y.max(0);
-        let x1 = rect.right().min(self.width as i32);
-        let y1 = rect.bottom().min(self.height as i32);
+        let (cx0, cy0, cx1, cy1) = self.clip_bounds();
+        let x0 = rect.x.max(cx0);
+        let y0 = rect.y.max(cy0);
+        let x1 = rect.right().min(cx1);
+        let y1 = rect.bottom().min(cy1);
         if x0 >= x1 || y0 >= y1 || color.a == 0 {
             return;
         }
@@ -372,15 +390,16 @@ impl Canvas {
         if src_w == 0 || src_h == 0 || src_rgba.len() < src_w * src_h * 4 {
             return;
         }
-        let x0 = rect.x.max(0);
-        let y0 = rect.y.max(0);
-        let x1 = rect.right().min(self.width as i32);
-        let y1 = rect.bottom().min(self.height as i32);
-        if x0 >= x1 || y0 >= y1 {
+        let (cx0, cy0, cx1, cy1) = self.clip_bounds();
+        let x0 = rect.x.max(cx0);
+        let y0 = rect.y.max(cy0);
+        let x1 = rect.right().min(cx1);
+        let y1 = rect.bottom().min(cy1);
+        if x0 >= x1 || y0 >= y1 || rect.width == 0 || rect.height == 0 {
             return;
         }
-        let dw = (x1 - x0) as f32;
-        let dh = (y1 - y0) as f32;
+        let dw = rect.width as f32;
+        let dh = rect.height as f32;
         let dst_aspect = dw / dh;
         let src_aspect = src_w as f32 / src_h as f32;
         let (crop_w, crop_h, off_x, off_y) = if src_aspect > dst_aspect {
@@ -391,10 +410,10 @@ impl Canvas {
             (src_w as f32, ch, 0.0, (src_h as f32 - ch) * 0.5)
         };
         for py in y0..y1 {
-            let sy = (off_y + ((py - y0) as f32 + 0.5) / dh * crop_h).clamp(0.0, (src_h - 1) as f32)
-                as usize;
+            let sy = (off_y + ((py - rect.y) as f32 + 0.5) / dh * crop_h)
+                .clamp(0.0, (src_h - 1) as f32) as usize;
             for px in x0..x1 {
-                let sx = (off_x + ((px - x0) as f32 + 0.5) / dw * crop_w)
+                let sx = (off_x + ((px - rect.x) as f32 + 0.5) / dw * crop_w)
                     .clamp(0.0, (src_w - 1) as f32) as usize;
                 let si = (sy * src_w + sx) * 4;
                 let di = (py as usize * self.width + px as usize) * 4;

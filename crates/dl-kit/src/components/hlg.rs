@@ -123,11 +123,12 @@ impl Component for GlassWindow {
             ElevationToken::HIGH,
             inter,
         );
+        let colors = painter.theme().resolved().colors;
         // Subtle separator below titlebar.
         let sep_y = bounds.y + tb_h as i32;
         painter.fill_rect(
             Rect::new(bounds.x + 12, sep_y, bounds.width.saturating_sub(24), 1),
-            HlgOpticalTokens::CRYSTAL_EDGE_WHITE.with_alpha(54),
+            colors.border.subtle,
         );
         // Original DLDesign window controls (left dots + right minimize/maximize/close).
         let cy = bounds.y + (tb_h as i32 - 12) / 2;
@@ -150,14 +151,14 @@ impl Component for GlassWindow {
                 Rect::new(tx, bounds.y + (tb_h as i32 - 16) / 2, 16, 16),
                 icon,
                 IconVariant::Outline,
-                NeutralPalette::WHITE,
+                colors.text.primary,
             );
             tx += 24;
         }
         painter.draw_text_vcentered(
             Rect::new(tx, bounds.y, bounds.width.saturating_sub(180), tb_h),
             &self.title,
-            NeutralPalette::WHITE,
+            colors.text.primary,
             FontFace::SansBold,
             env.text_base_px.max(13.0),
         );
@@ -176,7 +177,7 @@ impl Component for GlassWindow {
                 Rect::new(gx, icy, 14, 14),
                 glyph,
                 IconVariant::Outline,
-                NeutralPalette::WHITE.with_alpha(210),
+                colors.text.secondary,
             );
         }
     }
