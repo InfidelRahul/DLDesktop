@@ -200,14 +200,14 @@ impl LayoutEngine {
                 LayoutClass::WideDesktop | LayoutClass::Tablet
             )
         {
-            let target_w = 760u32
+            let target_w = ((area.width * 76) / 100)
+                .clamp(840, 1360)
                 .min(area.width.saturating_sub(24))
                 .max(eff_min.width)
                 .min(area.width);
-            let target_h = area
-                .height
-                .saturating_sub(24)
-                .min(860)
+            let target_h = ((area.height * 88) / 100)
+                .min(area.height.saturating_sub(24))
+                .min(920)
                 .max(eff_min.height)
                 .min(area.height);
             let offset = (cascade_index as i32 % 4) * 20;
@@ -220,10 +220,17 @@ impl LayoutEngine {
             );
         }
 
+        let is_ultrawide = area.width.saturating_mul(100) >= area.height.saturating_mul(195);
         let (raw_w, raw_h, margin, step) = match inputs.layout_class() {
+            LayoutClass::WideDesktop if is_ultrawide => (
+                ((area.width * 68) / 100).min(1360),
+                ((area.height * 88) / 100).min(860),
+                16i32,
+                28i32,
+            ),
             LayoutClass::WideDesktop => (
-                ((area.width * 78) / 100).min(1180),
-                ((area.height * 86) / 100).min(610),
+                ((area.width * 76) / 100).min(1320),
+                ((area.height * 86) / 100).min(860),
                 16i32,
                 28i32,
             ),
@@ -332,8 +339,12 @@ mod tests {
             Size::new(200, 140),
             0,
         );
-        assert_eq!(r.width, 760);
-        assert!(r.height >= 580 && r.height <= inputs.work_area().height);
+        assert!(
+            (960..=1360).contains(&r.width),
+            "expected balanced ultrawide Settings width, got {}",
+            r.width
+        );
+        assert!(r.height >= 500 && r.height <= inputs.work_area().height);
     }
 
     #[test]

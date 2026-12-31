@@ -2,7 +2,10 @@
 //! Authoritative `DesignSystem` configuration, `AppearancePreference`,
 //! `ResolvedTheme`, centralized `ThemeResolver`, and WCAG 2.x contrast helpers.
 
-use dl_core::{AccentColor, ColorRgba, DockPosition, MaterialPolicy, MaterialQuality, ThemeMode};
+use dl_core::{
+    normalize_scale_120, AccentColor, ColorRgba, DockPosition, MaterialPolicy, MaterialQuality,
+    ThemeMode,
+};
 use dl_graphics::{
     HlgLighting, MaterialConfig, MaterialStyle, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
     HLG_DEFAULT_OPTICAL_TINT,
@@ -45,6 +48,8 @@ pub struct DesignSystem {
     pub reduce_motion: bool,
     pub density: DensityMode,
     pub scale: i32,
+    /// Authoritative fractional display scale in 1/120th units (`0` derives from `scale * 120`).
+    pub scale_120: u32,
     pub text_base_px: f32,
     /// Independent HLG background blur percentage (`0..=100`, default `30%`).
     pub glass_blur_pct: u8,
@@ -68,6 +73,7 @@ impl Default for DesignSystem {
             reduce_motion: false,
             density: DensityMode::TouchFirst,
             scale: 1,
+            scale_120: 120,
             text_base_px: 13.0,
             glass_blur_pct: HLG_DEFAULT_BLUR_PCT,
             glass_opacity_pct: HLG_DEFAULT_OPACITY_PCT,
@@ -82,7 +88,26 @@ impl Default for DesignSystem {
 impl DesignSystem {
     pub const fn with_scale(mut self, scale: i32) -> Self {
         self.scale = scale;
+        self.scale_120 = (if scale < 1 {
+            1
+        } else if scale > 4 {
+            4
+        } else {
+            scale
+        } as u32)
+            * 120;
         self
+    }
+
+    pub const fn with_scale_120(mut self, scale_120: u32) -> Self {
+        let sc = normalize_scale_120(scale_120, self.scale);
+        self.scale_120 = sc;
+        self.scale = ((sc + 60) / 120) as i32;
+        self
+    }
+
+    pub const fn effective_scale_120(self) -> u32 {
+        normalize_scale_120(self.scale_120, self.scale)
     }
 
     pub const fn with_density(mut self, density: DensityMode) -> Self {
@@ -136,9 +161,20 @@ pub struct ResolvedTheme {
     pub dock_position: DockPosition,
     pub hlg_lighting: HlgLighting,
     pub scale: i32,
+    /// Authoritative fractional display scale in 1/120th units (120=1.0x, 180=1.5x, 240=2.0x).
+    pub scale_120: u32,
 }
 
 impl ResolvedTheme {
+    #[inline]
+    pub const fn effective_scale_120(&self) -> u32 {
+        normalize_scale_120(self.scale_120, self.scale)
+    }
+
+    #[inline]
+    pub const fn effective_scale_f32(&self) -> f32 {
+        self.effective_scale_120() as f32 / 120.0
+    }
     pub fn material(&self, role: MaterialRole) -> MaterialStyle {
         self.material_with_interaction(role, 0)
     }
@@ -204,7 +240,8 @@ impl ThemeResolver {
             glass_tint: system.glass_tint.unwrap_or(HLG_DEFAULT_OPTICAL_TINT),
             dock_position: system.dock_position,
             hlg_lighting: HlgLighting::default(),
-            scale: system.scale.clamp(1, 4),
+            scale: ((system.effective_scale_120() + 60) / 120).clamp(1, 4) as i32,
+            scale_120: system.effective_scale_120(),
         }
     }
 }

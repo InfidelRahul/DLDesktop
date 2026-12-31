@@ -1,15 +1,59 @@
-//! Real, distinct display resolution presets and automatic HiDPI scale profiles.
+//! Real, distinct display resolution presets, canonical 4K 16:9 design reference,
+//! multi-display topology primitives, and automatic HiDPI scale profiles.
 //!
+//! - The canonical design reference (`3840x2160`, 4K UHD 16:9) is a **design
+//!   specification** only — never a hardcoded runtime window or canvas size.
 //! - Every `DisplayPreset` defines a real target logical short-edge canvas (`0` = physical 1:1).
 //! - Automatic scaling derives `scale_120` directly from `(physical_size, target_short_edge)`
 //!   so `3168x1440 -> 1584x720 @ 240 (2.0x)` and `2376x1080 -> 1584x720 @ 180 (1.5x)` hold identically.
 //! - Users may optionally override scale explicitly via `DisplayScaleOverride`
-//!   (`1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`, `2.5x`, `3.0x`).
+//!   (`1.0x`, `1.25x`, `1.5x`, `1.75x`, `2.0x`, `2.5x`, `3.0x`, `3.5x`, `4.0x`).
 
-use crate::geometry::{Insets, OutputInfo, Rotation, Size};
+use crate::geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
 
-/// Standard Wayland `scale_120` ladder for explicit HiDPI profiles (`1.0x` .. `3.0x`).
-pub const SUPPORTED_SCALE_120_LADDER: [u32; 7] = [120, 150, 180, 210, 240, 300, 360];
+/// Single canonical design reference (4K UHD, 16:9).
+///
+/// Used solely for design documentation, visual proportions, reference
+/// screenshots, and regression baselines — never hardcoded as runtime output or
+/// window dimensions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CanonicalDesignReference {
+    pub width: u32,
+    pub height: u32,
+    pub aspect_num: u32,
+    pub aspect_den: u32,
+    pub label: &'static str,
+}
+
+pub const CANONICAL_DESIGN_REFERENCE: CanonicalDesignReference = CanonicalDesignReference {
+    width: 3840,
+    height: 2160,
+    aspect_num: 16,
+    aspect_den: 9,
+    label: "3840×2160 (4K UHD, 16:9)",
+};
+
+impl CanonicalDesignReference {
+    pub const fn physical_size(self) -> Size {
+        Size::new(self.width, self.height)
+    }
+
+    pub const fn logical_size_at_scale_120(self, scale_120: u32) -> Size {
+        let sc = if scale_120 < 60 {
+            60
+        } else if scale_120 > 480 {
+            480
+        } else {
+            scale_120
+        };
+        let lw = (self.width as u64 * 120 + (sc as u64 / 2)) / sc as u64;
+        let lh = (self.height as u64 * 120 + (sc as u64 / 2)) / sc as u64;
+        Size::new(lw as u32, lh as u32)
+    }
+}
+
+/// Standard Wayland `scale_120` ladder for explicit HiDPI profiles (`1.0x` .. `4.0x`).
+pub const SUPPORTED_SCALE_120_LADDER: [u32; 9] = [120, 150, 180, 210, 240, 300, 360, 420, 480];
 
 /// Explicit user scale override persisted in `appearance.toml` (`scale_override`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -23,12 +67,14 @@ pub enum DisplayScaleOverride {
     Scale200,
     Scale250,
     Scale300,
+    Scale350,
+    Scale400,
 }
 
 impl DisplayScaleOverride {
-    pub const MAX_ID: u8 = 7;
+    pub const MAX_ID: u8 = 9;
 
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Auto,
         Self::Scale100,
         Self::Scale125,
@@ -37,6 +83,8 @@ impl DisplayScaleOverride {
         Self::Scale200,
         Self::Scale250,
         Self::Scale300,
+        Self::Scale350,
+        Self::Scale400,
     ];
 
     pub const fn id(self) -> u8 {
@@ -49,6 +97,8 @@ impl DisplayScaleOverride {
             Self::Scale200 => 5,
             Self::Scale250 => 6,
             Self::Scale300 => 7,
+            Self::Scale350 => 8,
+            Self::Scale400 => 9,
         }
     }
 
@@ -62,6 +112,8 @@ impl DisplayScaleOverride {
             5 => Self::Scale200,
             6 => Self::Scale250,
             7 => Self::Scale300,
+            8 => Self::Scale350,
+            9 => Self::Scale400,
             _ => Self::Auto,
         }
     }
@@ -76,6 +128,8 @@ impl DisplayScaleOverride {
             Self::Scale200 => Some(240),
             Self::Scale250 => Some(300),
             Self::Scale300 => Some(360),
+            Self::Scale350 => Some(420),
+            Self::Scale400 => Some(480),
         }
     }
 
@@ -89,6 +143,8 @@ impl DisplayScaleOverride {
             Self::Scale200 => "2.0x",
             Self::Scale250 => "2.5x",
             Self::Scale300 => "3.0x",
+            Self::Scale350 => "3.5x",
+            Self::Scale400 => "4.0x",
         }
     }
 }
@@ -299,6 +355,149 @@ impl PresetTransaction {
     }
 }
 
+/// Output placement inside a multi-display logical desktop coordinate space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputPlacement {
+    pub info: OutputInfo,
+    /// Top-left logical desktop origin of this output.
+    pub origin: Point,
+    pub primary: bool,
+}
+
+impl OutputPlacement {
+    pub const fn logical_bounds(self) -> Rect {
+        Rect::new(
+            self.origin.x,
+            self.origin.y,
+            self.info.logical_size.width,
+            self.info.logical_size.height,
+        )
+    }
+}
+
+/// Platform-independent multi-display topology storing per-output physical
+/// resolution, logical geometry, and independent rendering `scale_120`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayTopology {
+    outputs: Vec<OutputPlacement>,
+}
+
+impl DisplayTopology {
+    pub fn single(info: OutputInfo) -> Self {
+        Self {
+            outputs: vec![OutputPlacement {
+                info,
+                origin: Point { x: 0, y: 0 },
+                primary: true,
+            }],
+        }
+    }
+
+    pub fn outputs(&self) -> &[OutputPlacement] {
+        &self.outputs
+    }
+
+    pub fn primary(&self) -> Option<&OutputPlacement> {
+        self.outputs
+            .iter()
+            .find(|o| o.primary)
+            .or_else(|| self.outputs.first())
+    }
+
+    pub fn output_by_id(&self, id: u32) -> Option<&OutputPlacement> {
+        self.outputs.iter().find(|o| o.info.id == id)
+    }
+
+    /// Inserts or updates an output without disturbing other outputs' independent scales.
+    pub fn upsert(&mut self, info: OutputInfo, origin: Point, primary: bool) {
+        if primary {
+            for o in &mut self.outputs {
+                o.primary = false;
+            }
+        }
+        if let Some(existing) = self.outputs.iter_mut().find(|o| o.info.id == info.id) {
+            existing.info = info;
+            existing.origin = origin;
+            if primary {
+                existing.primary = true;
+            }
+        } else {
+            let make_primary = primary || self.outputs.is_empty();
+            self.outputs.push(OutputPlacement {
+                info,
+                origin,
+                primary: make_primary,
+            });
+        }
+    }
+
+    /// Removes a disconnected output; promotes the first remaining output if primary left.
+    pub fn remove(&mut self, id: u32) -> Option<OutputPlacement> {
+        let idx = self.outputs.iter().position(|o| o.info.id == id)?;
+        let removed = self.outputs.remove(idx);
+        if removed.primary && !self.outputs.is_empty() && !self.outputs.iter().any(|o| o.primary) {
+            self.outputs[0].primary = true;
+        }
+        Some(removed)
+    }
+
+    /// Returns the output containing `pt`, falling back to primary output.
+    pub fn output_for_point(&self, pt: Point) -> Option<&OutputPlacement> {
+        self.outputs
+            .iter()
+            .find(|o| o.logical_bounds().contains(pt))
+            .or_else(|| self.primary())
+    }
+
+    /// Returns the output with the largest overlap area for `rect` (falling back to primary).
+    pub fn output_for_rect(&self, rect: Rect) -> Option<&OutputPlacement> {
+        let mut best: Option<(u64, &OutputPlacement)> = None;
+        for o in &self.outputs {
+            let b = o.logical_bounds();
+            let x0 = rect.x.max(b.x);
+            let y0 = rect.y.max(b.y);
+            let x1 = rect.right().min(b.right());
+            let y1 = rect.bottom().min(b.bottom());
+            if x1 > x0 && y1 > y0 {
+                let area = (x1 - x0) as u64 * (y1 - y0) as u64;
+                if best.is_none_or(|(prev, _)| area > prev) {
+                    best = Some((area, o));
+                }
+            }
+        }
+        best.map(|(_, o)| o).or_else(|| self.primary())
+    }
+
+    /// Returns the authoritative `scale_120` for a window rect's owning output.
+    pub fn scale_120_for_rect(&self, rect: Rect) -> u32 {
+        self.output_for_rect(rect)
+            .map(|o| o.info.scale_120)
+            .unwrap_or(120)
+    }
+
+    /// Relocates a window safely onto `target_output_id` preserving logical dimensions
+    /// clamped into the target output's usable logical bounds.
+    pub fn clamp_rect_to_output(&self, rect: Rect, target_output_id: u32, min_size: Size) -> Rect {
+        let Some(out) = self
+            .output_by_id(target_output_id)
+            .or_else(|| self.primary())
+        else {
+            return rect;
+        };
+        let b = out.logical_bounds().inset(out.info.safe_area);
+        let w = rect.width.max(min_size.width).min(b.width);
+        let h = rect.height.max(min_size.height).min(b.height);
+        let max_x = b.x + (b.width.saturating_sub(w)) as i32;
+        let max_y = b.y + (b.height.saturating_sub(h)) as i32;
+        Rect::new(
+            rect.x.clamp(b.x, max_x.max(b.x)),
+            rect.y.clamp(b.y, max_y.max(b.y)),
+            w,
+            h,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,6 +605,8 @@ mod tests {
             (DisplayScaleOverride::Scale200, 240),
             (DisplayScaleOverride::Scale250, 300),
             (DisplayScaleOverride::Scale300, 360),
+            (DisplayScaleOverride::Scale350, 420),
+            (DisplayScaleOverride::Scale400, 480),
         ] {
             assert_eq!(DisplayScaleOverride::from_id(ov.id()), ov);
             let out = DisplayPreset::Standard720.output_info(
@@ -495,5 +696,44 @@ mod tests {
             DisplayPreset::Native.output_geometry(1440, 3168),
             (Size::new(1440, 3168), 120)
         );
+    }
+
+    #[test]
+    fn canonical_reference_and_multi_display_topology_stay_independent() {
+        assert_eq!(
+            CANONICAL_DESIGN_REFERENCE.physical_size(),
+            Size::new(3840, 2160)
+        );
+        assert_eq!(
+            CANONICAL_DESIGN_REFERENCE.logical_size_at_scale_120(240),
+            Size::new(1920, 1080)
+        );
+        let primary = OutputInfo::from_physical(
+            1,
+            Size::new(3168, 1440),
+            240,
+            144_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let secondary = OutputInfo::from_physical(
+            2,
+            Size::new(2560, 1600),
+            180,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let mut topo = DisplayTopology::single(primary);
+        topo.upsert(secondary, Point { x: 1584, y: 0 }, false);
+        assert_eq!(topo.outputs().len(), 2);
+        assert_eq!(topo.scale_120_for_rect(Rect::new(100, 100, 800, 500)), 240);
+        assert_eq!(topo.scale_120_for_rect(Rect::new(1800, 100, 800, 500)), 180);
+        let moved =
+            topo.clamp_rect_to_output(Rect::new(200, 100, 900, 600), 2, Size::new(240, 180));
+        assert_eq!(moved.x, 1584);
+        assert_eq!((moved.width, moved.height), (900, 600));
+        assert!(topo.remove(1).is_some());
+        assert_eq!(topo.primary().map(|o| o.info.id), Some(2));
     }
 }

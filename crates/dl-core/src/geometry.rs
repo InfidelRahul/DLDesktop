@@ -227,3 +227,89 @@ impl OutputInfo {
             || self.safe_area.left != other.safe_area.left
     }
 }
+
+/// Normalizes fractional `scale_120` (`60..=480`), falling back to `fallback_int_scale * 120`
+/// when `scale_120 == 0`.
+#[inline]
+pub const fn normalize_scale_120(scale_120: u32, fallback_int_scale: i32) -> u32 {
+    if scale_120 > 0 {
+        if scale_120 < 60 {
+            60
+        } else if scale_120 > 480 {
+            480
+        } else {
+            scale_120
+        }
+    } else {
+        let s = if fallback_int_scale < 1 {
+            1
+        } else if fallback_int_scale > 4 {
+            4
+        } else {
+            fallback_int_scale
+        };
+        (s as u32) * 120
+    }
+}
+
+/// Converts a logical scalar (`f32`) to physical pixels using exact `scale_120`.
+#[inline]
+pub const fn scale_120_to_phys_f32(logical: f32, scale_120: u32) -> f32 {
+    let sc = if scale_120 < 60 {
+        60
+    } else if scale_120 > 480 {
+        480
+    } else {
+        scale_120
+    };
+    logical * (sc as f32 / 120.0)
+}
+
+/// Converts a logical unsigned pixel length to physical pixels (rounded nearest, min 0).
+#[inline]
+pub fn scale_120_to_phys_u32(logical: u32, scale_120: u32) -> u32 {
+    let sc = scale_120.clamp(60, 480) as u64;
+    ((logical as u64 * sc + 60) / 120) as u32
+}
+
+/// Converts a logical signed coordinate to physical pixels (rounded nearest).
+#[inline]
+pub fn scale_120_to_phys_i32(logical: i32, scale_120: u32) -> i32 {
+    let sc = scale_120.clamp(60, 480) as f64 / 120.0;
+    (logical as f64 * sc).round() as i32
+}
+
+/// Converts a logical `Rect` to physical pixels by rounding opposing edges independently
+/// so adjacent panels/borders share exact seams without 1px gaps or double-painted overlaps.
+#[inline]
+pub fn scale_120_rect(logical: Rect, scale_120: u32) -> Rect {
+    let sc = scale_120.clamp(60, 480) as f64 / 120.0;
+    let x0 = (logical.x as f64 * sc).round() as i32;
+    let y0 = (logical.y as f64 * sc).round() as i32;
+    let x1 = (logical.right() as f64 * sc).round() as i32;
+    let y1 = (logical.bottom() as f64 * sc).round() as i32;
+    Rect::new(x0, y0, (x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32)
+}
+
+/// Converts a logical damage `Rect` outward (`floor` origin, `ceil` extent) so fractional
+/// edge pixels are never omitted from Wayland `damage_buffer`.
+#[inline]
+pub fn scale_120_damage_rect(logical: Rect, scale_120: u32, max_w: u32, max_h: u32) -> Rect {
+    let sc = scale_120.clamp(60, 480) as f64 / 120.0;
+    let x0 = (logical.x as f64 * sc).floor().max(0.0) as i32;
+    let y0 = (logical.y as f64 * sc).floor().max(0.0) as i32;
+    let x1 = (logical.right() as f64 * sc).ceil().min(max_w as f64) as i32;
+    let y1 = (logical.bottom() as f64 * sc).ceil().min(max_h as f64) as i32;
+    Rect::new(
+        x0.min(max_w as i32),
+        y0.min(max_h as i32),
+        (x1 - x0).max(0) as u32,
+        (y1 - y0).max(0) as u32,
+    )
+}
+
+/// Converts physical pixels back into logical coordinates using exact `scale_120`.
+#[inline]
+pub fn phys_to_logical_f64(phys: f64, scale_120: u32) -> f64 {
+    phys * 120.0 / scale_120.clamp(60, 480) as f64
+}

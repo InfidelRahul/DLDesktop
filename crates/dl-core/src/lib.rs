@@ -13,10 +13,15 @@ pub use capabilities::{
     PlatformCapabilities, SystemCapabilities,
 };
 pub use display::{
-    compute_auto_scale_120, validate_scale_120, DisplayPreset, DisplayScaleOverride,
-    PresetTransaction, SUPPORTED_SCALE_120_LADDER,
+    compute_auto_scale_120, validate_scale_120, CanonicalDesignReference, DisplayPreset,
+    DisplayScaleOverride, DisplayTopology, OutputPlacement, PresetTransaction,
+    CANONICAL_DESIGN_REFERENCE, SUPPORTED_SCALE_120_LADDER,
 };
-pub use geometry::{Insets, OutputInfo, Point, Rect, Rotation, Size};
+pub use geometry::{
+    normalize_scale_120, phys_to_logical_f64, scale_120_damage_rect, scale_120_rect,
+    scale_120_to_phys_f32, scale_120_to_phys_i32, scale_120_to_phys_u32, Insets, OutputInfo, Point,
+    Rect, Rotation, Size,
+};
 pub use gesture::{
     GestureArbiter, GestureKind, GestureOwner, ScreenEdge, DEFAULT_EDGE_ZONE_PX,
     DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,

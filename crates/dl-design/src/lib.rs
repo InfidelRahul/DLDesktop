@@ -12,13 +12,15 @@ pub mod materials;
 pub mod motion;
 pub mod palette;
 pub mod recipes;
+pub mod responsive;
 pub mod semantic;
 pub mod system;
 pub mod typography;
 
 pub use density::{DensityMetrics, DensityMode};
 pub use dl_core::{
-    AccentColor, ColorRgba, DockPosition, MaterialPolicy, MaterialQuality, ThemeMode, UiStyle,
+    AccentColor, CanonicalDesignReference, ColorRgba, DockPosition, MaterialPolicy,
+    MaterialQuality, ThemeMode, UiStyle, CANONICAL_DESIGN_REFERENCE,
 };
 pub use dl_graphics::{
     FallbackMode, HlgLighting, MaterialClass, MaterialConfig, MaterialParams, MaterialStyle,
@@ -38,6 +40,10 @@ pub use recipes::{
     InputRecipe, InspectorRecipe, ListTableRecipe, MenuRecipe, NavEntryRecipe, PickerRecipe,
     SearchFieldRecipe, StateViewRecipe, TabRecipe, ToastRecipe, ToggleRecipe, ToolbarRecipe,
     WindowChromeRecipe,
+};
+pub use responsive::{
+    DisplayClass, DisplayValidationTarget, ResponsiveBreakpoints, ResponsivePolicy,
+    VALIDATION_DISPLAY_MATRIX,
 };
 pub use semantic::{
     AccentColors, BorderColors, InteractionColors, OverlayColors, SemanticColors, SurfaceColors,
