@@ -235,6 +235,8 @@ pub struct TextFieldComponent {
     pub validation: ValidationState,
     pub on_change: Option<Box<dyn FnMut(&str)>>,
     pub on_submit: Option<Box<dyn FnMut(&str)>>,
+    clear_hovered: bool,
+    clear_pressed: bool,
 }
 
 impl TextFieldComponent {
@@ -251,7 +253,27 @@ impl TextFieldComponent {
             validation: ValidationState::Valid,
             on_change: None,
             on_submit: None,
+            clear_hovered: false,
+            clear_pressed: false,
         }
+    }
+
+    fn clear_button_rect(&self, bounds: Rect) -> Option<Rect> {
+        if !self.is_search || self.buffer.text().is_empty() {
+            return None;
+        }
+        let box_h = if matches!(self.validation, ValidationState::Valid) {
+            bounds.height
+        } else {
+            bounds.height.saturating_sub(18)
+        };
+        let sz = 22u32.min(box_h.saturating_sub(8)).max(16);
+        Some(Rect::new(
+            bounds.right() - sz as i32 - 8,
+            bounds.y + (box_h as i32 - sz as i32) / 2,
+            sz,
+            sz,
+        ))
     }
 
     pub fn password(placeholder: impl Into<String>) -> Self {
@@ -399,8 +421,11 @@ impl Component for TextFieldComponent {
         } else {
             (shown.as_str(), theme.resolved().colors.text.primary)
         };
+        let clear_rect = self.clear_button_rect(bounds);
         let reserve = if self.max_chars.is_some() || self.suffix.is_some() {
             54
+        } else if clear_rect.is_some() {
+            34
         } else {
             12
         };
@@ -458,6 +483,31 @@ impl Component for TextFieldComponent {
                 FontFace::Sans,
                 11.0,
             );
+        } else if let Some(cr) = clear_rect {
+            let bg = if self.clear_pressed {
+                theme.resolved().colors.accent.soft
+            } else if self.clear_hovered {
+                theme.resolved().colors.border.strong
+            } else {
+                theme.resolved().colors.surface.elevated.with_alpha(180)
+            };
+            painter.fill_rounded_rect(cr, cr.height as f32 * 0.5, bg, None);
+            let ic_sz = 10u32.min(cr.width.saturating_sub(6));
+            painter.draw_icon(
+                Rect::new(
+                    cr.x + (cr.width as i32 - ic_sz as i32) / 2,
+                    cr.y + (cr.height as i32 - ic_sz as i32) / 2,
+                    ic_sz,
+                    ic_sz,
+                ),
+                IconName::WindowClose,
+                IconVariant::Outline,
+                if self.clear_hovered || self.clear_pressed {
+                    theme.resolved().colors.text.primary
+                } else {
+                    theme.resolved().colors.text.secondary
+                },
+            );
         }
         match &self.validation {
             ValidationState::Error(msg) => painter.draw_text(
@@ -487,13 +537,51 @@ impl Component for TextFieldComponent {
             return EventOutcome::Ignored;
         }
         match event {
+            UiEvent::PointerMove { pos, .. } => {
+                let over = self
+                    .clear_button_rect(ctx.bounds)
+                    .is_some_and(|r| r.contains(*pos));
+                if over != self.clear_hovered {
+                    self.clear_hovered = over;
+                    ctx.request_repaint();
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::PointerLeave => {
+                if self.clear_hovered || self.clear_pressed {
+                    self.clear_hovered = false;
+                    self.clear_pressed = false;
+                    ctx.request_repaint();
+                }
+                EventOutcome::Ignored
+            }
             UiEvent::PointerDown {
+                pos,
                 button: PointerButton::Primary,
                 ..
             }
-            | UiEvent::TouchDown { .. } => {
+            | UiEvent::TouchDown { pos, .. } => {
                 ctx.request_focus = Some(ctx.node);
+                if self
+                    .clear_button_rect(ctx.bounds)
+                    .is_some_and(|r| r.contains(*pos))
+                {
+                    self.set_text("");
+                    self.clear_hovered = false;
+                    self.clear_pressed = false;
+                    if let Some(cb) = &mut self.on_change {
+                        cb("");
+                    }
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                }
                 EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } => {
+                if self.clear_pressed {
+                    self.clear_pressed = false;
+                    ctx.request_repaint();
+                }
+                EventOutcome::Ignored
             }
             UiEvent::Ime(ime) => {
                 if self.buffer.handle_ime(ime.clone()) {
@@ -587,6 +675,16 @@ impl Component for TextFieldComponent {
                         if let Some(cb) = &mut self.on_submit {
                             cb(self.buffer.text());
                         }
+                        EventOutcome::StopPropagation
+                    }
+                    keycode::ESC if self.is_search && !self.buffer.text().is_empty() => {
+                        self.set_text("");
+                        self.clear_hovered = false;
+                        self.clear_pressed = false;
+                        if let Some(cb) = &mut self.on_change {
+                            cb("");
+                        }
+                        ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                         EventOutcome::StopPropagation
                     }
                     _ => {

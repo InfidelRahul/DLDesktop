@@ -900,6 +900,10 @@ impl ComponentTree {
         }
     }
 
+    pub fn is_visible(&self, id: NodeId) -> bool {
+        self.slot(id).is_some_and(|s| s.visible)
+    }
+
     pub fn set_visible(&mut self, id: NodeId, visible: bool) {
         let changed = if let Some(s) = self.slot_mut(id) {
             if s.visible != visible {

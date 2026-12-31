@@ -364,7 +364,9 @@ impl Component for GridContainerComponent {
         let c = if self.cols > 0 {
             self.cols
         } else {
-            ((avail_w + self.gap) / (self.min_cell_w.max(60) + self.gap)).max(1) as usize
+            ((avail_w + self.gap) / (self.min_cell_w.max(60) + self.gap))
+                .max(1)
+                .min(children.len().max(1) as u32) as usize
         };
         let rows = children.len().div_ceil(c);
         let h = if self.item_h > 0 {
@@ -416,7 +418,9 @@ impl Component for GridContainerComponent {
             self.cols
         } else {
             let cell = self.min_cell_w.max(60);
-            ((inner.width + self.gap) / (cell + self.gap)).max(1) as usize
+            ((inner.width + self.gap) / (cell + self.gap))
+                .max(1)
+                .min(count as u32) as usize
         };
         let total_gap = self.gap.saturating_mul(c.saturating_sub(1) as u32);
         let cell_w = inner.width.saturating_sub(total_gap) / c as u32;

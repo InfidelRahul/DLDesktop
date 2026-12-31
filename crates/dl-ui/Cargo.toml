@@ -3,7 +3,7 @@ name = "dl-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Zero-dep portable software canvas, bitmap font, rounded-rect SDF rasterizer, and optional Wayland SHM window helper for dl"
+description = "Portable software canvas, bitmap font, bounded image decoder, rounded-rect SDF rasterizer, and optional Wayland SHM window helper for dl"
 
 [features]
 default = ["shaping"]
@@ -12,6 +12,7 @@ wayland = ["dep:wayland-client", "dep:wayland-protocols"]
 
 [dependencies]
 dl-core = { path = "../dl-core" }
+flate2 = "1.1.11"
 rustybuzz = { version = "0.20", optional = true }
 fontdue = { version = "0.9", optional = true }
 unicode-bidi = { version = "0.3", optional = true }

@@ -123,6 +123,14 @@ pub mod services {
     };
 }
 
+/// Bounded pure-Rust image decoding (`PNG`, `BMP`, `PPM P6`) and cover scaling.
+pub mod media {
+    pub use dl_ui::image::{
+        decode_image_bytes_rgba, decode_image_file_rgba, is_supported_wallpaper_ext,
+        scale_rgba_cover, ImageLimits,
+    };
+}
+
 /// Intentional escape hatch exposing DLDesktop's piece-table/highlight/Markdown
 /// document editor engine for specialized editor applications such as `dl-edit`.
 pub mod editor {
