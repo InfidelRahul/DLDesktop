@@ -1248,16 +1248,36 @@ pub fn load_settings(dir: &Path) -> DlSettings {
 }
 
 pub fn save_settings_atomic(dir: &Path, s: &DlSettings) -> Result<(), String> {
+    let existed = dir.exists();
     fs::create_dir_all(dir).map_err(|e| format!("create config dir: {e}"))?;
+    #[cfg(unix)]
+    if !existed {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
     let target = dir.join("appearance.toml");
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!("appearance.toml.tmp.{}.{seq}", std::process::id()));
     let body = serialize_appearance(s);
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts
         .open(&tmp)
         .map_err(|e| format!("create temp config: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                format!("set config permissions: {e}")
+            })?;
+    }
     if let Err(e) = f.write_all(body.as_bytes()).and_then(|()| f.sync_all()) {
         drop(f);
         let _ = fs::remove_file(&tmp);
