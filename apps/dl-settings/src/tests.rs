@@ -278,9 +278,17 @@ fn responsive_bounds_independent_sliders_and_touch_tap() {
         modifiers: Modifiers::default(),
         click_count: 1,
     });
+    h.send(UiEvent::PointerMove {
+        pos: Point {
+            x: op_r.right(),
+            y: cy,
+        },
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::default(),
+    });
     h.send(UiEvent::PointerUp {
         pos: Point {
-            x: op_r.right() - 1,
+            x: op_r.right(),
             y: cy,
         },
         button: PointerButton::Primary,
@@ -305,11 +313,13 @@ fn responsive_bounds_independent_sliders_and_touch_tap() {
         modifiers: Modifiers::default(),
         click_count: 1,
     });
+    h.send(UiEvent::PointerMove {
+        pos: Point { x: op_r.x, y: cy },
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::default(),
+    });
     h.send(UiEvent::PointerUp {
-        pos: Point {
-            x: op_r.x + 1,
-            y: cy,
-        },
+        pos: Point { x: op_r.x, y: cy },
         button: PointerButton::Primary,
         kind: PointerKind::Mouse,
         modifiers: Modifiers::default(),
@@ -333,4 +343,92 @@ fn responsive_bounds_independent_sliders_and_touch_tap() {
     h.send(UiEvent::TouchUp { slot: 0, pos: p });
     assert_ne!(load_settings(&dir).blur_enabled, before);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore]
+fn export_visual_snapshots() {
+    let out_dir = PathBuf::from(
+        env::var("DL_SNAPSHOT_DIR").unwrap_or_else(|_| "/tmp/dl_settings_snaps".into()),
+    );
+    fs::create_dir_all(&out_dir).unwrap();
+
+    let save_ppm = |name: &str, h: &TestHarness<SettingsRuntimeApp>, wp: u8| {
+        let w = h.canvas.width();
+        let ht = h.canvas.height();
+        let bg = render_wallpaper_rgba(wp, w, ht);
+        let bytes = h.canvas.as_bytes();
+        let mut ppm = format!("P6\n{w} {ht}\n255\n").into_bytes();
+        ppm.reserve(w * ht * 3);
+        for i in 0..(w * ht) {
+            // Argb8888 little-endian: [B, G, R, A]
+            let b = bytes[i * 4] as f32;
+            let g = bytes[i * 4 + 1] as f32;
+            let r = bytes[i * 4 + 2] as f32;
+            let a = bytes[i * 4 + 3] as f32 / 255.0;
+            let br = bg[i * 4] as f32;
+            let bg_g = bg[i * 4 + 1] as f32;
+            let bb = bg[i * 4 + 2] as f32;
+            ppm.push((r * a + br * (1.0 - a)).clamp(0.0, 255.0) as u8);
+            ppm.push((g * a + bg_g * (1.0 - a)).clamp(0.0, 255.0) as u8);
+            ppm.push((b * a + bb * (1.0 - a)).clamp(0.0, 255.0) as u8);
+        }
+        fs::write(out_dir.join(name), ppm).unwrap();
+    };
+
+    // 1. Desktop Dark (1180x760)
+    let d1 = temp_dir("snap_dark");
+    let mut h1 = TestHarness::new(SettingsRuntimeApp::new(d1.clone()), Size::new(1180, 760));
+    h1.render();
+    save_ppm("settings_dark_1180x760.ppm", &h1, 0);
+    let _ = fs::remove_dir_all(&d1);
+
+    // 2. Desktop Light (1180x760)
+    let d2 = temp_dir("snap_light");
+    let mut h2 = TestHarness::new(SettingsRuntimeApp::new(d2.clone()), Size::new(1180, 760));
+    let wid2 = h2.runtime.ctx.active_window().unwrap();
+    {
+        let mut core = h2.runtime.app.core.borrow_mut();
+        core.settings.theme_pref = ThemePref::Light;
+        core.save("light snap");
+    }
+    if let Some(win) = h2.runtime.ctx.window_mut(wid2) {
+        let mut env = *win.tree.environment();
+        env.theme_mode = dl_kit::sdk::ThemeMode::Light;
+        win.tree.set_environment(env);
+        win.mark_dirty();
+    }
+    h2.runtime.app.sync_ui(&mut h2.runtime.ctx);
+    h2.render();
+    save_ppm("settings_light_1180x760.ppm", &h2, 0);
+    let _ = fs::remove_dir_all(&d2);
+
+    // 3. Dock Left (1080x680)
+    let d3 = temp_dir("snap_dock");
+    let mut h3 = TestHarness::new(SettingsRuntimeApp::new(d3.clone()), Size::new(1080, 680));
+    let wid3 = h3.runtime.ctx.active_window().unwrap();
+    {
+        let mut core = h3.runtime.app.core.borrow_mut();
+        core.settings.theme_pref = ThemePref::Light;
+        core.settings.last_category = SettingsCategory::Dock;
+        core.settings.dock_position = DockPosition::Left;
+        core.save("dock snap");
+    }
+    if let Some(win) = h3.runtime.ctx.window_mut(wid3) {
+        let mut env = *win.tree.environment();
+        env.theme_mode = dl_kit::sdk::ThemeMode::Light;
+        win.tree.set_environment(env);
+        win.mark_dirty();
+    }
+    h3.runtime.app.sync_ui(&mut h3.runtime.ctx);
+    h3.render();
+    save_ppm("settings_dock_1080x680.ppm", &h3, 1);
+    let _ = fs::remove_dir_all(&d3);
+
+    // 4. Portrait (420x700)
+    let d4 = temp_dir("snap_port");
+    let mut h4 = TestHarness::new(SettingsRuntimeApp::new(d4.clone()), Size::new(420, 700));
+    h4.render();
+    save_ppm("settings_portrait_420x700.ppm", &h4, 0);
+    let _ = fs::remove_dir_all(&d4);
 }

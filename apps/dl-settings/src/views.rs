@@ -116,11 +116,11 @@ impl Component for SettingsSidebarComponent {
         _: &Environment,
     ) -> MeasureResult {
         let w = if c.max_w <= 520 {
-            136
+            118
         } else if c.max_w <= 760 {
-            184
+            180
         } else {
-            220
+            216
         };
         MeasureResult::new(c.max_w.min(w), c.max_h.max(120))
     }
@@ -332,8 +332,8 @@ impl ThemeModePillsComponent {
     ];
 
     fn pill_rects(bounds: Rect) -> [Rect; 3] {
-        let gap = 8i32;
-        let w = ((bounds.width as i32 - gap * 2).max(120) / 3).max(52) as u32;
+        let gap = if bounds.width < 250 { 4i32 } else { 8i32 };
+        let w = ((bounds.width as i32 - gap * 2).max(120) / 3).max(40) as u32;
         let h = 36u32.min(bounds.height.max(30));
         [
             Rect::new(bounds.x, bounds.y + 1, w, h),
@@ -360,12 +360,13 @@ impl Component for ThemeModePillsComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(c.max_w.min(340), 38)
+        MeasureResult::new(c.max_w.min(340), 34)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let c = painter.theme().resolved().colors;
         let active = self.model.borrow().theme_pref;
+        let compact = bounds.width < 260;
         let rects = Self::pill_rects(bounds);
         for (i, &(pref, label, icon)) in Self::OPTIONS.iter().enumerate() {
             let r = rects[i];
@@ -389,24 +390,36 @@ impl Component for ThemeModePillsComponent {
             } else {
                 c.text.primary
             };
+            let display = if compact && pref == ThemePref::Auto {
+                "Auto"
+            } else {
+                label
+            };
+            let icon_pad = if compact { 6 } else { 12 };
+            let text_x = if compact { r.x + 21 } else { r.x + 30 };
             painter.draw_icon(
-                Rect::new(r.x + 12, r.y + (r.height as i32 - 14) / 2, 14, 14),
+                Rect::new(
+                    r.x + icon_pad,
+                    r.y + (r.height as i32 - 12) / 2,
+                    if compact { 12 } else { 14 },
+                    if compact { 12 } else { 14 },
+                ),
                 icon,
                 IconVariant::Outline,
                 fg,
             );
             painter.draw_text(
-                r.x + 30,
-                r.y + (r.height as i32 - 14) / 2,
-                label,
+                text_x,
+                r.y + (r.height as i32 - 13) / 2,
+                display,
                 fg,
                 if is_on {
                     FontFace::SansBold
                 } else {
                     FontFace::Sans
                 },
-                12.0,
-                Some(r.width.saturating_sub(36)),
+                if compact { 10.0 } else { 12.0 },
+                Some(r.width.saturating_sub(if compact { 24 } else { 36 })),
             );
         }
     }
@@ -458,10 +471,15 @@ pub struct AccentSwatchesComponent {
 
 impl AccentSwatchesComponent {
     fn swatch_rect(bounds: Rect, idx: usize) -> Rect {
-        let size = 28i32;
-        let gap = 7i32;
-        let x = bounds.x + idx as i32 * (size + gap);
-        Rect::new(x, bounds.y + 4, size as u32, size as u32)
+        let compact = bounds.width < 270;
+        let size = if compact { 22i32 } else { 26i32 };
+        let gap = if compact { 5i32 } else { 7i32 };
+        Rect::new(
+            bounds.x + idx as i32 * (size + gap),
+            bounds.y + 4,
+            size as u32,
+            size as u32,
+        )
     }
 }
 
@@ -482,7 +500,7 @@ impl Component for AccentSwatchesComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(c.max_w.min(310), 36)
+        MeasureResult::new(c.max_w.min(310), 34)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
@@ -558,19 +576,18 @@ impl WallpaperPickerComponent {
         Self {
             model,
             thumbs: [
-                render_wallpaper_rgba(0, 72, 48),
-                render_wallpaper_rgba(1, 72, 48),
-                render_wallpaper_rgba(2, 72, 48),
-                render_wallpaper_rgba(3, 72, 48),
+                render_wallpaper_rgba(0, 128, 84),
+                render_wallpaper_rgba(1, 128, 84),
+                render_wallpaper_rgba(2, 128, 84),
+                render_wallpaper_rgba(3, 128, 84),
             ],
         }
     }
 
     fn tile_rect(bounds: Rect, idx: usize) -> Rect {
-        let gap = 8i32;
-        let count = 5i32;
-        let w = ((bounds.width as i32 - gap * (count - 1)).max(220) / count).clamp(42, 76) as u32;
-        let h = 50u32;
+        let gap = if bounds.width >= 300 { 7i32 } else { 5i32 };
+        let w = ((bounds.width as i32 - gap * 4).max(180) / 5).clamp(36, 78) as u32;
+        let h = if bounds.width >= 300 { 46u32 } else { 38u32 };
         Rect::new(bounds.x + idx as i32 * (w as i32 + gap), bounds.y + 2, w, h)
     }
 }
@@ -592,7 +609,7 @@ impl Component for WallpaperPickerComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(c.max_w.min(410), 68)
+        MeasureResult::new(c.max_w.min(420), 62)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
@@ -601,7 +618,7 @@ impl Component for WallpaperPickerComponent {
         for i in 0..4usize {
             let r = Self::tile_rect(bounds, i);
             let is_on = i as u8 == active;
-            painter.draw_image_rgba(r, 72, 48, &self.thumbs[i]);
+            painter.draw_image_rgba(r, 128, 84, &self.thumbs[i]);
             painter.fill_rounded_rect(
                 r,
                 8.0,
@@ -629,26 +646,26 @@ impl Component for WallpaperPickerComponent {
                 c.text.tertiary,
                 FontFace::Sans,
                 9.0,
-                Some(r.width + 4),
+                Some(r.width.saturating_sub(2)),
             );
         }
         // 5th tile: More…
         let mr = Self::tile_rect(bounds, 4);
         painter.fill_rounded_rect(mr, 8.0, c.surface.control, Some(c.border.subtle));
         painter.draw_icon(
-            Rect::new(mr.x + (mr.width as i32 - 16) / 2, mr.y + 10, 16, 16),
+            Rect::new(mr.x + (mr.width as i32 - 14) / 2, mr.y + 7, 14, 14),
             IconName::ImageFile,
             IconVariant::Outline,
             c.text.secondary,
         );
         painter.draw_text(
-            mr.x + 6,
-            mr.y + 30,
+            mr.x + 3,
+            mr.y + 24,
             "More…",
             c.text.secondary,
             FontFace::Sans,
-            10.0,
-            Some(mr.width.saturating_sub(10)),
+            9.0,
+            Some(mr.width.saturating_sub(4)),
         );
     }
 
@@ -709,10 +726,10 @@ impl DesktopPreviewComponent {
         Self {
             model,
             wallpapers: [
-                render_wallpaper_rgba(0, 192, 128),
-                render_wallpaper_rgba(1, 192, 128),
-                render_wallpaper_rgba(2, 192, 128),
-                render_wallpaper_rgba(3, 192, 128),
+                render_wallpaper_rgba(0, 384, 208),
+                render_wallpaper_rgba(1, 384, 208),
+                render_wallpaper_rgba(2, 384, 208),
+                render_wallpaper_rgba(3, 384, 208),
             ],
         }
     }
@@ -732,7 +749,7 @@ impl Component for DesktopPreviewComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(c.max_w.min(400), 204)
+        MeasureResult::new(c.max_w.min(440), 178)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
@@ -746,7 +763,7 @@ impl Component for DesktopPreviewComponent {
         };
         let glass_a = ((m.glass_opacity_pct as u16 * 210) / 100).clamp(32, 230) as u8;
 
-        painter.draw_image_rgba(bounds, 192, 128, &self.wallpapers[wp]);
+        painter.draw_image_rgba(bounds, 384, 208, &self.wallpapers[wp]);
         painter.fill_rounded_rect(
             bounds,
             12.0,
@@ -940,7 +957,7 @@ impl Component for GlassPreviewTileComponent {
         _: &[MeasureResult],
         _: &Environment,
     ) -> MeasureResult {
-        MeasureResult::new(c.max_w.min(260), 44)
+        MeasureResult::new(c.max_w.min(86), 86)
     }
 
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
@@ -957,28 +974,41 @@ impl Component for GlassPreviewTileComponent {
             m.glass_blur_pct,
             m.glass_opacity_pct,
             dark,
-            72,
-            40,
+            96,
+            96,
         );
-        painter.draw_image_rgba(bounds, 72, 40, &rgba);
+        painter.draw_image_rgba(bounds, 96, 96, &rgba);
         painter.fill_rounded_rect(
             bounds,
             10.0,
             c.surface.canvas.with_alpha(0),
             Some(c.border.strong),
         );
+        let pill_w = 68u32.min(bounds.width.saturating_sub(10));
+        let pill = Rect::new(
+            bounds.x + (bounds.width as i32 - pill_w as i32) / 2,
+            bounds.bottom() - 24,
+            pill_w,
+            18,
+        );
+        painter.fill_rounded_rect(
+            pill,
+            9.0,
+            c.surface.elevated.with_alpha(210),
+            Some(c.border.subtle),
+        );
         painter.draw_text(
-            bounds.x + 10,
-            bounds.y + 15,
+            pill.x + 6,
+            pill.y + 3,
             &format!(
-                "Blur {}% · Opacity {}%",
+                "{}% · {}%",
                 if m.blur_enabled { m.glass_blur_pct } else { 0 },
                 m.glass_opacity_pct
             ),
             c.text.primary,
             FontFace::SansBold,
-            10.5,
-            Some(bounds.width.saturating_sub(20)),
+            9.0,
+            Some(pill.width.saturating_sub(8)),
         );
     }
 

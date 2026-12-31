@@ -454,6 +454,17 @@ impl SettingsRuntimeApp {
             .unwrap_or(3);
 
         if let Some(win) = ctx.window_mut(wid) {
+            let mut next_env = *win.tree.environment();
+            next_env.theme_mode = s.theme_pref.resolved_mode();
+            next_env.accent = s.accent;
+            next_env.glass_blur_pct = s.glass_blur_pct;
+            next_env.glass_opacity_pct = s.glass_opacity_pct;
+            next_env.high_contrast = s.high_contrast;
+            next_env.reduce_motion = s.reduced_motion;
+            next_env.dock_position = s.dock_position;
+            next_env.text_base_px = s.text_size_px as f32;
+            win.tree.set_environment(next_env);
+
             for c in SettingsCategory::ALL {
                 win.tree.set_visible(nodes.pages.id_for(c), c == cat);
             }
@@ -1107,13 +1118,13 @@ impl Application for SettingsRuntimeApp {
                 UiNode::new(GridContainerComponent {
                     cols: 0,
                     min_cell_w: 340,
-                    item_h: 256,
-                    gap: 8,
+                    item_h: 0,
+                    gap: 10,
                     padding: InsetsPx::ZERO,
                 })
                 .child(
                     UiNode::new(GlassCard::new()).child(
-                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                        UiNode::new(StackComponent::column(6))
                             .child(UiNode::new(LabelComponent::heading("Theme Mode", 12.5)))
                             .child(
                                 UiNode::new(ThemeModePillsComponent {
@@ -1137,7 +1148,7 @@ impl Application for SettingsRuntimeApp {
                 )
                 .child(
                     UiNode::new(GlassCard::new()).child(
-                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                        UiNode::new(StackComponent::column(6))
                             .child(UiNode::new(LabelComponent::heading(
                                 "Desktop Preview",
                                 12.5,
@@ -1153,38 +1164,48 @@ impl Application for SettingsRuntimeApp {
                 UiNode::new(GridContainerComponent {
                     cols: 0,
                     min_cell_w: 232,
-                    item_h: 292,
-                    gap: 8,
+                    item_h: 0,
+                    gap: 10,
                     padding: InsetsPx::ZERO,
                 })
                 .child(
                     UiNode::new(GlassCard::new()).child(
-                        UiNode::new(StackComponent::column(4).padding(InsetsPx::all(8)))
+                        UiNode::new(StackComponent::column(6))
                             .child(UiNode::new(LabelComponent::heading(
                                 "Transparency & Blur",
                                 12.5,
                             )))
                             .child(
-                                UiNode::new(GlassPreviewTileComponent {
-                                    model: Rc::clone(&self.model),
-                                })
-                                .key("glass_preview_tile"),
+                                UiNode::new(
+                                    StackComponent::row(10)
+                                        .specs(vec![LengthSpec::Fixed(86), LengthSpec::Grow(1.0)]),
+                                )
+                                .child(
+                                    UiNode::new(GlassPreviewTileComponent {
+                                        model: Rc::clone(&self.model),
+                                    })
+                                    .key("glass_preview_tile"),
+                                )
+                                .child(
+                                    UiNode::new(StackComponent::column(2))
+                                        .child(
+                                            UiNode::new(LabelComponent::muted("Blur: 30%"))
+                                                .key("blur_label"),
+                                        )
+                                        .child(UiNode::new(blur_sl).key("blur_slider"))
+                                        .child(
+                                            UiNode::new(LabelComponent::muted("Opacity: 20%"))
+                                                .key("opacity_label"),
+                                        )
+                                        .child(UiNode::new(op_sl).key("opacity_slider")),
+                                ),
                             )
-                            .child(
-                                UiNode::new(LabelComponent::muted("Blur: 30%")).key("blur_label"),
-                            )
-                            .child(UiNode::new(blur_sl).key("blur_slider"))
-                            .child(
-                                UiNode::new(LabelComponent::muted("Opacity: 20%"))
-                                    .key("opacity_label"),
-                            )
-                            .child(UiNode::new(op_sl).key("opacity_slider"))
                             .child(UiNode::new(blur_sw).key("blur_switch")),
                     ),
                 )
                 .child(
                     UiNode::new(GlassCard::new()).child(
-                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                        UiNode::new(StackComponent::column(6))
                             .child(UiNode::new(LabelComponent::heading("Visual Effects", 12.5)))
                             .child(UiNode::new(LabelComponent::muted(
                                 "Smooth, restrained transitions",
@@ -1196,7 +1217,7 @@ impl Application for SettingsRuntimeApp {
                 )
                 .child(
                     UiNode::new(GlassCard::new()).child(
-                        UiNode::new(StackComponent::column(6).padding(InsetsPx::all(8)))
+                        UiNode::new(StackComponent::column(6))
                             .child(UiNode::new(LabelComponent::heading("Font & Text", 12.5)))
                             .child(UiNode::new(font_sel).key("font_sel"))
                             .child(
@@ -1441,50 +1462,49 @@ impl Application for SettingsRuntimeApp {
             let _ = mount_root(
                 &mut win.tree,
                 UiNode::new(GlassWindow::new("Settings").icon(IconName::Settings)).child(
-                    UiNode::new(StackComponent::column(8).padding(InsetsPx::all(10)))
-                        // Header chrome row: title + search + clear
+                    UiNode::new(
+                        StackComponent::column(6)
+                            .padding(InsetsPx::all(8))
+                            .specs(vec![
+                                LengthSpec::Hug,
+                                LengthSpec::Grow(1.0),
+                                LengthSpec::Hug,
+                                LengthSpec::Hug,
+                            ]),
+                    )
+                    // Header chrome row: title + search + clear
+                    .child(
+                        UiNode::new(StackComponent::row(8).specs(vec![
+                            LengthSpec::Grow(1.0),
+                            LengthSpec::Fixed(200),
+                            LengthSpec::Hug,
+                        ]))
+                        .child(UiNode::new(LabelComponent::heading("Settings", 13.5)))
+                        .child(UiNode::new(search).key("search"))
                         .child(
-                            UiNode::new(StackComponent::row(8))
-                                .child(
-                                    UiNode::new(LabelComponent::heading("Settings", 15.0)).style(
-                                        LayoutStyle {
-                                            width: LengthSpec::Grow(1.0),
-                                            ..LayoutStyle::default()
-                                        },
-                                    ),
-                                )
-                                .child(UiNode::new(search).key("search").style(LayoutStyle {
-                                    width: LengthSpec::Fixed(200),
-                                    ..LayoutStyle::default()
-                                }))
-                                .child(
-                                    UiNode::new(
-                                        ButtonComponent::new("Clear").command(CMD_CLEAR_SEARCH),
-                                    )
-                                    .key("clear_search"),
-                                ),
+                            UiNode::new(ButtonComponent::new("Clear").command(CMD_CLEAR_SEARCH))
+                                .key("clear_search"),
+                        ),
+                    )
+                    // Main persistent Sidebar + category-switched Workspace
+                    .child(
+                        UiNode::new(
+                            StackComponent::row(12)
+                                .specs(vec![LengthSpec::Hug, LengthSpec::Grow(1.0)]),
                         )
-                        // Main persistent Sidebar + category-switched Workspace
+                        .style(LayoutStyle {
+                            height: LengthSpec::Grow(1.0),
+                            ..LayoutStyle::default()
+                        })
                         .child(
-                            UiNode::new(
-                                StackComponent::row(12)
-                                    .specs(vec![LengthSpec::Hug, LengthSpec::Grow(1.0)]),
-                            )
-                            .style(LayoutStyle {
-                                height: LengthSpec::Grow(1.0),
-                                ..LayoutStyle::default()
-                            })
-                            .child(
-                                UiNode::new(SettingsSidebarComponent::new(Rc::clone(&self.model)))
-                                    .key("sidebar"),
-                            )
-                            .child(
-                                UiNode::new(ScrollContainerComponent::new()).child(
-                                    UiNode::new(
-                                        StackComponent::column(10).padding(InsetsPx::all(6)),
-                                    )
+                            UiNode::new(SettingsSidebarComponent::new(Rc::clone(&self.model)))
+                                .key("sidebar"),
+                        )
+                        .child(
+                            UiNode::new(ScrollContainerComponent::new()).child(
+                                UiNode::new(StackComponent::column(6).padding(InsetsPx::all(4)))
                                     .child(
-                                        UiNode::new(LabelComponent::heading("Appearance", 20.0))
+                                        UiNode::new(LabelComponent::heading("Appearance", 18.0))
                                             .key("heading"),
                                     )
                                     .child(
@@ -1511,28 +1531,25 @@ impl Application for SettingsRuntimeApp {
                                     .child(page_accessibility)
                                     .child(page_system)
                                     .child(UiNode::new(LabelComponent::muted("")).key("sync_note")),
-                                ),
                             ),
-                        )
-                        .child(UiNode::new(DividerComponent::horizontal()))
-                        // Bottom footer bar matching concept mockup
-                        .child(
-                            UiNode::new(StackComponent::row(10))
-                                .child(UiNode::new(
-                                    ButtonComponent::new("Reset to Defaults").command(CMD_RESET),
-                                ))
-                                .child(
-                                    UiNode::new(LabelComponent::muted("Live sync ready"))
-                                        .key("status")
-                                        .style(LayoutStyle {
-                                            width: LengthSpec::Grow(1.0),
-                                            ..LayoutStyle::default()
-                                        }),
-                                )
-                                .child(UiNode::new(
-                                    ButtonComponent::primary("Apply Changes").command(CMD_APPLY),
-                                )),
                         ),
+                    )
+                    .child(UiNode::new(DividerComponent::horizontal()))
+                    // Bottom footer bar matching concept mockup
+                    .child(
+                        UiNode::new(StackComponent::row(10).specs(vec![
+                            LengthSpec::Hug,
+                            LengthSpec::Grow(1.0),
+                            LengthSpec::Hug,
+                        ]))
+                        .child(UiNode::new(
+                            ButtonComponent::new("Reset to Defaults").command(CMD_RESET),
+                        ))
+                        .child(UiNode::new(LabelComponent::muted("Live sync ready")).key("status"))
+                        .child(UiNode::new(
+                            ButtonComponent::primary("Apply Changes").command(CMD_APPLY),
+                        )),
+                    ),
                 ),
             );
 
