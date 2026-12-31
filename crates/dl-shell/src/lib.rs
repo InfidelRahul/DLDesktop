@@ -798,4 +798,52 @@ mod tests {
             "Top Bar clock must be regular weight"
         );
     }
+
+    #[test]
+    fn titlebar_controls_left_and_right_keep_unclipped_title() {
+        let mut wm = WindowManager::new();
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.settings",
+            "Settings",
+            Rect::new(40, 60, 640, 420),
+        );
+        wm.map_window(w1).unwrap();
+        let all: Vec<_> = vec![wm.window(w1).unwrap().clone()];
+
+        let overlaps = |a: Rect, b: Rect| -> bool {
+            a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+        };
+        for on_right in [false, true] {
+            let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
+            shell.titlebar_buttons_right = on_right;
+            let chrome = shell.window_chrome_rects(&all[0]);
+            assert!(!overlaps(chrome.close_btn, chrome.min_btn));
+            assert!(!overlaps(chrome.min_btn, chrome.max_btn));
+            if on_right {
+                assert!(chrome.min_btn.x > chrome.titlebar.x + chrome.titlebar.width as i32 / 2);
+            } else {
+                assert!(
+                    chrome.max_btn.right() < chrome.titlebar.x + chrome.titlebar.width as i32 / 2
+                );
+            }
+            let scene =
+                SceneBuilder::build(&shell, wm.workspaces(), &all, wm.active_workspace(), &[w1]);
+            let title_rect = scene
+                .iter()
+                .find_map(|c| match c {
+                    SceneCommand::Text { rect, text, .. } if text == "Settings" => Some(*rect),
+                    _ => None,
+                })
+                .expect("window title must be rendered");
+            assert!(
+                title_rect.width >= 120,
+                "on_right={on_right}: title width collapsed to {}",
+                title_rect.width
+            );
+            assert!(!overlaps(title_rect, chrome.close_btn));
+            assert!(!overlaps(title_rect, chrome.min_btn));
+            assert!(!overlaps(title_rect, chrome.max_btn));
+        }
+    }
 }

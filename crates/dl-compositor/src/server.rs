@@ -16,8 +16,10 @@ use std::sync::Arc;
 use dl_core::{OutputInfo, PlatformCapabilities};
 use smithay::reexports::calloop::channel::{self, Channel, Event as ChannelEvent, Sender};
 use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
+use std::time::{Duration, SystemTime};
 
 use crate::events::{HostCommand, HostEvent};
 use crate::keymap::ensure_xkb_config_root;
@@ -441,6 +443,33 @@ impl DlCompositorServer {
             None
         };
 
+        // 5. Sync persisted appearance extensions (left/right window controls, dock size,
+        //    panel blur, custom wallpaper) on startup and whenever appearance.toml changes.
+        let appearance_path = appearance_config_path();
+        let session_sock = self.run_dir.join("dl-launcher.sock");
+        let mut last_mtime: Option<SystemTime> = None;
+        let mut last_ext: Option<dl_shell::AppearanceExtSnapshot> = None;
+        sync_appearance_ext(
+            &mut self.state,
+            &session_sock,
+            &appearance_path,
+            &mut last_mtime,
+            &mut last_ext,
+        );
+        let _ = loop_handle.insert_source(
+            Timer::from_duration(Duration::from_millis(500)),
+            move |_, _, st| {
+                sync_appearance_ext(
+                    st,
+                    &session_sock,
+                    &appearance_path,
+                    &mut last_mtime,
+                    &mut last_ext,
+                );
+                TimeoutAction::ToDuration(Duration::from_millis(500))
+            },
+        );
+
         while !self.state.should_stop {
             event_loop
                 .dispatch(None, &mut self.state)
@@ -456,6 +485,50 @@ impl DlCompositorServer {
         self.state.emit(HostEvent::Stopped);
         Ok(())
     }
+}
+
+fn sync_appearance_ext(
+    st: &mut DlCompositorState,
+    session_sock: &Path,
+    appearance_path: &Path,
+    mtime_slot: &mut Option<SystemTime>,
+    ext_slot: &mut Option<dl_shell::AppearanceExtSnapshot>,
+) {
+    if !session_sock.exists() {
+        return;
+    }
+    let cur_mtime = fs::metadata(appearance_path)
+        .and_then(|m| m.modified())
+        .ok();
+    if ext_slot.is_some() && cur_mtime == *mtime_slot {
+        return;
+    }
+    let client =
+        dl_shell::SessionClient::new(session_sock).with_timeout(Duration::from_millis(150));
+    if let Ok(ext) = client.get_appearance_ext() {
+        *mtime_slot = cur_mtime;
+        if ext_slot.as_ref() != Some(&ext) {
+            *ext_slot = Some(ext.clone());
+            st.handle_command(HostCommand::ApplyAppearanceExt(ext));
+        }
+    }
+}
+
+fn appearance_config_path() -> PathBuf {
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return PathBuf::from(xdg).join("dl").join("appearance.toml");
+        }
+    }
+    if let Ok(home) = env::var("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("dl")
+                .join("appearance.toml");
+        }
+    }
+    PathBuf::from(".config/dl/appearance.toml")
 }
 
 /// Keeps compositor physical mode and logical geometry synced to the live surface dimensions,

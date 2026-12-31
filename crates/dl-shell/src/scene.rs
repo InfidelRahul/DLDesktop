@@ -536,12 +536,14 @@ impl SceneBuilder {
                     win.title.clone()
                 };
                 let (_, _, _, app_glyph) = app_icon_style(&win.app_id, "", &title_str);
-                let left_end = chrome.max_btn.right() + 14;
-                let title_avail =
-                    chrome.titlebar.right().saturating_sub(left_end + 12).max(0) as u32;
                 let icon_d = 17u32;
-                let icon_x = chrome.titlebar.x + 86;
-                if icon_x + icon_d as i32 + 24 < chrome.titlebar.right() {
+                let (icon_x, right_limit) = if shell.titlebar_buttons_right {
+                    (chrome.titlebar.x + 14, chrome.min_btn.x - 12)
+                } else {
+                    (chrome.max_btn.right() + 14, chrome.titlebar.right() - 12)
+                };
+                let avail_span = right_limit.saturating_sub(icon_x).max(0) as u32;
+                if avail_span >= icon_d + 24 {
                     let iy = chrome.titlebar.y
                         + ((chrome.titlebar.height.saturating_sub(icon_d)) / 2) as i32;
                     cmds.push(SceneCommand::Icon {
@@ -554,16 +556,13 @@ impl SceneBuilder {
                         },
                     });
                 }
+                let text_x = icon_x + 23;
+                let title_avail = right_limit.saturating_sub(text_x).max(0) as u32;
                 cmds.push(SceneCommand::Text {
                     rect: Rect::new(
-                        icon_x + 23,
+                        text_x,
                         chrome.titlebar.y,
-                        chrome
-                            .titlebar
-                            .right()
-                            .saturating_sub(icon_x + 31)
-                            .max(0)
-                            .min(title_avail as i32) as u32,
+                        title_avail,
                         chrome.titlebar.height,
                     ),
                     text: title_str,

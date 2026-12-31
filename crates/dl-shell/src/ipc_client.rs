@@ -55,6 +55,11 @@ impl SessionClient {
         }
     }
 
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
     pub fn socket_path(&self) -> &Path {
         &self.socket_path
     }

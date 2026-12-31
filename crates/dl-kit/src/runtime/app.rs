@@ -357,8 +357,17 @@ impl<A: Application> AppRuntime<A> {
                 .ctx
                 .execute_command(Some(window_id), &cmd, &CommandArg::None)
                 == CommandDispatchResult::NotFound
+                && !self.app.on_command(&mut self.ctx, window_id, &cmd)
+                && cmd.as_str() == "window.close"
+                && self.app.on_window_close_requested(&mut self.ctx, window_id)
             {
-                self.app.on_command(&mut self.ctx, window_id, &cmd);
+                if let Err(err) = self.ctx.services.a11y.remove_window(window_id.0) {
+                    self.ctx.last_a11y_error = Some(err.to_string());
+                }
+                self.ctx.close_window(window_id);
+                if self.ctx.windows.is_empty() {
+                    self.ctx.request_quit();
+                }
             }
         }
     }
