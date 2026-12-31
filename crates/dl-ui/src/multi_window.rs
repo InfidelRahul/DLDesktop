@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use dl_core::Rect;
+use dl_core::{scale_120_damage_rect, scale_120_to_phys_u32, Rect};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
     wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
@@ -65,6 +65,15 @@ pub trait MultiWindowApp {
     fn sync_windows(&mut self) -> Vec<WindowDescriptor>;
     fn on_window_event(&mut self, window_id: u64, event: AppEvent) -> bool;
     fn on_window_scale(&mut self, window_id: u64, scale: i32);
+    /// Delivered when compositor reports exact fractional scale in 1/120th units
+    /// (`120 = 1.0x`, `150 = 1.25x`, `180 = 1.5x`, `240 = 2.0x`, etc.).
+    /// Defaults to rounded integer `on_window_scale` for legacy hosts.
+    fn on_window_scale_120(&mut self, window_id: u64, scale_120: u32) {
+        let rounded = ((scale_120.clamp(60, 480) as f32 / 120.0)
+            .round()
+            .clamp(1.0, 4.0)) as i32;
+        self.on_window_scale(window_id, rounded);
+    }
     fn on_modifiers(&mut self, shift: bool, ctrl: bool, alt: bool, meta: bool);
     fn window_title(&self, window_id: u64) -> Option<String>;
     fn render_window(&mut self, window_id: u64, canvas: &mut Canvas) -> Vec<Rect>;
@@ -188,7 +197,8 @@ struct NativeWindow {
     pool: Option<NativePool>,
     canvas: Canvas,
     size: (u32, u32),
-    scale: i32,
+    /// Authoritative effective scale in 1/120th units (`120 = 1.0x`, `180 = 1.5x`, `240 = 2.0x`).
+    scale_120: u32,
     configured: bool,
     frame_pending: bool,
     frame_sent_at: Option<Instant>,
@@ -220,7 +230,7 @@ struct MultiState {
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     touch: Option<wl_touch::WlTouch>,
-    output_scale: i32,
+    output_scale_120: u32,
     surface_to_win: HashMap<u32, u64>,
     windows: HashMap<u64, NativeWindow>,
     pointer_focus: Option<u64>,
@@ -231,7 +241,7 @@ struct MultiState {
     pending_mods: Option<(bool, bool, bool, bool)>,
     released_buffers: Vec<wl_buffer::WlBuffer>,
     pending_sizes: HashMap<u64, (u32, u32)>,
-    pending_scales: HashMap<u64, i32>,
+    pending_scales: HashMap<u64, u32>,
     data_device_mgr: Option<wl_data_device_manager::WlDataDeviceManager>,
     data_device: Option<wl_data_device::WlDataDevice>,
     active_data_source: Option<(wl_data_source::WlDataSource, String)>,
@@ -262,7 +272,7 @@ impl Default for MultiState {
             pointer: None,
             keyboard: None,
             touch: None,
-            output_scale: 1,
+            output_scale_120: 120,
             surface_to_win: HashMap::new(),
             windows: HashMap::new(),
             pointer_focus: None,
@@ -342,7 +352,7 @@ impl Dispatch<wl_output::WlOutput, ()> for MultiState {
         _: &QueueHandle<Self>,
     ) {
         if let wl_output::Event::Scale { factor } = ev {
-            st.output_scale = factor.clamp(1, 4);
+            st.output_scale_120 = (factor.clamp(1, 4) as u32) * 120;
         }
     }
 }
@@ -464,10 +474,7 @@ impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, u64> for MultiState {
         _: &QueueHandle<Self>,
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = ev {
-            let s = ((scale.clamp(60, 480) as f32) / 120.0)
-                .ceil()
-                .clamp(1.0, 4.0) as i32;
-            st.pending_scales.insert(*wid, s);
+            st.pending_scales.insert(*wid, scale.clamp(60, 480));
         }
     }
 }
@@ -1064,7 +1071,17 @@ pub fn run_windows<A: MultiWindowApp>(
                 toplevel.set_title(desc.title.clone());
                 surface.commit();
                 let sz = (desc.initial_size.0.max(64), desc.initial_size.1.max(64));
-                let sc = st.output_scale;
+                let has_viewport = viewport.is_some();
+                let sc_120 = if has_viewport {
+                    st.output_scale_120
+                } else {
+                    (((st.output_scale_120 as f32) / 120.0)
+                        .ceil()
+                        .clamp(1.0, 4.0) as u32)
+                        * 120
+                };
+                let bw = scale_120_to_phys_u32(sz.0, sc_120) as usize;
+                let bh = scale_120_to_phys_u32(sz.1, sc_120) as usize;
                 st.surface_to_win.insert(sid, desc.id);
                 st.windows.insert(
                     desc.id,
@@ -1076,13 +1093,9 @@ pub fn run_windows<A: MultiWindowApp>(
                         viewport,
                         _frac: frac,
                         pool: None,
-                        canvas: Canvas::new(
-                            (sz.0 * sc as u32) as usize,
-                            (sz.1 * sc as u32) as usize,
-                            PixelFormat::Argb8888,
-                        ),
+                        canvas: Canvas::new(bw, bh, PixelFormat::Argb8888),
                         size: sz,
-                        scale: sc,
+                        scale_120: sc_120,
                         configured: false,
                         frame_pending: false,
                         frame_sent_at: None,
@@ -1096,12 +1109,22 @@ pub fn run_windows<A: MultiWindowApp>(
         // Propagate scale updates and render any dirty configured windows.
         let ids: Vec<u64> = st.windows.keys().copied().collect();
         for wid in ids {
-            if let Some(sc) = st.pending_scales.remove(&wid) {
+            if let Some(raw_sc_120) = st.pending_scales.remove(&wid) {
                 if let Some(w) = st.windows.get_mut(&wid) {
-                    if w.scale != sc {
-                        w.scale = sc;
+                    // When wp_viewporter is unavailable, fall back honestly to integer buffer_scale
+                    // so the client's canvas pixels and compositor buffer scale stay strictly equal.
+                    let eff_sc_120 = if w.viewport.is_some() {
+                        raw_sc_120.clamp(60, 480)
+                    } else {
+                        (((raw_sc_120.clamp(60, 480) as f32) / 120.0)
+                            .ceil()
+                            .clamp(1.0, 4.0) as u32)
+                            * 120
+                    };
+                    if w.scale_120 != eff_sc_120 {
+                        w.scale_120 = eff_sc_120;
                         w.dirty = true;
-                        app.on_window_scale(wid, sc);
+                        app.on_window_scale_120(wid, eff_sc_120);
                     }
                 }
             }
@@ -1124,15 +1147,21 @@ pub fn run_windows<A: MultiWindowApp>(
                 w.frame_sent_at = None;
             }
             if w.configured && (w.dirty || app.is_window_dirty(wid)) && !w.frame_pending {
-                let lw = w.size.0.max(64) as usize;
-                let lh = w.size.1.max(64) as usize;
-                let bw = lw * w.scale as usize;
-                let bh = lh * w.scale as usize;
+                let lw = w.size.0.max(64);
+                let lh = w.size.1.max(64);
+                let eff_sc_120 = if w.viewport.is_some() {
+                    w.scale_120
+                } else {
+                    (((w.scale_120 as f32) / 120.0).ceil().clamp(1.0, 4.0) as u32) * 120
+                };
+                let bw = scale_120_to_phys_u32(lw, eff_sc_120).max(1) as usize;
+                let bh = scale_120_to_phys_u32(lh, eff_sc_120).max(1) as usize;
                 if let Some(ref vp) = w.viewport {
                     vp.set_destination(lw as i32, lh as i32);
                     w.surface.set_buffer_scale(1);
                 } else {
-                    w.surface.set_buffer_scale(w.scale);
+                    let int_scale = ((eff_sc_120 + 60) / 120).clamp(1, 4) as i32;
+                    w.surface.set_buffer_scale(int_scale);
                 }
                 if w.canvas.width() != bw || w.canvas.height() != bh {
                     w.canvas = Canvas::new(bw, bh, PixelFormat::Argb8888);
@@ -1146,12 +1175,10 @@ pub fn run_windows<A: MultiWindowApp>(
                     w.surface.damage_buffer(0, 0, bw as i32, bh as i32);
                 } else {
                     for r in dmg {
-                        let dx = (r.x * w.scale).clamp(0, bw as i32);
-                        let dy = (r.y * w.scale).clamp(0, bh as i32);
-                        let dw = (r.width as i32 * w.scale).min(bw as i32 - dx).max(0);
-                        let dh = (r.height as i32 * w.scale).min(bh as i32 - dy).max(0);
-                        if dw > 0 && dh > 0 {
-                            w.surface.damage_buffer(dx, dy, dw, dh);
+                        let d = scale_120_damage_rect(r, eff_sc_120, bw as u32, bh as u32);
+                        if d.width > 0 && d.height > 0 {
+                            w.surface
+                                .damage_buffer(d.x, d.y, d.width as i32, d.height as i32);
                         }
                     }
                 }

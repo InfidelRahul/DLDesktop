@@ -107,6 +107,8 @@ pub struct DlCompositorState {
 
     pub capabilities: PlatformCapabilities,
     pub output_info: OutputInfo,
+    /// Multi-display topology tracking independent output geometry and `scale_120`.
+    pub output_topology: dl_core::DisplayTopology,
     pub top_bar_height: u32,
     pub dock_reserved_height: u32,
     /// Target logical short-edge resolution (`0` = native 1:1 physical pixels).
@@ -238,6 +240,7 @@ impl DlCompositorState {
             seat,
             capabilities,
             output_info,
+            output_topology: dl_core::DisplayTopology::single(output_info),
             top_bar_height: init_inputs.top_bar_height,
             dock_reserved_height: init_inputs.dock_reserved_height,
             target_short_edge: DisplayPreset::Standard720.target_short_edge(),
@@ -819,6 +822,12 @@ impl DlCompositorState {
             || prev.safe_area != next.safe_area;
 
         self.output_info = next;
+        let origin = self
+            .output_topology
+            .output_by_id(next.id)
+            .map(|o| o.origin)
+            .unwrap_or(DlPoint { x: 0, y: 0 });
+        self.output_topology.upsert(next, origin, true);
         self.gesture_arbiter
             .set_viewport(next.logical_size.width, next.logical_size.height);
         self.shell.on_output_changed(self.output_info);
@@ -1548,10 +1557,41 @@ impl DlCompositorState {
         }
     }
 
+    /// Registers or updates an output in the multi-display topology without
+    /// altering other connected outputs' independent scale factors.
+    pub fn register_output(&mut self, info: OutputInfo, origin: DlPoint, primary: bool) {
+        self.output_topology.upsert(info, origin, primary);
+        if primary {
+            self.apply_output_reconfig(info);
+        }
+    }
+
+    /// Removes a disconnected output from the topology safely.
+    pub fn remove_output(&mut self, output_id: u32) -> Option<dl_core::OutputPlacement> {
+        let removed = self.output_topology.remove(output_id)?;
+        if removed.primary {
+            if let Some(next_primary) = self.output_topology.primary().map(|o| o.info) {
+                self.apply_output_reconfig(next_primary);
+            }
+        }
+        Some(removed)
+    }
+
+    /// Resolves the authoritative `scale_120` of the output currently owning `surface`.
+    pub fn output_scale_120_for_surface(&self, surface: &WlSurface) -> u32 {
+        if let Some(&wid) = self.surface_to_window.get(&surface.id()) {
+            if let Some(rec) = self.wm.window(wid) {
+                return self.output_topology.scale_120_for_rect(rec.geometry);
+            }
+        }
+        self.output_info.scale_120
+    }
+
     pub fn sync_output_scale(&self, surface: &WlSurface) {
+        let sc = self.output_scale_120_for_surface(surface) as f64 / 120.0;
         with_states(surface, |states| {
             with_fractional_scale(states, |fs| {
-                fs.set_preferred_scale(self.output_info.scale_f32() as f64);
+                fs.set_preferred_scale(sc);
             });
         });
     }

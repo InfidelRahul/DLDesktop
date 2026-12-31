@@ -421,9 +421,8 @@ impl ShellState {
             } else {
                 dl_design::DensityMode::PointerFirst
             },
-            scale: (self.output.scale_120 as f32 / 120.0)
-                .ceil()
-                .clamp(1.0, 4.0) as i32,
+            scale: ((self.output.scale_120 + 60) / 120).clamp(1, 4) as i32,
+            scale_120: self.output.scale_120,
             glass_blur_pct: self.glass_blur_pct.min(100),
             glass_opacity_pct: self.glass_opacity_pct.min(100),
             glass_tint: None,
@@ -455,8 +454,22 @@ impl ShellState {
         policy
     }
 
+    pub fn responsive_policy(&self) -> dl_design::ResponsivePolicy {
+        let usable = self.output.usable_bounds();
+        dl_design::ResponsivePolicy::compute(
+            Size::new(usable.width, usable.height),
+            self.output.scale_120,
+            if self.capabilities.input.touch {
+                dl_design::DensityMode::TouchFirst
+            } else {
+                dl_design::DensityMode::PointerFirst
+            },
+        )
+    }
+
     pub fn layout_inputs(&self, window_count: usize) -> LayoutInputs {
-        let compact = self.output.usable_bounds().width < 600;
+        let compact = self.output.usable_bounds().width
+            < dl_design::ResponsiveBreakpoints::SIDEBAR_DRAWER_MAX;
         let reserved = if compact {
             DOCK_RESERVED_COMPACT
         } else {

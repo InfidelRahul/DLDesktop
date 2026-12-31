@@ -70,9 +70,8 @@ pub fn build_shell_tree_with_windows(
         theme_mode: shell.theme_mode,
         accent: shell.accent_color,
         material_policy: shell.material_policy(),
-        scale: (shell.output.scale_120 as f32 / 120.0)
-            .ceil()
-            .clamp(1.0, 4.0) as i32,
+        scale: ((shell.output.scale_120 + 60) / 120).clamp(1, 4) as i32,
+        scale_120: shell.output.scale_120,
         reduce_motion: shell.reduced_motion || shell.quick_settings.power_saver,
         high_contrast: shell.high_contrast,
         touch_first: shell.capabilities.input.touch,
@@ -716,10 +715,10 @@ fn render_subtree_layer(
     if bounds.width == 0 || bounds.height == 0 {
         return None;
     }
-    let scale = theme.scale().max(1) as u32;
+    let sc_120 = theme.scale_120();
     let mut canvas = Canvas::new(
-        bounds.width.saturating_mul(scale) as usize,
-        bounds.height.saturating_mul(scale) as usize,
+        dl_core::scale_120_to_phys_u32(bounds.width, sc_120).max(1) as usize,
+        dl_core::scale_120_to_phys_u32(bounds.height, sc_120).max(1) as usize,
         PixelFormat::RgbaPremul,
     );
     {
@@ -766,17 +765,25 @@ pub fn render_shell_kit_layers_with_windows(
     tree.layout(Size::new(w, h));
     let theme = tree.environment().to_kit_theme();
     let top_bar = render_subtree_layer(&mut tree, &theme, "shell-top-bar").unwrap_or_else(|| {
-        let s = theme.scale().max(1) as u32;
+        let sc = theme.scale_120();
         (
             Rect::new(0, 0, w, 30),
-            Canvas::new((w * s) as usize, (30 * s) as usize, PixelFormat::RgbaPremul),
+            Canvas::new(
+                dl_core::scale_120_to_phys_u32(w, sc).max(1) as usize,
+                dl_core::scale_120_to_phys_u32(30, sc).max(1) as usize,
+                PixelFormat::RgbaPremul,
+            ),
         )
     });
     let dock = render_subtree_layer(&mut tree, &theme, "shell-dock").unwrap_or_else(|| {
-        let s = theme.scale().max(1) as u32;
+        let sc = theme.scale_120();
         (
             Rect::new(0, h as i32 - 64, w, 64),
-            Canvas::new((w * s) as usize, (64 * s) as usize, PixelFormat::RgbaPremul),
+            Canvas::new(
+                dl_core::scale_120_to_phys_u32(w, sc).max(1) as usize,
+                dl_core::scale_120_to_phys_u32(64, sc).max(1) as usize,
+                PixelFormat::RgbaPremul,
+            ),
         )
     });
     let overlay_key = match shell.mode {
@@ -1212,10 +1219,22 @@ mod tests {
         let layers = render_shell_kit_layers(&shell, wm.workspaces(), &[], 0);
         let (tb_rect, tb_canvas) = &layers.top_bar;
         let (dk_rect, dk_canvas) = &layers.dock;
-        assert_eq!(tb_canvas.width() as u32, tb_rect.width * 2);
-        assert_eq!(tb_canvas.height() as u32, tb_rect.height * 2);
-        assert_eq!(dk_canvas.width() as u32, dk_rect.width * 2);
-        assert_eq!(dk_canvas.height() as u32, dk_rect.height * 2);
+        assert_eq!(
+            tb_canvas.width() as u32,
+            dl_core::scale_120_to_phys_u32(tb_rect.width, 180)
+        );
+        assert_eq!(
+            tb_canvas.height() as u32,
+            dl_core::scale_120_to_phys_u32(tb_rect.height, 180)
+        );
+        assert_eq!(
+            dk_canvas.width() as u32,
+            dl_core::scale_120_to_phys_u32(dk_rect.width, 180)
+        );
+        assert_eq!(
+            dk_canvas.height() as u32,
+            dl_core::scale_120_to_phys_u32(dk_rect.height, 180)
+        );
 
         // Verify right half of top bar (Controls + clock) is NOT clipped away at scale=2.
         let right_has_px = (tb_canvas.height() / 2..tb_canvas.height()).any(|y| {
@@ -1227,7 +1246,7 @@ mod tests {
         });
         assert!(
             right_has_px,
-            "top bar right side was clipped at HiDPI scale=2"
+            "top bar right side was clipped at fractional HiDPI scale_120=180 (1.5x)"
         );
 
         // Verify center of dock has visible opaque/translucent pixels (glass pill + icons).
@@ -1240,7 +1259,7 @@ mod tests {
         });
         assert!(
             dock_center_has_px,
-            "dock bottom center was clipped at HiDPI scale=2"
+            "dock bottom center was clipped at fractional HiDPI scale_120=180 (1.5x)"
         );
 
         // Verify top-bar System Menu region dispatches cleanly even in Desktop mode.
