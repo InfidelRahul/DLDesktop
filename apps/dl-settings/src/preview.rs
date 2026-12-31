@@ -156,8 +156,8 @@ pub fn apply_box_blur(src: &[u8], w: usize, h: usize, radius: usize) -> Vec<u8> 
 /// Renders the live HLG Transparency & Blur sample tile with strictly
 /// **independent** `blur_pct` (`0..=100`) and `opacity_pct` (`0..=100`), plus
 /// the whisper-cool `HLG_EDGE_TINT_INTENSITY` ice-blue lens tint.
-pub fn render_glass_sample_rgba(
-    wallpaper_id: u8,
+pub fn render_glass_sample_from_rgba(
+    base: &[u8],
     blur_enabled: bool,
     blur_pct: u8,
     opacity_pct: u8,
@@ -165,13 +165,12 @@ pub fn render_glass_sample_rgba(
     w: usize,
     h: usize,
 ) -> Vec<u8> {
-    let base = render_wallpaper_rgba(wallpaper_id, w, h);
     let radius = if blur_enabled {
         ((blur_pct.min(100) as f32 / 100.0) * 6.0).round() as usize
     } else {
         0
     };
-    let mut px = apply_box_blur(&base, w, h, radius);
+    let mut px = apply_box_blur(base, w, h, radius);
     let tint_base = if dark_mode {
         [30u8, 34, 44]
     } else {
@@ -187,4 +186,17 @@ pub fn render_glass_sample_rgba(
         chunk[3] = 255;
     }
     px
+}
+
+pub fn render_glass_sample_rgba(
+    wallpaper_id: u8,
+    blur_enabled: bool,
+    blur_pct: u8,
+    opacity_pct: u8,
+    dark_mode: bool,
+    w: usize,
+    h: usize,
+) -> Vec<u8> {
+    let base = render_wallpaper_rgba(wallpaper_id, w, h);
+    render_glass_sample_from_rgba(&base, blur_enabled, blur_pct, opacity_pct, dark_mode, w, h)
 }

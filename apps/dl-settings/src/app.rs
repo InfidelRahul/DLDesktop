@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `SettingsRuntimeApp`: complete 16-category Horizon Luminous Glass DLKit
 //! System Settings application backed by `~/.config/dl/appearance.toml`,
-//! `$DL_DISPLAY_BRIDGE_DIR` (with 15s auto-revert), and real `ServiceRegistry`
+//! `$DL_DISPLAY_BRIDGE_DIR` (with 30s auto-revert), and real `ServiceRegistry`
 //! Linux integrations.
 
 use std::cell::RefCell;
@@ -19,25 +19,32 @@ use dl_kit::sdk::components::*;
 use dl_kit::sdk::events::keycode;
 use dl_kit::sdk::icons::IconName;
 use dl_kit::sdk::layout::{InsetsPx, LayoutStyle, LengthSpec};
+use dl_kit::sdk::media::{decode_image_file_rgba, scale_rgba_cover, ImageLimits};
 use dl_kit::sdk::services::{FileDialogOptions, NotificationRequest};
 use dl_kit::sdk::{AccentColor, Size};
 
 use crate::display_bridge::{
-    load_hardware_modes, request_hardware_mode_switch, HardwareMode, PendingDisplayChange,
+    discover_active_mode, load_hardware_modes, request_hardware_mode_switch, HardwareMode,
+    PendingDisplayChange, DISPLAY_REVERT_SECONDS,
 };
 use crate::schema::{
-    load_settings, save_settings_atomic, DlSettings, FontFamilyPref, OrientationPref,
-    SettingsCategory, TitlebarSide, UiDensityPref, DOCK_SIZE_MAX, DOCK_SIZE_MIN, OPACITY_MAX,
-    OPACITY_MIN, TEXT_SIZE_MAX, TEXT_SIZE_MIN,
+    load_settings, save_settings_atomic, search_settings, DlSettings, FontFamilyPref,
+    OrientationPref, SearchResult, SettingsCategory, TitlebarSide, UiDensityPref, DOCK_SIZE_MAX,
+    DOCK_SIZE_MIN, OPACITY_MAX, OPACITY_MIN, TEXT_SIZE_MAX, TEXT_SIZE_MIN,
 };
 use crate::views::{
     AccentSwatchesComponent, DesktopPreviewComponent, GlassPreviewTileComponent,
-    SettingsSidebarComponent, SettingsUiModel, ThemeModePillsComponent, WallpaperPickerComponent,
-    CMD_SYNC_UI, CMD_WALLPAPER_MORE,
+    SearchResultsOverlayComponent, SettingsSidebarComponent, SettingsUiModel,
+    ThemeModePillsComponent, WallpaperPickerComponent, CMD_SYNC_UI, CMD_WALLPAPER_MORE,
 };
 
 pub const CMD_APPLY: &str = "settings.apply";
-pub const CMD_RESET: &str = "settings.reset";
+pub const CMD_CANCEL_STAGED: &str = "settings.cancel_staged";
+pub const CMD_RESET_SECTION: &str = "settings.reset_section";
+pub const CMD_RESET_ALL_REQUEST: &str = "settings.reset_all_request";
+pub const CMD_RESET_ALL_CONFIRM: &str = "settings.reset_all_confirm";
+pub const CMD_RESET_ALL_CANCEL: &str = "settings.reset_all_cancel";
+pub const CMD_TOGGLE_SIDEBAR: &str = "settings.toggle_sidebar";
 pub const CMD_TOGGLE_BLUR: &str = "settings.toggle_blur";
 pub const CMD_REFRESH_CAPS: &str = "settings.refresh_capabilities";
 pub const CMD_TOGGLE_WIFI: &str = "settings.toggle_wifi";
@@ -51,73 +58,242 @@ pub const CMD_CLEAR_SEARCH: &str = "settings.clear_search";
 
 const TIMEOUT_OPTIONS: [u16; 7] = [0, 2, 5, 10, 15, 30, 60];
 
+/// Explicitly staged display changes awaiting `Apply Changes` / `Cancel`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StagedDisplay {
+    pub scale_override: Option<u8>,
+    pub orientation_pref: Option<OrientationPref>,
+    pub mode: Option<HardwareMode>,
+}
+
+impl StagedDisplay {
+    pub fn is_empty(&self) -> bool {
+        self.scale_override.is_none() && self.orientation_pref.is_none() && self.mode.is_none()
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(m) = self.mode {
+            parts.push(format!("Mode {}", m.label()));
+        }
+        if let Some(sc) = self.scale_override {
+            parts.push(format!(
+                "Scale {}",
+                DisplayScaleOverride::from_id(sc).label()
+            ));
+        }
+        if let Some(o) = self.orientation_pref {
+            parts.push(format!("Orientation {}", o.as_str()));
+        }
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("Pending: {}", parts.join(" · "))
+        }
+    }
+}
+
 pub struct SettingsCore {
     pub config_dir: PathBuf,
     pub settings: DlSettings,
+    pub committed_settings: DlSettings,
+    pub staged: StagedDisplay,
     pub status: String,
     pub active_hw_mode: HardwareMode,
     pub pending_display: Option<PendingDisplayChange>,
     pub hw_modes: Vec<HardwareMode>,
+    pub reset_all_confirm: bool,
     pub pending_cmd: Option<String>,
+    pub pending_focus_key: Option<&'static str>,
 }
 
 impl SettingsCore {
     pub fn new(config_dir: PathBuf) -> Self {
         let settings = load_settings(&config_dir);
-        let active_hw_mode = HardwareMode {
-            width: 0,
-            height: 0,
-            refresh_hz: 60,
-        };
+        let active_hw_mode = discover_active_mode();
         let hw_modes = load_hardware_modes(active_hw_mode);
         Self {
             config_dir,
+            committed_settings: settings.clone(),
             settings,
+            staged: StagedDisplay::default(),
             status: "Live sync ready".into(),
             active_hw_mode,
             pending_display: None,
             hw_modes,
+            reset_all_confirm: false,
             pending_cmd: None,
+            pending_focus_key: None,
         }
+    }
+
+    pub fn has_staged(&self) -> bool {
+        !self.staged.is_empty()
+    }
+
+    pub fn effective_scale(&self) -> u8 {
+        self.staged
+            .scale_override
+            .unwrap_or(self.settings.scale_override)
+    }
+
+    pub fn effective_orientation(&self) -> OrientationPref {
+        self.staged
+            .orientation_pref
+            .unwrap_or(self.settings.orientation_pref)
+    }
+
+    /// Persists immediate settings cleanly, skipping duplicate disk writes when
+    /// nothing actually changed.
+    pub fn save_if_changed(&mut self, msg: &str) {
+        self.settings.validate();
+        if self.settings == self.committed_settings {
+            return;
+        }
+        self.save(msg);
     }
 
     pub fn save(&mut self, msg: &str) {
         self.settings.validate();
-        self.status = match save_settings_atomic(&self.config_dir, &self.settings) {
-            Ok(()) => msg.into(),
-            Err(err) => err,
+        match save_settings_atomic(&self.config_dir, &self.settings) {
+            Ok(()) => {
+                self.committed_settings = self.settings.clone();
+                self.status = msg.into();
+            }
+            Err(err) => {
+                self.status = format!("Save failed: {err}");
+            }
+        }
+    }
+
+    pub fn stage_scale(&mut self, scale_id: u8) {
+        let clamped = scale_id.min(DisplayScaleOverride::MAX_ID);
+        self.staged.scale_override = if clamped == self.settings.scale_override {
+            None
+        } else {
+            Some(clamped)
+        };
+        self.status = if self.has_staged() {
+            self.staged.summary()
+        } else {
+            "Live sync ready".into()
         };
     }
 
+    pub fn stage_orientation(&mut self, pref: OrientationPref) {
+        self.staged.orientation_pref = if pref == self.settings.orientation_pref {
+            None
+        } else {
+            Some(pref)
+        };
+        self.status = if self.has_staged() {
+            self.staged.summary()
+        } else {
+            "Live sync ready".into()
+        };
+    }
+
+    pub fn stage_mode(&mut self, mode: HardwareMode) {
+        if self.pending_display.is_some() {
+            self.status = "Confirm or revert the active display change first".into();
+            return;
+        }
+        if !self.hw_modes.contains(&mode) {
+            self.status = format!("Unsupported display mode: {}", mode.label());
+            return;
+        }
+        self.staged.mode = if mode == self.active_hw_mode {
+            None
+        } else {
+            Some(mode)
+        };
+        self.status = if self.has_staged() {
+            self.staged.summary()
+        } else {
+            "Live sync ready".into()
+        };
+    }
+
+    pub fn cancel_staged(&mut self) {
+        self.staged = StagedDisplay::default();
+        self.status = "Pending display changes discarded".into();
+    }
+
+    pub fn apply_staged(&mut self) {
+        if self.staged.is_empty() {
+            return;
+        }
+        let next_scale = self.staged.scale_override;
+        let next_ori = self.staged.orientation_pref;
+        let next_mode = self.staged.mode;
+        self.staged = StagedDisplay::default();
+
+        if let Some(mode) = next_mode {
+            self.request_mode(mode);
+        }
+        if next_mode.is_none() {
+            let mut changed = false;
+            if let Some(sc) = next_scale {
+                self.settings.resolution_preset = DisplayPreset::Standard720.id();
+                self.settings.scale_override = sc;
+                changed = true;
+            }
+            if let Some(o) = next_ori {
+                self.settings.orientation_pref = o;
+                changed = true;
+            }
+            if changed {
+                self.save("Display settings applied");
+            }
+        }
+    }
+
+    /// Requests a hardware mode change through `$DL_DISPLAY_BRIDGE_DIR` with a
+    /// strict 30-second confirmation/rollback transaction. Does **not** persist
+    /// the new mode as committed until `Keep Changes` succeeds.
     pub fn request_mode(&mut self, mode: HardwareMode) {
+        if self.pending_display.is_some() {
+            self.status = "A display mode confirmation is already active".into();
+            return;
+        }
+        if !mode.is_valid() || (!self.hw_modes.is_empty() && !self.hw_modes.contains(&mode)) {
+            self.status = format!("Unsupported display mode: {}", mode.label());
+            return;
+        }
         let prev_mode = self.active_hw_mode;
         let prev_preset = self.settings.resolution_preset;
         let prev_scale = self.settings.scale_override;
-        // Selecting a native hardware mode resets manual Retina scale to Auto so
-        // an earlier scale override never blocks resolution switching.
-        self.settings.resolution_preset = DisplayPreset::Standard720.id();
-        self.settings.scale_override = DisplayScaleOverride::Auto.id();
+        let prev_ori = self.settings.orientation_pref.idx() as u8;
+        if let Err(err) = request_hardware_mode_switch(mode) {
+            self.status = err;
+            return;
+        }
         self.active_hw_mode = mode;
-        let requested_ok = request_hardware_mode_switch(mode);
+        // Hardware mode switch resets Retina scale override to Auto for the trial.
+        let req_scale = DisplayScaleOverride::Auto.id();
         self.pending_display = Some(PendingDisplayChange::start(
             prev_mode,
             prev_preset,
             prev_scale,
+            prev_ori,
             mode,
+            req_scale,
+            prev_ori,
         ));
-        let msg = if requested_ok {
-            format!("Requested {} — reverting in 15s unless kept", mode.label())
-        } else {
-            format!(
-                "Mode {} saved (no active display bridge; reverting prompt ready)",
-                mode.label()
-            )
-        };
-        self.save(&msg);
+        self.status = format!(
+            "Switched to {} — Keep Changes or reverting in {:.0}s",
+            mode.label(),
+            DISPLAY_REVERT_SECONDS
+        );
     }
 
     pub fn keep_pending_display(&mut self) {
         if let Some(p) = self.pending_display.take() {
+            self.active_hw_mode = p.requested_mode;
+            self.settings.resolution_preset = DisplayPreset::Standard720.id();
+            self.settings.scale_override = p.requested_scale;
+            self.settings.orientation_pref =
+                OrientationPref::from_idx(p.requested_orientation as usize);
             self.save(&format!("Kept display mode {}", p.requested_mode.label()));
         }
     }
@@ -127,11 +303,29 @@ impl SettingsCore {
             self.active_hw_mode = p.previous_mode;
             self.settings.resolution_preset = p.previous_preset;
             self.settings.scale_override = p.previous_scale;
-            if p.previous_mode.width >= 320 && p.previous_mode.height >= 240 {
-                let _ = request_hardware_mode_switch(p.previous_mode);
+            self.settings.orientation_pref =
+                OrientationPref::from_idx(p.previous_orientation as usize);
+            if p.previous_mode.is_valid() {
+                if let Err(e) = request_hardware_mode_switch(p.previous_mode) {
+                    self.status = format!("{reason} (restore bridge error: {e})");
+                    return;
+                }
             }
-            self.save(reason);
+            self.status = reason.into();
         }
+    }
+
+    /// Resets **only** the active category without discarding unrelated staged edits.
+    pub fn reset_current_category(&mut self) {
+        let cat = self.settings.last_category;
+        if cat == SettingsCategory::Display {
+            self.staged = StagedDisplay::default();
+            if self.pending_display.is_some() {
+                self.revert_pending_display("Display mode reverted");
+            }
+        }
+        self.settings.reset_category(cat);
+        self.save(&format!("Reset {} to defaults", cat.label()));
     }
 }
 
@@ -178,13 +372,18 @@ impl PageNodes {
 }
 
 struct UiNodes {
+    header_title: NodeId,
     search: NodeId,
+    search_overlay: NodeId,
+    sidebar_toggle: NodeId,
     sidebar: NodeId,
     heading: NodeId,
     subtitle: NodeId,
+    section_reset_btn: NodeId,
     sync_note: NodeId,
     revert_banner: NodeId,
     revert_label: NodeId,
+    reset_all_banner: NodeId,
     pages: PageNodes,
     // Appearance controls
     blur_switch: NodeId,
@@ -231,8 +430,10 @@ struct UiNodes {
     contrast_sw: NodeId,
     a11y_status: NodeId,
     system_info: NodeId,
-    // Footer
+    // Contextual footer
     status: NodeId,
+    cancel_staged_btn: NodeId,
+    apply_btn: NodeId,
 }
 
 pub struct SettingsRuntimeApp {
@@ -240,15 +441,20 @@ pub struct SettingsRuntimeApp {
     pub model: Rc<RefCell<SettingsUiModel>>,
     window_id: Option<WindowId>,
     nodes: Option<UiNodes>,
+    sidebar_drawer_open: bool,
+    last_narrow: Option<bool>,
 }
 
 impl SettingsRuntimeApp {
     pub fn new(config_dir: PathBuf) -> Self {
-        let core = SettingsCore::new(config_dir);
+        let mut core = SettingsCore::new(config_dir);
+        let (custom_prev, custom_tile) = Self::load_custom_wallpaper_buffers(&mut core);
         let model = SettingsUiModel {
             theme_pref: core.settings.theme_pref,
             accent: core.settings.accent,
             wallpaper_id: core.settings.wallpaper_id,
+            custom_wallpaper_preview: custom_prev,
+            custom_wallpaper_tile: custom_tile,
             blur_enabled: core.settings.blur_enabled,
             glass_blur_pct: core.settings.glass_blur_pct,
             glass_opacity_pct: core.settings.glass_opacity_pct,
@@ -262,6 +468,28 @@ impl SettingsRuntimeApp {
             model: Rc::new(RefCell::new(model)),
             window_id: None,
             nodes: None,
+            sidebar_drawer_open: false,
+            last_narrow: None,
+        }
+    }
+
+    fn load_custom_wallpaper_buffers(
+        core: &mut SettingsCore,
+    ) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+        let path_str = core.settings.custom_wallpaper_path.clone();
+        if path_str.is_empty() {
+            return (None, None);
+        }
+        let path = PathBuf::from(&path_str);
+        match decode_image_file_rgba(&path, ImageLimits::default()) {
+            Ok((w, h, rgba)) => (
+                Some(scale_rgba_cover(w, h, &rgba, 384, 208)),
+                Some(scale_rgba_cover(w, h, &rgba, 96, 96)),
+            ),
+            Err(err) => {
+                core.status = format!("Custom wallpaper unavailable ({err}); showing built-in");
+                (None, None)
+            }
         }
     }
 
@@ -336,17 +564,35 @@ impl SettingsRuntimeApp {
         let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
             return;
         };
-        let (s, status, active_mode, pending_disp) = {
-            let c = self.core.borrow();
+        let (
+            s,
+            status,
+            active_mode,
+            pending_disp,
+            has_staged,
+            staged_summary,
+            reset_all_confirm,
+            eff_scale,
+            eff_ori,
+            focus_key,
+        ) = {
+            let mut c = self.core.borrow_mut();
+            let focus_key = c.pending_focus_key.take();
             (
                 c.settings.clone(),
                 c.status.clone(),
                 c.active_hw_mode,
                 c.pending_display.clone(),
+                c.has_staged(),
+                c.staged.summary(),
+                c.reset_all_confirm,
+                c.effective_scale(),
+                c.effective_orientation(),
+                focus_key,
             )
         };
         // Keep shared UI model synchronized for custom painted components.
-        {
+        let show_overlay = {
             let mut m = self.model.borrow_mut();
             m.theme_pref = s.theme_pref;
             m.accent = s.accent;
@@ -357,7 +603,12 @@ impl SettingsRuntimeApp {
             m.dock_position = s.dock_position;
             m.dock_auto_hide = s.dock_auto_hide;
             m.selected_category = s.last_category;
-        }
+            m.search_results = search_settings(&m.search_query, &s);
+            if m.search_selected_idx >= m.search_results.len() {
+                m.search_selected_idx = 0;
+            }
+            m.search_open && !m.search_query.trim().is_empty()
+        };
         let cat = s.last_category;
         let sync_note = cat.sync_note(&ctx.services.capabilities);
 
@@ -465,8 +716,43 @@ impl SettingsRuntimeApp {
             next_env.text_base_px = s.text_size_px as f32;
             win.tree.set_environment(next_env);
 
+            let narrow = win.size.width < 600;
+            self.last_narrow = Some(narrow);
+            win.tree.set_visible(nodes.sidebar_toggle, narrow);
+            win.tree.set_visible(nodes.header_title, !narrow);
+            win.tree
+                .set_visible(nodes.sidebar, !narrow || self.sidebar_drawer_open);
+            win.tree.set_visible(nodes.search_overlay, show_overlay);
+            win.tree.set_visible(nodes.cancel_staged_btn, has_staged);
+            win.tree.set_visible(nodes.apply_btn, has_staged);
+            win.tree
+                .set_visible(nodes.reset_all_banner, reset_all_confirm);
+            let _ = win.tree.update::<ButtonComponent, _>(
+                nodes.section_reset_btn,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |b| b.label = format!("Reset {}", cat.label()),
+            );
+            win.tree.set_visible(
+                nodes.section_reset_btn,
+                !matches!(
+                    cat,
+                    SettingsCategory::Input
+                        | SettingsCategory::Gestures
+                        | SettingsCategory::Sound
+                        | SettingsCategory::Network
+                        | SettingsCategory::Applications
+                        | SettingsCategory::UsersSecurity
+                        | SettingsCategory::System
+                ),
+            );
+
             for c in SettingsCategory::ALL {
                 win.tree.set_visible(nodes.pages.id_for(c), c == cat);
+            }
+            if let Some(fk) = focus_key {
+                if let Some(tid) = win.tree.find_by_key(fk) {
+                    win.tree.set_focus(tid);
+                }
             }
             let _ = win.tree.update::<LabelComponent, _>(
                 nodes.heading,
@@ -612,12 +898,12 @@ impl SettingsRuntimeApp {
             let _ = win.tree.update::<SelectComponent, _>(
                 nodes.scale_sel,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
-                |c| c.selected = s.scale_override as usize,
+                |c| c.selected = eff_scale as usize,
             );
             let _ = win.tree.update::<SegmentedControlComponent, _>(
                 nodes.orient_seg,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
-                |c| c.active = s.orientation_pref.idx(),
+                |c| c.active = eff_ori.idx(),
             );
             let _ = win.tree.update::<LabelComponent, _>(
                 nodes.display_info,
@@ -672,7 +958,9 @@ impl SettingsRuntimeApp {
             let _ = win.tree.update::<LabelComponent, _>(
                 nodes.status,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
-                |l| l.text = status,
+                |l| {
+                    l.text = if has_staged { staged_summary } else { status };
+                },
             );
             win.tree.mark_dirty(nodes.sidebar, DirtyFlags::PAINT);
             win.mark_dirty();
@@ -684,7 +972,10 @@ impl Application for SettingsRuntimeApp {
     fn on_startup(&mut self, ctx: &mut AppContext) {
         for (id, title, cat, sc) in [
             (CMD_APPLY, "Apply Changes", "Settings", None),
-            (CMD_RESET, "Reset to Defaults", "Settings", None),
+            (CMD_CANCEL_STAGED, "Cancel Pending", "Settings", None),
+            (CMD_RESET_SECTION, "Reset Category", "Settings", None),
+            (CMD_RESET_ALL_REQUEST, "Reset All Settings", "System", None),
+            (CMD_TOGGLE_SIDEBAR, "Toggle Categories", "Settings", None),
             (CMD_TOGGLE_BLUR, "Toggle Glass Blur", "Appearance", None),
             (
                 CMD_REFRESH_CAPS,
@@ -715,10 +1006,12 @@ impl Application for SettingsRuntimeApp {
             .add_menu(
                 MenuModel::new("Settings")
                     .push(MenuNode::action(CMD_APPLY))
+                    .push(MenuNode::action(CMD_CANCEL_STAGED))
                     .push(MenuNode::action(CMD_TOGGLE_BLUR))
                     .push(MenuNode::action(CMD_REFRESH_CAPS))
                     .separator()
-                    .push(MenuNode::action(CMD_RESET)),
+                    .push(MenuNode::action(CMD_RESET_SECTION))
+                    .push(MenuNode::action(CMD_RESET_ALL_REQUEST)),
             )
             .add_menu(
                 MenuModel::new("System")
@@ -745,7 +1038,7 @@ impl Application for SettingsRuntimeApp {
             m.on_select_category = Some(Box::new(move |cat| {
                 let mut core = c_cat.borrow_mut();
                 core.settings.last_category = cat;
-                core.save("Category saved");
+                core.save_if_changed("Category saved");
             }));
             let c_th = Rc::clone(&self.core);
             m.on_select_theme = Some(Box::new(move |pref| {
@@ -763,7 +1056,19 @@ impl Application for SettingsRuntimeApp {
             m.on_select_wallpaper = Some(Box::new(move |id| {
                 let mut core = c_wp.borrow_mut();
                 core.settings.wallpaper_id = id.min(3);
-                core.save("Wallpaper updated live");
+                core.settings.custom_wallpaper_path.clear();
+                core.save_if_changed("Wallpaper updated live");
+            }));
+            let c_sr = Rc::clone(&self.core);
+            let m_sr = Rc::clone(&self.model);
+            m.on_select_search_result = Some(Box::new(move |res: SearchResult| {
+                let mut core = c_sr.borrow_mut();
+                core.settings.last_category = res.category;
+                core.pending_focus_key = Some(res.target_key);
+                core.save_if_changed(&format!("Opened {}", res.label));
+                let mut mm = m_sr.borrow_mut();
+                mm.search_open = false;
+                mm.search_query.clear();
             }));
         }
 
@@ -771,8 +1076,29 @@ impl Application for SettingsRuntimeApp {
         let m_srch = Rc::clone(&self.model);
         let c_srch = Rc::clone(&self.core);
         search.on_change = Some(Box::new(move |q| {
-            m_srch.borrow_mut().search_query = q.to_owned();
+            let mut m = m_srch.borrow_mut();
+            m.search_query = q.to_owned();
+            m.search_open = !q.trim().is_empty();
+            m.search_selected_idx = 0;
             c_srch.borrow_mut().pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let m_sub = Rc::clone(&self.model);
+        let c_sub = Rc::clone(&self.core);
+        search.on_submit = Some(Box::new(move |_| {
+            let picked = {
+                let m = m_sub.borrow();
+                m.search_results.get(m.search_selected_idx).cloned()
+            };
+            if let Some(res) = picked {
+                let mut core = c_sub.borrow_mut();
+                core.settings.last_category = res.category;
+                core.pending_focus_key = Some(res.target_key);
+                core.save_if_changed(&format!("Opened {}", res.label));
+                let mut m = m_sub.borrow_mut();
+                m.search_open = false;
+                m.search_query.clear();
+                core.pending_cmd = Some(CMD_SYNC_UI.into());
+            }
         }));
 
         let c_blur = Rc::clone(&self.core);
@@ -1018,7 +1344,7 @@ impl Application for SettingsRuntimeApp {
         mode_sel.on_change = Some(Box::new(move |idx| {
             if let Some(&m) = hw_modes.get(idx) {
                 let mut core = c_mode.borrow_mut();
-                core.request_mode(m);
+                core.stage_mode(m);
                 core.pending_cmd = Some(CMD_SYNC_UI.into());
             }
         }));
@@ -1033,9 +1359,7 @@ impl Application for SettingsRuntimeApp {
         );
         scale_sel.on_change = Some(Box::new(move |idx| {
             let mut core = c_sc.borrow_mut();
-            core.settings.resolution_preset = DisplayPreset::Standard720.id();
-            core.settings.scale_override = (idx as u8).min(DisplayScaleOverride::MAX_ID);
-            core.save("Retina scale updated live");
+            core.stage_scale(idx as u8);
             core.pending_cmd = Some(CMD_SYNC_UI.into());
         }));
         let c_ori = Rc::clone(&self.core);
@@ -1045,8 +1369,7 @@ impl Application for SettingsRuntimeApp {
         )
         .on_change(move |idx| {
             let mut core = c_ori.borrow_mut();
-            core.settings.orientation_pref = OrientationPref::from_idx(idx);
-            core.save("Orientation preference saved");
+            core.stage_orientation(OrientationPref::from_idx(idx));
             core.pending_cmd = Some(CMD_SYNC_UI.into());
         });
 
@@ -1234,7 +1557,7 @@ impl Application for SettingsRuntimeApp {
             .key("page_desktop")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(LabelComponent::heading("UI Style", 13.0)))
                     .child(UiNode::new(ui_style_seg).key("ui_style_seg"))
                     .child(
@@ -1246,19 +1569,23 @@ impl Application for SettingsRuntimeApp {
                     ))),
             );
 
-        let page_dock = UiNode::new(GlassCard::new())
-            .key("page_dock")
-            .visible(false)
-            .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+        let page_dock = UiNode::new(GridContainerComponent {
+            cols: 0,
+            min_cell_w: 320,
+            item_h: 0,
+            gap: 10,
+            padding: InsetsPx::ZERO,
+        })
+        .key("page_dock")
+        .visible(false)
+        .child(
+            UiNode::new(GlassCard::new()).child(
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(LabelComponent::heading(
                         "Dock Position (single dock, upright icons)",
                         13.0,
                     )))
                     .child(UiNode::new(dock_pos_seg).key("dock_position_seg"))
-                    .child(UiNode::new(DesktopPreviewComponent::new(Rc::clone(
-                        &self.model,
-                    ))))
                     .child(UiNode::new(dock_hide_sw).key("dock_hide_sw"))
                     .child(
                         UiNode::new(LabelComponent::muted("Icon Size: 52px"))
@@ -1267,13 +1594,26 @@ impl Application for SettingsRuntimeApp {
                     .child(UiNode::new(dock_size_sl).key("dock_size_slider"))
                     .child(UiNode::new(dock_mag_sw).key("dock_mag_sw"))
                     .child(UiNode::new(dock_ind_sw).key("dock_ind_sw")),
-            );
+            ),
+        )
+        .child(
+            UiNode::new(GlassCard::new()).child(
+                UiNode::new(StackComponent::column(8))
+                    .child(UiNode::new(LabelComponent::heading(
+                        "Live Dock Preview",
+                        13.0,
+                    )))
+                    .child(UiNode::new(DesktopPreviewComponent::new(Rc::clone(
+                        &self.model,
+                    )))),
+            ),
+        );
 
         let page_topbar = UiNode::new(GlassCard::new())
             .key("page_topbar")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(LabelComponent::heading("Top Bar Panel", 13.0)))
                     .child(UiNode::new(make_panel_blur()).key("panel_blur_sw_topbar"))
                     .child(UiNode::new(LabelComponent::muted(
@@ -1285,7 +1625,7 @@ impl Application for SettingsRuntimeApp {
             .key("page_windows")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(LabelComponent::heading(
                         "Window Behavior",
                         13.0,
@@ -1299,51 +1639,73 @@ impl Application for SettingsRuntimeApp {
                     .child(UiNode::new(tb_side_seg).key("tb_side_seg")),
             );
 
-        let page_display = UiNode::new(GlassCard::new())
-            .key("page_display")
-            .visible(false)
-            .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
-                    .child(UiNode::new(LabelComponent::muted("Display info...")).key("display_info"))
-                    .child(UiNode::new(DesktopPreviewComponent::new(Rc::clone(
-                        &self.model,
-                    ))))
+        let page_display = UiNode::new(GridContainerComponent {
+            cols: 0,
+            min_cell_w: 320,
+            item_h: 0,
+            gap: 10,
+            padding: InsetsPx::ZERO,
+        })
+        .key("page_display")
+        .visible(false)
+        .child(
+            UiNode::new(GlassCard::new()).child(
+                UiNode::new(StackComponent::column(8))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Display info...")).key("display_info"),
+                    )
                     .child(UiNode::new(mode_sel).key("mode_select"))
                     .child(UiNode::new(scale_sel).key("scale_select"))
                     .child(UiNode::new(LabelComponent::heading("Orientation", 12.5)))
                     .child(UiNode::new(orient_seg).key("orient_seg"))
                     .child(UiNode::new(LabelComponent::muted(
-                        "Hardware mode switches reset Retina scale to Auto and auto-revert after 15 seconds unless confirmed.",
+                        "Scale & orientation apply on Apply Changes.",
                     ))),
-            );
+            ),
+        )
+        .child(
+            UiNode::new(GlassCard::new()).child(
+                UiNode::new(StackComponent::column(8))
+                    .child(UiNode::new(LabelComponent::heading("Output Preview", 13.0)))
+                    .child(UiNode::new(DesktopPreviewComponent::new(Rc::clone(
+                        &self.model,
+                    )))),
+            ),
+        );
 
         let page_input = UiNode::new(GlassCard::new())
             .key("page_input")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(LabelComponent::heading("Input Subsystem", 13.0)))
-                    .child(UiNode::new(LabelComponent::muted(
-                        "Keyboard, mouse, trackpad, and touch events route directly through libinput, XKB, and wl_seat in dl-compositor. Per-device pointer speed and key-repeat daemon controls are not yet exposed by the host backend.",
-                    ))),
+                    .child(
+                        UiNode::new(LabelComponent::muted(
+                            "Keyboard, mouse, trackpad, and touch events route directly through libinput, XKB, and wl_seat in dl-compositor. Per-device pointer speed and key-repeat daemon controls are not yet exposed by the host backend.",
+                        ))
+                        .key("input_info"),
+                    ),
             );
 
         let page_gestures = UiNode::new(GlassCard::new())
             .key("page_gestures")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(8).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(LabelComponent::heading("Touch Gestures", 13.0)))
-                    .child(UiNode::new(LabelComponent::muted(
-                        "Multi-touch edge swipes, window dragging, and pinch policies are coordinated by dl-core::GestureArbiter. Custom gesture remapping UI is pending compositor protocol bindings.",
-                    ))),
+                    .child(
+                        UiNode::new(LabelComponent::muted(
+                            "Multi-touch edge swipes, window dragging, and pinch policies are coordinated by dl-core::GestureArbiter. Custom gesture remapping UI is pending compositor protocol bindings.",
+                        ))
+                        .key("gestures_info"),
+                    ),
             );
 
         let page_notifications = UiNode::new(GlassCard::new())
             .key("page_notifications")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(10))
                     .child(UiNode::new(dnd_sw).key("dnd_sw"))
                     .child(UiNode::new(
                         ButtonComponent::new("Send Test Notification").command(CMD_TEST_NOTIFY),
@@ -1354,7 +1716,7 @@ impl Application for SettingsRuntimeApp {
             .key("page_sound")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(10))
                     .child(
                         UiNode::new(LabelComponent::muted("Probing audio...")).key("sound_status"),
                     )
@@ -1366,19 +1728,25 @@ impl Application for SettingsRuntimeApp {
             .key("page_network")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(10))
                     .child(
                         UiNode::new(LabelComponent::muted("Probing network..."))
                             .key("network_status"),
                     )
                     .child(
                         UiNode::new(StackComponent::row(8))
-                            .child(UiNode::new(
-                                ButtonComponent::new("Toggle Wi-Fi").command(CMD_TOGGLE_WIFI),
-                            ))
-                            .child(UiNode::new(
-                                ButtonComponent::new("Toggle Bluetooth").command(CMD_TOGGLE_BT),
-                            )),
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Toggle Wi-Fi").command(CMD_TOGGLE_WIFI),
+                                )
+                                .key("wifi_toggle_btn"),
+                            )
+                            .child(
+                                UiNode::new(
+                                    ButtonComponent::new("Toggle Bluetooth").command(CMD_TOGGLE_BT),
+                                )
+                                .key("bt_toggle_btn"),
+                            ),
                     ),
             );
 
@@ -1386,7 +1754,7 @@ impl Application for SettingsRuntimeApp {
             .key("page_power")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(
                         UiNode::new(LabelComponent::muted("Probing power...")).key("power_status"),
                     )
@@ -1396,29 +1764,27 @@ impl Application for SettingsRuntimeApp {
                     ))),
             );
 
-        let page_applications = UiNode::new(GlassCard::new())
-            .key("page_applications")
-            .visible(false)
-            .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12))).child(
+        let page_applications =
+            UiNode::new(GlassCard::new())
+                .key("page_applications")
+                .visible(false)
+                .child(UiNode::new(StackComponent::column(8)).child(
                     UiNode::new(LabelComponent::muted("Loading apps...")).key("apps_status"),
-                ),
-            );
+                ));
 
-        let page_users = UiNode::new(GlassCard::new())
-            .key("page_users")
-            .visible(false)
-            .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12))).child(
+        let page_users =
+            UiNode::new(GlassCard::new())
+                .key("page_users")
+                .visible(false)
+                .child(UiNode::new(StackComponent::column(8)).child(
                     UiNode::new(LabelComponent::muted("Loading user...")).key("users_status"),
-                ),
-            );
+                ));
 
         let page_accessibility = UiNode::new(GlassCard::new())
             .key("page_accessibility")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(UiNode::new(motion_sw).key("motion_sw"))
                     .child(UiNode::new(hc_sw).key("contrast_sw"))
                     .child(UiNode::new(LabelComponent::muted("AT-SPI2 status")).key("a11y_status")),
@@ -1428,12 +1794,43 @@ impl Application for SettingsRuntimeApp {
             .key("page_system")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(10).padding(InsetsPx::all(12)))
+                UiNode::new(StackComponent::column(8))
                     .child(
                         UiNode::new(LabelComponent::muted("Loading system...")).key("system_info"),
                     )
+                    .child(
+                        UiNode::new(StackComponent::row(8))
+                            .child(UiNode::new(
+                                ButtonComponent::new("Refresh Capabilities")
+                                    .command(CMD_REFRESH_CAPS),
+                            ))
+                            .child(UiNode::new(
+                                ButtonComponent::new("Reset All Settings")
+                                    .command(CMD_RESET_ALL_REQUEST),
+                            )),
+                    ),
+            );
+
+        let reset_all_banner = UiNode::new(GlassCard::new())
+            .key("reset_all_banner")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::row(8).padding(InsetsPx::all(8)))
+                    .child(
+                        UiNode::new(LabelComponent::heading(
+                            "Reset all DL Settings categories to defaults?",
+                            12.0,
+                        ))
+                        .style(LayoutStyle {
+                            width: LengthSpec::Grow(1.0),
+                            ..LayoutStyle::default()
+                        }),
+                    )
                     .child(UiNode::new(
-                        ButtonComponent::new("Refresh Capabilities").command(CMD_REFRESH_CAPS),
+                        ButtonComponent::new("Cancel").command(CMD_RESET_ALL_CANCEL),
+                    ))
+                    .child(UiNode::new(
+                        ButtonComponent::primary("Confirm Reset").command(CMD_RESET_ALL_CONFIRM),
                     )),
             );
 
@@ -1451,7 +1848,7 @@ impl Application for SettingsRuntimeApp {
                             }),
                     )
                     .child(UiNode::new(
-                        ButtonComponent::new("Revert Now").command(CMD_DISPLAY_REVERT),
+                        ButtonComponent::new("Revert").command(CMD_DISPLAY_REVERT),
                     ))
                     .child(UiNode::new(
                         ButtonComponent::primary("Keep Changes").command(CMD_DISPLAY_KEEP),
@@ -1467,29 +1864,47 @@ impl Application for SettingsRuntimeApp {
                             .padding(InsetsPx::all(8))
                             .specs(vec![
                                 LengthSpec::Hug,
+                                LengthSpec::Hug,
                                 LengthSpec::Grow(1.0),
                                 LengthSpec::Hug,
                                 LengthSpec::Hug,
                             ]),
                     )
-                    // Header chrome row: title + search + clear
+                    // Header chrome row: optional portrait Categories toggle + title + search (inline clear ×)
                     .child(
                         UiNode::new(StackComponent::row(8).specs(vec![
-                            LengthSpec::Grow(1.0),
-                            LengthSpec::Fixed(200),
                             LengthSpec::Hug,
+                            LengthSpec::Grow(1.0),
+                            LengthSpec::Fixed(240),
                         ]))
-                        .child(UiNode::new(LabelComponent::heading("Settings", 13.5)))
-                        .child(UiNode::new(search).key("search"))
                         .child(
-                            UiNode::new(ButtonComponent::new("Clear").command(CMD_CLEAR_SEARCH))
-                                .key("clear_search"),
-                        ),
+                            UiNode::new(
+                                ButtonComponent::new("Categories").command(CMD_TOGGLE_SIDEBAR),
+                            )
+                            .key("sidebar_toggle")
+                            .visible(false),
+                        )
+                        .child(
+                            UiNode::new(LabelComponent::heading("Settings", 13.5))
+                                .key("header_title"),
+                        )
+                        .child(UiNode::new(search).key("search")),
+                    )
+                    .child(
+                        UiNode::new(SearchResultsOverlayComponent {
+                            model: Rc::clone(&self.model),
+                        })
+                        .key("search_overlay")
+                        .visible(false),
                     )
                     // Main persistent Sidebar + category-switched Workspace
                     .child(
                         UiNode::new(
                             StackComponent::row(12)
+                                .align(
+                                    dl_kit::sdk::layout::MainAlign::Start,
+                                    dl_kit::sdk::layout::CrossAlign::Stretch,
+                                )
                                 .specs(vec![LengthSpec::Hug, LengthSpec::Grow(1.0)]),
                         )
                         .style(LayoutStyle {
@@ -1504,8 +1919,26 @@ impl Application for SettingsRuntimeApp {
                             UiNode::new(ScrollContainerComponent::new()).child(
                                 UiNode::new(StackComponent::column(6).padding(InsetsPx::all(4)))
                                     .child(
-                                        UiNode::new(LabelComponent::heading("Appearance", 18.0))
+                                        UiNode::new(
+                                            StackComponent::row(8).specs(vec![
+                                                LengthSpec::Grow(1.0),
+                                                LengthSpec::Hug,
+                                            ]),
+                                        )
+                                        .child(
+                                            UiNode::new(LabelComponent::heading(
+                                                "Appearance",
+                                                18.0,
+                                            ))
                                             .key("heading"),
+                                        )
+                                        .child(
+                                            UiNode::new(
+                                                ButtonComponent::new("Reset Appearance")
+                                                    .command(CMD_RESET_SECTION),
+                                            )
+                                            .key("section_reset_btn"),
+                                        ),
                                     )
                                     .child(
                                         UiNode::new(LabelComponent::muted(
@@ -1514,6 +1947,7 @@ impl Application for SettingsRuntimeApp {
                                         .key("subtitle"),
                                     )
                                     .child(revert_banner)
+                                    .child(reset_all_banner)
                                     .child(page_appearance)
                                     .child(page_desktop)
                                     .child(page_dock)
@@ -1535,32 +1969,43 @@ impl Application for SettingsRuntimeApp {
                         ),
                     )
                     .child(UiNode::new(DividerComponent::horizontal()))
-                    // Bottom footer bar matching concept mockup
+                    // Contextual footer bar: Apply Changes / Cancel appear ONLY when staged changes exist
                     .child(
                         UiNode::new(StackComponent::row(10).specs(vec![
-                            LengthSpec::Hug,
                             LengthSpec::Grow(1.0),
                             LengthSpec::Hug,
+                            LengthSpec::Hug,
                         ]))
-                        .child(UiNode::new(
-                            ButtonComponent::new("Reset to Defaults").command(CMD_RESET),
-                        ))
                         .child(UiNode::new(LabelComponent::muted("Live sync ready")).key("status"))
-                        .child(UiNode::new(
-                            ButtonComponent::primary("Apply Changes").command(CMD_APPLY),
-                        )),
+                        .child(
+                            UiNode::new(ButtonComponent::new("Cancel").command(CMD_CANCEL_STAGED))
+                                .key("cancel_staged_btn")
+                                .visible(false),
+                        )
+                        .child(
+                            UiNode::new(
+                                ButtonComponent::primary("Apply Changes").command(CMD_APPLY),
+                            )
+                            .key("apply_btn")
+                            .visible(false),
+                        ),
                     ),
                 ),
             );
 
             self.nodes = Some(UiNodes {
+                header_title: win.tree.find_by_key("header_title").unwrap(),
                 search: win.tree.find_by_key("search").unwrap(),
+                search_overlay: win.tree.find_by_key("search_overlay").unwrap(),
+                sidebar_toggle: win.tree.find_by_key("sidebar_toggle").unwrap(),
                 sidebar: win.tree.find_by_key("sidebar").unwrap(),
                 heading: win.tree.find_by_key("heading").unwrap(),
                 subtitle: win.tree.find_by_key("subtitle").unwrap(),
+                section_reset_btn: win.tree.find_by_key("section_reset_btn").unwrap(),
                 sync_note: win.tree.find_by_key("sync_note").unwrap(),
                 revert_banner: win.tree.find_by_key("revert_banner").unwrap(),
                 revert_label: win.tree.find_by_key("revert_label").unwrap(),
+                reset_all_banner: win.tree.find_by_key("reset_all_banner").unwrap(),
                 pages: PageNodes {
                     appearance: win.tree.find_by_key("page_appearance").unwrap(),
                     desktop: win.tree.find_by_key("page_desktop").unwrap(),
@@ -1621,6 +2066,8 @@ impl Application for SettingsRuntimeApp {
                 a11y_status: win.tree.find_by_key("a11y_status").unwrap(),
                 system_info: win.tree.find_by_key("system_info").unwrap(),
                 status: win.tree.find_by_key("status").unwrap(),
+                cancel_staged_btn: win.tree.find_by_key("cancel_staged_btn").unwrap(),
+                apply_btn: win.tree.find_by_key("apply_btn").unwrap(),
             });
         }
         self.sync_ui(ctx);
@@ -1645,7 +2092,16 @@ impl Application for SettingsRuntimeApp {
                 .revert_pending_display("Display mode reverted automatically after timeout");
             changed = true;
         }
-        // 2. Drain queued commands from widget callbacks.
+        // 2. React to live window orientation / width breakpoint changes.
+        if let Some(wid) = self.window_id {
+            if let Some(win) = ctx.window(wid) {
+                let narrow = win.size.width < 600;
+                if self.last_narrow != Some(narrow) {
+                    changed = true;
+                }
+            }
+        }
+        // 3. Drain queued commands from widget callbacks.
         let pending = self.core.borrow_mut().pending_cmd.take();
         if let (Some(cmd), Some(wid)) = (pending, self.window_id) {
             self.on_command(ctx, wid, &CommandId::new(cmd));
@@ -1655,6 +2111,13 @@ impl Application for SettingsRuntimeApp {
             self.sync_ui(ctx);
         }
         changed
+    }
+
+    fn on_shutdown(&mut self, _ctx: &mut AppContext) {
+        let mut core = self.core.borrow_mut();
+        if core.pending_display.is_some() {
+            core.revert_pending_display("Display mode reverted on exit");
+        }
     }
 
     fn on_command(&mut self, ctx: &mut AppContext, _: WindowId, command: &CommandId) -> bool {
@@ -1673,44 +2136,101 @@ impl Application for SettingsRuntimeApp {
         let handled = match cmd {
             CMD_SYNC_UI => true,
             CMD_APPLY => {
-                self.core.borrow_mut().save("Changes applied");
+                self.core.borrow_mut().apply_staged();
                 true
             }
-            CMD_RESET => {
+            CMD_CANCEL_STAGED => {
+                self.core.borrow_mut().cancel_staged();
+                true
+            }
+            CMD_RESET_SECTION => {
+                let was_appearance =
+                    self.core.borrow().settings.last_category == SettingsCategory::Appearance;
+                self.core.borrow_mut().reset_current_category();
+                if was_appearance {
+                    let mut m = self.model.borrow_mut();
+                    m.custom_wallpaper_preview = None;
+                    m.custom_wallpaper_tile = None;
+                }
+                true
+            }
+            CMD_RESET_ALL_REQUEST => {
+                self.core.borrow_mut().reset_all_confirm = true;
+                true
+            }
+            CMD_RESET_ALL_CANCEL => {
+                self.core.borrow_mut().reset_all_confirm = false;
+                true
+            }
+            CMD_RESET_ALL_CONFIRM => {
                 let mut c = self.core.borrow_mut();
+                c.reset_all_confirm = false;
+                c.staged = StagedDisplay::default();
+                if c.pending_display.is_some() {
+                    c.revert_pending_display("Display mode reverted");
+                }
                 let keep_cat = c.settings.last_category;
                 c.settings = DlSettings::default();
                 c.settings.last_category = keep_cat;
-                c.save("Defaults restored");
+                c.save("All settings reset to defaults");
+                let mut m = self.model.borrow_mut();
+                m.custom_wallpaper_preview = None;
+                m.custom_wallpaper_tile = None;
+                true
+            }
+            CMD_TOGGLE_SIDEBAR => {
+                self.sidebar_drawer_open = !self.sidebar_drawer_open;
                 true
             }
             CMD_TOGGLE_BLUR => {
                 let mut c = self.core.borrow_mut();
                 c.settings.blur_enabled = !c.settings.blur_enabled;
-                c.save("Saved live");
+                c.save_if_changed("Saved live");
                 true
             }
             CMD_WALLPAPER_MORE => {
                 let opts = FileDialogOptions {
-                    title: "Choose Wallpaper".into(),
+                    title: "Choose Wallpaper (PNG, BMP, PPM)".into(),
                     initial_dir: env::var("HOME")
                         .ok()
                         .map(|h| format!("{h}/.local/share/wallpapers")),
                     default_name: None,
-                    filter_extensions: vec!["png".into(), "jpg".into(), "jpeg".into()],
+                    filter_extensions: vec!["png".into(), "bmp".into(), "ppm".into()],
                     allow_multiple: false,
                     pick_directory: false,
                 };
-                self.core.borrow_mut().status = match ctx.services.file_dialog.open(&opts) {
-                    Ok(paths) if !paths.is_empty() => format!(
-                        "Selected {} (custom image wallpaper persistence pending compositor support)",
-                        paths[0]
-                    ),
-                    Ok(_) => "Wallpaper selection cancelled".into(),
-                    Err(e) => format!(
-                        "Wallpaper picker unavailable ({e}); 4 Horizon/Prism wallpapers built in"
-                    ),
-                };
+                match ctx.services.file_dialog.open(&opts) {
+                    Ok(paths) if !paths.is_empty() => {
+                        let chosen = PathBuf::from(&paths[0]);
+                        match decode_image_file_rgba(&chosen, ImageLimits::default()) {
+                            Ok((w, h, rgba)) => {
+                                let prev = scale_rgba_cover(w, h, &rgba, 384, 208);
+                                let tile = scale_rgba_cover(w, h, &rgba, 96, 96);
+                                {
+                                    let mut m = self.model.borrow_mut();
+                                    m.custom_wallpaper_preview = Some(prev);
+                                    m.custom_wallpaper_tile = Some(tile);
+                                }
+                                let mut c = self.core.borrow_mut();
+                                c.settings.custom_wallpaper_path = paths[0].clone();
+                                c.save("Custom wallpaper applied and saved");
+                            }
+                            Err(err) => {
+                                self.core.borrow_mut().status = format!(
+                                    "Could not load wallpaper ({err}); kept previous wallpaper"
+                                );
+                            }
+                        }
+                    }
+                    Ok(_) => {
+                        self.core.borrow_mut().status = "Wallpaper selection cancelled".into();
+                    }
+                    Err(e) => {
+                        self.core.borrow_mut().status = format!(
+                            "Wallpaper picker unavailable ({e}); 4 Horizon/Prism wallpapers built in"
+                        );
+                    }
+                }
                 true
             }
             CMD_DISPLAY_KEEP => {
@@ -1787,7 +2307,12 @@ impl Application for SettingsRuntimeApp {
                 true
             }
             CMD_CLEAR_SEARCH => {
-                self.model.borrow_mut().search_query.clear();
+                let mut m = self.model.borrow_mut();
+                m.search_query.clear();
+                m.search_results.clear();
+                m.search_open = false;
+                m.search_selected_idx = 0;
+                drop(m);
                 if let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) {
                     if let Some(win) = ctx.window_mut(wid) {
                         let _ = win.tree.update::<TextFieldComponent, _>(

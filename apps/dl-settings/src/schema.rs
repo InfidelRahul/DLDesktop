@@ -22,7 +22,7 @@ use dl_kit::sdk::icons::IconName;
 use dl_kit::sdk::services::ServiceCapabilities;
 use dl_kit::sdk::{AccentColor, ThemeMode, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT};
 
-pub const CONFIG_VERSION: u32 = 6;
+pub const CONFIG_VERSION: u32 = 7;
 pub const OPACITY_MIN: u8 = 0;
 pub const OPACITY_MAX: u8 = 100;
 pub const TEXT_SIZE_MIN: u8 = 11;
@@ -499,7 +499,7 @@ impl SettingsCategory {
                     .into()
             }
             Self::Display => {
-                "Hardware mode switches route via $DL_DISPLAY_BRIDGE_DIR with a 15s auto-revert safety guard."
+                "Hardware mode switches route via $DL_DISPLAY_BRIDGE_DIR with a 30s auto-revert safety guard."
                     .into()
             }
             Self::Input | Self::Gestures => {
@@ -546,6 +546,470 @@ pub fn filter_categories(query: &str) -> Vec<SettingsCategory> {
 
 pub const WALLPAPER_NAMES: [&str; 4] = ["Horizon Day", "Horizon Dusk", "Prism Dark", "Prism Light"];
 
+/// Metadata describing an individual searchable setting across all 16 categories.
+#[derive(Clone, Copy, Debug)]
+pub struct SettingMeta {
+    pub id: &'static str,
+    pub target_key: &'static str,
+    pub category: SettingsCategory,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub keywords: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchResult {
+    pub id: &'static str,
+    pub target_key: &'static str,
+    pub category: SettingsCategory,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub current_value: String,
+    pub score: u16,
+}
+
+pub const SETTING_CATALOG: &[SettingMeta] = &[
+    // Appearance
+    SettingMeta {
+        id: "theme_mode",
+        target_key: "theme_pills",
+        category: SettingsCategory::Appearance,
+        label: "Theme Mode",
+        description: "Light, Dark, or Adaptive desktop appearance",
+        keywords: "theme light dark auto adaptive mode appearance",
+    },
+    SettingMeta {
+        id: "accent_color",
+        target_key: "accent_swatches",
+        category: SettingsCategory::Appearance,
+        label: "Accent Color",
+        description: "Primary DLDesign highlight color swatch",
+        keywords: "accent color swatch blue purple pink red orange yellow green teal",
+    },
+    SettingMeta {
+        id: "wallpaper",
+        target_key: "wallpaper_picker",
+        category: SettingsCategory::Appearance,
+        label: "Wallpaper",
+        description: "Built-in Horizon/Prism gallery or custom image",
+        keywords: "wallpaper background image horizon prism custom gallery browse",
+    },
+    SettingMeta {
+        id: "glass_blur",
+        target_key: "blur_slider",
+        category: SettingsCategory::Appearance,
+        label: "Background Blur",
+        description: "Independent HLG background blur intensity",
+        keywords: "blur frosted glass transparency hlg intensity",
+    },
+    SettingMeta {
+        id: "glass_opacity",
+        target_key: "opacity_slider",
+        category: SettingsCategory::Appearance,
+        label: "Surface Opacity",
+        description: "Independent HLG optical glass tint opacity",
+        keywords: "opacity tint glass translucency transparency hlg",
+    },
+    SettingMeta {
+        id: "blur_enabled",
+        target_key: "blur_switch",
+        category: SettingsCategory::Appearance,
+        label: "Enable Blur",
+        description: "Toggle frosted backdrop blur effects",
+        keywords: "blur enable toggle glass effects",
+    },
+    SettingMeta {
+        id: "window_animations",
+        target_key: "win_anim_sw",
+        category: SettingsCategory::Appearance,
+        label: "Window Animations",
+        description: "Open, close, and resize motion transitions",
+        keywords: "animations window motion visual effects",
+    },
+    SettingMeta {
+        id: "dock_animations",
+        target_key: "dock_anim_sw",
+        category: SettingsCategory::Appearance,
+        label: "Dock Animations",
+        description: "Launch bounce and edge transitions for the Dock",
+        keywords: "animations dock motion visual effects",
+    },
+    SettingMeta {
+        id: "blur_behind_panels",
+        target_key: "panel_blur_sw",
+        category: SettingsCategory::Appearance,
+        label: "Blur Behind Panels",
+        description: "Apply frosted blur behind Top Bar and overlays",
+        keywords: "blur panel topbar overlay frosted",
+    },
+    SettingMeta {
+        id: "font_family",
+        target_key: "font_sel",
+        category: SettingsCategory::Appearance,
+        label: "Interface Font",
+        description: "Primary typography family (Inter, JetBrains Mono, System Sans)",
+        keywords: "font family typography inter jetbrains mono sans",
+    },
+    SettingMeta {
+        id: "text_size",
+        target_key: "text_size_slider",
+        category: SettingsCategory::Appearance,
+        label: "Text Size & Scaling",
+        description: "Base interface text scale in logical pixels",
+        keywords: "text size font scale scaling readability",
+    },
+    SettingMeta {
+        id: "ui_density",
+        target_key: "density_seg",
+        category: SettingsCategory::Appearance,
+        label: "Interface Density",
+        description: "Compact, Default, or Spacious control spacing",
+        keywords: "density spacing scaling compact comfortable spacious",
+    },
+    // Desktop
+    SettingMeta {
+        id: "ui_style",
+        target_key: "ui_style_seg",
+        category: SettingsCategory::Desktop,
+        label: "UI Style",
+        description: "Switch between Desktop and Mobile launcher layouts",
+        keywords: "ui style desktop mobile grid overview",
+    },
+    SettingMeta {
+        id: "workspace_count",
+        target_key: "ws_count_slider",
+        category: SettingsCategory::Desktop,
+        label: "Workspace Count",
+        description: "Number of virtual workspaces (1–8)",
+        keywords: "workspace count virtual desktop overview",
+    },
+    // Dock
+    SettingMeta {
+        id: "dock_position",
+        target_key: "dock_position_seg",
+        category: SettingsCategory::Dock,
+        label: "Dock Position",
+        description: "Single Dock edge: Bottom, Left, or Right",
+        keywords: "dock position bottom left right edge upright",
+    },
+    SettingMeta {
+        id: "dock_auto_hide",
+        target_key: "dock_hide_sw",
+        category: SettingsCategory::Dock,
+        label: "Auto-Hide Dock",
+        description: "Automatically hide the Dock when inactive",
+        keywords: "dock auto hide visibility edge",
+    },
+    SettingMeta {
+        id: "dock_size",
+        target_key: "dock_size_slider",
+        category: SettingsCategory::Dock,
+        label: "Dock Icon Size",
+        description: "Logical Dock icon slot size (36–72px)",
+        keywords: "dock size icon scale height width",
+    },
+    SettingMeta {
+        id: "dock_magnification",
+        target_key: "dock_mag_sw",
+        category: SettingsCategory::Dock,
+        label: "Dock Magnification",
+        description: "Magnify Dock icons under pointer hover",
+        keywords: "dock magnification hover zoom",
+    },
+    SettingMeta {
+        id: "dock_running_indicators",
+        target_key: "dock_ind_sw",
+        category: SettingsCategory::Dock,
+        label: "Running Indicators",
+        description: "Show status dots beneath active apps",
+        keywords: "dock running indicators dots active apps",
+    },
+    // Top Bar
+    SettingMeta {
+        id: "topbar_blur",
+        target_key: "panel_blur_sw_topbar",
+        category: SettingsCategory::TopBar,
+        label: "Top Bar Blur",
+        description: "Frosted optical glass behind Top Bar panel",
+        keywords: "top bar panel blur clock status",
+    },
+    // Windows
+    SettingMeta {
+        id: "windows_animations",
+        target_key: "win_anim_sw_windows",
+        category: SettingsCategory::Windows,
+        label: "Window Motion",
+        description: "Enable smooth window open/close transitions",
+        keywords: "windows animation motion transitions",
+    },
+    SettingMeta {
+        id: "focus_follows_pointer",
+        target_key: "focus_ptr_sw",
+        category: SettingsCategory::Windows,
+        label: "Focus Follows Pointer",
+        description: "Focus windows automatically when hovering",
+        keywords: "windows focus pointer hover mouse",
+    },
+    SettingMeta {
+        id: "titlebar_buttons_side",
+        target_key: "tb_side_seg",
+        category: SettingsCategory::Windows,
+        label: "Titlebar Controls Side",
+        description: "Place close/minimize/maximize on Left or Right",
+        keywords: "titlebar buttons controls left right close maximize",
+    },
+    // Display
+    SettingMeta {
+        id: "display_mode",
+        target_key: "mode_select",
+        category: SettingsCategory::Display,
+        label: "Display Resolution",
+        description: "Hardware mode with 30s Keep/Revert confirmation",
+        keywords: "display resolution mode width height refresh hz monitor",
+    },
+    SettingMeta {
+        id: "display_scale",
+        target_key: "scale_select",
+        category: SettingsCategory::Display,
+        label: "Display Scaling",
+        description: "Retina / HiDPI fractional and integer scale override",
+        keywords: "display scaling scale retina hidpi fractional 1x 1.5x 2x dpi",
+    },
+    SettingMeta {
+        id: "display_orientation",
+        target_key: "orient_seg",
+        category: SettingsCategory::Display,
+        label: "Display Orientation",
+        description: "Auto, Landscape, or Portrait output rotation",
+        keywords: "display orientation rotate landscape portrait",
+    },
+    // Input & Gestures
+    SettingMeta {
+        id: "input_devices",
+        target_key: "input_info",
+        category: SettingsCategory::Input,
+        label: "Keyboard, Mouse & Touch",
+        description: "libinput, XKB, and wl_seat routing boundary",
+        keywords: "input keyboard mouse trackpad touch pointer libinput xkb",
+    },
+    SettingMeta {
+        id: "touch_gestures",
+        target_key: "gestures_info",
+        category: SettingsCategory::Gestures,
+        label: "Touch Gestures",
+        description: "GestureArbiter edge swipes, drags, and pinch",
+        keywords: "gestures touch swipe pinch arbiter",
+    },
+    // Notifications
+    SettingMeta {
+        id: "dnd",
+        target_key: "dnd_sw",
+        category: SettingsCategory::Notifications,
+        label: "Do Not Disturb",
+        description: "Silence desktop notification banners",
+        keywords: "notifications do not disturb dnd mute alerts",
+    },
+    // Sound
+    SettingMeta {
+        id: "sound_volume",
+        target_key: "sound_vol_slider",
+        category: SettingsCategory::Sound,
+        label: "Output Volume",
+        description: "Master PipeWire / audio service volume",
+        keywords: "sound audio volume speaker pipewire output",
+    },
+    SettingMeta {
+        id: "sound_mute",
+        target_key: "sound_mute_sw",
+        category: SettingsCategory::Sound,
+        label: "Mute Audio",
+        description: "Silence default audio output device",
+        keywords: "sound mute audio silent speaker",
+    },
+    // Network & Bluetooth
+    SettingMeta {
+        id: "wifi",
+        target_key: "wifi_toggle_btn",
+        category: SettingsCategory::Network,
+        label: "Wi-Fi",
+        description: "Toggle wireless networking via NetworkManager",
+        keywords: "network wifi wireless internet nmcli",
+    },
+    SettingMeta {
+        id: "bluetooth",
+        target_key: "bt_toggle_btn",
+        category: SettingsCategory::Network,
+        label: "Bluetooth",
+        description: "Toggle Bluetooth radio via BlueZ",
+        keywords: "network bluetooth bluez paired wireless",
+    },
+    // Power
+    SettingMeta {
+        id: "screen_timeout",
+        target_key: "timeout_sel",
+        category: SettingsCategory::Power,
+        label: "Screen Timeout",
+        description: "Idle minutes before dimming or blanking",
+        keywords: "power battery screen timeout sleep blank idle",
+    },
+    // Applications & Users
+    SettingMeta {
+        id: "autostart_apps",
+        target_key: "apps_status",
+        category: SettingsCategory::Applications,
+        label: "Startup Applications",
+        description: "XDG autostart entries and default apps",
+        keywords: "applications apps startup autostart defaults mime",
+    },
+    SettingMeta {
+        id: "user_account",
+        target_key: "users_status",
+        category: SettingsCategory::UsersSecurity,
+        label: "User Account & Isolation",
+        description: "Current UID, session sockets, and polkit boundary",
+        keywords: "users security account uid session lock polkit",
+    },
+    // Accessibility
+    SettingMeta {
+        id: "reduced_motion",
+        target_key: "motion_sw",
+        category: SettingsCategory::Accessibility,
+        label: "Reduce Motion",
+        description: "Minimize shell and control animations",
+        keywords: "accessibility reduced motion animations vestibular",
+    },
+    SettingMeta {
+        id: "high_contrast",
+        target_key: "contrast_sw",
+        category: SettingsCategory::Accessibility,
+        label: "High Contrast",
+        description: "Increase border and surface contrast for legibility",
+        keywords: "accessibility high contrast readability wcag",
+    },
+    // System
+    SettingMeta {
+        id: "system_about",
+        target_key: "system_info",
+        category: SettingsCategory::System,
+        label: "About DLDesktop",
+        description: "Version, hardware, storage, and license summary",
+        keywords: "system about version hardware storage disk cpu memory ram",
+    },
+];
+
+pub fn setting_value_label(id: &str, s: &DlSettings) -> String {
+    match id {
+        "theme_mode" => s.theme_pref.as_str().into(),
+        "accent_color" => s.accent.as_str().into(),
+        "wallpaper" => {
+            if !s.custom_wallpaper_path.is_empty() {
+                Path::new(&s.custom_wallpaper_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Custom")
+                    .into()
+            } else {
+                WALLPAPER_NAMES[s.wallpaper_id.min(3) as usize].into()
+            }
+        }
+        "glass_blur" => format!("{}%", s.glass_blur_pct),
+        "glass_opacity" => format!("{}%", s.glass_opacity_pct),
+        "blur_enabled" => on_off(s.blur_enabled),
+        "window_animations" | "windows_animations" => on_off(s.window_animations),
+        "dock_animations" => on_off(s.dock_animations),
+        "blur_behind_panels" | "topbar_blur" => on_off(s.blur_behind_panels),
+        "font_family" => s.font_family.label().into(),
+        "text_size" => format!("{}px", s.text_size_px),
+        "ui_density" => s.ui_density.as_str().into(),
+        "ui_style" => match s.ui_style {
+            UiStyle::Desktop => "Desktop".into(),
+            UiStyle::Mobile => "Mobile".into(),
+        },
+        "workspace_count" => format!("{}", s.workspace_count),
+        "dock_position" => s.dock_position.as_str().into(),
+        "dock_auto_hide" => on_off(s.dock_auto_hide),
+        "dock_size" => format!("{}px", s.dock_size_px),
+        "dock_magnification" => on_off(s.dock_magnification),
+        "dock_running_indicators" => on_off(s.dock_running_indicators),
+        "focus_follows_pointer" => on_off(s.focus_follows_pointer),
+        "titlebar_buttons_side" => s.titlebar_buttons_side.as_str().into(),
+        "display_scale" => DisplayScaleOverride::from_id(s.scale_override)
+            .label()
+            .into(),
+        "display_orientation" => s.orientation_pref.as_str().into(),
+        "dnd" => on_off(s.dnd_enabled),
+        "screen_timeout" => {
+            if s.screen_timeout_min == 0 {
+                "Never".into()
+            } else {
+                format!("{} min", s.screen_timeout_min)
+            }
+        }
+        "reduced_motion" => on_off(s.reduced_motion),
+        "high_contrast" => on_off(s.high_contrast),
+        _ => String::new(),
+    }
+}
+
+fn on_off(v: bool) -> String {
+    if v { "On" } else { "Off" }.into()
+}
+
+/// Live ranked search over individual settings across all 16 categories.
+pub fn search_settings(query: &str, settings: &DlSettings) -> Vec<SearchResult> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    let mut results = Vec::new();
+    for meta in SETTING_CATALOG {
+        let lbl = meta.label.to_ascii_lowercase();
+        let cat = meta.category.label().to_ascii_lowercase();
+        let desc = meta.description.to_ascii_lowercase();
+        let kw = meta.keywords;
+        let val = setting_value_label(meta.id, settings);
+        let val_low = val.to_ascii_lowercase();
+
+        let matched = terms.iter().all(|t| {
+            lbl.contains(t)
+                || cat.contains(t)
+                || desc.contains(t)
+                || kw.contains(t)
+                || val_low.contains(t)
+        });
+        if !matched {
+            continue;
+        }
+        let score = if lbl == q {
+            100
+        } else if lbl.starts_with(&q) {
+            90
+        } else if kw.split_whitespace().any(|w| w.starts_with(&q)) {
+            75
+        } else if cat.starts_with(&q) {
+            65
+        } else if lbl.contains(&q) {
+            60
+        } else if desc.contains(&q) || val_low.contains(&q) {
+            45
+        } else {
+            30
+        };
+        results.push(SearchResult {
+            id: meta.id,
+            target_key: meta.target_key,
+            category: meta.category,
+            label: meta.label,
+            description: meta.description,
+            current_value: val,
+            score,
+        });
+    }
+    results.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.label.cmp(b.label)));
+    results
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DlSettings {
     pub version: u32,
@@ -558,6 +1022,7 @@ pub struct DlSettings {
     pub glass_opacity_pct: u8,
     pub dock_position: DockPosition,
     pub wallpaper_id: u8,
+    pub custom_wallpaper_path: String,
     pub resolution_preset: u8,
     pub scale_override: u8,
     pub reduced_motion: bool,
@@ -594,6 +1059,7 @@ impl Default for DlSettings {
             glass_opacity_pct: HLG_DEFAULT_OPACITY_PCT,
             dock_position: DockPosition::Bottom,
             wallpaper_id: 0,
+            custom_wallpaper_path: String::new(),
             resolution_preset: DisplayPreset::Standard720.id(),
             scale_override: DisplayScaleOverride::Auto.id(),
             reduced_motion: false,
@@ -626,12 +1092,78 @@ impl DlSettings {
         self.glass_blur_pct = self.glass_blur_pct.min(100);
         self.glass_opacity_pct = self.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX);
         self.wallpaper_id = self.wallpaper_id.min(3);
+        self.custom_wallpaper_path = self.custom_wallpaper_path.replace(['"', '\n', '\r'], "");
         self.resolution_preset = self.resolution_preset.min(DisplayPreset::MAX_ID);
         self.scale_override = self.scale_override.min(DisplayScaleOverride::MAX_ID);
         self.text_size_px = self.text_size_px.clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX);
         self.dock_size_px = self.dock_size_px.clamp(DOCK_SIZE_MIN, DOCK_SIZE_MAX);
         self.workspace_count = self.workspace_count.clamp(1, 8);
         self.screen_timeout_min = self.screen_timeout_min.min(120);
+    }
+
+    /// Resets **only** the persisted settings owned by `cat`, preserving all
+    /// unrelated categories verbatim.
+    pub fn reset_category(&mut self, cat: SettingsCategory) {
+        let d = Self::default();
+        match cat {
+            SettingsCategory::Appearance => {
+                self.theme_pref = d.theme_pref;
+                self.accent = d.accent;
+                self.wallpaper_id = d.wallpaper_id;
+                self.custom_wallpaper_path = d.custom_wallpaper_path;
+                self.blur_enabled = d.blur_enabled;
+                self.glass_blur_pct = d.glass_blur_pct;
+                self.glass_opacity_pct = d.glass_opacity_pct;
+                self.window_animations = d.window_animations;
+                self.dock_animations = d.dock_animations;
+                self.blur_behind_panels = d.blur_behind_panels;
+                self.font_family = d.font_family;
+                self.text_size_px = d.text_size_px;
+                self.ui_density = d.ui_density;
+            }
+            SettingsCategory::Desktop => {
+                self.ui_style = d.ui_style;
+                self.workspace_count = d.workspace_count;
+            }
+            SettingsCategory::Dock => {
+                self.dock_position = d.dock_position;
+                self.dock_auto_hide = d.dock_auto_hide;
+                self.dock_size_px = d.dock_size_px;
+                self.dock_magnification = d.dock_magnification;
+                self.dock_running_indicators = d.dock_running_indicators;
+            }
+            SettingsCategory::TopBar => {
+                self.blur_behind_panels = d.blur_behind_panels;
+            }
+            SettingsCategory::Windows => {
+                self.window_animations = d.window_animations;
+                self.focus_follows_pointer = d.focus_follows_pointer;
+                self.titlebar_buttons_side = d.titlebar_buttons_side;
+            }
+            SettingsCategory::Display => {
+                self.resolution_preset = d.resolution_preset;
+                self.scale_override = d.scale_override;
+                self.orientation_pref = d.orientation_pref;
+            }
+            SettingsCategory::Notifications => {
+                self.dnd_enabled = d.dnd_enabled;
+            }
+            SettingsCategory::Power => {
+                self.screen_timeout_min = d.screen_timeout_min;
+            }
+            SettingsCategory::Accessibility => {
+                self.reduced_motion = d.reduced_motion;
+                self.high_contrast = d.high_contrast;
+            }
+            SettingsCategory::Input
+            | SettingsCategory::Gestures
+            | SettingsCategory::Sound
+            | SettingsCategory::Network
+            | SettingsCategory::Applications
+            | SettingsCategory::UsersSecurity
+            | SettingsCategory::System => {}
+        }
+        self.validate();
     }
 }
 
@@ -666,6 +1198,7 @@ glass_blur_pct = {}\n\
 glass_opacity_pct = {}\n\
 dock_position = \"{}\"\n\
 wallpaper_id = {}\n\
+custom_wallpaper_path = \"{}\"\n\
 resolution_preset = {}\n\
 scale_override = {}\n\
 reduced_motion = {}\n\
@@ -696,6 +1229,7 @@ last_category = \"{}\"\n",
         c.glass_opacity_pct,
         c.dock_position.as_str(),
         c.wallpaper_id,
+        c.custom_wallpaper_path,
         c.resolution_preset,
         c.scale_override,
         c.reduced_motion,
@@ -765,6 +1299,9 @@ pub fn parse_settings(text: &str) -> DlSettings {
                 if let Ok(id) = val.parse::<u8>() {
                     s.wallpaper_id = id;
                 }
+            }
+            "custom_wallpaper_path" => {
+                s.custom_wallpaper_path = val.to_owned();
             }
             "resolution_preset" => {
                 if let Ok(id) = val.parse::<u8>() {

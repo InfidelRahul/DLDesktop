@@ -28,8 +28,12 @@ use dl_kit::sdk::icons::{FontFace, IconName, IconVariant};
 use dl_kit::sdk::layout::LayoutConstraints;
 use dl_kit::sdk::{AccentColor, ThemeMode};
 
-use crate::preview::{render_glass_sample_rgba, render_wallpaper_rgba};
-use crate::schema::{filter_categories, SettingsCategory, ThemePref, WALLPAPER_NAMES};
+use crate::preview::{
+    render_glass_sample_from_rgba, render_glass_sample_rgba, render_wallpaper_rgba,
+};
+use crate::schema::{
+    filter_categories, SearchResult, SettingsCategory, ThemePref, WALLPAPER_NAMES,
+};
 
 pub const CMD_SYNC_UI: &str = "settings.sync_ui";
 pub const CMD_WALLPAPER_MORE: &str = "settings.wallpaper_more";
@@ -39,6 +43,8 @@ pub struct SettingsUiModel {
     pub theme_pref: ThemePref,
     pub accent: AccentColor,
     pub wallpaper_id: u8,
+    pub custom_wallpaper_preview: Option<Vec<u8>>, // 384x208 RGBA cover
+    pub custom_wallpaper_tile: Option<Vec<u8>>,    // 96x96 RGBA cover
     pub blur_enabled: bool,
     pub glass_blur_pct: u8,
     pub glass_opacity_pct: u8,
@@ -46,10 +52,14 @@ pub struct SettingsUiModel {
     pub dock_auto_hide: bool,
     pub selected_category: SettingsCategory,
     pub search_query: String,
+    pub search_results: Vec<SearchResult>,
+    pub search_selected_idx: usize,
+    pub search_open: bool,
     pub on_select_category: Option<Box<dyn FnMut(SettingsCategory)>>,
     pub on_select_theme: Option<Box<dyn FnMut(ThemePref)>>,
     pub on_select_accent: Option<Box<dyn FnMut(AccentColor)>>,
     pub on_select_wallpaper: Option<Box<dyn FnMut(u8)>>,
+    pub on_select_search_result: Option<Box<dyn FnMut(SearchResult)>>,
 }
 
 impl Default for SettingsUiModel {
@@ -58,6 +68,8 @@ impl Default for SettingsUiModel {
             theme_pref: ThemePref::Dark,
             accent: AccentColor::Blue,
             wallpaper_id: 0,
+            custom_wallpaper_preview: None,
+            custom_wallpaper_tile: None,
             blur_enabled: true,
             glass_blur_pct: 30,
             glass_opacity_pct: 20,
@@ -65,10 +77,14 @@ impl Default for SettingsUiModel {
             dock_auto_hide: false,
             selected_category: SettingsCategory::Appearance,
             search_query: String::new(),
+            search_results: Vec::new(),
+            search_selected_idx: 0,
+            search_open: false,
             on_select_category: None,
             on_select_theme: None,
             on_select_accent: None,
             on_select_wallpaper: None,
+            on_select_search_result: None,
         }
     }
 }
@@ -116,9 +132,11 @@ impl Component for SettingsSidebarComponent {
         _: &Environment,
     ) -> MeasureResult {
         let w = if c.max_w <= 520 {
-            118
+            136
         } else if c.max_w <= 760 {
-            180
+            184
+        } else if c.max_w >= 1400 {
+            248
         } else {
             216
         };
@@ -763,7 +781,11 @@ impl Component for DesktopPreviewComponent {
         };
         let glass_a = ((m.glass_opacity_pct as u16 * 210) / 100).clamp(32, 230) as u8;
 
-        painter.draw_image_rgba(bounds, 384, 208, &self.wallpapers[wp]);
+        if let Some(ref custom) = m.custom_wallpaper_preview {
+            painter.draw_image_rgba(bounds, 384, 208, custom);
+        } else {
+            painter.draw_image_rgba(bounds, 384, 208, &self.wallpapers[wp]);
+        }
         painter.fill_rounded_rect(
             bounds,
             12.0,
@@ -968,15 +990,27 @@ impl Component for GlassPreviewTileComponent {
             ThemePref::Light => false,
             ThemePref::Auto => painter.theme().mode() == ThemeMode::Dark,
         };
-        let rgba = render_glass_sample_rgba(
-            m.wallpaper_id,
-            m.blur_enabled,
-            m.glass_blur_pct,
-            m.glass_opacity_pct,
-            dark,
-            96,
-            96,
-        );
+        let rgba = if let Some(ref custom) = m.custom_wallpaper_tile {
+            render_glass_sample_from_rgba(
+                custom,
+                m.blur_enabled,
+                m.glass_blur_pct,
+                m.glass_opacity_pct,
+                dark,
+                96,
+                96,
+            )
+        } else {
+            render_glass_sample_rgba(
+                m.wallpaper_id,
+                m.blur_enabled,
+                m.glass_blur_pct,
+                m.glass_opacity_pct,
+                dark,
+                96,
+                96,
+            )
+        };
         painter.draw_image_rgba(bounds, 96, 96, &rgba);
         painter.fill_rounded_rect(
             bounds,
@@ -1019,6 +1053,236 @@ impl Component for GlassPreviewTileComponent {
             "Blur {}%, Opacity {}%",
             m.glass_blur_pct, m.glass_opacity_pct
         ));
+        Some(n)
+    }
+}
+
+/// Integrated HLG live search-results panel (never a separate window).
+/// Displays matching individual settings with parent category, description, and
+/// live current value, plus keyboard navigation (`Up`/`Down`/`Enter`/`Escape`).
+pub struct SearchResultsOverlayComponent {
+    pub model: Rc<RefCell<SettingsUiModel>>,
+}
+
+impl SearchResultsOverlayComponent {
+    const ROW_H: i32 = 44;
+
+    fn visible_count(m: &SettingsUiModel) -> usize {
+        m.search_results.len().min(6)
+    }
+}
+
+impl Component for SearchResultsOverlayComponent {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::PointerAndKeyboard
+    }
+
+    fn measure(
+        &mut self,
+        c: LayoutConstraints,
+        _: &[MeasureResult],
+        _: &Environment,
+    ) -> MeasureResult {
+        let m = self.model.borrow();
+        let rows = Self::visible_count(&m).max(1) as i32;
+        MeasureResult::new(c.max_w, (rows * Self::ROW_H + 12) as u32)
+    }
+
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        _: &Environment,
+    ) {
+        let c = painter.theme().resolved().colors;
+        let m = self.model.borrow();
+        let border = if state.focused {
+            c.accent.primary
+        } else {
+            c.border.strong
+        };
+        painter.fill_rounded_rect(bounds, 12.0, c.surface.elevated, Some(border));
+
+        if m.search_results.is_empty() {
+            painter.draw_text(
+                bounds.x + 14,
+                bounds.y + 18,
+                &format!("No settings matched \"{}\"", m.search_query.trim()),
+                c.text.tertiary,
+                FontFace::Sans,
+                12.0,
+                Some(bounds.width.saturating_sub(28)),
+            );
+            return;
+        }
+
+        let count = Self::visible_count(&m);
+        for (i, res) in m.search_results.iter().take(count).enumerate() {
+            let ry = bounds.y + 6 + i as i32 * Self::ROW_H;
+            let row = Rect::new(
+                bounds.x + 6,
+                ry,
+                bounds.width.saturating_sub(12),
+                (Self::ROW_H - 2) as u32,
+            );
+            let sel = i == m.search_selected_idx;
+            if sel {
+                painter.fill_rounded_rect(row, 8.0, c.accent.soft, Some(c.accent.primary));
+            }
+            painter.draw_icon(
+                Rect::new(row.x + 10, row.y + (row.height as i32 - 16) / 2, 16, 16),
+                res.category.icon(),
+                IconVariant::Outline,
+                if sel {
+                    c.accent.primary
+                } else {
+                    c.text.secondary
+                },
+            );
+            let val_w = if res.current_value.is_empty() {
+                0
+            } else {
+                96u32
+            };
+            let text_w = row.width.saturating_sub(42 + val_w);
+            painter.draw_text(
+                row.x + 34,
+                row.y + 6,
+                &format!("{}  ·  {}", res.label, res.category.label()),
+                if sel { c.accent.ink } else { c.text.primary },
+                FontFace::SansBold,
+                12.0,
+                Some(text_w),
+            );
+            painter.draw_text(
+                row.x + 34,
+                row.y + 23,
+                res.description,
+                c.text.tertiary,
+                FontFace::Sans,
+                10.0,
+                Some(text_w),
+            );
+            if !res.current_value.is_empty() {
+                painter.draw_text(
+                    row.right() - val_w as i32 + 4,
+                    row.y + 14,
+                    &res.current_value,
+                    if sel {
+                        c.accent.primary
+                    } else {
+                        c.text.secondary
+                    },
+                    FontFace::Mono,
+                    10.5,
+                    Some(val_w.saturating_sub(10)),
+                );
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
+        if ctx.phase != EventPhase::Target {
+            return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::PointerMove { pos, .. } => {
+                let rel_y = pos.y - (ctx.bounds.y + 6);
+                if rel_y >= 0 {
+                    let idx = (rel_y / Self::ROW_H) as usize;
+                    let mut m = self.model.borrow_mut();
+                    let count = Self::visible_count(&m);
+                    if idx < count && m.search_selected_idx != idx {
+                        m.search_selected_idx = idx;
+                        ctx.request_repaint();
+                    }
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+                ..
+            }
+            | UiEvent::TouchDown { pos, .. } => {
+                let rel_y = pos.y - (ctx.bounds.y + 6);
+                if rel_y >= 0 {
+                    let idx = (rel_y / Self::ROW_H) as usize;
+                    let picked = {
+                        let m = self.model.borrow();
+                        m.search_results
+                            .get(idx)
+                            .filter(|_| idx < Self::visible_count(&m))
+                            .cloned()
+                    };
+                    if let Some(res) = picked {
+                        let mut cb = self.model.borrow_mut().on_select_search_result.take();
+                        if let Some(ref mut f) = cb {
+                            f(res);
+                        }
+                        self.model.borrow_mut().on_select_search_result = cb;
+                        ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                        return EventOutcome::StopPropagation;
+                    }
+                }
+                EventOutcome::Ignored
+            }
+            UiEvent::KeyDown { keycode: code, .. } => match *code {
+                keycode::DOWN => {
+                    let mut m = self.model.borrow_mut();
+                    let count = Self::visible_count(&m);
+                    if count > 0 {
+                        m.search_selected_idx = (m.search_selected_idx + 1).min(count - 1);
+                        ctx.request_repaint();
+                    }
+                    EventOutcome::StopPropagation
+                }
+                keycode::UP => {
+                    let mut m = self.model.borrow_mut();
+                    m.search_selected_idx = m.search_selected_idx.saturating_sub(1);
+                    ctx.request_repaint();
+                    EventOutcome::StopPropagation
+                }
+                keycode::ENTER => {
+                    let picked = {
+                        let m = self.model.borrow();
+                        m.search_results.get(m.search_selected_idx).cloned()
+                    };
+                    if let Some(res) = picked {
+                        let mut cb = self.model.borrow_mut().on_select_search_result.take();
+                        if let Some(ref mut f) = cb {
+                            f(res);
+                        }
+                        self.model.borrow_mut().on_select_search_result = cb;
+                        ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                        return EventOutcome::StopPropagation;
+                    }
+                    EventOutcome::Ignored
+                }
+                keycode::ESC => {
+                    let mut m = self.model.borrow_mut();
+                    m.search_open = false;
+                    ctx.emit_command(CommandId::new(CMD_SYNC_UI));
+                    EventOutcome::StopPropagation
+                }
+                _ => EventOutcome::Ignored,
+            },
+            _ => EventOutcome::Ignored,
+        }
+    }
+
+    fn semantics(&self, id: NodeId, bounds: Rect, state: NodeInteraction) -> Option<A11yNode> {
+        let m = self.model.borrow();
+        let mut n = A11yNode::new(id.raw(), A11yRole::List, "Search Results", bounds);
+        n.focused = state.focused;
+        n.description = Some(format!("{} matching settings", m.search_results.len()));
         Some(n)
     }
 }

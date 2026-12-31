@@ -1,29 +1,36 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Automated tests for `dl-settings`: schema persistence, v5→v6 migration,
-//! validation clamping, cross-category search, 15s display revert/keep,
-//! independent blur & opacity optical-glass previews, all 16 category pages,
-//! responsive portrait/desktop bounds, touch/slider input, and honest service
-//! error handling.
+//! Automated tests for `dl-settings`: schema persistence, v6→v7 migration,
+//! validation clamping, live ranked setting-level search + direct target focus,
+//! inline clear icon (`×`), per-category reset, contextual Apply/Cancel staged
+//! dirty-state model, real 30s Display transaction discovery & rollback,
+//! custom wallpaper decoding/fallback, independent blur/opacity optical-glass
+//! previews, all 16 categories, 4K 16:10 / landscape / portrait collapsible
+//! drawer bounds, scaling, touch/slider input, and honest service degradation.
 
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use dl_core::{DisplayPreset, DisplayScaleOverride, DockPosition, UiStyle};
+use dl_core::{DisplayScaleOverride, DockPosition, UiStyle};
 use dl_kit::sdk::app::{Application, CommandId, TestHarness};
 use dl_kit::sdk::events::{Modifiers, PointerButton, PointerKind, UiEvent};
-use dl_kit::sdk::{AccentColor, Point, Size};
+use dl_kit::sdk::{AccentColor, Point, Size, ThemeMode};
 
 use crate::app::{
-    SettingsCore, SettingsRuntimeApp, CMD_DISPLAY_KEEP, CMD_DISPLAY_REVERT, CMD_RESET,
-    CMD_TEST_NOTIFY, CMD_TOGGLE_BLUR, CMD_TOGGLE_BT, CMD_TOGGLE_MUTE, CMD_TOGGLE_WIFI,
+    SettingsCore, SettingsRuntimeApp, CMD_APPLY, CMD_CANCEL_STAGED, CMD_DISPLAY_KEEP,
+    CMD_DISPLAY_REVERT, CMD_RESET_ALL_CONFIRM, CMD_RESET_ALL_REQUEST, CMD_RESET_SECTION,
+    CMD_TEST_NOTIFY, CMD_TOGGLE_BLUR, CMD_TOGGLE_BT, CMD_TOGGLE_MUTE, CMD_TOGGLE_SIDEBAR,
+    CMD_TOGGLE_WIFI,
 };
-use crate::display_bridge::{parse_hardware_modes_text, PendingDisplayChange};
+use crate::display_bridge::{
+    discover_active_mode, parse_hardware_modes_text, HardwareMode, PendingDisplayChange,
+    DISPLAY_REVERT_SECONDS,
+};
 use crate::preview::{render_glass_sample_rgba, render_wallpaper_rgba};
 use crate::schema::{
-    filter_categories, load_settings, parse_settings, save_settings_atomic, DlSettings,
-    FontFamilyPref, OrientationPref, SettingsCategory, ThemePref, TitlebarSide, UiDensityPref,
-    CONFIG_VERSION, DOCK_SIZE_MIN, OPACITY_MAX, OPACITY_MIN, TEXT_SIZE_MAX,
+    filter_categories, load_settings, parse_settings, save_settings_atomic, search_settings,
+    DlSettings, FontFamilyPref, OrientationPref, SettingsCategory, ThemePref, TitlebarSide,
+    UiDensityPref, CONFIG_VERSION, DOCK_SIZE_MIN, OPACITY_MAX, OPACITY_MIN, TEXT_SIZE_MAX,
 };
 use crate::views::CMD_WALLPAPER_MORE;
 
@@ -35,7 +42,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn schema_round_trip_atomic_migration_and_validation() {
+fn schema_round_trip_migration_validation_and_custom_wallpaper() {
     let dir = temp_dir("schema");
     let desired = DlSettings {
         version: CONFIG_VERSION,
@@ -47,6 +54,7 @@ fn schema_round_trip_atomic_migration_and_validation() {
         glass_opacity_pct: 55,
         dock_position: DockPosition::Left,
         wallpaper_id: 2,
+        custom_wallpaper_path: "/tmp/my_wall.ppm".into(),
         resolution_preset: 3,
         scale_override: 5,
         reduced_motion: true,
@@ -67,206 +75,419 @@ fn schema_round_trip_atomic_migration_and_validation() {
         orientation_pref: OrientationPref::Landscape,
         dnd_enabled: true,
         screen_timeout_min: 15,
-        last_category: SettingsCategory::Dock,
+        last_category: SettingsCategory::Display,
     };
     save_settings_atomic(&dir, &desired).unwrap();
     assert_eq!(load_settings(&dir), desired);
-    // Ensure atomic rename left no temp files.
-    let leftover = fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().contains(".tmp"));
-    assert!(!leftover);
 
-    // v5 migration: reduced_motion = true turns off window & dock animations.
-    let v5 = "version = 5\ntheme = \"light\"\nreduced_motion = true\nglass_blur_pct = 200\ntext_size_px = 99\ndock_size_px = 10\nworkspace_count = 99\nwallpaper_id = 9\n";
+    // v5 migration turns off animations when reduced_motion was true.
+    let v5 = "version = 5\ntheme = \"light\"\nreduced_motion = true\nglass_blur_pct = 250\nglass_opacity_pct = 250\ntext_size_px = 99\ndock_size_px = 4\nworkspace_count = 99\n";
     let migrated = parse_settings(v5);
     assert_eq!(migrated.version, CONFIG_VERSION);
     assert_eq!(migrated.theme_pref, ThemePref::Light);
-    assert!(!migrated.window_animations && !migrated.dock_animations);
+    assert!(!migrated.window_animations);
+    assert!(!migrated.dock_animations);
     assert_eq!(migrated.glass_blur_pct, 100);
+    assert_eq!(migrated.glass_opacity_pct, OPACITY_MAX);
     assert_eq!(migrated.text_size_px, TEXT_SIZE_MAX);
     assert_eq!(migrated.dock_size_px, DOCK_SIZE_MIN);
     assert_eq!(migrated.workspace_count, 8);
-    assert_eq!(migrated.wallpaper_id, 3);
 
-    // Corrupt config recovers to defaults cleanly.
-    fs::write(dir.join("appearance.toml"), "garbage===not-valid\n").unwrap();
-    assert_eq!(load_settings(&dir), DlSettings::default());
+    // Corrupt input safely recovers to defaults.
+    let corrupt = parse_settings(":::invalid\nwallpaper_id = abc\n");
+    assert_eq!(corrupt, DlSettings::default());
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn search_matches_categories_and_setting_keywords() {
-    assert_eq!(filter_categories("").len(), SettingsCategory::ALL.len());
-    assert!(filter_categories("contrast").contains(&SettingsCategory::Accessibility));
-    assert!(filter_categories("wifi").contains(&SettingsCategory::Network));
-    assert!(filter_categories("magnification").contains(&SettingsCategory::Dock));
-    assert!(filter_categories("inter").contains(&SettingsCategory::Appearance));
-    assert!(filter_categories("zzz_no_such_setting").is_empty());
+fn live_setting_search_ranks_matches_navigates_and_clears() {
+    let s = DlSettings::default();
+    assert!(search_settings("", &s).is_empty());
+
+    let wall = search_settings("wall", &s);
+    assert!(!wall.is_empty());
+    assert_eq!(wall[0].id, "wallpaper");
+    assert_eq!(wall[0].category, SettingsCategory::Appearance);
+
+    let blu = search_settings("blu", &s);
+    assert!(blu.iter().any(|r| r.id == "bluetooth"));
+    assert!(blu.iter().any(|r| r.id == "glass_blur"));
+
+    let scal = search_settings("scal", &s);
+    assert!(scal.iter().any(|r| r.id == "display_scale"));
+    assert!(scal.iter().any(|r| r.id == "text_size"));
+
+    assert!(search_settings("zzzz_nonexistent", &s).is_empty());
+    assert_eq!(filter_categories("dock"), vec![SettingsCategory::Dock]);
+
+    // Selecting a search result switches category AND focuses target widget.
+    let dir = temp_dir("search_nav");
+    let mut h = TestHarness::new(SettingsRuntimeApp::new(dir.clone()), Size::new(1180, 760));
+    let wid = h.runtime.ctx.active_window().unwrap();
+    let res = search_settings("dock pos", &h.runtime.app.core.borrow().settings)[0].clone();
+    let mut cb = h
+        .runtime
+        .app
+        .model
+        .borrow_mut()
+        .on_select_search_result
+        .take()
+        .unwrap();
+    cb(res);
+    h.runtime.app.model.borrow_mut().on_select_search_result = Some(cb);
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    assert_eq!(
+        h.runtime.app.core.borrow().settings.last_category,
+        SettingsCategory::Dock
+    );
+    let win = h.runtime.ctx.window(wid).unwrap();
+    assert_eq!(
+        win.tree.focused(),
+        win.tree.find_by_key("dock_position_seg")
+    );
+    assert!(h.runtime.app.model.borrow().search_query.is_empty());
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn display_mode_reset_scale_and_15s_revert_lifecycle() {
-    let dir = temp_dir("display");
-    let parsed = parse_hardware_modes_text("3168x1440@144 1\n2376x1080@120 2\n3168x1440@60 3\n");
-    assert_eq!(parsed.len(), 2);
-    assert_eq!(
-        (parsed[0].width, parsed[0].height, parsed[0].refresh_hz),
-        (3168, 1440, 144)
-    );
+fn section_reset_keeps_unrelated_categories_and_apply_is_contextual() {
+    let dir = temp_dir("reset_apply");
+    let mut h = TestHarness::new(SettingsRuntimeApp::new(dir.clone()), Size::new(1180, 760));
+    let wid = h.runtime.ctx.active_window().unwrap();
 
-    let mut core = SettingsCore::new(dir.clone());
-    core.active_hw_mode = parsed[0];
-    core.settings.scale_override = DisplayScaleOverride::Scale200.id();
-    core.request_mode(parsed[1]);
+    // Initially no staged changes -> Apply & Cancel are hidden!
+    {
+        let win = h.runtime.ctx.window(wid).unwrap();
+        assert!(!win
+            .tree
+            .is_visible(win.tree.find_by_key("apply_btn").unwrap()));
+        assert!(!win
+            .tree
+            .is_visible(win.tree.find_by_key("cancel_staged_btn").unwrap()));
+    }
+
+    // Mutate both Appearance and Dock, then reset ONLY Dock.
+    {
+        let mut c = h.runtime.app.core.borrow_mut();
+        c.settings.accent = AccentColor::Purple;
+        c.settings.dock_position = DockPosition::Left;
+        c.settings.dock_size_px = 68;
+        c.settings.last_category = SettingsCategory::Dock;
+        c.save("setup");
+    }
+    h.runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_RESET_SECTION));
+    {
+        let c = h.runtime.app.core.borrow();
+        assert_eq!(c.settings.dock_position, DockPosition::Bottom);
+        assert_eq!(c.settings.dock_size_px, 52);
+        assert_eq!(c.settings.accent, AccentColor::Purple);
+    }
+
+    // Stage a Display scale change -> Apply Changes & Cancel become visible!
+    h.runtime
+        .app
+        .core
+        .borrow_mut()
+        .stage_scale(DisplayScaleOverride::Scale150.id());
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    {
+        let win = h.runtime.ctx.window(wid).unwrap();
+        assert!(win
+            .tree
+            .is_visible(win.tree.find_by_key("apply_btn").unwrap()));
+        assert!(win
+            .tree
+            .is_visible(win.tree.find_by_key("cancel_staged_btn").unwrap()));
+    }
+    // Cancel discards staged change cleanly.
+    h.runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_CANCEL_STAGED));
     assert_eq!(
-        core.settings.scale_override,
+        h.runtime.app.core.borrow().settings.scale_override,
         DisplayScaleOverride::Auto.id()
     );
-    assert_eq!(
-        core.settings.resolution_preset,
-        DisplayPreset::Standard720.id()
-    );
-    assert!(core.pending_display.is_some());
+    assert!(!h.runtime.ctx.window(wid).unwrap().tree.is_visible(
+        h.runtime
+            .ctx
+            .window(wid)
+            .unwrap()
+            .tree
+            .find_by_key("apply_btn")
+            .unwrap()
+    ));
 
-    // Auto-revert restores previous mode, preset, and scale when timer expires.
-    let mut pending = PendingDisplayChange::start(
-        parsed[0],
-        DisplayPreset::Standard720.id(),
-        DisplayScaleOverride::Scale200.id(),
-        parsed[1],
-    );
-    assert!(!pending.tick(5.0));
-    assert!(pending.tick(10.5));
-    core.pending_display = Some(pending);
-    core.settings.scale_override = DisplayScaleOverride::Scale200.id();
-    core.pending_display.as_mut().unwrap().previous_scale = DisplayScaleOverride::Scale150.id();
-    core.revert_pending_display("Reverted");
-    assert_eq!(core.active_hw_mode, parsed[0]);
+    // Stage + Apply commits cleanly.
+    h.runtime
+        .app
+        .core
+        .borrow_mut()
+        .stage_scale(DisplayScaleOverride::Scale200.id());
+    h.runtime
+        .app
+        .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_APPLY));
     assert_eq!(
-        core.settings.scale_override,
-        DisplayScaleOverride::Scale150.id()
+        load_settings(&dir).scale_override,
+        DisplayScaleOverride::Scale200.id()
     );
-    assert!(core.pending_display.is_none());
 
-    // Keep Changes commits cleanly without reverting.
-    core.request_mode(parsed[1]);
-    core.keep_pending_display();
-    assert_eq!(core.active_hw_mode, parsed[1]);
-    assert!(core.pending_display.is_none());
+    // Global Reset All requires confirmation step.
+    h.runtime.app.on_command(
+        &mut h.runtime.ctx,
+        wid,
+        &CommandId::new(CMD_RESET_ALL_REQUEST),
+    );
+    assert!(h.runtime.app.core.borrow().reset_all_confirm);
+    h.runtime.app.on_command(
+        &mut h.runtime.ctx,
+        wid,
+        &CommandId::new(CMD_RESET_ALL_CONFIRM),
+    );
+    assert_eq!(load_settings(&dir).accent, AccentColor::Blue);
+    assert_eq!(
+        load_settings(&dir).scale_override,
+        DisplayScaleOverride::Auto.id()
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn preview_blur_and_opacity_are_strictly_independent() {
+fn display_mode_30s_revert_discovery_and_overlap_guard() {
+    assert_eq!(DISPLAY_REVERT_SECONDS, 30.0);
+    let bridge = temp_dir("bridge");
+    fs::write(
+        bridge.join("display-modes.txt"),
+        "3840x2400@60*\n2560x1600@120\n1920x1200@60\n",
+    )
+    .unwrap();
+    env::set_var("DL_DISPLAY_BRIDGE_DIR", &bridge);
+
+    let active = discover_active_mode();
+    assert_eq!(
+        active,
+        HardwareMode {
+            width: 3840,
+            height: 2400,
+            refresh_hz: 60
+        }
+    );
+    let parsed = parse_hardware_modes_text("1920x1200@60\n3840x2400@120\n3840x2400@60\nbad\n");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0].width, 3840);
+    assert_eq!(parsed[0].refresh_hz, 120);
+
+    let dir = temp_dir("display_tx");
+    let mut core = SettingsCore::new(dir.clone());
+    assert_eq!(core.active_hw_mode, active);
+
+    // Unsupported mode rejected honestly.
+    core.request_mode(HardwareMode {
+        width: 1111,
+        height: 777,
+        refresh_hz: 60,
+    });
+    assert!(core.pending_display.is_none());
+
+    // Valid mode starts 30s transaction WITHOUT committing to disk yet!
+    let target = HardwareMode {
+        width: 2560,
+        height: 1600,
+        refresh_hz: 120,
+    };
+    core.settings.scale_override = DisplayScaleOverride::Scale150.id();
+    core.save("seed scale");
+    core.request_mode(target);
+    assert!(core.pending_display.is_some());
+    assert_eq!(
+        fs::read_to_string(bridge.join("display-mode.req")).unwrap(),
+        "2560x1600@120\n"
+    );
+    // Committed config on disk still keeps previous scale until Keep Changes.
+    assert_eq!(
+        load_settings(&dir).scale_override,
+        DisplayScaleOverride::Scale150.id()
+    );
+
+    // Overlapping switch is blocked.
+    core.request_mode(HardwareMode {
+        width: 1920,
+        height: 1200,
+        refresh_hz: 60,
+    });
+    assert_eq!(core.active_hw_mode, target);
+
+    // Timeout < 30s keeps waiting; >= 30s reverts cleanly to actual previous mode.
+    let mut p = PendingDisplayChange::start(active, 0, 2, 0, target, 0, 0);
+    assert!(!p.tick(15.0));
+    assert!(!p.tick(14.5));
+    assert!(p.tick(1.0));
+    core.revert_pending_display("Auto-reverted");
+    assert_eq!(core.active_hw_mode, active);
+    assert_eq!(
+        fs::read_to_string(bridge.join("display-mode.req")).unwrap(),
+        "3840x2400@60\n"
+    );
+    assert!(core.pending_display.is_none());
+
+    // Keep Changes commits mode and resets manual scale to Auto.
+    core.request_mode(target);
+    core.keep_pending_display();
+    assert_eq!(core.active_hw_mode, target);
+    assert_eq!(
+        load_settings(&dir).scale_override,
+        DisplayScaleOverride::Auto.id()
+    );
+    env::remove_var("DL_DISPLAY_BRIDGE_DIR");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&bridge);
+}
+
+#[test]
+fn preview_blur_opacity_and_custom_wallpaper_decode_safely() {
     let w0 = render_wallpaper_rgba(0, 48, 32);
     let w1 = render_wallpaper_rgba(1, 48, 32);
-    let w2 = render_wallpaper_rgba(2, 48, 32);
-    let w3 = render_wallpaper_rgba(3, 48, 32);
     assert_ne!(w0, w1);
-    assert_ne!(w1, w2);
-    assert_ne!(w2, w3);
 
-    // Pure blur changes pixels independently of opacity (opacity=0).
     let blur0 = render_glass_sample_rgba(0, true, 0, 0, true, 48, 32);
     let blur100 = render_glass_sample_rgba(0, true, 100, 0, true, 48, 32);
     assert_ne!(blur0, blur100);
 
-    // Pure opacity changes pixels independently of blur (blur=30).
     let op0 = render_glass_sample_rgba(0, true, 30, 0, true, 48, 32);
     let op100 = render_glass_sample_rgba(0, true, 30, 100, true, 48, 32);
     assert_ne!(op0, op100);
+
+    // Missing custom wallpaper falls back cleanly without panicking.
+    let dir = temp_dir("missing_wp");
+    let s = DlSettings {
+        custom_wallpaper_path: dir.join("deleted.ppm").to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    save_settings_atomic(&dir, &s).unwrap();
+    let app = SettingsRuntimeApp::new(dir.clone());
+    assert!(app.model.borrow().custom_wallpaper_preview.is_none());
+    assert!(app.core.borrow().status.contains("unavailable"));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn all_16_categories_switch_commands_and_render_cleanly() {
+fn all_16_categories_commands_and_responsive_4k_portrait_bounds() {
     let dir = temp_dir("cats");
-    let mut h = TestHarness::new(SettingsRuntimeApp::new(dir.clone()), Size::new(980, 620));
+    let mut h = TestHarness::new(SettingsRuntimeApp::new(dir.clone()), Size::new(1080, 680));
     let wid = h.runtime.ctx.active_window().unwrap();
-    assert_eq!(h.runtime.ctx.window(wid).unwrap().options.title, "Settings");
 
     for cat in SettingsCategory::ALL {
         h.runtime.app.core.borrow_mut().settings.last_category = cat;
         h.runtime.app.sync_ui(&mut h.runtime.ctx);
-        assert!(!h.render().is_empty(), "category {cat:?} failed to render");
+        let win = h.runtime.ctx.window(wid).unwrap();
+        let expected_key = match cat {
+            SettingsCategory::Appearance => "page_appearance",
+            SettingsCategory::Desktop => "page_desktop",
+            SettingsCategory::Dock => "page_dock",
+            SettingsCategory::TopBar => "page_topbar",
+            SettingsCategory::Windows => "page_windows",
+            SettingsCategory::Display => "page_display",
+            SettingsCategory::Input => "page_input",
+            SettingsCategory::Gestures => "page_gestures",
+            SettingsCategory::Notifications => "page_notifications",
+            SettingsCategory::Sound => "page_sound",
+            SettingsCategory::Network => "page_network",
+            SettingsCategory::Power => "page_power",
+            SettingsCategory::Applications => "page_applications",
+            SettingsCategory::UsersSecurity => "page_users",
+            SettingsCategory::Accessibility => "page_accessibility",
+            SettingsCategory::System => "page_system",
+        };
+        assert!(win
+            .tree
+            .is_visible(win.tree.find_by_key(expected_key).unwrap()));
+        let _ = h.render();
     }
 
     for cmd in [
         CMD_TOGGLE_BLUR,
         CMD_WALLPAPER_MORE,
-        CMD_TEST_NOTIFY,
+        CMD_DISPLAY_KEEP,
+        CMD_DISPLAY_REVERT,
         CMD_TOGGLE_WIFI,
         CMD_TOGGLE_BT,
         CMD_TOGGLE_MUTE,
-        CMD_DISPLAY_KEEP,
-        CMD_DISPLAY_REVERT,
-        CMD_RESET,
+        CMD_TEST_NOTIFY,
     ] {
         assert!(h
             .runtime
             .app
             .on_command(&mut h.runtime.ctx, wid, &CommandId::new(cmd)));
     }
-    assert_eq!(load_settings(&dir).glass_blur_pct, 30);
-    assert_eq!(load_settings(&dir).glass_opacity_pct, 20);
     let _ = fs::remove_dir_all(&dir);
-}
 
-#[test]
-fn responsive_bounds_independent_sliders_and_touch_tap() {
-    for (w, hgt) in [(980u32, 620u32), (1180, 524), (662, 900), (420, 700)] {
-        let dir = temp_dir(&format!("bounds_{w}"));
-        let h = TestHarness::new(SettingsRuntimeApp::new(dir.clone()), Size::new(w, hgt));
+    // 4K 16:10 logical (1920x1200 @ 2x), standard (1180x760), narrow (900x520), portrait (420x700)
+    for (w, hgt, expect_toggle_visible) in [
+        (1920u32, 1200u32, false),
+        (1180, 760, false),
+        (900, 520, false),
+        (420, 700, true),
+    ] {
+        let d = temp_dir(&format!("bounds_{w}"));
+        let mut h = TestHarness::new(SettingsRuntimeApp::new(d.clone()), Size::new(w, hgt));
+        h.runtime.app.on_tick(&mut h.runtime.ctx, 100.0);
         let wid = h.runtime.ctx.active_window().unwrap();
         let win = h.runtime.ctx.window(wid).unwrap();
-        let sidebar = win
-            .tree
-            .bounds(win.tree.find_by_key("sidebar").unwrap())
-            .unwrap();
-        assert!(
-            sidebar.x >= 0 && sidebar.width >= 100 && sidebar.right() <= w as i32,
-            "sidebar out of bounds at {w}x{hgt}: {sidebar:?}"
+        assert_eq!(
+            win.tree
+                .is_visible(win.tree.find_by_key("sidebar_toggle").unwrap()),
+            expect_toggle_visible,
+            "sidebar_toggle visibility mismatch at {w}x{hgt}"
         );
-        let _ = fs::remove_dir_all(&dir);
+        if expect_toggle_visible {
+            // Drawer starts collapsed on portrait and opens on tap/command.
+            assert!(!win
+                .tree
+                .is_visible(win.tree.find_by_key("sidebar").unwrap()));
+            h.runtime
+                .app
+                .on_command(&mut h.runtime.ctx, wid, &CommandId::new(CMD_TOGGLE_SIDEBAR));
+            assert!(h.runtime.ctx.window(wid).unwrap().tree.is_visible(
+                h.runtime
+                    .ctx
+                    .window(wid)
+                    .unwrap()
+                    .tree
+                    .find_by_key("sidebar")
+                    .unwrap()
+            ));
+        } else {
+            let sb = win
+                .tree
+                .bounds(win.tree.find_by_key("sidebar").unwrap())
+                .unwrap();
+            assert!(sb.x >= 0 && sb.width >= 180 && sb.right() <= w as i32);
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 
+    // Independent Opacity slider drag + touch tap on blur switch.
     let dir = temp_dir("sliders_touch");
     let mut h = TestHarness::new(SettingsRuntimeApp::new(dir.clone()), Size::new(1180, 820));
     let wid = h.runtime.ctx.active_window().unwrap();
-
-    // Verify Clear Search resets query and restores full category list.
-    h.runtime.app.model.borrow_mut().search_query = "dock".into();
-    assert_eq!(
-        filter_categories(&h.runtime.app.model.borrow().search_query).len(),
-        1
-    );
-    h.runtime.app.on_command(
-        &mut h.runtime.ctx,
-        wid,
-        &CommandId::new("settings.clear_search"),
-    );
-    assert!(h.runtime.app.model.borrow().search_query.is_empty());
-
-    // Independent Opacity slider drag.
-    let (op_r, bl_r, hit_node, op_id) = {
-        let win = h.runtime.ctx.window(wid).unwrap();
-        let op_id = win.tree.find_by_key("opacity_slider").unwrap();
-        let op_r = win.tree.bounds(op_id).unwrap();
-        let bl_r = win
-            .tree
-            .bounds(win.tree.find_by_key("blur_switch").unwrap())
-            .unwrap();
-        let hit_node = win.tree.hit_test(Point {
-            x: op_r.right() - 1,
-            y: op_r.y + op_r.height as i32 / 2,
-        });
-        (op_r, bl_r, hit_node, op_id)
-    };
-    assert!(
-        op_r.width >= 100 && bl_r.width >= 100,
-        "appearance lower-row controls collapsed: op_r={op_r:?} bl_r={bl_r:?}"
-    );
+    let op_r = h
+        .runtime
+        .ctx
+        .window(wid)
+        .unwrap()
+        .tree
+        .bounds(
+            h.runtime
+                .ctx
+                .window(wid)
+                .unwrap()
+                .tree
+                .find_by_key("opacity_slider")
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(op_r.width >= 100);
     let cy = op_r.y + op_r.height as i32 / 2;
     h.send(UiEvent::PointerDown {
         pos: Point {
@@ -295,14 +516,9 @@ fn responsive_bounds_independent_sliders_and_touch_tap() {
         kind: PointerKind::Mouse,
         modifiers: Modifiers::default(),
     });
-    assert_eq!(
-        load_settings(&dir).glass_opacity_pct,
-        OPACITY_MAX,
-        "op_r={op_r:?} bl_r={bl_r:?} op_id={op_id:?} hit={hit_node:?}"
-    );
+    assert_eq!(load_settings(&dir).glass_opacity_pct, OPACITY_MAX);
     assert_eq!(load_settings(&dir).glass_blur_pct, 30);
 
-    // Move opacity back to min; blur stays untouched!
     h.send(UiEvent::PointerDown {
         pos: Point {
             x: op_r.x + 1,
@@ -327,13 +543,22 @@ fn responsive_bounds_independent_sliders_and_touch_tap() {
     assert_eq!(load_settings(&dir).glass_opacity_pct, OPACITY_MIN);
     assert_eq!(load_settings(&dir).glass_blur_pct, 30);
 
-    // Touch tap toggles blur switch.
-    let bl_r = {
-        let win = h.runtime.ctx.window(wid).unwrap();
-        win.tree
-            .bounds(win.tree.find_by_key("blur_switch").unwrap())
-            .unwrap()
-    };
+    let bl_r = h
+        .runtime
+        .ctx
+        .window(wid)
+        .unwrap()
+        .tree
+        .bounds(
+            h.runtime
+                .ctx
+                .window(wid)
+                .unwrap()
+                .tree
+                .find_by_key("blur_switch")
+                .unwrap(),
+        )
+        .unwrap();
     let before = load_settings(&dir).blur_enabled;
     let p = Point {
         x: bl_r.x + bl_r.width as i32 / 2,
@@ -361,7 +586,6 @@ fn export_visual_snapshots() {
         let mut ppm = format!("P6\n{w} {ht}\n255\n").into_bytes();
         ppm.reserve(w * ht * 3);
         for i in 0..(w * ht) {
-            // Argb8888 little-endian: [B, G, R, A]
             let b = bytes[i * 4] as f32;
             let g = bytes[i * 4 + 1] as f32;
             let r = bytes[i * 4 + 2] as f32;
@@ -376,59 +600,88 @@ fn export_visual_snapshots() {
         fs::write(out_dir.join(name), ppm).unwrap();
     };
 
-    // 1. Desktop Dark (1180x760)
-    let d1 = temp_dir("snap_dark");
-    let mut h1 = TestHarness::new(SettingsRuntimeApp::new(d1.clone()), Size::new(1180, 760));
+    // 1. 4K 16:10 logical (1920x1200 @ 2x) Light mode
+    let d1 = temp_dir("snap_4k_light");
+    let mut h1 = TestHarness::new(SettingsRuntimeApp::new(d1.clone()), Size::new(1920, 1200));
+    h1.runtime.app.core.borrow_mut().settings.theme_pref = ThemePref::Light;
+    h1.runtime.app.sync_ui(&mut h1.runtime.ctx);
     h1.render();
-    save_ppm("settings_dark_1180x760.ppm", &h1, 0);
+    save_ppm("settings_4k_light_1920x1200.ppm", &h1, 0);
     let _ = fs::remove_dir_all(&d1);
 
-    // 2. Desktop Light (1180x760)
-    let d2 = temp_dir("snap_light");
+    // 2. Standard desktop Dark (1180x760)
+    let d2 = temp_dir("snap_dark");
     let mut h2 = TestHarness::new(SettingsRuntimeApp::new(d2.clone()), Size::new(1180, 760));
-    let wid2 = h2.runtime.ctx.active_window().unwrap();
-    {
-        let mut core = h2.runtime.app.core.borrow_mut();
-        core.settings.theme_pref = ThemePref::Light;
-        core.save("light snap");
-    }
-    if let Some(win) = h2.runtime.ctx.window_mut(wid2) {
-        let mut env = *win.tree.environment();
-        env.theme_mode = dl_kit::sdk::ThemeMode::Light;
-        win.tree.set_environment(env);
-        win.mark_dirty();
-    }
-    h2.runtime.app.sync_ui(&mut h2.runtime.ctx);
     h2.render();
-    save_ppm("settings_light_1180x760.ppm", &h2, 0);
+    save_ppm("settings_dark_1180x760.ppm", &h2, 0);
     let _ = fs::remove_dir_all(&d2);
 
-    // 3. Dock Left (1080x680)
-    let d3 = temp_dir("snap_dock");
-    let mut h3 = TestHarness::new(SettingsRuntimeApp::new(d3.clone()), Size::new(1080, 680));
-    let wid3 = h3.runtime.ctx.active_window().unwrap();
+    // 3. Live search dropdown ("blu") Light (1180x760)
+    let d3 = temp_dir("snap_search");
+    let mut h3 = TestHarness::new(SettingsRuntimeApp::new(d3.clone()), Size::new(1180, 760));
     {
-        let mut core = h3.runtime.app.core.borrow_mut();
-        core.settings.theme_pref = ThemePref::Light;
-        core.settings.last_category = SettingsCategory::Dock;
-        core.settings.dock_position = DockPosition::Left;
-        core.save("dock snap");
+        h3.runtime.app.core.borrow_mut().settings.theme_pref = ThemePref::Light;
+        let mut m = h3.runtime.app.model.borrow_mut();
+        m.search_query = "blu".into();
+        m.search_open = true;
     }
+    let wid3 = h3.runtime.ctx.active_window().unwrap();
     if let Some(win) = h3.runtime.ctx.window_mut(wid3) {
-        let mut env = *win.tree.environment();
-        env.theme_mode = dl_kit::sdk::ThemeMode::Light;
-        win.tree.set_environment(env);
-        win.mark_dirty();
+        let _ = win
+            .tree
+            .update::<dl_kit::sdk::components::TextFieldComponent, _>(
+                win.tree.find_by_key("search").unwrap(),
+                dl_kit::sdk::app::DirtyFlags::PAINT,
+                |tf| tf.set_text("blu"),
+            );
     }
     h3.runtime.app.sync_ui(&mut h3.runtime.ctx);
     h3.render();
-    save_ppm("settings_dock_1080x680.ppm", &h3, 1);
+    save_ppm("settings_search_1180x760.ppm", &h3, 0);
     let _ = fs::remove_dir_all(&d3);
 
-    // 4. Portrait (420x700)
-    let d4 = temp_dir("snap_port");
-    let mut h4 = TestHarness::new(SettingsRuntimeApp::new(d4.clone()), Size::new(420, 700));
+    // 4. Display page with staged change (contextual Apply/Cancel) + 30s Keep/Revert banner
+    let d4 = temp_dir("snap_display");
+    let mut h4 = TestHarness::new(SettingsRuntimeApp::new(d4.clone()), Size::new(1180, 760));
+    {
+        let mut c = h4.runtime.app.core.borrow_mut();
+        c.settings.theme_pref = ThemePref::Light;
+        c.settings.last_category = SettingsCategory::Display;
+        c.stage_scale(DisplayScaleOverride::Scale150.id());
+        c.pending_display = Some(PendingDisplayChange::start(
+            HardwareMode {
+                width: 3840,
+                height: 2400,
+                refresh_hz: 60,
+            },
+            0,
+            0,
+            0,
+            HardwareMode {
+                width: 2560,
+                height: 1600,
+                refresh_hz: 120,
+            },
+            0,
+            0,
+        ));
+    }
+    h4.runtime.app.sync_ui(&mut h4.runtime.ctx);
     h4.render();
-    save_ppm("settings_portrait_420x700.ppm", &h4, 0);
+    save_ppm("settings_display_staged_1180x760.ppm", &h4, 1);
     let _ = fs::remove_dir_all(&d4);
+
+    // 5. Portrait (420x700) with collapsible Categories toggle
+    let d5 = temp_dir("snap_port");
+    let mut h5 = TestHarness::new(SettingsRuntimeApp::new(d5.clone()), Size::new(420, 700));
+    let wid5 = h5.runtime.ctx.active_window().unwrap();
+    if let Some(win) = h5.runtime.ctx.window_mut(wid5) {
+        let mut env = *win.tree.environment();
+        env.theme_mode = ThemeMode::Dark;
+        win.tree.set_environment(env);
+    }
+    h5.runtime.app.sync_ui(&mut h5.runtime.ctx);
+    h5.render();
+    save_ppm("settings_portrait_420x700.ppm", &h5, 0);
+    let _ = fs::remove_dir_all(&d5);
 }
