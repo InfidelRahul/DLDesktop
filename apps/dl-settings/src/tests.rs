@@ -933,6 +933,36 @@ fn window_decorations_single_owner_and_left_right_preference() {
         ssd_y < csd_y,
         "SSD mode must eliminate duplicate client titlebar (csd={csd_y}, ssd={ssd_y})"
     );
+
+    // CSD close pill emits "window.close" and closes the standalone window cleanly.
+    h.runtime
+        .dispatch_event(wid, UiEvent::WindowDecorationChanged(false));
+    h.runtime
+        .app
+        .core
+        .borrow_mut()
+        .settings
+        .titlebar_buttons_side = TitlebarSide::Left;
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    h.render();
+    let close_pt = Point { x: 21, y: 18 };
+    h.send(UiEvent::PointerDown {
+        pos: close_pt,
+        button: dl_kit::sdk::events::PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        click_count: 1,
+        modifiers: Modifiers::default(),
+    });
+    h.send(UiEvent::PointerUp {
+        pos: close_pt,
+        button: dl_kit::sdk::events::PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        h.runtime.ctx.quit_requested(),
+        "clicking GlassWindow close pill must close standalone window"
+    );
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -1102,4 +1132,57 @@ fn export_settings_refinement_snaps() {
     let _ = h6.render_at_scale_120(240);
     save_ppm("ref_6_portrait_540x1200.ppm", &h6);
     let _ = fs::remove_dir_all(&d6);
+}
+
+#[test]
+#[ignore = "exports PNG/PPM screenshots for remaining Settings categories to DL_SNAP_DIR"]
+fn export_all_categories_snaps() {
+    let out_dir = std::env::var_os("DL_SNAP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target/settings-categories"));
+    let _ = fs::create_dir_all(&out_dir);
+
+    let save_ppm = |name: &str, h: &TestHarness<SettingsRuntimeApp>| {
+        let pw = h.canvas.width();
+        let ph = h.canvas.height();
+        let bytes = h.canvas.as_bytes();
+        let mut ppm = Vec::with_capacity(32 + pw * ph * 3);
+        ppm.extend_from_slice(format!("P6\n{pw} {ph}\n255\n").as_bytes());
+        for px in bytes.as_chunks::<4>().0 {
+            ppm.push(px[2]);
+            ppm.push(px[1]);
+            ppm.push(px[0]);
+        }
+        fs::write(out_dir.join(name), ppm).unwrap();
+    };
+
+    for cat in [
+        SettingsCategory::Desktop,
+        SettingsCategory::Dock,
+        SettingsCategory::TopBar,
+        SettingsCategory::Windows,
+        SettingsCategory::Display,
+        SettingsCategory::Input,
+        SettingsCategory::Gestures,
+        SettingsCategory::Notifications,
+        SettingsCategory::Sound,
+        SettingsCategory::Network,
+        SettingsCategory::Power,
+        SettingsCategory::Applications,
+        SettingsCategory::UsersSecurity,
+        SettingsCategory::Accessibility,
+    ] {
+        let d = temp_dir(&format!("cat_{}", cat.as_key()));
+        let mut h = TestHarness::new(SettingsRuntimeApp::new(d.clone()), Size::new(1080, 680));
+        {
+            let mut c = h.runtime.app.core.borrow_mut();
+            c.settings.theme_pref = ThemePref::Light;
+            c.settings.last_category = cat;
+        }
+        h.runtime.app.model.borrow_mut().selected_category = cat;
+        h.runtime.app.sync_ui(&mut h.runtime.ctx);
+        h.render();
+        save_ppm(&format!("cat_{}.ppm", cat.as_key()), &h);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

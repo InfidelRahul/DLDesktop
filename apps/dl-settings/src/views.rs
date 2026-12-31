@@ -655,7 +655,7 @@ impl Component for WallpaperPickerComponent {
                 r.x,
                 r.bottom() + 3,
                 WALLPAPER_NAMES[i],
-                c.text.tertiary,
+                c.text.secondary,
                 FontFace::Sans,
                 9.0,
                 Some(r.width.saturating_sub(2)),
