@@ -6,7 +6,7 @@ pub mod kit_view;
 pub mod scene;
 pub mod state;
 
-pub use ipc_client::{AppearanceSnapshot, SessionClient};
+pub use ipc_client::{AppearanceExtSnapshot, AppearanceSnapshot, SessionClient};
 pub use kit_view::{
     build_shell_tree, dispatch_shell_kit_command, render_shell_kit_layers,
     render_shell_kit_overlay, shell_app_icon, ShellKitLayers,

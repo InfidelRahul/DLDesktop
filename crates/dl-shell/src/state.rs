@@ -234,6 +234,19 @@ pub struct ShellState {
     /// Single configurable Dock edge (`Bottom` default, `Left`, `Right`).
     pub dock_position: dl_core::DockPosition,
     pub wallpaper_id: u8,
+    pub custom_wallpaper_path: String,
+    pub window_animations: bool,
+    pub dock_animations: bool,
+    pub blur_behind_panels: bool,
+    pub dock_magnification: bool,
+    pub dock_running_indicators: bool,
+    pub dock_size_px: u8,
+    pub focus_follows_pointer: bool,
+    pub titlebar_buttons_right: bool,
+    pub workspace_count: u8,
+    pub font_family: u8,
+    pub text_size_px: u8,
+    pub ui_density: u8,
     pub reduced_motion: bool,
     pub high_contrast: bool,
     pub show_clock_widget: bool,
@@ -270,6 +283,19 @@ impl ShellState {
             glass_opacity_pct: dl_design::HLG_DEFAULT_OPACITY_PCT,
             dock_position: dl_core::DockPosition::Bottom,
             wallpaper_id: 0,
+            custom_wallpaper_path: String::new(),
+            window_animations: true,
+            dock_animations: true,
+            blur_behind_panels: true,
+            dock_magnification: false,
+            dock_running_indicators: true,
+            dock_size_px: 52,
+            focus_follows_pointer: false,
+            titlebar_buttons_right: false,
+            workspace_count: 4,
+            font_family: 0,
+            text_size_px: 14,
+            ui_density: 1,
             reduced_motion: false,
             high_contrast: false,
             show_clock_widget: true,
@@ -776,13 +802,18 @@ impl ShellState {
         // Single Dock geometry supporting Bottom (default), Left, and Right
         // with identical slot sizing, padding, and upright icon artwork.
         let dock_items = self.dock_items(all_windows);
-        let (max_pct, slot_size, base_gap, min_gap, divider_extra, pad_x, pad_y) =
+        let (max_pct, base_slot, base_gap, min_gap, divider_extra, pad_x, pad_y) =
             match layout_class {
                 LayoutClass::WideDesktop => (92u32, 50u32, 7u32, 5u32, 9u32, 10u32, 8u32),
                 LayoutClass::Tablet => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
                 LayoutClass::Portrait => (94u32, 46u32, 7u32, 5u32, 9u32, 10u32, 8u32),
                 LayoutClass::Compact => (96u32, 42u32, 6u32, 4u32, 7u32, 8u32, 7u32),
             };
+        let slot_size = if self.dock_size_px == 52 {
+            base_slot
+        } else {
+            (self.dock_size_px as u32).clamp(36, 72)
+        };
         let dock_edge_margin = 6u32;
         let total_buttons = dock_items.len() + 2; // Launcher + Overview
         let gap_count = total_buttons.saturating_sub(1) as u32;
@@ -1218,9 +1249,22 @@ impl ShellState {
         let btn = CONTROL_HIT_SIZE;
         let btn_y = titlebar.y + ((titlebar.height.saturating_sub(btn)) as i32) / 2;
         // Horizon Glass rounded-square pill window control hit boxes.
-        let close_btn = Rect::new(titlebar.x + 12, btn_y, btn, btn);
-        let min_btn = Rect::new(close_btn.right(), btn_y, btn, btn);
-        let max_btn = Rect::new(min_btn.right(), btn_y, btn, btn);
+        let (close_btn, min_btn, max_btn) = if self.titlebar_buttons_right {
+            let close_r = Rect::new(
+                titlebar.right().saturating_sub(12 + btn as i32),
+                btn_y,
+                btn,
+                btn,
+            );
+            let max_r = Rect::new(close_r.x.saturating_sub(btn as i32), btn_y, btn, btn);
+            let min_r = Rect::new(max_r.x.saturating_sub(btn as i32), btn_y, btn, btn);
+            (close_r, min_r, max_r)
+        } else {
+            let close_l = Rect::new(titlebar.x + 12, btn_y, btn, btn);
+            let min_l = Rect::new(close_l.right(), btn_y, btn, btn);
+            let max_l = Rect::new(min_l.right(), btn_y, btn, btn);
+            (close_l, min_l, max_l)
+        };
 
         // Edge resize zones sit strictly below the titlebar so top-bar dragging never conflicts.
         let out = 12i32;

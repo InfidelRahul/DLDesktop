@@ -23,6 +23,24 @@ pub struct AppearanceSnapshot {
     pub scale_override: u8,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppearanceExtSnapshot {
+    pub window_animations: bool,
+    pub dock_animations: bool,
+    pub blur_behind_panels: bool,
+    pub dock_magnification: bool,
+    pub dock_running_indicators: bool,
+    pub focus_follows_pointer: bool,
+    pub dnd_enabled: bool,
+    pub font_family: u8,
+    pub text_size_px: u8,
+    pub ui_density: u8,
+    pub dock_size_px: u8,
+    pub workspace_count: u8,
+    pub titlebar_buttons_side: u8,
+    pub custom_wallpaper_path: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionClient {
     socket_path: PathBuf,
@@ -149,6 +167,43 @@ impl SessionClient {
                 scale_override,
             }),
             other => Err(format!("unexpected get_appearance reply: {other:?}")),
+        }
+    }
+
+    pub fn get_appearance_ext(&self) -> Result<AppearanceExtSnapshot, String> {
+        match self.call(&Message::GetAppearanceExt)? {
+            Message::AppearanceExtState {
+                window_animations,
+                dock_animations,
+                blur_behind_panels,
+                dock_magnification,
+                dock_running_indicators,
+                focus_follows_pointer,
+                dnd_enabled,
+                font_family,
+                text_size_px,
+                ui_density,
+                dock_size_px,
+                workspace_count,
+                titlebar_buttons_side,
+                custom_wallpaper_path,
+            } => Ok(AppearanceExtSnapshot {
+                window_animations,
+                dock_animations,
+                blur_behind_panels,
+                dock_magnification,
+                dock_running_indicators,
+                focus_follows_pointer,
+                dnd_enabled,
+                font_family,
+                text_size_px,
+                ui_density,
+                dock_size_px,
+                workspace_count,
+                titlebar_buttons_side,
+                custom_wallpaper_path,
+            }),
+            other => Err(format!("unexpected get_appearance_ext reply: {other:?}")),
         }
     }
 }

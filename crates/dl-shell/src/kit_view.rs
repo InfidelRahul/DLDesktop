@@ -130,7 +130,8 @@ pub fn build_shell_tree_with_windows(
         )
     };
     for app_id in &shell.dock_pinned {
-        let running = running_windows.iter().any(|(_, aid)| aid == app_id);
+        let running =
+            shell.dock_running_indicators && running_windows.iter().any(|(_, aid)| aid == app_id);
         let label = shell
             .apps
             .iter()

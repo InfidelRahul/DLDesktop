@@ -311,6 +311,7 @@ fn dispatch_request(
             },
         },
         Message::GetAppearance => read_appearance_config(),
+        Message::GetAppearanceExt => read_appearance_ext_config(),
         _ => Message::Error {
             code: 405,
             message: "unsupported request".into(),
@@ -448,5 +449,113 @@ fn read_appearance_config() -> Message {
         wallpaper_id,
         resolution_preset,
         scale_override,
+    }
+}
+
+fn read_appearance_ext_config() -> Message {
+    let mut window_animations = true;
+    let mut dock_animations = true;
+    let mut blur_behind_panels = true;
+    let mut dock_magnification = false;
+    let mut dock_running_indicators = true;
+    let mut focus_follows_pointer = false;
+    let mut dnd_enabled = false;
+    let mut font_family: u8 = 0;
+    let mut text_size_px: u8 = 14;
+    let mut ui_density: u8 = 1;
+    let mut dock_size_px: u8 = 52;
+    let mut workspace_count: u8 = 4;
+    let mut titlebar_buttons_side: u8 = 0;
+    let mut custom_wallpaper_path = String::new();
+
+    let path = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(|d| PathBuf::from(d).join("dl/appearance.toml"))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".config/dl/appearance.toml"))
+        });
+
+    if let Some(p) = path {
+        if let Ok(text) = fs::read_to_string(p) {
+            for raw in text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let Some((k, v)) = line.split_once('=') else {
+                    continue;
+                };
+                let key = k.trim();
+                let val = v.trim().trim_matches('"');
+                match key {
+                    "window_animations" => window_animations = !val.eq_ignore_ascii_case("false"),
+                    "dock_animations" => dock_animations = !val.eq_ignore_ascii_case("false"),
+                    "blur_behind_panels" => blur_behind_panels = !val.eq_ignore_ascii_case("false"),
+                    "dock_magnification" => dock_magnification = val.eq_ignore_ascii_case("true"),
+                    "dock_running_indicators" => {
+                        dock_running_indicators = !val.eq_ignore_ascii_case("false")
+                    }
+                    "focus_follows_pointer" => {
+                        focus_follows_pointer = val.eq_ignore_ascii_case("true")
+                    }
+                    "dnd_enabled" => dnd_enabled = val.eq_ignore_ascii_case("true"),
+                    "font_family" => {
+                        font_family = match val.to_ascii_lowercase().as_str() {
+                            "jetbrains-mono" | "jetbrains mono" => 1,
+                            "system-sans" | "system sans" => 2,
+                            _ => 0,
+                        };
+                    }
+                    "text_size_px" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            text_size_px = v.clamp(11, 18);
+                        }
+                    }
+                    "ui_density" => {
+                        ui_density = match val.to_ascii_lowercase().as_str() {
+                            "compact" => 0,
+                            "spacious" => 2,
+                            _ => 1,
+                        };
+                    }
+                    "dock_size_px" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            dock_size_px = v.clamp(36, 72);
+                        }
+                    }
+                    "workspace_count" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            workspace_count = v.clamp(1, 8);
+                        }
+                    }
+                    "titlebar_buttons_side" => {
+                        titlebar_buttons_side = u8::from(val.eq_ignore_ascii_case("right"));
+                    }
+                    "custom_wallpaper_path" if val.len() <= 1024 => {
+                        custom_wallpaper_path = val.to_owned();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Message::AppearanceExtState {
+        window_animations,
+        dock_animations,
+        blur_behind_panels,
+        dock_magnification,
+        dock_running_indicators,
+        focus_follows_pointer,
+        dnd_enabled,
+        font_family,
+        text_size_px,
+        ui_density,
+        dock_size_px,
+        workspace_count,
+        titlebar_buttons_side,
+        custom_wallpaper_path,
     }
 }

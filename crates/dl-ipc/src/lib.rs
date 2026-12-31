@@ -114,6 +114,23 @@ pub enum Message {
         resolution_preset: u8,
         scale_override: u8,
     },
+    GetAppearanceExt,
+    AppearanceExtState {
+        window_animations: bool,
+        dock_animations: bool,
+        blur_behind_panels: bool,
+        dock_magnification: bool,
+        dock_running_indicators: bool,
+        focus_follows_pointer: bool,
+        dnd_enabled: bool,
+        font_family: u8,
+        text_size_px: u8,
+        ui_density: u8,
+        dock_size_px: u8,
+        workspace_count: u8,
+        titlebar_buttons_side: u8,
+        custom_wallpaper_path: String,
+    },
     EventInstanceStarted(AppInstance),
     EventInstanceExited {
         instance_id: u64,
@@ -141,6 +158,8 @@ impl Message {
             Self::RequestPower { .. } => 20,
             Self::GetAppearance => 21,
             Self::AppearanceState { .. } => 22,
+            Self::GetAppearanceExt => 23,
+            Self::AppearanceExtState { .. } => 24,
             Self::EventInstanceStarted(_) => 100,
             Self::EventInstanceExited { .. } => 101,
             Self::EventAppsChanged => 102,
@@ -291,6 +310,7 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
         | Message::ListApps
         | Message::ListInstances
         | Message::GetAppearance
+        | Message::GetAppearanceExt
         | Message::EventAppsChanged => {}
         Message::Error { code, message } => {
             enc.u16(*code);
@@ -367,6 +387,37 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
             enc.u8(*wallpaper_id);
             enc.u8(*resolution_preset);
             enc.u8(*scale_override);
+        }
+        Message::AppearanceExtState {
+            window_animations,
+            dock_animations,
+            blur_behind_panels,
+            dock_magnification,
+            dock_running_indicators,
+            focus_follows_pointer,
+            dnd_enabled,
+            font_family,
+            text_size_px,
+            ui_density,
+            dock_size_px,
+            workspace_count,
+            titlebar_buttons_side,
+            custom_wallpaper_path,
+        } => {
+            enc.bool(*window_animations);
+            enc.bool(*dock_animations);
+            enc.bool(*blur_behind_panels);
+            enc.bool(*dock_magnification);
+            enc.bool(*dock_running_indicators);
+            enc.bool(*focus_follows_pointer);
+            enc.bool(*dnd_enabled);
+            enc.u8(*font_family);
+            enc.u8(*text_size_px);
+            enc.u8(*ui_density);
+            enc.u8(*dock_size_px);
+            enc.u8(*workspace_count);
+            enc.u8(*titlebar_buttons_side);
+            enc.string(custom_wallpaper_path)?;
         }
         Message::EventInstanceStarted(inst) => {
             enc.u64(inst.instance_id);
@@ -476,6 +527,23 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
             wallpaper_id: dec.u8()?,
             resolution_preset: dec.u8()?,
             scale_override: dec.u8()?,
+        },
+        23 => Message::GetAppearanceExt,
+        24 => Message::AppearanceExtState {
+            window_animations: dec.bool()?,
+            dock_animations: dec.bool()?,
+            blur_behind_panels: dec.bool()?,
+            dock_magnification: dec.bool()?,
+            dock_running_indicators: dec.bool()?,
+            focus_follows_pointer: dec.bool()?,
+            dnd_enabled: dec.bool()?,
+            font_family: dec.u8()?,
+            text_size_px: dec.u8()?,
+            ui_density: dec.u8()?,
+            dock_size_px: dec.u8()?,
+            workspace_count: dec.u8()?,
+            titlebar_buttons_side: dec.u8()?,
+            custom_wallpaper_path: dec.string()?,
         },
         100 => Message::EventInstanceStarted(AppInstance {
             instance_id: dec.u64()?,

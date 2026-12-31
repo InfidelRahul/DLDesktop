@@ -182,7 +182,7 @@ impl SceneBuilder {
     ) -> Vec<SceneCommand> {
         let policy = shell.material_policy();
         let dark = shell.theme_mode == ThemeMode::Dark;
-        let blur = policy.quality != MaterialQuality::Solid;
+        let blur = policy.quality != MaterialQuality::Solid && shell.blur_behind_panels;
         let resolved_sys = shell.resolved_theme();
         let colors = resolved_sys.colors;
         let panel_mat = resolved_sys.material(dl_design::MaterialRole::Panel);

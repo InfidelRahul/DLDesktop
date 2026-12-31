@@ -88,6 +88,7 @@ pub enum HostCommand {
         height: u32,
         rgba: Vec<u8>,
     },
+    ApplyAppearanceExt(dl_shell::AppearanceExtSnapshot),
     FocusWindow(WindowId),
     MoveResizeWindow {
         id: WindowId,

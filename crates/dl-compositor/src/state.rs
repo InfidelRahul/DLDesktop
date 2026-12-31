@@ -1408,6 +1408,41 @@ impl DlCompositorState {
                     self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
                 }
             }
+            HostCommand::ApplyAppearanceExt(ext) => {
+                self.shell.window_animations = ext.window_animations;
+                self.shell.dock_animations = ext.dock_animations;
+                self.shell.blur_behind_panels = ext.blur_behind_panels;
+                self.shell.dock_magnification = ext.dock_magnification;
+                self.shell.dock_running_indicators = ext.dock_running_indicators;
+                self.shell.dock_size_px = ext.dock_size_px.clamp(36, 72);
+                self.shell.focus_follows_pointer = ext.focus_follows_pointer;
+                self.shell.titlebar_buttons_right = ext.titlebar_buttons_side == 1;
+                self.shell.workspace_count = ext.workspace_count.clamp(1, 8);
+                self.shell.font_family = ext.font_family.min(2);
+                self.shell.text_size_px = ext.text_size_px.clamp(11, 18);
+                self.shell.ui_density = ext.ui_density.min(2);
+                self.shell.quick_settings.do_not_disturb = ext.dnd_enabled;
+                if ext.custom_wallpaper_path != self.shell.custom_wallpaper_path {
+                    if ext.custom_wallpaper_path.is_empty() {
+                        self.shell.custom_wallpaper_path.clear();
+                        self.wallpaper_dark = None;
+                        self.wallpaper_light = None;
+                        self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
+                    } else {
+                        let p = std::path::Path::new(&ext.custom_wallpaper_path);
+                        if let Ok((w, h, rgba)) = dl_ui::image::decode_image_file_rgba(
+                            p,
+                            dl_ui::image::ImageLimits::default(),
+                        ) {
+                            self.wallpaper_dark = Some((w, h, rgba.clone()));
+                            self.wallpaper_light = Some((w, h, rgba));
+                            self.shell.custom_wallpaper_path = ext.custom_wallpaper_path;
+                            self.wallpaper_revision = self.wallpaper_revision.wrapping_add(1);
+                        }
+                        // On missing/corrupt/unsupported file, keep the previous wallpaper intact.
+                    }
+                }
+            }
             HostCommand::FocusWindow(id) => self.focus_window(id),
             HostCommand::PerformShellA11yAction {
                 node_id,
