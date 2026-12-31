@@ -48,11 +48,12 @@ pub enum ResponsiveClass {
 
 impl ResponsiveClass {
     pub fn from_logical_width(width: u32) -> Self {
-        if width < 520 {
+        use dl_design::ResponsiveBreakpoints as B;
+        if width < B::KIT_COMPACT_MAX {
             Self::Compact
-        } else if width < 820 {
+        } else if width < B::KIT_MEDIUM_MAX {
             Self::Medium
-        } else if width < 1280 {
+        } else if width < B::WIDE_MIN {
             Self::Expanded
         } else {
             Self::Wide

@@ -69,6 +69,13 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
             .dispatch_event(WindowId(window_id), UiEvent::WindowScaleChanged(scale));
     }
 
+    fn on_window_scale_120(&mut self, window_id: u64, scale_120: u32) {
+        self.runtime.dispatch_event(
+            WindowId(window_id),
+            UiEvent::WindowScale120Changed(scale_120),
+        );
+    }
+
     fn window_title(&self, window_id: u64) -> Option<String> {
         self.runtime
             .ctx

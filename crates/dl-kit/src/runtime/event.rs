@@ -213,6 +213,8 @@ pub enum UiEvent {
     FocusLost,
     WindowResized(Size),
     WindowScaleChanged(i32),
+    /// Exact fractional rendering scale update in 1/120th units (`180 = 1.5x`, `240 = 2.0x`).
+    WindowScale120Changed(u32),
     WindowCloseRequested,
     Accessibility(A11yAction),
 }

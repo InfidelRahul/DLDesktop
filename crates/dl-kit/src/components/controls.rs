@@ -550,13 +550,7 @@ impl Component for SwitchComponent {
                 env.text_base_px,
             );
         }
-        let s = painter.scale();
-        let phys = Rect::new(
-            sw_r.x * s,
-            sw_r.y * s,
-            sw_r.width * s as u32,
-            sw_r.height * s as u32,
-        );
+        let phys = dl_core::scale_120_rect(sw_r, painter.scale_120());
         painter.canvas_mut().draw_toggle_switch(
             phys,
             self.checked,

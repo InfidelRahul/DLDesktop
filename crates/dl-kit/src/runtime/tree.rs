@@ -143,6 +143,8 @@ pub struct Environment {
     pub accent: AccentColor,
     pub material_policy: MaterialPolicy,
     pub scale: i32,
+    /// Exact fractional rendering scale in 1/120th units (`0` derives from `scale * 120`).
+    pub scale_120: u32,
     pub text_base_px: f32,
     pub high_contrast: bool,
     pub reduce_motion: bool,
@@ -172,6 +174,7 @@ impl Default for Environment {
             accent: AccentColor::Blue,
             material_policy: MaterialPolicy::resolve(caps, false, false),
             scale: 1,
+            scale_120: 120,
             text_base_px: 13.0,
             high_contrast: false,
             reduce_motion: false,
@@ -208,6 +211,7 @@ impl Environment {
                 dl_design::DensityMode::PointerFirst
             },
             scale: self.scale,
+            scale_120: self.effective_scale_120(),
             text_base_px: self.text_base_px,
             glass_blur_pct: self.glass_blur_pct.min(100),
             glass_opacity_pct: self.glass_opacity_pct.min(100),
@@ -216,6 +220,29 @@ impl Environment {
             blur_enabled: self.material_policy.quality == dl_core::MaterialQuality::GlassBlur,
             hardware_accelerated: self.material_policy.quality != dl_core::MaterialQuality::Solid,
         }
+    }
+
+    #[inline]
+    pub const fn effective_scale_120(&self) -> u32 {
+        dl_core::normalize_scale_120(self.scale_120, self.scale)
+    }
+
+    #[inline]
+    pub const fn effective_scale_f32(&self) -> f32 {
+        self.effective_scale_120() as f32 / 120.0
+    }
+
+    /// Computes the canonical `dl_design::ResponsivePolicy` for `logical_size`.
+    pub fn responsive_policy(&self, logical_size: Size) -> dl_design::ResponsivePolicy {
+        dl_design::ResponsivePolicy::compute(
+            logical_size,
+            self.effective_scale_120(),
+            if self.touch_first {
+                dl_design::DensityMode::TouchFirst
+            } else {
+                dl_design::DensityMode::PointerFirst
+            },
+        )
     }
 
     /// Resolves the authoritative `dl_design::ResolvedTheme` for this subtree.
@@ -1253,6 +1280,19 @@ impl ComponentTree {
         }
         for (idx, c) in children.into_iter().enumerate() {
             let r = child_rects.get(idx).copied().unwrap_or(bounds);
+            let needs_remeasure = self.slot(c).is_some_and(|s| {
+                s.visible
+                    && r.width > 0
+                    && s.cached_constraints.is_some_and(|cc| r.width < cc.max_w)
+            });
+            if needs_remeasure {
+                let re_h = self
+                    .slot(c)
+                    .and_then(|s| s.cached_constraints.map(|cc| cc.max_h))
+                    .unwrap_or(r.height)
+                    .max(r.height);
+                self.measure_node(c, LayoutConstraints::loose(Size::new(r.width, re_h)));
+            }
             self.arrange_node(c, r);
         }
     }
@@ -1638,7 +1678,9 @@ impl ComponentTree {
             || (!enabled
                 && !matches!(
                     event,
-                    UiEvent::WindowResized(_) | UiEvent::WindowScaleChanged(_)
+                    UiEvent::WindowResized(_)
+                        | UiEvent::WindowScaleChanged(_)
+                        | UiEvent::WindowScale120Changed(_)
                 ))
         {
             return EventOutcome::Ignored;

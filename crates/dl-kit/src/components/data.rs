@@ -275,6 +275,54 @@ pub struct DataTableComponent {
     pub on_sort: Option<Box<dyn FnMut(usize, SortOrder)>>,
 }
 
+impl DataTableComponent {
+    /// Resolves responsive column widths within `avail_w`: scales down
+    /// proportionally when narrower than preferred totals, and expands the
+    /// final column when wider so wide/ultrawide tables stay balanced.
+    fn resolve_col_widths(&self, avail_w: u32) -> Vec<u32> {
+        let count = self.columns.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let total_pref: u32 = self.columns.iter().map(|c| c.width_px.max(36)).sum();
+        if avail_w == 0 || total_pref == 0 {
+            return self.columns.iter().map(|c| c.width_px.max(36)).collect();
+        }
+        if total_pref > avail_w {
+            let mut used = 0u32;
+            self.columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    if i + 1 == count {
+                        avail_w.saturating_sub(used).max(24)
+                    } else {
+                        let w = ((c.width_px.max(36) as u64 * avail_w as u64) / total_pref as u64)
+                            .max(32) as u32;
+                        let clamped = w.min(avail_w.saturating_sub(used));
+                        used = used.saturating_add(clamped);
+                        clamped
+                    }
+                })
+                .collect()
+        } else {
+            let extra = avail_w.saturating_sub(total_pref);
+            self.columns
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let base = c.width_px.max(36);
+                    if i + 1 == count {
+                        base.saturating_add(extra)
+                    } else {
+                        base
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
 impl Component for DataTableComponent {
     fn as_any(&self) -> &dyn Any {
         self
@@ -312,6 +360,8 @@ impl Component for DataTableComponent {
         let hdr_h = lt.header_height_px.min(34);
         let row_h = lt.row_height_px.min(36);
         let pad_x = lt.cell_pad_x_px.min(12) as i32;
+        let inner_w = bounds.width.saturating_sub((pad_x * 2).max(0) as u32);
+        let widths = self.resolve_col_widths(inner_w);
         let hdr = Rect::new(bounds.x, bounds.y, bounds.width, hdr_h);
         painter.fill_rounded_rect(
             hdr,
@@ -321,19 +371,20 @@ impl Component for DataTableComponent {
         );
         let mut x = hdr.x + pad_x;
         for (ci, col) in self.columns.iter().enumerate() {
+            let cw = widths.get(ci).copied().unwrap_or(col.width_px);
             let label = match self.sort {
                 Some((sc, SortOrder::Ascending)) if sc == ci => format!("{} ^", col.title),
                 Some((sc, SortOrder::Descending)) if sc == ci => format!("{} v", col.title),
                 _ => col.title.clone(),
             };
             painter.draw_text_vcentered(
-                Rect::new(x, hdr.y, col.width_px, hdr.height),
+                Rect::new(x, hdr.y, cw, hdr.height),
                 &label,
                 theme.resolved().colors.text.secondary,
                 FontFace::SansBold,
                 11.5,
             );
-            x += col.width_px as i32;
+            x += cw as i32;
         }
         for (ri, row) in self.rows.iter().enumerate() {
             let y = hdr.bottom() + ri as i32 * row_h as i32;
@@ -351,16 +402,17 @@ impl Component for DataTableComponent {
             }
             let mut rx = rr.x + pad_x;
             for (ci, col) in self.columns.iter().enumerate() {
+                let cw = widths.get(ci).copied().unwrap_or(col.width_px);
                 if let Some(cell) = row.get(ci) {
                     painter.draw_text_vcentered(
-                        Rect::new(rx, rr.y, col.width_px, rr.height),
+                        Rect::new(rx, rr.y, cw, rr.height),
                         cell,
                         theme.resolved().colors.text.primary,
                         FontFace::Sans,
                         (env.text_base_px - 0.5).max(11.0),
                     );
                 }
-                rx += col.width_px as i32;
+                rx += cw as i32;
             }
         }
     }
@@ -371,10 +423,13 @@ impl Component for DataTableComponent {
             let hdr_h = lt.header_height_px.min(34) as i32;
             let row_h = lt.row_height_px.min(36) as i32;
             let pad_x = lt.cell_pad_x_px.min(12) as i32;
+            let inner_w = ctx.bounds.width.saturating_sub((pad_x * 2).max(0) as u32);
+            let widths = self.resolve_col_widths(inner_w);
             if pos.y < ctx.bounds.y + hdr_h {
                 let mut x = ctx.bounds.x + pad_x;
                 for (ci, col) in self.columns.iter().enumerate() {
-                    if pos.x >= x && pos.x < x + col.width_px as i32 {
+                    let cw = widths.get(ci).copied().unwrap_or(col.width_px);
+                    if pos.x >= x && pos.x < x + cw as i32 {
                         let next_order = match self.sort {
                             Some((sc, SortOrder::Ascending)) if sc == ci => SortOrder::Descending,
                             _ => SortOrder::Ascending,
@@ -386,7 +441,7 @@ impl Component for DataTableComponent {
                         ctx.request_repaint();
                         return EventOutcome::StopPropagation;
                     }
-                    x += col.width_px as i32;
+                    x += cw as i32;
                 }
             } else {
                 let ri = ((pos.y - ctx.bounds.y - hdr_h).max(0) / row_h) as usize;

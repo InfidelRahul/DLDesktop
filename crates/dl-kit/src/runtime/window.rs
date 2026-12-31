@@ -131,10 +131,16 @@ impl WindowContent {
     }
 
     pub fn set_scale(&mut self, scale: i32) {
+        self.set_scale_120((scale.clamp(1, 4) as u32) * 120);
+    }
+
+    pub fn set_scale_120(&mut self, scale_120: u32) {
         let mut env = *self.tree.environment();
-        let clamped = scale.clamp(1, 4);
-        if env.scale != clamped {
-            env.scale = clamped;
+        let sc = scale_120.clamp(60, 480);
+        let rounded = ((sc + 60) / 120).clamp(1, 4) as i32;
+        if env.scale_120 != sc || env.scale != rounded {
+            env.scale_120 = sc;
+            env.scale = rounded;
             self.tree.set_environment(env);
             self.dirty = true;
         }
@@ -163,6 +169,10 @@ impl WindowContent {
             }
             UiEvent::WindowScaleChanged(scale) => {
                 self.set_scale(*scale);
+                return;
+            }
+            UiEvent::WindowScale120Changed(scale_120) => {
+                self.set_scale_120(*scale_120);
                 return;
             }
             UiEvent::WindowCloseRequested => {

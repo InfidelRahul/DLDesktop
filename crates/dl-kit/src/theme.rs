@@ -43,6 +43,7 @@ impl KitTheme {
             reduce_motion: resolved.material_policy.reduced_motion,
             density: resolved.density.mode,
             scale: resolved.scale,
+            scale_120: resolved.effective_scale_120(),
             text_base_px: resolved.typography.body,
             glass_blur_pct: resolved.glass_blur_pct,
             glass_opacity_pct: resolved.glass_opacity_pct,
@@ -77,6 +78,7 @@ impl KitTheme {
             reduce_motion: policy.reduced_motion,
             density: DensityMode::TouchFirst,
             scale,
+            scale_120: (scale.clamp(1, 4) as u32) * 120,
             glass_blur_pct: HLG_DEFAULT_BLUR_PCT,
             glass_opacity_pct: HLG_DEFAULT_OPACITY_PCT,
             glass_tint: None,
@@ -165,6 +167,20 @@ impl KitTheme {
     #[inline]
     pub const fn scale(&self) -> i32 {
         self.resolved.scale
+    }
+
+    #[inline]
+    pub const fn scale_120(&self) -> u32 {
+        self.resolved.effective_scale_120()
+    }
+
+    #[inline]
+    pub const fn scale_f32(&self) -> f32 {
+        self.resolved.effective_scale_f32()
+    }
+
+    pub fn with_scale_120(self, scale_120: u32) -> Self {
+        Self::from_system(self.system.with_scale_120(scale_120))
     }
 
     /// Authoritative component recipes from `ResolvedTheme`.

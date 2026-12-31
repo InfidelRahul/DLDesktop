@@ -21,18 +21,22 @@
 //! - [`geometry`] — shared `ColorRgba`, `Point`, `Rect`, `Size`.
 //! - [`editor`] — intentional escape hatch for document-editor piece-table/highlighting engines.
 
-pub use dl_core::{ColorRgba, Point, Rect, Size};
+pub use dl_core::{
+    normalize_scale_120, scale_120_rect, scale_120_to_phys_u32, ColorRgba, DisplayPreset,
+    DisplayScaleOverride, Point, Rect, Size, CANONICAL_DESIGN_REFERENCE,
+};
 pub use dl_design::{
     accent_swatch, adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio,
     AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonRecipe, ChipRecipe,
     ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode, DesignSystem, DialogRecipe,
-    DockItemRecipe, ElevationToken, FallbackMode, FontFamilyRole, FontWeight, IconSizeScale,
-    InputRecipe, InspectorRecipe, ListTableRecipe, MaterialRecipe, MaterialRole, MaterialStyle,
-    MenuRecipe, MotionCurve, MotionSpec, NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme,
-    SearchFieldRecipe, SemanticColors, SpacingScale, SpringSpec, StateViewRecipe, StatusPalette,
-    TabRecipe, TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe, ToolbarRecipe,
-    TypeScale, WindowChromeRecipe, ZLayerTokens, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
-    HLG_EDGE_TINT_INTENSITY,
+    DisplayClass, DisplayValidationTarget, DockItemRecipe, ElevationToken, FallbackMode,
+    FontFamilyRole, FontWeight, IconSizeScale, InputRecipe, InspectorRecipe, ListTableRecipe,
+    MaterialRecipe, MaterialRole, MaterialStyle, MenuRecipe, MotionCurve, MotionSpec,
+    NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme, ResponsiveBreakpoints,
+    ResponsivePolicy, SearchFieldRecipe, SemanticColors, SpacingScale, SpringSpec, StateViewRecipe,
+    StatusPalette, TabRecipe, TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe,
+    ToolbarRecipe, TypeScale, WindowChromeRecipe, ZLayerTokens, HLG_DEFAULT_BLUR_PCT,
+    HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY, VALIDATION_DISPLAY_MATRIX,
 };
 pub use dl_ui::{FontAtlas, FontFace};
 
@@ -65,10 +69,18 @@ pub mod declarative {
     pub use crate::declarative::*;
 }
 
-/// Layout constraints, alignment, insets, and virtualization helpers.
+/// Layout constraints, alignment, insets, responsive policy, and virtualization helpers.
 pub mod layout {
     pub use crate::layout::{Axis, InsetsPx, ScrollState};
     pub use crate::runtime::{CrossAlign, LayoutConstraints, LayoutStyle, LengthSpec, MainAlign};
+    pub use dl_core::{
+        normalize_scale_120, scale_120_rect, scale_120_to_phys_u32, DisplayPreset,
+        DisplayScaleOverride, CANONICAL_DESIGN_REFERENCE,
+    };
+    pub use dl_design::{
+        DisplayClass, DisplayValidationTarget, ResponsiveBreakpoints, ResponsivePolicy,
+        VALIDATION_DISPLAY_MATRIX,
+    };
 }
 
 /// Canonical `dl-design` theme resolution, recipes, materials, and immutable [`KitTheme`].

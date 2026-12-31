@@ -106,6 +106,7 @@ impl EnvironmentValues {
             reduce_motion: self.reduce_motion,
             density: self.density,
             scale: self.scale,
+            scale_120: 0,
             text_base_px: self.font_base_px,
             glass_blur_pct: self.glass_blur_pct,
             glass_opacity_pct: self.glass_opacity_pct,

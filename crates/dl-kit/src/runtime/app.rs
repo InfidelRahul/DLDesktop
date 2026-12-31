@@ -440,4 +440,27 @@ impl<A: Application> TestHarness<A> {
             Vec::new()
         }
     }
+
+    /// Renders the active window at exact fractional `scale_120` into a freshly
+    /// sized physical-pixel canvas without altering logical window geometry.
+    pub fn render_at_scale_120(&mut self, scale_120: u32) -> Vec<DamageRect> {
+        let Some(wid) = self.runtime.ctx.active_window() else {
+            return Vec::new();
+        };
+        let sc = scale_120.clamp(60, 480);
+        let logical = if let Some(win) = self.runtime.ctx.window_mut(wid) {
+            win.set_scale_120(sc);
+            win.size
+        } else {
+            return Vec::new();
+        };
+        let pw = dl_core::scale_120_to_phys_u32(logical.width, sc).max(1) as usize;
+        let ph = dl_core::scale_120_to_phys_u32(logical.height, sc).max(1) as usize;
+        if self.canvas.width() != pw || self.canvas.height() != ph {
+            self.canvas = Canvas::new(pw, ph, dl_ui::PixelFormat::Argb8888);
+        }
+        self.runtime
+            .render_window(wid, &mut self.canvas)
+            .unwrap_or_default()
+    }
 }

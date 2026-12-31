@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use dl_core::{ColorRgba, Point, Rect};
+use dl_core::{phys_to_logical_f64, scale_120_rect, scale_120_to_phys_i32, ColorRgba, Point, Rect};
 use dl_graphics::{DamageTracker, MaterialClass, MaterialParams, RenderMetrics};
 use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 
@@ -101,11 +101,16 @@ impl<'a> Painter<'a> {
         damage: Option<&'a mut DamageTracker>,
         metrics: Option<&'a mut RenderMetrics>,
     ) -> Self {
+        let sc_120 = theme.scale_120();
         let vp = Rect::new(
             0,
             0,
-            (canvas.width() as i32 / theme.scale().max(1)).max(1) as u32,
-            (canvas.height() as i32 / theme.scale().max(1)).max(1) as u32,
+            phys_to_logical_f64(canvas.width() as f64, sc_120)
+                .round()
+                .max(1.0) as u32,
+            phys_to_logical_f64(canvas.height() as f64, sc_120)
+                .round()
+                .max(1.0) as u32,
         );
         canvas.set_clip(None);
         Self {
@@ -130,6 +135,14 @@ impl<'a> Painter<'a> {
 
     pub fn scale(&self) -> i32 {
         self.theme.scale().max(1)
+    }
+
+    pub fn scale_120(&self) -> u32 {
+        self.theme.scale_120()
+    }
+
+    pub fn scale_f32(&self) -> f32 {
+        self.theme.scale_f32()
     }
 
     pub fn canvas_mut(&mut self) -> &mut Canvas {
@@ -217,8 +230,7 @@ impl<'a> Painter<'a> {
         if self.clip_logical(rect).is_none() || self.current.opacity <= 0.002 {
             return;
         }
-        let s = self.scale();
-        let sf = s as f32;
+        let sf = self.scale_f32();
         let abs = self.to_logical_abs(rect);
         let fill_c = self.apply_opacity(fill);
         let border_c = border.map(|b| self.apply_opacity(b));
@@ -249,8 +261,7 @@ impl<'a> Painter<'a> {
         if self.clip_logical(rect).is_none() || self.current.opacity <= 0.002 {
             return;
         }
-        let s = self.scale();
-        let sf = s as f32;
+        let sf = self.scale_f32();
         let abs = self.to_logical_abs(rect);
         self.canvas.fill_rounded_rect_gradient(
             self.to_phys(abs),
@@ -267,7 +278,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let s = self.scale();
-        let sf = s as f32;
+        let sf = self.scale_f32();
         let abs = self.to_logical_abs(Rect::new(
             rect.x,
             rect.y + elev.offset_y,
@@ -308,8 +319,7 @@ impl<'a> Painter<'a> {
         }
         let params: MaterialParams = style.params;
         let dark = self.theme.mode() == dl_core::ThemeMode::Dark;
-        let s = self.scale();
-        let sf = s as f32;
+        let sf = self.scale_f32();
         let abs = self.to_logical_abs(rect);
         let phys = self.to_phys(abs);
         let phys_rad = radius * sf;
@@ -410,14 +420,14 @@ impl<'a> Painter<'a> {
         if c.a == 0 {
             return;
         }
-        let s = self.scale();
+        let sc_120 = self.scale_120();
         let a = Point {
-            x: (p0.x + self.current.tx) * s,
-            y: (p0.y + self.current.ty) * s,
+            x: scale_120_to_phys_i32(p0.x + self.current.tx, sc_120),
+            y: scale_120_to_phys_i32(p0.y + self.current.ty, sc_120),
         };
         let b = Point {
-            x: (p1.x + self.current.tx) * s,
-            y: (p1.y + self.current.ty) * s,
+            x: scale_120_to_phys_i32(p1.x + self.current.tx, sc_120),
+            y: scale_120_to_phys_i32(p1.y + self.current.ty, sc_120),
         };
         let dx = b.x - a.x;
         let dy = b.y - a.y;
@@ -450,8 +460,7 @@ impl<'a> Painter<'a> {
         if c.a == 0 || radius <= 0.5 || sweep_rad.abs() <= 0.001 {
             return;
         }
-        let s = self.scale();
-        let sf = s as f32;
+        let sf = self.scale_f32();
         let cx = (center.x + self.current.tx) as f32 * sf;
         let cy = (center.y + self.current.ty) as f32 * sf;
         let r = radius * sf;
@@ -493,10 +502,10 @@ impl<'a> Painter<'a> {
         if c.a == 0 || text.is_empty() {
             return;
         }
-        let s = self.scale();
-        let sf = s as f32;
-        let abs_x = (x + self.current.tx) * s;
-        let abs_y = (y + self.current.ty) * s;
+        let sc_120 = self.scale_120();
+        let sf = self.scale_f32();
+        let abs_x = scale_120_to_phys_i32(x + self.current.tx, sc_120);
+        let abs_y = scale_120_to_phys_i32(y + self.current.ty, sc_120);
         #[cfg(feature = "shaping")]
         if needs_shaping(text, self.direction.is_rtl()) {
             let base = self
@@ -516,7 +525,7 @@ impl<'a> Painter<'a> {
                 return;
             }
         }
-        let mw = max_width.map(|w| w.saturating_mul(s as u32));
+        let mw = max_width.map(|w| dl_core::scale_120_to_phys_u32(w, sc_120));
         self.canvas
             .draw_text_ttf(abs_x, abs_y, text, c, face, px * sf, mw);
     }
@@ -537,7 +546,7 @@ impl<'a> Painter<'a> {
         #[cfg(feature = "shaping")]
         if needs_shaping(text, self.direction.is_rtl()) {
             let phys = self.to_phys(abs);
-            let fpx = px * self.scale() as f32;
+            let fpx = px * self.scale_f32();
             let base = self
                 .direction
                 .is_rtl()
@@ -562,7 +571,7 @@ impl<'a> Painter<'a> {
             text,
             c,
             face,
-            px * self.scale() as f32,
+            px * self.scale_f32(),
             false,
         );
     }
@@ -596,12 +605,11 @@ impl<'a> Painter<'a> {
         if self.clip_logical(rect).is_none() || text.is_empty() {
             return;
         }
-        let s = self.scale();
-        let sf = s as f32;
+        let sf = self.scale_f32();
         let abs = self.to_logical_abs(rect);
+        let phys = self.to_phys(abs);
         #[cfg(feature = "shaping")]
         if needs_shaping(text, self.direction.is_rtl()) {
-            let phys = self.to_phys(abs);
             let fpx = px * sf;
             let c = self.apply_opacity(color);
             let rtl = self.direction.is_rtl();
@@ -625,12 +633,12 @@ impl<'a> Painter<'a> {
             }
         }
         let atlas = FontAtlas::for_face(face);
-        let ty = atlas.centered_text_y(abs.y * s, abs.height * s as u32, px * sf);
+        let ty = atlas.centered_text_y(phys.y, phys.height, px * sf);
         let x = if self.direction.is_rtl() {
             let tw = atlas.measure_width(text, px * sf).ceil() as i32;
-            ((abs.right() * s) - tw).max(abs.x * s)
+            (phys.right() - tw).max(phys.x)
         } else {
-            abs.x * s
+            phys.x
         };
         self.canvas.draw_text_ttf(
             x,
@@ -639,7 +647,7 @@ impl<'a> Painter<'a> {
             self.apply_opacity(color),
             face,
             px * sf,
-            Some(abs.width.saturating_mul(s as u32)),
+            Some(phys.width),
         );
     }
 
@@ -734,13 +742,7 @@ impl<'a> Painter<'a> {
     }
 
     fn to_phys(&self, logical: Rect) -> Rect {
-        let s = self.scale();
-        Rect::new(
-            logical.x * s,
-            logical.y * s,
-            logical.width.saturating_mul(s as u32),
-            logical.height.saturating_mul(s as u32),
-        )
+        scale_120_rect(logical, self.scale_120())
     }
 
     fn apply_opacity(&self, c: ColorRgba) -> ColorRgba {
