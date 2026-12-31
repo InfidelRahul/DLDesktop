@@ -6,6 +6,7 @@ mod app;
 mod display_bridge;
 mod preview;
 mod schema;
+mod sysinfo;
 mod views;
 
 #[cfg(test)]

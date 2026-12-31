@@ -9,7 +9,7 @@
 //!   `wallpaper_id`, `resolution_preset`, `scale_override`, `reduced_motion`,
 //!   `high_contrast`, `dock_auto_hide`) sync live to `dl-compositor`/`dl-shell`.
 //! - Additive fields are validated and persisted in the same single config file
-//!   (backward-compatible with `dl-session`), honestly tagged with `SyncScope`.
+//!   (backward-compatible with `dl-session`).
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -19,7 +19,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use dl_core::{DisplayPreset, DisplayScaleOverride, DockPosition, UiStyle};
 use dl_kit::sdk::icons::IconName;
-use dl_kit::sdk::services::ServiceCapabilities;
 use dl_kit::sdk::{AccentColor, ThemeMode, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT};
 
 pub const CONFIG_VERSION: u32 = 7;
@@ -30,25 +29,6 @@ pub const TEXT_SIZE_MAX: u8 = 18;
 pub const DOCK_SIZE_MIN: u8 = 36;
 pub const DOCK_SIZE_MAX: u8 = 72;
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SyncScope {
-    LiveCompositor,
-    SystemService,
-    PersistedLocal,
-    Unavailable,
-}
-
-impl SyncScope {
-    pub const fn badge(self) -> &'static str {
-        match self {
-            Self::LiveCompositor => "Live synced to DLDesktop",
-            Self::SystemService => "System service integration",
-            Self::PersistedLocal => "Saved to appearance.toml (shell binding pending)",
-            Self::Unavailable => "Unavailable on this host",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ThemePref {
@@ -313,53 +293,6 @@ impl SettingsCategory {
         Self::System,
     ];
 
-    pub const fn sync_scope(self, caps: &ServiceCapabilities) -> SyncScope {
-        match self {
-            Self::Appearance | Self::Dock | Self::Desktop | Self::Accessibility => {
-                SyncScope::LiveCompositor
-            }
-            Self::Notifications => {
-                if caps.notifications {
-                    SyncScope::SystemService
-                } else {
-                    SyncScope::Unavailable
-                }
-            }
-            Self::Sound => {
-                if caps.audio {
-                    SyncScope::SystemService
-                } else {
-                    SyncScope::Unavailable
-                }
-            }
-            Self::Network => {
-                if caps.network || caps.bluetooth {
-                    SyncScope::SystemService
-                } else {
-                    SyncScope::Unavailable
-                }
-            }
-            Self::Power => {
-                if caps.power {
-                    SyncScope::SystemService
-                } else {
-                    SyncScope::Unavailable
-                }
-            }
-            Self::Applications => {
-                if caps.autostart {
-                    SyncScope::SystemService
-                } else {
-                    SyncScope::Unavailable
-                }
-            }
-            Self::Display | Self::TopBar | Self::Windows | Self::UsersSecurity | Self::System => {
-                SyncScope::PersistedLocal
-            }
-            Self::Input | Self::Gestures => SyncScope::Unavailable,
-        }
-    }
-
     pub const fn as_key(self) -> &'static str {
         match self {
             Self::Appearance => "appearance",
@@ -471,61 +404,6 @@ impl SettingsCategory {
             Self::Accessibility => "accessibility reduced motion high contrast text size at-spi orca",
             Self::System => "system about version dldesktop hardware cpu memory ram storage disk kernel",
         }
-    }
-
-    pub fn sync_note(self, caps: &ServiceCapabilities) -> String {
-        let svc = |ok: bool, name: &str| {
-            if ok {
-                format!("Connected via {name}")
-            } else {
-                format!("Unavailable on this host ({name} not detected)")
-            }
-        };
-        let detail = match self {
-            Self::Appearance | Self::Dock => {
-                "Theme, accent, wallpaper, blur, opacity, UI style & dock position sync live via dl-session."
-                    .into()
-            }
-            Self::Desktop => {
-                "UI Style syncs live via dl-session; workspace count is saved in appearance.toml."
-                    .into()
-            }
-            Self::TopBar => {
-                "Blur Behind Panels is saved in appearance.toml; status icons follow shell state."
-                    .into()
-            }
-            Self::Windows => {
-                "Managed by dl-compositor (Smithay 0.7). Window preferences saved in appearance.toml."
-                    .into()
-            }
-            Self::Display => {
-                "Hardware mode switches route via $DL_DISPLAY_BRIDGE_DIR with a 30s auto-revert safety guard."
-                    .into()
-            }
-            Self::Input | Self::Gestures => {
-                "Routed via libinput/XKB and dl-core GestureArbiter. Per-device tuning daemon pending."
-                    .into()
-            }
-            Self::Notifications => svc(caps.notifications, "org.freedesktop.Notifications"),
-            Self::Sound => svc(caps.audio, "PipeWire / audio service"),
-            Self::Network => format!(
-                "Wi-Fi: {}  ·  Bluetooth: {}",
-                svc(caps.network, "NetworkManager / nmcli"),
-                svc(caps.bluetooth, "BlueZ / bluetoothctl")
-            ),
-            Self::Power => svc(caps.power, "UPower / sysfs power_supply"),
-            Self::Applications => svc(caps.autostart, "XDG autostart directories"),
-            Self::UsersSecurity => {
-                "Session sockets isolate per UID (0700/0600). Account editing uses host polkit/passwd."
-                    .into()
-            }
-            Self::Accessibility => format!(
-                "Motion & contrast sync live; {}",
-                svc(caps.at_spi_bus, "AT-SPI2 DBus bridge")
-            ),
-            Self::System => "DLDesktop v0.2.0 — Horizon Luminous Glass / DLKit / Smithay 0.7.".into(),
-        };
-        format!("[{}] {detail}", self.sync_scope(caps).badge())
     }
 }
 

@@ -55,6 +55,9 @@ pub const CMD_DISPLAY_KEEP: &str = "settings.display_keep";
 pub const CMD_DISPLAY_REVERT: &str = "settings.display_revert";
 pub const CMD_FOCUS_SEARCH: &str = "settings.focus_search";
 pub const CMD_CLEAR_SEARCH: &str = "settings.clear_search";
+pub const CMD_OPEN_GITHUB: &str = "settings.open_github";
+pub const CMD_COPY_SYSINFO: &str = "settings.copy_sysinfo";
+pub const CMD_TOGGLE_SYS_DETAILS: &str = "settings.toggle_sys_details";
 
 const TIMEOUT_OPTIONS: [u16; 7] = [0, 2, 5, 10, 15, 30, 60];
 
@@ -117,7 +120,7 @@ impl SettingsCore {
             committed_settings: settings.clone(),
             settings,
             staged: StagedDisplay::default(),
-            status: "Live sync ready".into(),
+            status: String::new(),
             active_hw_mode,
             pending_display: None,
             hw_modes,
@@ -176,7 +179,7 @@ impl SettingsCore {
         self.status = if self.has_staged() {
             self.staged.summary()
         } else {
-            "Live sync ready".into()
+            String::new()
         };
     }
 
@@ -189,7 +192,7 @@ impl SettingsCore {
         self.status = if self.has_staged() {
             self.staged.summary()
         } else {
-            "Live sync ready".into()
+            String::new()
         };
     }
 
@@ -210,7 +213,7 @@ impl SettingsCore {
         self.status = if self.has_staged() {
             self.staged.summary()
         } else {
-            "Live sync ready".into()
+            String::new()
         };
     }
 
@@ -372,15 +375,14 @@ impl PageNodes {
 }
 
 struct UiNodes {
-    header_title: NodeId,
     search: NodeId,
     search_overlay: NodeId,
     sidebar_toggle: NodeId,
     sidebar: NodeId,
     heading: NodeId,
+    heading_portrait: NodeId,
     subtitle: NodeId,
     section_reset_btn: NodeId,
-    sync_note: NodeId,
     revert_banner: NodeId,
     revert_label: NodeId,
     reset_all_banner: NodeId,
@@ -399,6 +401,7 @@ struct UiNodes {
     font_sel: NodeId,
     text_size_slider: NodeId,
     text_size_label: NodeId,
+    font_preview: NodeId,
     density_seg: NodeId,
     // Desktop / Dock / Windows
     ui_style_seg: NodeId,
@@ -429,8 +432,13 @@ struct UiNodes {
     motion_sw: NodeId,
     contrast_sw: NodeId,
     a11y_status: NodeId,
-    system_info: NodeId,
-    // Contextual footer
+    system_hw_info: NodeId,
+    system_gfx_info: NodeId,
+    system_details_label: NodeId,
+    system_details_btn: NodeId,
+    // Contextual footer (hidden unless staged changes or an actual error exist)
+    footer_divider: NodeId,
+    footer_row: NodeId,
     status: NodeId,
     cancel_staged_btn: NodeId,
     apply_btn: NodeId,
@@ -443,6 +451,8 @@ pub struct SettingsRuntimeApp {
     nodes: Option<UiNodes>,
     sidebar_drawer_open: bool,
     last_narrow: Option<bool>,
+    cached_sys_report: Option<crate::sysinfo::FullSystemReport>,
+    show_sys_details: bool,
 }
 
 impl SettingsRuntimeApp {
@@ -460,6 +470,7 @@ impl SettingsRuntimeApp {
             glass_opacity_pct: core.settings.glass_opacity_pct,
             dock_position: core.settings.dock_position,
             dock_auto_hide: core.settings.dock_auto_hide,
+            titlebar_buttons_right: core.settings.titlebar_buttons_side == TitlebarSide::Right,
             selected_category: core.settings.last_category,
             ..SettingsUiModel::default()
         };
@@ -470,6 +481,8 @@ impl SettingsRuntimeApp {
             nodes: None,
             sidebar_drawer_open: false,
             last_narrow: None,
+            cached_sys_report: None,
+            show_sys_details: false,
         }
     }
 
@@ -510,60 +523,30 @@ impl SettingsRuntimeApp {
         )
     }
 
-    fn read_root_storage_summary() -> Option<String> {
-        let out = std::process::Command::new("df")
-            .args(["-Pk", "/"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
+    fn ensure_sys_report(
+        &mut self,
+        ctx: &AppContext,
+        disp_summary: String,
+        scale_summary: String,
+    ) -> crate::sysinfo::FullSystemReport {
+        if let Some(ref mut cached) = self.cached_sys_report {
+            cached.display_summary = disp_summary;
+            cached.scale_summary = scale_summary;
+            return cached.clone();
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let line = text.lines().nth(1)?;
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 5 {
-            return None;
-        }
-        let total_kib = cols[1].parse::<f64>().ok()?;
-        let avail_kib = cols[3].parse::<f64>().ok()?;
-        Some(format!(
-            "Storage (/): {:.1} GiB free of {:.1} GiB ({} used)",
-            avail_kib / 1_048_576.0,
-            total_kib / 1_048_576.0,
-            cols[4]
-        ))
-    }
-
-    fn read_system_summary(ctx: &AppContext) -> String {
-        let info = ctx.services.system_info.snapshot().ok();
-        let mut lines = vec![
-            "DLDesktop v0.2.0 — Horizon Luminous Glass".into(),
-            "Toolkit: DLKit (original Rust UI framework) · Compositor: Smithay 0.7".into(),
-            "Typography: Inter & JetBrains Mono · Icons: Horizon Glass SVG Library".into(),
-            "License: MIT OR Apache-2.0 (clean-room independent implementation)".into(),
-        ];
-        if let Some(s) = info {
-            lines.push(format!("OS: {} ({})", s.os_name, s.arch));
-            lines.push(format!("Kernel: {}", s.kernel));
-            if !s.cpu_model.is_empty() {
-                lines.push(format!("CPU: {}", s.cpu_model));
-            }
-            if s.mem_total_mib > 0 {
-                lines.push(format!("Memory: {} MiB", s.mem_total_mib));
-            }
-        } else {
-            lines.push("Host SystemInfoService unavailable on this environment.".into());
-        }
-        if let Some(storage) = Self::read_root_storage_summary() {
-            lines.push(storage);
-        }
-        lines.join("\n")
+        let base = ctx.services.system_info.snapshot().unwrap_or_default();
+        let report = crate::sysinfo::FullSystemReport::collect(&base, disp_summary, scale_summary);
+        self.cached_sys_report = Some(report.clone());
+        report
     }
 
     pub fn sync_ui(&mut self, ctx: &mut AppContext) {
-        let (Some(wid), Some(nodes)) = (self.window_id, &self.nodes) else {
+        let Some(wid) = self.window_id else {
             return;
         };
+        if self.nodes.is_none() {
+            return;
+        }
         let (
             s,
             status,
@@ -602,6 +585,7 @@ impl SettingsRuntimeApp {
             m.glass_opacity_pct = s.glass_opacity_pct;
             m.dock_position = s.dock_position;
             m.dock_auto_hide = s.dock_auto_hide;
+            m.titlebar_buttons_right = s.titlebar_buttons_side == TitlebarSide::Right;
             m.selected_category = s.last_category;
             m.search_results = search_settings(&m.search_query, &s);
             if m.search_selected_idx >= m.search_results.len() {
@@ -610,7 +594,6 @@ impl SettingsRuntimeApp {
             m.search_open && !m.search_query.trim().is_empty()
         };
         let cat = s.last_category;
-        let sync_note = cat.sync_note(&ctx.services.capabilities);
 
         let sound_txt = match ctx.services.audio.status() {
             Ok(a) => format!(
@@ -697,20 +680,48 @@ impl SettingsRuntimeApp {
         let disp_size = ctx
             .window(wid)
             .map(|w| w.size)
-            .unwrap_or(Size::new(1180, 760));
+            .unwrap_or(Size::new(1080, 680));
         let disp_class = dl_kit::sdk::DisplayClass::classify(disp_size, disp_sc_120);
+        let eff_scale_str = format!(
+            "{:.2}× ({})",
+            disp_sc_120 as f32 / 120.0,
+            DisplayScaleOverride::from_id(s.scale_override).label()
+        );
         let disp_txt = format!(
-            "Active mode: {} · {} ({}×{} @ {:.2}×) · Scale: {} · Preset: {}",
+            "Active mode: {} · {} ({}×{}) · Scale: {} · Preset: {}",
             active_mode.label(),
             disp_class.label(),
             disp_size.width,
             disp_size.height,
-            disp_sc_120 as f32 / 120.0,
-            DisplayScaleOverride::from_id(s.scale_override).label(),
+            eff_scale_str,
             DisplayPreset::from_id(s.resolution_preset).label()
         );
         let users_txt = Self::read_uid_summary();
-        let sys_txt = Self::read_system_summary(ctx);
+        let sys_report = if cat == SettingsCategory::System || self.cached_sys_report.is_none() {
+            Some(self.ensure_sys_report(
+                ctx,
+                format!(
+                    "{} ({}×{})",
+                    active_mode.label(),
+                    disp_size.width,
+                    disp_size.height
+                ),
+                eff_scale_str,
+            ))
+        } else {
+            None
+        };
+        let (hw_txt, gfx_txt, details_txt) = if let Some(ref rep) = sys_report {
+            (
+                rep.hardware_summary_lines(),
+                rep.graphics_session_lines(),
+                rep.advanced_details_lines(),
+            )
+        } else {
+            (String::new(), String::new(), String::new())
+        };
+        let show_details = self.show_sys_details;
+        let nodes = self.nodes.as_ref().unwrap();
 
         let timeout_idx = TIMEOUT_OPTIONS
             .iter()
@@ -726,16 +737,27 @@ impl SettingsRuntimeApp {
             next_env.high_contrast = s.high_contrast;
             next_env.reduce_motion = s.reduced_motion;
             next_env.dock_position = s.dock_position;
+            next_env.titlebar_buttons_right = s.titlebar_buttons_side == TitlebarSide::Right;
             next_env.text_base_px = s.text_size_px as f32;
             win.tree.set_environment(next_env);
 
             let narrow = next_env.responsive_policy(win.size).use_sidebar_drawer;
             self.last_narrow = Some(narrow);
             win.tree.set_visible(nodes.sidebar_toggle, narrow);
-            win.tree.set_visible(nodes.header_title, !narrow);
+            win.tree.set_visible(nodes.heading, !narrow);
+            win.tree.set_visible(nodes.heading_portrait, narrow);
             win.tree
                 .set_visible(nodes.sidebar, !narrow || self.sidebar_drawer_open);
             win.tree.set_visible(nodes.search_overlay, show_overlay);
+            let show_error = !status.is_empty()
+                && (status.starts_with("Failed")
+                    || status.starts_with("Could not")
+                    || status.starts_with("Unsupported")
+                    || status.contains("unavailable")
+                    || status.contains("failed"));
+            let show_footer = has_staged || show_error;
+            win.tree.set_visible(nodes.footer_divider, show_footer);
+            win.tree.set_visible(nodes.footer_row, show_footer);
             win.tree.set_visible(nodes.cancel_staged_btn, has_staged);
             win.tree.set_visible(nodes.apply_btn, has_staged);
             win.tree
@@ -773,14 +795,21 @@ impl SettingsRuntimeApp {
                 |l| l.text = cat.label().into(),
             );
             let _ = win.tree.update::<LabelComponent, _>(
+                nodes.heading_portrait,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = cat.label().into(),
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
                 nodes.subtitle,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                 |l| l.text = cat.subtitle().into(),
             );
             let _ = win.tree.update::<LabelComponent, _>(
-                nodes.sync_note,
+                nodes.font_preview,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
-                |l| l.text = sync_note,
+                |l| {
+                    l.text = format!("Aa Bb · {} {}px", s.font_family.label(), s.text_size_px);
+                },
             );
             win.tree
                 .set_visible(nodes.revert_banner, pending_disp.is_some());
@@ -963,10 +992,35 @@ impl SettingsRuntimeApp {
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                 |l| l.text = a11y_txt,
             );
-            let _ = win.tree.update::<LabelComponent, _>(
-                nodes.system_info,
+            if !hw_txt.is_empty() {
+                let _ = win.tree.update::<LabelComponent, _>(
+                    nodes.system_hw_info,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| l.text = hw_txt,
+                );
+                let _ = win.tree.update::<LabelComponent, _>(
+                    nodes.system_gfx_info,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| l.text = gfx_txt,
+                );
+                let _ = win.tree.update::<LabelComponent, _>(
+                    nodes.system_details_label,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |l| l.text = details_txt,
+                );
+            }
+            win.tree
+                .set_visible(nodes.system_details_label, show_details);
+            let _ = win.tree.update::<ButtonComponent, _>(
+                nodes.system_details_btn,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
-                |l| l.text = sys_txt,
+                |b| {
+                    b.label = if show_details {
+                        "Hide Technical Details".into()
+                    } else {
+                        "Technical Details".into()
+                    };
+                },
             );
             let _ = win.tree.update::<LabelComponent, _>(
                 nodes.status,
@@ -1561,6 +1615,10 @@ impl Application for SettingsRuntimeApp {
                                     .key("text_size_label"),
                             )
                             .child(UiNode::new(text_sl).key("text_size_slider"))
+                            .child(
+                                UiNode::new(LabelComponent::new("Aa Bb · Inter 14px"))
+                                    .key("font_preview"),
+                            )
                             .child(UiNode::new(density_seg).key("density_seg")),
                     ),
                 ),
@@ -1803,25 +1861,100 @@ impl Application for SettingsRuntimeApp {
                     .child(UiNode::new(LabelComponent::muted("AT-SPI2 status")).key("a11y_status")),
             );
 
-        let page_system = UiNode::new(GlassCard::new())
+        let page_system = UiNode::new(StackComponent::column(10))
             .key("page_system")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(8))
-                    .child(
-                        UiNode::new(LabelComponent::muted("Loading system...")).key("system_info"),
-                    )
-                    .child(
-                        UiNode::new(StackComponent::row(8))
-                            .child(UiNode::new(
-                                ButtonComponent::new("Refresh Capabilities")
-                                    .command(CMD_REFRESH_CAPS),
-                            ))
-                            .child(UiNode::new(
-                                ButtonComponent::new("Reset All Settings")
-                                    .command(CMD_RESET_ALL_REQUEST),
-                            )),
+                UiNode::new(GlassCard::new()).child(
+                    UiNode::new(StackComponent::column(6))
+                        .child(UiNode::new(LabelComponent::heading(
+                            format!(
+                                "{} v{}",
+                                crate::sysinfo::PROJECT_NAME,
+                                crate::sysinfo::PRODUCT_VERSION
+                            ),
+                            16.0,
+                        )))
+                        .child(UiNode::new(LabelComponent::muted(
+                            crate::sysinfo::PRODUCT_DESCRIPTION,
+                        )))
+                        .child(UiNode::new(LabelComponent::muted(format!(
+                            "Maintainer: {} · License: {} · {}",
+                            crate::sysinfo::MAINTAINER,
+                            crate::sysinfo::LICENSE_EXPR,
+                            crate::sysinfo::REPO_URL
+                        ))))
+                        .child(
+                            UiNode::new(StackComponent::row(8))
+                                .child(UiNode::new(
+                                    ButtonComponent::primary("Open GitHub")
+                                        .command(CMD_OPEN_GITHUB),
+                                ))
+                                .child(UiNode::new(
+                                    ButtonComponent::new("Copy System Info")
+                                        .command(CMD_COPY_SYSINFO),
+                                ))
+                                .child(UiNode::new(
+                                    ButtonComponent::new("Refresh").command(CMD_REFRESH_CAPS),
+                                )),
+                        ),
+                ),
+            )
+            .child(
+                UiNode::new(GridContainerComponent {
+                    cols: 0,
+                    min_cell_w: 300,
+                    item_h: 0,
+                    gap: 10,
+                    padding: InsetsPx::ZERO,
+                })
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(6))
+                            .child(UiNode::new(LabelComponent::heading("Hardware", 13.0)))
+                            .child(
+                                UiNode::new(LabelComponent::muted("Collecting hardware info..."))
+                                    .key("system_hw_info"),
+                            ),
                     ),
+                )
+                .child(
+                    UiNode::new(GlassCard::new()).child(
+                        UiNode::new(StackComponent::column(6))
+                            .child(UiNode::new(LabelComponent::heading(
+                                "Graphics & Session",
+                                13.0,
+                            )))
+                            .child(
+                                UiNode::new(LabelComponent::muted("Collecting session info..."))
+                                    .key("system_gfx_info"),
+                            ),
+                    ),
+                ),
+            )
+            .child(
+                UiNode::new(GlassCard::new()).child(
+                    UiNode::new(StackComponent::column(6))
+                        .child(
+                            UiNode::new(StackComponent::row(8))
+                                .child(
+                                    UiNode::new(
+                                        ButtonComponent::new("Technical Details")
+                                            .command(CMD_TOGGLE_SYS_DETAILS),
+                                    )
+                                    .key("system_details_btn"),
+                                )
+                                .child(UiNode::new(
+                                    ButtonComponent::new("Reset All Settings")
+                                        .command(CMD_RESET_ALL_REQUEST),
+                                )),
+                        )
+                        .child(
+                            UiNode::new(LabelComponent::muted(""))
+                                .key("system_details_label")
+                                .visible(false),
+                        ),
+                ),
             );
 
         let reset_all_banner = UiNode::new(GlassCard::new())
@@ -1877,31 +2010,10 @@ impl Application for SettingsRuntimeApp {
                             .padding(InsetsPx::all(8))
                             .specs(vec![
                                 LengthSpec::Hug,
-                                LengthSpec::Hug,
                                 LengthSpec::Grow(1.0),
                                 LengthSpec::Hug,
                                 LengthSpec::Hug,
                             ]),
-                    )
-                    // Header chrome row: optional portrait Categories toggle + title + search (inline clear ×)
-                    .child(
-                        UiNode::new(StackComponent::row(8).specs(vec![
-                            LengthSpec::Hug,
-                            LengthSpec::Grow(1.0),
-                            LengthSpec::Fixed(240),
-                        ]))
-                        .child(
-                            UiNode::new(
-                                ButtonComponent::new("Categories").command(CMD_TOGGLE_SIDEBAR),
-                            )
-                            .key("sidebar_toggle")
-                            .visible(false),
-                        )
-                        .child(
-                            UiNode::new(LabelComponent::heading("Settings", 13.5))
-                                .key("header_title"),
-                        )
-                        .child(UiNode::new(search).key("search")),
                     )
                     .child(
                         UiNode::new(SearchResultsOverlayComponent {
@@ -1910,7 +2022,7 @@ impl Application for SettingsRuntimeApp {
                         .key("search_overlay")
                         .visible(false),
                     )
-                    // Main persistent Sidebar + category-switched Workspace
+                    // Main persistent Sidebar + compact category-switched Workspace
                     .child(
                         UiNode::new(
                             StackComponent::row(12)
@@ -1930,66 +2042,91 @@ impl Application for SettingsRuntimeApp {
                         )
                         .child(
                             UiNode::new(ScrollContainerComponent::new()).child(
-                                UiNode::new(StackComponent::column(6).padding(InsetsPx::all(4)))
+                                UiNode::new(StackComponent::column(6).padding(InsetsPx {
+                                    top: 4,
+                                    right: 14,
+                                    bottom: 8,
+                                    left: 4,
+                                }))
+                                // Single compact contextual header: optional Categories + Title + Search (inline ×) + Reset
+                                .child(
+                                    UiNode::new(StackComponent::row(8).specs(vec![
+                                        LengthSpec::Hug,
+                                        LengthSpec::Grow(1.0),
+                                        LengthSpec::Fixed(210),
+                                        LengthSpec::Hug,
+                                    ]))
                                     .child(
                                         UiNode::new(
-                                            StackComponent::row(8).specs(vec![
-                                                LengthSpec::Grow(1.0),
-                                                LengthSpec::Hug,
-                                            ]),
+                                            ButtonComponent::new("Categories")
+                                                .command(CMD_TOGGLE_SIDEBAR),
                                         )
-                                        .child(
-                                            UiNode::new(LabelComponent::heading(
-                                                "Appearance",
-                                                18.0,
-                                            ))
-                                            .key("heading"),
-                                        )
-                                        .child(
-                                            UiNode::new(
-                                                ButtonComponent::new("Reset Appearance")
-                                                    .command(CMD_RESET_SECTION),
-                                            )
-                                            .key("section_reset_btn"),
-                                        ),
+                                        .key("sidebar_toggle")
+                                        .visible(false),
                                     )
                                     .child(
-                                        UiNode::new(LabelComponent::muted(
-                                            "Themes, wallpaper and style",
-                                        ))
-                                        .key("subtitle"),
+                                        UiNode::new(LabelComponent::heading("Appearance", 18.0))
+                                            .key("heading"),
                                     )
-                                    .child(revert_banner)
-                                    .child(reset_all_banner)
-                                    .child(page_appearance)
-                                    .child(page_desktop)
-                                    .child(page_dock)
-                                    .child(page_topbar)
-                                    .child(page_windows)
-                                    .child(page_display)
-                                    .child(page_input)
-                                    .child(page_gestures)
-                                    .child(page_notifications)
-                                    .child(page_sound)
-                                    .child(page_network)
-                                    .child(page_power)
-                                    .child(page_applications)
-                                    .child(page_users)
-                                    .child(page_accessibility)
-                                    .child(page_system)
-                                    .child(UiNode::new(LabelComponent::muted("")).key("sync_note")),
+                                    .child(UiNode::new(search).key("search"))
+                                    .child(
+                                        UiNode::new(
+                                            ButtonComponent::new("Reset Appearance")
+                                                .command(CMD_RESET_SECTION),
+                                        )
+                                        .key("section_reset_btn"),
+                                    ),
+                                )
+                                .child(
+                                    UiNode::new(LabelComponent::heading("Appearance", 18.0))
+                                        .key("heading_portrait")
+                                        .visible(false),
+                                )
+                                .child(
+                                    UiNode::new(LabelComponent::muted(
+                                        "Themes, wallpaper and style",
+                                    ))
+                                    .key("subtitle"),
+                                )
+                                .child(revert_banner)
+                                .child(reset_all_banner)
+                                .child(
+                                    UiNode::new(OverlayContainerComponent)
+                                        .child(page_appearance)
+                                        .child(page_desktop)
+                                        .child(page_dock)
+                                        .child(page_topbar)
+                                        .child(page_windows)
+                                        .child(page_display)
+                                        .child(page_input)
+                                        .child(page_gestures)
+                                        .child(page_notifications)
+                                        .child(page_sound)
+                                        .child(page_network)
+                                        .child(page_power)
+                                        .child(page_applications)
+                                        .child(page_users)
+                                        .child(page_accessibility)
+                                        .child(page_system),
+                                ),
                             ),
                         ),
                     )
-                    .child(UiNode::new(DividerComponent::horizontal()))
-                    // Contextual footer bar: Apply Changes / Cancel appear ONLY when staged changes exist
+                    .child(
+                        UiNode::new(DividerComponent::horizontal())
+                            .key("footer_divider")
+                            .visible(false),
+                    )
+                    // Contextual footer bar: hidden completely unless staged display changes or an actual error exist
                     .child(
                         UiNode::new(StackComponent::row(10).specs(vec![
                             LengthSpec::Grow(1.0),
                             LengthSpec::Hug,
                             LengthSpec::Hug,
                         ]))
-                        .child(UiNode::new(LabelComponent::muted("Live sync ready")).key("status"))
+                        .key("footer_row")
+                        .visible(false)
+                        .child(UiNode::new(LabelComponent::muted("")).key("status"))
                         .child(
                             UiNode::new(ButtonComponent::new("Cancel").command(CMD_CANCEL_STAGED))
                                 .key("cancel_staged_btn")
@@ -2007,15 +2144,14 @@ impl Application for SettingsRuntimeApp {
             );
 
             self.nodes = Some(UiNodes {
-                header_title: win.tree.find_by_key("header_title").unwrap(),
                 search: win.tree.find_by_key("search").unwrap(),
                 search_overlay: win.tree.find_by_key("search_overlay").unwrap(),
                 sidebar_toggle: win.tree.find_by_key("sidebar_toggle").unwrap(),
                 sidebar: win.tree.find_by_key("sidebar").unwrap(),
                 heading: win.tree.find_by_key("heading").unwrap(),
+                heading_portrait: win.tree.find_by_key("heading_portrait").unwrap(),
                 subtitle: win.tree.find_by_key("subtitle").unwrap(),
                 section_reset_btn: win.tree.find_by_key("section_reset_btn").unwrap(),
-                sync_note: win.tree.find_by_key("sync_note").unwrap(),
                 revert_banner: win.tree.find_by_key("revert_banner").unwrap(),
                 revert_label: win.tree.find_by_key("revert_label").unwrap(),
                 reset_all_banner: win.tree.find_by_key("reset_all_banner").unwrap(),
@@ -2050,6 +2186,7 @@ impl Application for SettingsRuntimeApp {
                 font_sel: win.tree.find_by_key("font_sel").unwrap(),
                 text_size_slider: win.tree.find_by_key("text_size_slider").unwrap(),
                 text_size_label: win.tree.find_by_key("text_size_label").unwrap(),
+                font_preview: win.tree.find_by_key("font_preview").unwrap(),
                 density_seg: win.tree.find_by_key("density_seg").unwrap(),
                 ui_style_seg: win.tree.find_by_key("ui_style_seg").unwrap(),
                 ws_count_slider: win.tree.find_by_key("ws_count_slider").unwrap(),
@@ -2077,7 +2214,12 @@ impl Application for SettingsRuntimeApp {
                 motion_sw: win.tree.find_by_key("motion_sw").unwrap(),
                 contrast_sw: win.tree.find_by_key("contrast_sw").unwrap(),
                 a11y_status: win.tree.find_by_key("a11y_status").unwrap(),
-                system_info: win.tree.find_by_key("system_info").unwrap(),
+                system_hw_info: win.tree.find_by_key("system_hw_info").unwrap(),
+                system_gfx_info: win.tree.find_by_key("system_gfx_info").unwrap(),
+                system_details_label: win.tree.find_by_key("system_details_label").unwrap(),
+                system_details_btn: win.tree.find_by_key("system_details_btn").unwrap(),
+                footer_divider: win.tree.find_by_key("footer_divider").unwrap(),
+                footer_row: win.tree.find_by_key("footer_row").unwrap(),
                 status: win.tree.find_by_key("status").unwrap(),
                 cancel_staged_btn: win.tree.find_by_key("cancel_staged_btn").unwrap(),
                 apply_btn: win.tree.find_by_key("apply_btn").unwrap(),
@@ -2260,10 +2402,49 @@ impl Application for SettingsRuntimeApp {
                     .revert_pending_display("Display mode reverted");
                 true
             }
+            CMD_OPEN_GITHUB => {
+                if let Err(e) = ctx.services.url_opener.open_url(crate::sysinfo::REPO_URL) {
+                    self.core.borrow_mut().status = format!("Could not open GitHub link: {e}");
+                }
+                true
+            }
+            CMD_COPY_SYSINFO => {
+                let disp_sc_120 = self
+                    .window_id
+                    .and_then(|wid| ctx.window(wid))
+                    .map(|w| w.tree.environment().effective_scale_120())
+                    .unwrap_or(120);
+                let disp_size = self
+                    .window_id
+                    .and_then(|wid| ctx.window(wid))
+                    .map(|w| w.size)
+                    .unwrap_or(Size::new(1080, 680));
+                let active = self.core.borrow().active_hw_mode;
+                let sc_ov =
+                    DisplayScaleOverride::from_id(self.core.borrow().settings.scale_override);
+                let rep = self.ensure_sys_report(
+                    ctx,
+                    format!(
+                        "{} ({}×{})",
+                        active.label(),
+                        disp_size.width,
+                        disp_size.height
+                    ),
+                    format!("{:.2}× ({})", disp_sc_120 as f32 / 120.0, sc_ov.label()),
+                );
+                if let Err(e) = ctx.services.clipboard.write_text(&rep.to_copyable_text()) {
+                    self.core.borrow_mut().status = format!("Could not copy system info: {e}");
+                }
+                true
+            }
+            CMD_TOGGLE_SYS_DETAILS => {
+                self.show_sys_details = !self.show_sys_details;
+                true
+            }
             CMD_REFRESH_CAPS => {
                 ctx.services.capabilities =
                     dl_platform_linux::services::probe_service_capabilities();
-                self.core.borrow_mut().status = "Refreshed platform capabilities".into();
+                self.cached_sys_report = None;
                 true
             }
             CMD_TOGGLE_WIFI => {

@@ -50,6 +50,7 @@ pub struct SettingsUiModel {
     pub glass_opacity_pct: u8,
     pub dock_position: DockPosition,
     pub dock_auto_hide: bool,
+    pub titlebar_buttons_right: bool,
     pub selected_category: SettingsCategory,
     pub search_query: String,
     pub search_results: Vec<SearchResult>,
@@ -75,6 +76,7 @@ impl Default for SettingsUiModel {
             glass_opacity_pct: 20,
             dock_position: DockPosition::Bottom,
             dock_auto_hide: false,
+            titlebar_buttons_right: false,
             selected_category: SettingsCategory::Appearance,
             search_query: String::new(),
             search_results: Vec::new(),
@@ -104,7 +106,7 @@ impl SettingsSidebarComponent {
 
     fn row_height(bounds: Rect) -> i32 {
         if bounds.width >= 180 {
-            42
+            37
         } else {
             34
         }
@@ -197,20 +199,20 @@ impl Component for SettingsSidebarComponent {
                 if show_sub {
                     painter.draw_text(
                         row.x + 30,
-                        row.y + 6,
+                        row.y + 4,
                         cat.label(),
                         if active { c.accent.ink } else { c.text.primary },
                         FontFace::SansBold,
-                        12.0,
+                        11.5,
                         Some(text_w),
                     );
                     painter.draw_text(
                         row.x + 30,
-                        row.y + 22,
+                        row.y + 19,
                         cat.subtitle(),
                         c.text.tertiary,
                         FontFace::Sans,
-                        9.8,
+                        9.4,
                         Some(text_w),
                     );
                 } else {
@@ -663,19 +665,17 @@ impl Component for WallpaperPickerComponent {
         let mr = Self::tile_rect(bounds, 4);
         painter.fill_rounded_rect(mr, 8.0, c.surface.control, Some(c.border.subtle));
         painter.draw_icon(
-            Rect::new(mr.x + (mr.width as i32 - 14) / 2, mr.y + 7, 14, 14),
+            Rect::new(mr.x + (mr.width as i32 - 14) / 2, mr.y + 8, 14, 14),
             IconName::ImageFile,
             IconVariant::Outline,
             c.text.secondary,
         );
-        painter.draw_text(
-            mr.x + 3,
-            mr.y + 24,
+        painter.draw_text_centered(
+            Rect::new(mr.x, mr.y + 24, mr.width, 14),
             "More…",
             c.text.secondary,
             FontFace::Sans,
             9.0,
-            Some(mr.width.saturating_sub(4)),
         );
     }
 
@@ -776,6 +776,11 @@ impl Component for DesktopPreviewComponent {
             ThemePref::Auto => painter.theme().mode() == ThemeMode::Dark,
         };
         let glass_a = ((m.glass_opacity_pct as u16 * 210) / 100).clamp(32, 230) as u8;
+        let acc = m.accent.color(if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        });
 
         if let Some(ref custom) = m.custom_wallpaper_preview {
             painter.draw_image_rgba(bounds, 384, 208, custom);
@@ -789,16 +794,22 @@ impl Component for DesktopPreviewComponent {
             Some(c.border.strong),
         );
 
-        // Mini top system bar
+        // Mini top system bar with DLDesktop emblem, clock, and status glyph.
         let bar = Rect::new(
             bounds.x + 1,
             bounds.y + 1,
             bounds.width.saturating_sub(2),
             18,
         );
-        painter.fill_rect(bar, c.surface.dock.with_alpha(glass_a));
+        painter.fill_rect(bar, c.surface.dock.with_alpha(glass_a.max(82)));
+        painter.draw_icon(
+            Rect::new(bar.x + 6, bar.y + 4, 10, 10),
+            IconName::Graphics,
+            IconVariant::Outline,
+            acc,
+        );
         painter.draw_text(
-            bar.x + 8,
+            bar.x + 20,
             bar.y + 3,
             "DLDesktop",
             c.text.primary,
@@ -806,74 +817,86 @@ impl Component for DesktopPreviewComponent {
             9.0,
             Some(80),
         );
+        painter.draw_icon(
+            Rect::new(bar.right() - 62, bar.y + 4, 10, 10),
+            IconName::Wifi,
+            IconVariant::Outline,
+            c.text.secondary,
+        );
         painter.draw_text(
-            bar.right() - 42,
+            bar.right() - 46,
             bar.y + 3,
             "10:24",
             c.text.primary,
             FontFace::Mono,
             9.0,
-            Some(38),
+            Some(40),
         );
 
-        // Mini translucent HLG window chrome
-        let win_w = bounds.width.saturating_sub(80).max(90);
-        let win_h = bounds.height.saturating_sub(76).max(52);
+        // Mini translucent HLG floating window chrome honoring user's Left/Right control side.
+        let win_w = bounds.width.saturating_sub(76).max(110);
+        let win_h = bounds.height.saturating_sub(68).max(58);
         let win_r = Rect::new(
             bounds.x + (bounds.width as i32 - win_w as i32) / 2,
-            bounds.y + 30,
+            bounds.y + 28,
             win_w,
             win_h,
         );
-        painter.fill_rounded_rect(
-            win_r,
-            8.0,
-            if dark {
-                c.surface.elevated.with_alpha(glass_a)
-            } else {
-                c.surface.card.with_alpha(glass_a)
-            },
-            Some(c.border.strong),
-        );
-        let acc = m.accent.color(if dark {
-            ThemeMode::Dark
+        let win_fill = if dark {
+            c.surface.elevated.with_alpha(glass_a.max(108))
         } else {
-            ThemeMode::Light
-        });
+            c.surface.card.with_alpha(glass_a.max(138))
+        };
+        painter.fill_rounded_rect(win_r, 9.0, win_fill, Some(c.border.strong));
+        painter.fill_rect(
+            Rect::new(win_r.x + 6, win_r.y + 18, win_r.width.saturating_sub(12), 1),
+            c.border.subtle,
+        );
+        // Single rounded-square pill HLG control group (never both sides, no colored dots).
+        let pill_sz = 7u32;
+        let pill_y = win_r.y + 6;
+        let pills_x = if m.titlebar_buttons_right {
+            [win_r.right() - 14, win_r.right() - 24, win_r.right() - 34]
+        } else {
+            [win_r.x + 8, win_r.x + 18, win_r.x + 28]
+        };
+        for (idx, px) in pills_x.into_iter().enumerate() {
+            let fill = if idx == 0 {
+                c.status.error.with_alpha(220)
+            } else {
+                c.text.tertiary.with_alpha(if dark { 95 } else { 115 })
+            };
+            painter.fill_rounded_rect(Rect::new(px, pill_y, pill_sz, pill_sz), 2.5, fill, None);
+        }
+        // Mini sidebar + content card demonstrating live theme & accent color.
+        let sb_w = (win_r.width / 4).clamp(28, 62);
+        let body_y = win_r.y + 23;
+        let body_h = win_r.height.saturating_sub(28);
         painter.fill_rounded_rect(
-            Rect::new(win_r.x + 8, win_r.y + 7, 6, 6),
-            3.0,
-            c.status.error,
+            Rect::new(win_r.x + 6, body_y, sb_w, body_h),
+            5.0,
+            c.surface.sidebar.with_alpha(glass_a.max(100)),
             None,
         );
         painter.fill_rounded_rect(
-            Rect::new(win_r.x + 18, win_r.y + 7, 6, 6),
+            Rect::new(win_r.x + 9, body_y + 5, sb_w.saturating_sub(6), 7),
             3.0,
-            c.status.warning,
-            None,
-        );
-        painter.fill_rounded_rect(
-            Rect::new(win_r.x + 28, win_r.y + 7, 6, 6),
-            3.0,
-            c.status.success,
-            None,
-        );
-        painter.fill_rounded_rect(
-            Rect::new(
-                win_r.x + 10,
-                win_r.y + 22,
-                win_r.width.saturating_sub(20),
-                10,
-            ),
-            4.0,
             acc,
             None,
         );
+        let cx = win_r.x + 12 + sb_w as i32;
+        let cw = win_r.width.saturating_sub(sb_w + 18);
         painter.fill_rounded_rect(
-            Rect::new(win_r.x + 10, win_r.y + 38, (win_r.width / 2).max(20), 6),
-            3.0,
-            c.text.tertiary.with_alpha(120),
+            Rect::new(cx, body_y + 2, cw, 12),
+            4.0,
+            acc.with_alpha(if dark { 195 } else { 220 }),
             None,
+        );
+        painter.fill_rounded_rect(
+            Rect::new(cx, body_y + 20, cw, body_h.saturating_sub(22)),
+            5.0,
+            c.surface.control.with_alpha(if dark { 92 } else { 128 }),
+            Some(c.border.subtle),
         );
 
         // ONE single floating Dock dynamically positioned at Bottom / Left / Right (upright icons!)
@@ -887,7 +910,7 @@ impl Component for DesktopPreviewComponent {
         if !m.dock_auto_hide {
             match m.dock_position {
                 DockPosition::Bottom => {
-                    let dw = 128u32.min(bounds.width.saturating_sub(24));
+                    let dw = 136u32.min(bounds.width.saturating_sub(24));
                     let dr = Rect::new(
                         bounds.x + (bounds.width as i32 - dw as i32) / 2,
                         bounds.bottom() - 28,
@@ -897,17 +920,25 @@ impl Component for DesktopPreviewComponent {
                     painter.fill_rounded_rect(
                         dr,
                         10.0,
-                        c.surface.dock.with_alpha(glass_a),
+                        c.surface.dock.with_alpha(glass_a.max(96)),
                         Some(c.border.strong),
                     );
                     let step = dw as i32 / 5;
                     for (i, ic) in icons.iter().enumerate() {
                         painter.draw_icon(
-                            Rect::new(dr.x + 6 + i as i32 * step, dr.y + 4, 14, 14),
+                            Rect::new(dr.x + 6 + i as i32 * step, dr.y + 3, 13, 13),
                             *ic,
                             IconVariant::Outline,
                             if i == 3 { acc } else { c.text.primary },
                         );
+                        if i == 3 {
+                            painter.fill_rounded_rect(
+                                Rect::new(dr.x + 11 + i as i32 * step, dr.bottom() - 4, 3, 2),
+                                1.0,
+                                acc,
+                                None,
+                            );
+                        }
                     }
                 }
                 DockPosition::Left | DockPosition::Right => {

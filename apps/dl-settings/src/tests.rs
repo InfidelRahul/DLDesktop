@@ -798,3 +798,308 @@ fn export_display_matrix_snapshots() {
         let _ = fs::remove_dir_all(&d);
     }
 }
+
+#[test]
+fn sysinfo_parsers_and_live_collection_distinguish_cores_and_active_gpu() {
+    use crate::sysinfo::{
+        parse_cpuinfo, parse_df_pk, parse_gpu_diag_json, parse_meminfo, parse_os_pretty_name,
+        FullSystemReport,
+    };
+
+    assert_eq!(
+        parse_os_pretty_name("NAME=\"Debian\"\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n"),
+        Some("Debian GNU/Linux 13 (trixie)".into())
+    );
+    let x86 = parse_cpuinfo(
+        "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: Test CPU\nphysical id\t: 0\ncore id\t\t: 0\ncpu MHz\t\t: 3200.4\nflags\t\t: fpu sse avx2\n\n\
+         processor\t: 1\nvendor_id\t: AuthenticAMD\nmodel name\t: Test CPU\nphysical id\t: 0\ncore id\t\t: 0\n\n\
+         processor\t: 2\nvendor_id\t: AuthenticAMD\nmodel name\t: Test CPU\nphysical id\t: 0\ncore id\t\t: 1\n",
+        "x86_64",
+    );
+    assert_eq!(x86.physical_cores, Some(2));
+    assert_eq!(x86.logical_processors, 3);
+    assert_eq!(x86.freq_mhz, Some(3200));
+    assert_eq!(x86.vendor, "AuthenticAMD");
+
+    let arm = parse_cpuinfo(
+        "processor\t: 0\nCPU implementer\t: 0x41\nFeatures\t: fp asimd\n\nprocessor\t: 1\n",
+        "aarch64",
+    );
+    assert_eq!(arm.physical_cores, None);
+    assert_eq!(arm.logical_processors, 2);
+
+    let mem = parse_meminfo("MemTotal:       16384000 kB\nMemAvailable:    6144000 kB\n");
+    assert_eq!(mem.total_mib, 16000);
+    assert_eq!(mem.available_mib, Some(6000));
+    assert_eq!(mem.used_mib, Some(10000));
+
+    let gfx = parse_gpu_diag_json(
+        r#"{"backend":"egl-gles2","renderer":"Adreno 830","vendor":"Qualcomm","version":"OpenGL ES 3.2","hardware_acceleration":true}"#,
+    );
+    assert_eq!(gfx.active_renderer, "Adreno 830");
+    assert_eq!(gfx.hw_accel, "Enabled");
+    assert_eq!(gfx.backend, "egl-gles2");
+
+    let mounts = parse_df_pk(
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n\
+         /dev/sda1 104857600 41943040 62914560 40% /\n\
+         tmpfs 1024 0 1024 0% /tmp\n",
+    );
+    assert_eq!(mounts.len(), 1);
+    assert_eq!(mounts[0].mount_point, "/");
+    assert_eq!(mounts[0].total_gib_tenths, 1000);
+    assert_eq!(mounts[0].available_gib_tenths, 600);
+
+    // Live collection never panics and populates honest product metadata.
+    let rep = FullSystemReport::collect(
+        &Default::default(),
+        "Host Native (1080×680)".into(),
+        "2.00× (Auto)".into(),
+    );
+    let copied = rep.to_copyable_text();
+    assert!(copied.contains("DLDesktop v"));
+    assert!(copied.contains("https://github.com/InfidelRahul/DLDesktop"));
+    assert!(copied.contains("MIT OR Apache-2.0"));
+}
+
+#[test]
+fn window_decorations_single_owner_and_left_right_preference() {
+    let d = temp_dir("decorations_owner");
+    let mut h = TestHarness::new(SettingsRuntimeApp::new(d.clone()), Size::new(1080, 680));
+    let wid = h.runtime.ctx.active_window().unwrap();
+    let win = h.runtime.ctx.window(wid).unwrap();
+
+    // Default: Left side controls, no duplicate debug text, footer hidden when clean.
+    assert!(!win.tree.environment().titlebar_buttons_right);
+    assert!(!h.runtime.app.model.borrow().titlebar_buttons_right);
+    assert!(!win
+        .tree
+        .is_visible(win.tree.find_by_key("footer_row").unwrap()));
+    assert!(!win
+        .tree
+        .is_visible(win.tree.find_by_key("footer_divider").unwrap()));
+    assert!(win.tree.find_by_key("sync_note").is_none());
+
+    // Switch to Right side: updates environment & DesktopPreview model immediately.
+    {
+        let mut c = h.runtime.app.core.borrow_mut();
+        c.settings.titlebar_buttons_side = TitlebarSide::Right;
+        c.save("Window controls side updated");
+    }
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    assert!(
+        h.runtime
+            .ctx
+            .window(wid)
+            .unwrap()
+            .tree
+            .environment()
+            .titlebar_buttons_right
+    );
+    assert!(h.runtime.app.model.borrow().titlebar_buttons_right);
+
+    // Server-side decoration mode (compositor owns titlebar): client body starts at y=0.
+    let body_node = h
+        .runtime
+        .ctx
+        .window(wid)
+        .unwrap()
+        .tree
+        .find_by_key("sidebar")
+        .unwrap();
+    let csd_y = h
+        .runtime
+        .ctx
+        .window(wid)
+        .unwrap()
+        .tree
+        .bounds(body_node)
+        .unwrap()
+        .y;
+    assert!(csd_y >= 34, "expected CSD titlebar offset, got {csd_y}");
+    h.runtime
+        .dispatch_event(wid, UiEvent::WindowDecorationChanged(true));
+    h.render();
+    let ssd_y = h
+        .runtime
+        .ctx
+        .window(wid)
+        .unwrap()
+        .tree
+        .bounds(body_node)
+        .unwrap()
+        .y;
+    assert!(
+        ssd_y < csd_y,
+        "SSD mode must eliminate duplicate client titlebar (csd={csd_y}, ssd={ssd_y})"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn settings_persist_securely_across_restart_and_system_copy_details_work() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = temp_dir("persist_restart");
+    {
+        let mut h = TestHarness::new(SettingsRuntimeApp::new(d.clone()), Size::new(1080, 680));
+        {
+            let mut c = h.runtime.app.core.borrow_mut();
+            c.settings.titlebar_buttons_side = TitlebarSide::Right;
+            c.settings.accent = AccentColor::Purple;
+            c.settings.glass_blur_pct = 46;
+            c.settings.glass_opacity_pct = 31;
+            c.settings.scale_override = DisplayScaleOverride::Auto.id();
+            c.save("Saved");
+        }
+        let wid = h.runtime.ctx.active_window().unwrap();
+        // Verify System page Copy System Info & Technical Details toggle.
+        h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &CommandId::new(crate::app::CMD_COPY_SYSINFO),
+        );
+        let clip = h
+            .runtime
+            .ctx
+            .services
+            .clipboard
+            .read_text()
+            .unwrap()
+            .unwrap_or_default();
+        assert!(clip.contains("DLDesktop v"));
+        assert!(clip.contains("InfidelRahul/DLDesktop"));
+        h.runtime.app.on_command(
+            &mut h.runtime.ctx,
+            wid,
+            &CommandId::new(crate::app::CMD_TOGGLE_SYS_DETAILS),
+        );
+        assert!(h.runtime.ctx.window(wid).unwrap().tree.is_visible(
+            h.runtime
+                .ctx
+                .window(wid)
+                .unwrap()
+                .tree
+                .find_by_key("system_details_label")
+                .unwrap()
+        ));
+    }
+
+    // Verify 0600 file permissions and full restart survival.
+    let cfg_path = d.join("appearance.toml");
+    let mode = fs::metadata(&cfg_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "appearance.toml must be user-only 0600");
+
+    let h2 = TestHarness::new(SettingsRuntimeApp::new(d.clone()), Size::new(1080, 680));
+    let s2 = &h2.runtime.app.core.borrow().settings;
+    assert_eq!(s2.titlebar_buttons_side, TitlebarSide::Right);
+    assert_eq!(s2.accent, AccentColor::Purple);
+    assert_eq!(s2.glass_blur_pct, 46);
+    assert_eq!(s2.glass_opacity_pct, 31);
+    assert_eq!(s2.scale_override, DisplayScaleOverride::Auto.id());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+#[ignore = "exports refinement verification PNG/PPM screenshots to DL_SNAP_DIR"]
+fn export_settings_refinement_snaps() {
+    let out_dir = std::env::var_os("DL_SNAP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target/settings-refinement"));
+    let _ = fs::create_dir_all(&out_dir);
+
+    let save_ppm = |name: &str, h: &TestHarness<SettingsRuntimeApp>| {
+        let pw = h.canvas.width();
+        let ph = h.canvas.height();
+        let bytes = h.canvas.as_bytes();
+        let mut ppm = Vec::with_capacity(32 + pw * ph * 3);
+        ppm.extend_from_slice(format!("P6\n{pw} {ph}\n255\n").as_bytes());
+        for px in bytes.as_chunks::<4>().0 {
+            ppm.push(px[2]);
+            ppm.push(px[1]);
+            ppm.push(px[0]);
+        }
+        fs::write(out_dir.join(name), ppm).unwrap();
+    };
+
+    // 0. Default Light (1080x680, Left controls, single compact header, zero dead footer)
+    let d0 = temp_dir("ref_0");
+    let mut h0 = TestHarness::new(SettingsRuntimeApp::new(d0.clone()), Size::new(1080, 680));
+    h0.runtime.app.core.borrow_mut().settings.theme_pref = ThemePref::Light;
+    h0.runtime.app.sync_ui(&mut h0.runtime.ctx);
+    h0.render();
+    save_ppm("ref_0_default_light_1080x680.ppm", &h0);
+    let _ = fs::remove_dir_all(&d0);
+
+    // 1. Default Dark (1080x680, Left controls)
+    let d1 = temp_dir("ref_1");
+    let mut h1 = TestHarness::new(SettingsRuntimeApp::new(d1.clone()), Size::new(1080, 680));
+    h1.runtime.app.sync_ui(&mut h1.runtime.ctx);
+    h1.render();
+    save_ppm("ref_1_default_dark_1080x680.ppm", &h1);
+    let _ = fs::remove_dir_all(&d1);
+
+    // 2. Right window controls (1080x680 Light)
+    let d2 = temp_dir("ref_2");
+    let mut h2 = TestHarness::new(SettingsRuntimeApp::new(d2.clone()), Size::new(1080, 680));
+    {
+        let mut c = h2.runtime.app.core.borrow_mut();
+        c.settings.theme_pref = ThemePref::Light;
+        c.settings.titlebar_buttons_side = TitlebarSide::Right;
+    }
+    h2.runtime.app.sync_ui(&mut h2.runtime.ctx);
+    h2.render();
+    save_ppm("ref_2_right_controls_1080x680.ppm", &h2);
+    let _ = fs::remove_dir_all(&d2);
+
+    // 3. SSD mode (compositor owns decorations -> zero duplicate titlebar/buttons)
+    let d3 = temp_dir("ref_3");
+    let mut h3 = TestHarness::new(SettingsRuntimeApp::new(d3.clone()), Size::new(1080, 680));
+    let wid3 = h3.runtime.ctx.active_window().unwrap();
+    h3.runtime
+        .dispatch_event(wid3, UiEvent::WindowDecorationChanged(true));
+    h3.runtime.app.sync_ui(&mut h3.runtime.ctx);
+    h3.render();
+    save_ppm("ref_3_ssd_no_dup_1080x680.ppm", &h3);
+    let _ = fs::remove_dir_all(&d3);
+
+    // 4. System -> About / Hardware / Graphics & Session / Expanded Details
+    let d4 = temp_dir("ref_4");
+    let mut h4 = TestHarness::new(SettingsRuntimeApp::new(d4.clone()), Size::new(1080, 680));
+    let wid4 = h4.runtime.ctx.active_window().unwrap();
+    {
+        let mut c = h4.runtime.app.core.borrow_mut();
+        c.settings.theme_pref = ThemePref::Light;
+        c.settings.last_category = SettingsCategory::System;
+    }
+    h4.runtime.app.model.borrow_mut().selected_category = SettingsCategory::System;
+    h4.runtime.app.on_command(
+        &mut h4.runtime.ctx,
+        wid4,
+        &CommandId::new(crate::app::CMD_TOGGLE_SYS_DETAILS),
+    );
+    h4.runtime.app.sync_ui(&mut h4.runtime.ctx);
+    h4.render();
+    save_ppm("ref_4_system_about_1080x680.ppm", &h4);
+    let _ = fs::remove_dir_all(&d4);
+
+    // 5. Ultrawide 3168x1440 @ 2.0x (1584x720 logical)
+    let d5 = temp_dir("ref_5");
+    let mut h5 = TestHarness::new(SettingsRuntimeApp::new(d5.clone()), Size::new(1584, 720));
+    h5.runtime.app.core.borrow_mut().settings.theme_pref = ThemePref::Light;
+    h5.runtime.app.sync_ui(&mut h5.runtime.ctx);
+    h5.runtime.app.on_tick(&mut h5.runtime.ctx, 16.0);
+    let _ = h5.render_at_scale_120(240);
+    save_ppm("ref_5_ultrawide_3168x1440.ppm", &h5);
+    let _ = fs::remove_dir_all(&d5);
+
+    // 6. Narrow portrait 1080x2400 @ 2.0x (540x1200 logical)
+    let d6 = temp_dir("ref_6");
+    let mut h6 = TestHarness::new(SettingsRuntimeApp::new(d6.clone()), Size::new(540, 1200));
+    h6.runtime.app.core.borrow_mut().settings.theme_pref = ThemePref::Light;
+    h6.runtime.app.sync_ui(&mut h6.runtime.ctx);
+    h6.runtime.app.on_tick(&mut h6.runtime.ctx, 16.0);
+    let _ = h6.render_at_scale_120(240);
+    save_ppm("ref_6_portrait_540x1200.ppm", &h6);
+    let _ = fs::remove_dir_all(&d6);
+}
