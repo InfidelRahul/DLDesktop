@@ -7,14 +7,39 @@
 
 #[cfg(feature = "a11y-dbus")]
 pub mod a11y_dbus;
+pub mod auth;
+pub mod autologin;
 #[cfg(feature = "a11y-dbus")]
 pub mod dbus_services;
+#[cfg(feature = "a11y-dbus")]
+pub mod logind_dbus;
 pub mod native;
+pub mod security;
 #[cfg(feature = "services")]
 pub mod services;
+pub mod session_lifecycle;
+pub use auth::{
+    discover_wayland_sessions, discover_wayland_sessions_in, parse_greetd_response,
+    parse_passwd_interactive_accounts, probe_pam_availability, AuthAttemptTracker, GreetdClient,
+    LinuxAccountsBackend, PamServiceConfig,
+};
+pub use autologin::{
+    apply_autologin_atomic, parse_greetd_autologin, render_greetd_config, validate_autologin,
+    ApplyTiming, AutoLoginConfig, AutoLoginError, AutoLoginHelperRequest, AutoLoginStateTracker,
+};
 pub use native::{
     enumerate_drm_connectors, find_xwayland, probe_input_caps, xwayland_launch_args,
     DrmConnectorInfo, InputCapsSummary, RestartBackoff,
+};
+pub use security::{
+    is_valid_username, AccountSummary, AccountsBackend, AuthBackend, AuthError, AuthOutcome,
+    AuthorizationBackend, BackendAvailability, SecretBytes, SecurityAuditEvent, SecurityAuditKind,
+    SecurityAuditLog, WaylandSessionEntry,
+};
+pub use session_lifecycle::{
+    can_transition, InhibitorEntry, LifecycleError, PowerCoordinator, PowerError, PowerRequest,
+    SessionInfo, SessionLifecycleMachine, SessionLifecycleState, SessionPolicy,
+    SessionPowerBackend, SystemPowerAction, SystemPowerCapabilities,
 };
 
 use std::env;
