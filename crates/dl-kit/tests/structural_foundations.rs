@@ -919,7 +919,7 @@ fn dl_touch_cancel_recovery_and_textfield_caret_word_selection() {
     });
     assert!(!fired);
 
-    // 5. TextFieldComponent places caret on TouchDown, selects word on double-click, cancels cleanly.
+    // 5. TextFieldComponent places caret on TouchDown+TouchUp, selects word on double-click, cancels cleanly.
     let mut tf_comp = TextFieldComponent::new("Name");
     tf_comp.set_text("hello world");
     let mut tree = ComponentTree::new(Environment::default());
@@ -928,6 +928,13 @@ fn dl_touch_cancel_recovery_and_textfield_caret_word_selection() {
     tree.layout(Size::new(320, 44));
     let tfb = tree.bounds(tf).unwrap();
     let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: tfb.x + 12,
+            y: tfb.y + 22,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchUp {
         slot: 0,
         pos: Point {
             x: tfb.x + 12,
@@ -966,17 +973,195 @@ fn dl_touch_cancel_recovery_and_textfield_caret_word_selection() {
         .touch_capabilities();
     assert!(tf_caps.contains(TouchCapabilities::TAP));
     assert!(tf_caps.contains(TouchCapabilities::TEXT_SELECTION));
-    assert!(!tf_caps.contains(TouchCapabilities::LONG_PRESS));
+    assert!(tf_caps.contains(TouchCapabilities::LONG_PRESS));
 
     let ta = TextAreaComponent::new("Notes", false);
     assert!(ta.touch_capabilities().contains(TouchCapabilities::SCROLL));
-    assert!(!ta
+    assert!(ta
         .touch_capabilities()
         .contains(TouchCapabilities::TEXT_SELECTION));
+    assert!(ta
+        .touch_capabilities()
+        .contains(TouchCapabilities::LONG_PRESS));
 
     let fp = FontPickerComponent::new(vec!["Inter".into()], 14, false);
     assert!(fp.touch_capabilities().contains(TouchCapabilities::TAP));
     assert!(!fp
         .touch_capabilities()
         .contains(TouchCapabilities::TEXT_SELECTION));
+}
+
+#[test]
+fn dl_kit_unicode_selection_toolbar_lifecycle_and_textarea_touch() {
+    use dl_kit::sdk::touch::{
+        SelectionToolbarAction, SelectionToolbarContext, SelectionToolbarState, TextTouchSelection,
+        TARGET_MIN_PX,
+    };
+
+    // 1. Unicode & combining marks word selection keeps grapheme cluster intact.
+    let sample = "caf\u{0065}\u{0301} नमस्ते world";
+    let mut sel = TextTouchSelection::new();
+    let (s, e) = sel.select_word(sample, 1);
+    assert_eq!(&sample[s..e], "caf\u{0065}\u{0301}");
+    let dev_start = sample.find("नमस्ते").unwrap();
+    let (ds, de) = sel.select_word(sample, dev_start + 3);
+    assert_eq!(&sample[ds..de], "नमस्ते");
+    assert!(!sel.is_collapsed());
+    sel.select_all(sample);
+    assert_eq!(sel.selection_range(), (0, sample.len()));
+
+    // 2. SelectionToolbarState enforces permissions, edge clamping, single instance, and dismissal.
+    let mut tb = SelectionToolbarState::new();
+    let vp = Rect::new(0, 0, 320, 200);
+    // Selection near top edge flips toolbar below without clipping.
+    tb.open_near(
+        Rect::new(10, 4, 80, 20),
+        vp,
+        SelectionToolbarContext {
+            has_selection: true,
+            all_selected: false,
+            read_only: true,
+            masked: false,
+            clipboard_has_text: true,
+            share_supported: true,
+        },
+    );
+    assert!(tb.visible);
+    assert!(tb.bounds.x >= vp.x);
+    assert!(tb.bounds.right() <= vp.right());
+    assert!(tb.bounds.y >= 24, "top-edge collision must flip below");
+    assert!(tb.items.iter().all(|i| i.rect.height >= TARGET_MIN_PX));
+    let copy_item = tb
+        .items
+        .iter()
+        .find(|i| i.action == SelectionToolbarAction::Copy)
+        .unwrap();
+    let cut_item = tb
+        .items
+        .iter()
+        .find(|i| i.action == SelectionToolbarAction::Cut)
+        .unwrap();
+    let paste_item = tb
+        .items
+        .iter()
+        .find(|i| i.action == SelectionToolbarAction::Paste)
+        .unwrap();
+    let share_item = tb
+        .items
+        .iter()
+        .find(|i| i.action == SelectionToolbarAction::Share)
+        .unwrap();
+    assert!(copy_item.enabled);
+    assert!(!cut_item.enabled, "read-only must disable Cut");
+    assert!(!paste_item.enabled, "read-only must disable Paste");
+    assert!(
+        share_item.enabled,
+        "Share enabled when supported & unmasked"
+    );
+    assert_eq!(
+        tb.hit_test(Point {
+            x: cut_item.rect.x + 4,
+            y: cut_item.rect.y + 4
+        }),
+        None
+    );
+    let gen1 = tb.generation;
+    // Masked password field disables Copy, Cut, and Share.
+    tb.open_near(
+        Rect::new(280, 120, 40, 20),
+        vp,
+        SelectionToolbarContext {
+            has_selection: true,
+            all_selected: true,
+            read_only: false,
+            masked: true,
+            clipboard_has_text: true,
+            share_supported: true,
+        },
+    );
+    assert_eq!(
+        tb.generation,
+        gen1 + 1,
+        "single-instance replaces prior toolbar"
+    );
+    assert!(tb.bounds.right() <= vp.right(), "right-edge clamping");
+    for act in [
+        SelectionToolbarAction::Copy,
+        SelectionToolbarAction::Cut,
+        SelectionToolbarAction::Share,
+        SelectionToolbarAction::SelectAll,
+    ] {
+        assert!(
+            !tb.items.iter().find(|i| i.action == act).unwrap().enabled,
+            "{act:?} must be disabled in masked+all_selected state"
+        );
+    }
+    assert!(tb.on_outside_interaction(Point { x: 0, y: 0 }));
+    assert!(!tb.visible);
+
+    // 3. TextFieldComponent long-press selects word, opens toolbar, and blocks Ctrl+C when masked.
+    let mut tree = ComponentTree::new(Environment::default());
+    let mut tf = TextFieldComponent::new("Secret");
+    tf.set_text("alpha beta");
+    let tf_id = tree.insert(tf);
+    tree.set_root(tf_id);
+    tree.layout(Size::new(300, 44));
+    let b = tree.bounds(tf_id).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: b.x + 26,
+            y: b.y + 22,
+        },
+    });
+    let mut lp_fired = false;
+    tree.update::<TextFieldComponent, _>(tf_id, DirtyFlags::PAINT, |c| {
+        lp_fired = c.tick_touch(550.0, b, true);
+    });
+    assert!(lp_fired, "long-press must trigger word select + toolbar");
+    let tf_ref = tree.get::<TextFieldComponent>(tf_id).unwrap();
+    assert_eq!(tf_ref.buffer.selected_text().as_deref(), Some("alpha"));
+    assert!(tf_ref.interaction.toolbar.visible);
+
+    // 4. TextAreaComponent supports multiline touch scroll, long-press word select, and cancel.
+    let mut tree = ComponentTree::new(Environment::default());
+    let text = (0..30)
+        .map(|i| format!("line_{i} alpha beta"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ta_id = tree.insert(TextAreaComponent::new(&text, true));
+    tree.set_root(ta_id);
+    tree.layout(Size::new(360, 160));
+    let tb_r = tree.bounds(ta_id).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: tb_r.x + 80,
+            y: tb_r.y + 120,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: tb_r.x + 80,
+            y: tb_r.y + 20,
+        },
+    });
+    let scrolled = tree
+        .get::<TextAreaComponent>(ta_id)
+        .unwrap()
+        .buffer
+        .scroll_y_lines;
+    assert!(scrolled > 0, "drag must scroll TextArea vertically");
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    assert!(!tree
+        .get::<TextAreaComponent>(ta_id)
+        .unwrap()
+        .interaction
+        .is_scrolling());
+    assert!(!tree
+        .get::<TextAreaComponent>(ta_id)
+        .unwrap()
+        .interaction
+        .is_dragging_handle());
 }

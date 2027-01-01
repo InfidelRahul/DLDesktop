@@ -53,8 +53,8 @@ pub mod app {
         Binding, CommandArg, CommandDescriptor, CommandDispatchResult, CommandId, CommandRegistry,
         Component, ComponentTree, DirtyFlags, Document, DocumentController, Environment,
         MeasureResult, MenuBarModel, MenuModel, MenuNode, NavigationStackState, NodeId,
-        NodeInteraction, NodeKey, Observable, Painter, ResolvedMenuEntry, Shortcut, State,
-        TestHarness, TreeError, UiNode, WindowId, WindowOptions,
+        NodeInteraction, NodeKey, Observable, OutgoingDragRequest, Painter, ResolvedMenuEntry,
+        Shortcut, State, TestHarness, TreeError, UiNode, WindowId, WindowOptions,
     };
     #[cfg(feature = "wayland")]
     pub use crate::wayland_host::run_application;
@@ -121,13 +121,17 @@ pub mod events {
 /// drag-and-drop operation, and text-selection APIs.
 pub mod touch {
     pub use crate::gestures::{
-        ensure_touch_target, DragDropOperation, DragDropSession, GestureArbiter, GestureKind,
-        GestureOwner, GestureState, HapticKind, InputDeviceCapabilities, InputDeviceEvent,
-        InputDeviceInfo, InputSource, PullToRefresh, ScreenEdge, ScrollMomentum,
-        SelectionHandleKind, StylusData, StylusSample, StylusTool, TextTouchSelection,
-        TouchCapabilities, TouchGestureConfig, DEFAULT_DOUBLE_TAP_MS, DEFAULT_DRAG_THRESHOLD_PX,
-        DEFAULT_EDGE_ZONE_PX, DEFAULT_LONG_PRESS_MS, DEFAULT_TOUCH_SLOP_PX, MAX_TOUCH_CONTACTS,
-        MIN_TOUCH_TARGET_PX, TARGET_MIN_PX,
+        ensure_touch_target, grapheme_offsets, snap_to_grapheme_floor, DragDropOperation,
+        DragDropSession, GestureArbiter, GestureKind, GestureOwner, GestureState, HapticKind,
+        InputDeviceCapabilities, InputDeviceEvent, InputDeviceInfo, InputSource, PullToRefresh,
+        ScreenEdge, ScrollMomentum, SelectionHandleKind, StylusData, StylusSample, StylusTool,
+        TextTouchSelection, TouchCapabilities, TouchGestureConfig, DEFAULT_DOUBLE_TAP_MS,
+        DEFAULT_DRAG_THRESHOLD_PX, DEFAULT_EDGE_ZONE_PX, DEFAULT_LONG_PRESS_MS,
+        DEFAULT_TOUCH_SLOP_PX, MAX_TOUCH_CONTACTS, MIN_TOUCH_TARGET_PX, TARGET_MIN_PX,
+    };
+    pub use crate::text_interaction::{
+        SelectionToolbarAction, SelectionToolbarContext, SelectionToolbarItem,
+        SelectionToolbarState, TextInteractionController, TextTouchResult,
     };
 }
 

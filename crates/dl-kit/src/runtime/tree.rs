@@ -1526,6 +1526,8 @@ impl ComponentTree {
             }
         } else if let Some(cap) = self.pointer_capture {
             Some(cap)
+        } else if matches!(event, UiEvent::TouchCancel { .. } | UiEvent::PointerCancel) {
+            self.pressed.or_else(|| self.focused()).or(self.root)
         } else if let Some(pos) = event.pointer_position() {
             self.hit_test(pos)
         } else {

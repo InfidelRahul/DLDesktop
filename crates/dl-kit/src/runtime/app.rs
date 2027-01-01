@@ -48,6 +48,14 @@ pub enum AppPhase {
 }
 
 /// Shared application-level context passed into lifecycle hooks and event handlers.
+/// Outgoing cross-application drag-and-drop payload queued by an application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutgoingDragRequest {
+    pub mime_types: Vec<String>,
+    pub payload: Vec<u8>,
+    pub operation: dl_core::DragDropOperation,
+}
+
 pub struct AppContext {
     pub config: AppConfig,
     pub phase: AppPhase,
@@ -61,6 +69,7 @@ pub struct AppContext {
     windows: BTreeMap<WindowId, WindowContent>,
     active_window: Option<WindowId>,
     quit_requested: bool,
+    pending_drag_start: Option<OutgoingDragRequest>,
     pub last_a11y_error: Option<String>,
     pub restored_windows: Vec<WindowRestoration>,
 }
@@ -81,6 +90,7 @@ impl AppContext {
             windows: BTreeMap::new(),
             active_window: None,
             quit_requested: false,
+            pending_drag_start: None,
             last_a11y_error: None,
             restored_windows: Vec::new(),
         }
@@ -200,6 +210,16 @@ impl AppContext {
             urgency: 1,
         })
     }
+
+    pub fn request_drag_start(&mut self, req: OutgoingDragRequest) {
+        if !req.mime_types.is_empty() && req.payload.len() <= 2 * 1024 * 1024 {
+            self.pending_drag_start = Some(req);
+        }
+    }
+
+    pub fn take_drag_start(&mut self) -> Option<OutgoingDragRequest> {
+        self.pending_drag_start.take()
+    }
 }
 
 /// Trait implemented by DLKit applications to plug into `AppRuntime` without
@@ -223,6 +243,9 @@ pub trait Application: 'static {
     }
     fn on_window_close_requested(&mut self, _ctx: &mut AppContext, _window: WindowId) -> bool {
         true
+    }
+    fn take_drag_start(&mut self) -> Option<OutgoingDragRequest> {
+        None
     }
     fn on_shutdown(&mut self, _ctx: &mut AppContext) {}
 }

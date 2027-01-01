@@ -32,9 +32,62 @@ use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_ba
 use crate::canvas::{Canvas, PixelFormat};
 use crate::wayland_app::AppEvent;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DndAction {
+    #[default]
+    Copy,
+    Move,
+    Link,
+    None,
+}
+
+impl DndAction {
+    pub fn to_wl(self) -> wl_data_device_manager::DndAction {
+        match self {
+            Self::Copy => wl_data_device_manager::DndAction::Copy,
+            Self::Move => wl_data_device_manager::DndAction::Move,
+            Self::Link => wl_data_device_manager::DndAction::Ask,
+            Self::None => wl_data_device_manager::DndAction::None,
+        }
+    }
+
+    pub fn from_wl(mask: wl_data_device_manager::DndAction) -> Self {
+        if mask.contains(wl_data_device_manager::DndAction::Move) {
+            Self::Move
+        } else if mask.contains(wl_data_device_manager::DndAction::Copy) {
+            Self::Copy
+        } else if mask.contains(wl_data_device_manager::DndAction::Ask) {
+            Self::Link
+        } else {
+            Self::None
+        }
+    }
+}
+
+/// Selects the highest-priority offered MIME type accepted by the target.
+pub fn choose_preferred_mime(offered: &[String], accepted: &[&str]) -> Option<String> {
+    for want in accepted {
+        if let Some(m) = offered.iter().find(|o| o.as_str() == *want) {
+            return Some(m.clone());
+        }
+    }
+    None
+}
+
 pub struct OutgoingDrag {
-    pub mime_type: String,
+    pub mime_types: Vec<String>,
     pub payload: Vec<u8>,
+    pub action: DndAction,
+}
+
+impl OutgoingDrag {
+    pub fn new(mime_type: impl Into<String>, payload: Vec<u8>, action: DndAction) -> Self {
+        Self {
+            mime_types: vec![mime_type.into()],
+            payload,
+            action,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -648,7 +701,11 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for MultiState {
                     }
                 }
             }
-            wl_data_source::Event::Cancelled | wl_data_source::Event::DndDropPerformed => {
+            wl_data_source::Event::DndDropPerformed => {
+                // Keep active_drag_source alive until DndFinished / Cancelled so the
+                // receiver pipe finishes reading without racing against source destruction.
+            }
+            wl_data_source::Event::DndFinished | wl_data_source::Event::Cancelled => {
                 if st
                     .active_data_source
                     .as_ref()
@@ -665,6 +722,7 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for MultiState {
                     source.destroy();
                 }
             }
+            wl_data_source::Event::Action { .. } => {}
             _ => {}
         }
     }
@@ -747,17 +805,17 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
                 {
                     let oid = offer.id().protocol_id();
                     let mimes = st.offer_mimes.remove(&oid).unwrap_or_default();
-                    let accepted = mimes
-                        .iter()
-                        .find(|m| {
-                            matches!(
-                                m.as_str(),
-                                "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"
-                            )
-                        })
-                        .or_else(|| mimes.first())
-                        .cloned();
-                    offer.accept(serial, accepted);
+                    let accepted = choose_preferred_mime(
+                        &mimes,
+                        &["text/uri-list", "text/plain;charset=utf-8", "text/plain"],
+                    );
+                    offer.accept(serial, accepted.clone());
+                    if offer.version() >= 3 && accepted.is_some() {
+                        let mask = wl_data_device_manager::DndAction::Copy
+                            | wl_data_device_manager::DndAction::Move
+                            | wl_data_device_manager::DndAction::Ask;
+                        offer.set_actions(mask, wl_data_device_manager::DndAction::Copy);
+                    }
                     let pos = (x as i32, y as i32);
                     st.drag_events.push((
                         wid,
@@ -785,16 +843,10 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for MultiState {
             }
             wl_data_device::Event::Drop => {
                 if let Some((offer, wid, (x, y), mimes)) = st.drag_offer.take() {
-                    let mime = mimes
-                        .iter()
-                        .find(|m| {
-                            matches!(
-                                m.as_str(),
-                                "text/uri-list" | "text/plain;charset=utf-8" | "text/plain"
-                            )
-                        })
-                        .or_else(|| mimes.first())
-                        .cloned();
+                    let mime = choose_preferred_mime(
+                        &mimes,
+                        &["text/uri-list", "text/plain;charset=utf-8", "text/plain"],
+                    );
                     if let Some(m) = mime {
                         if let Ok((reader, writer)) = UnixStream::pair() {
                             offer.receive(m.clone(), writer.as_fd());
@@ -1287,19 +1339,26 @@ pub fn run_windows<A: MultiWindowApp>(
 
         // Flush outgoing drag-and-drop initiation via `wl_data_device.start_drag`.
         if let Some(drag) = app.take_drag_start() {
-            if let (Some(ddm), Some(dd), Some(origin_wid)) = (
-                st.data_device_mgr.as_ref(),
-                st.data_device.as_ref(),
-                st.pointer_focus.or(st.touch_focus).or(st.keyboard_focus),
-            ) {
-                if let Some(origin_win) = st.windows.get(&origin_wid) {
-                    if let Some((old_src, _)) = st.active_drag_source.take() {
-                        old_src.destroy();
+            if !drag.mime_types.is_empty() && drag.payload.len() <= 2 * 1024 * 1024 {
+                if let (Some(ddm), Some(dd), Some(origin_wid)) = (
+                    st.data_device_mgr.as_ref(),
+                    st.data_device.as_ref(),
+                    st.touch_focus.or(st.pointer_focus).or(st.keyboard_focus),
+                ) {
+                    if let Some(origin_win) = st.windows.get(&origin_wid) {
+                        if let Some((old_src, _)) = st.active_drag_source.take() {
+                            old_src.destroy();
+                        }
+                        let src = ddm.create_data_source(&qh, ());
+                        for mt in &drag.mime_types {
+                            src.offer(mt.clone());
+                        }
+                        if src.version() >= 3 && drag.action != DndAction::None {
+                            src.set_actions(drag.action.to_wl());
+                        }
+                        dd.start_drag(Some(&src), &origin_win.surface, None, st.last_seat_serial);
+                        st.active_drag_source = Some((src, drag.payload));
                     }
-                    let src = ddm.create_data_source(&qh, ());
-                    src.offer(drag.mime_type);
-                    dd.start_drag(Some(&src), &origin_win.surface, None, st.last_seat_serial);
-                    st.active_drag_source = Some((src, drag.payload));
                 }
             }
         }
@@ -1408,4 +1467,27 @@ pub fn run_windows<A: MultiWindowApp>(
         std::thread::sleep(Duration::from_millis(8));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod dnd_tests {
+    use super::*;
+
+    #[test]
+    fn negotiates_mime_and_dnd_actions_accurately() {
+        let offered = vec![
+            "application/octet-stream".into(),
+            "text/plain".into(),
+            "text/uri-list".into(),
+        ];
+        assert_eq!(
+            choose_preferred_mime(&offered, &["text/uri-list", "text/plain"]),
+            Some("text/uri-list".into())
+        );
+        assert_eq!(choose_preferred_mime(&offered, &["image/png"]), None);
+        assert_eq!(DndAction::from_wl(DndAction::Move.to_wl()), DndAction::Move);
+        assert_eq!(DndAction::from_wl(DndAction::Copy.to_wl()), DndAction::Copy);
+        assert_eq!(DndAction::from_wl(DndAction::Link.to_wl()), DndAction::Link);
+        assert_eq!(DndAction::from_wl(DndAction::None.to_wl()), DndAction::None);
+    }
 }

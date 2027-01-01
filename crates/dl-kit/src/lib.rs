@@ -28,6 +28,7 @@ pub mod sdk;
 pub mod settings;
 pub mod surfaces;
 pub mod system_ui;
+pub mod text_interaction;
 pub mod theme;
 pub mod tokens;
 pub mod widgets;

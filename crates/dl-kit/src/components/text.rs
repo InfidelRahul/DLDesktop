@@ -4,7 +4,7 @@
 
 use std::any::Any;
 
-use dl_core::{ColorRgba, Rect};
+use dl_core::{ColorRgba, Point, Rect};
 use dl_ui::{FontAtlas, FontFace};
 
 use crate::a11y::{A11yNode, A11yRole};
@@ -328,6 +328,7 @@ pub struct TextFieldComponent {
     pub placeholder: String,
     pub buffer: TextBuffer,
     pub masked: bool,
+    pub read_only: bool,
     pub is_search: bool,
     pub numeric_only: bool,
     pub prefix: Option<String>,
@@ -336,6 +337,7 @@ pub struct TextFieldComponent {
     pub validation: ValidationState,
     pub on_change: Option<Box<dyn FnMut(&str)>>,
     pub on_submit: Option<Box<dyn FnMut(&str)>>,
+    pub interaction: crate::text_interaction::TextInteractionController,
     clear_hovered: bool,
     clear_pressed: bool,
 }
@@ -346,6 +348,7 @@ impl TextFieldComponent {
             placeholder: placeholder.into(),
             buffer: TextBuffer::new("", false),
             masked: false,
+            read_only: false,
             is_search: false,
             numeric_only: false,
             prefix: None,
@@ -354,6 +357,7 @@ impl TextFieldComponent {
             validation: ValidationState::Valid,
             on_change: None,
             on_submit: None,
+            interaction: crate::text_interaction::TextInteractionController::default(),
             clear_hovered: false,
             clear_pressed: false,
         }
@@ -393,7 +397,7 @@ impl TextFieldComponent {
         self.buffer = TextBuffer::new(text, false);
     }
 
-    fn place_caret_at_x(&mut self, target_x: i32, bounds: Rect, select_word: bool) {
+    fn char_and_byte_at_x(&self, target_x: i32, bounds: Rect) -> (usize, usize) {
         let shown = self.displayed();
         let pad_x = if self.is_search { 34 } else { 12 };
         let rel_x = (target_x - (bounds.x + pad_x)).max(0) as f32;
@@ -408,22 +412,155 @@ impl TextFieldComponent {
             if rel_x <= (w_before + w_after) * 0.5 {
                 best_char = idx;
                 best_byte = b_idx;
-                break;
+                return (best_char, best_byte);
             }
             best_char = idx + 1;
             best_byte = b_idx + ch.len_utf8();
         }
+        (best_char, best_byte)
+    }
+
+    fn place_caret_at_x(&mut self, target_x: i32, bounds: Rect, select_word: bool) {
+        let (best_char, best_byte) = self.char_and_byte_at_x(target_x, bounds);
         if select_word && !self.masked {
             let raw = self.buffer.text().to_owned();
-            let mut sel = crate::gestures::TextTouchSelection::new();
-            let (s_b, e_b) = sel.select_word(&raw, best_byte);
+            let (s_b, e_b) = self.interaction.selection.select_word(&raw, best_byte);
             let s_c = raw[..s_b].chars().count();
             let e_c = raw[..e_b].chars().count();
             self.buffer.set_cursor(s_c, false);
             self.buffer.set_cursor(e_c, true);
         } else {
             self.buffer.set_cursor(best_char, false);
+            let byte_off = self
+                .buffer
+                .text()
+                .char_indices()
+                .nth(best_char)
+                .map(|(b, _)| b)
+                .unwrap_or(self.buffer.text().len());
+            self.interaction.selection.place_caret(byte_off);
         }
+        self.sync_handle_points(bounds);
+    }
+
+    fn sync_handle_points(&mut self, bounds: Rect) {
+        let shown = self.displayed();
+        let pad_x = if self.is_search { 34 } else { 12 };
+        let base_x = bounds.x + pad_x;
+        let atlas = FontAtlas::for_face(FontFace::Sans);
+        if let Some((s, e)) = self.buffer.selection_range() {
+            let pre_s: String = shown.chars().take(s).collect();
+            let pre_e: String = shown.chars().take(e).collect();
+            let sx = base_x + atlas.measure_width(&pre_s, 13.0).round() as i32;
+            let ex = base_x + atlas.measure_width(&pre_e, 13.0).round() as i32;
+            self.interaction.handle_start_pt = Some(Point {
+                x: sx,
+                y: bounds.y + 8,
+            });
+            self.interaction.handle_end_pt = Some(Point {
+                x: ex,
+                y: bounds.y + 8,
+            });
+        } else {
+            let pre: String = shown.chars().take(self.buffer.cursor()).collect();
+            let cx = base_x + atlas.measure_width(&pre, 13.0).round() as i32;
+            self.interaction.handle_start_pt = None;
+            self.interaction.handle_end_pt = Some(Point {
+                x: cx,
+                y: bounds.y + 8,
+            });
+        }
+    }
+
+    fn toolbar_ctx(
+        &self,
+        clipboard_has_text: bool,
+    ) -> crate::text_interaction::SelectionToolbarContext {
+        let sel = self.buffer.selection_range();
+        let total = self.buffer.char_count();
+        crate::text_interaction::SelectionToolbarContext {
+            has_selection: sel.is_some(),
+            all_selected: sel.is_some_and(|(s, e)| s == 0 && e == total && total > 0),
+            read_only: self.read_only,
+            masked: self.masked,
+            clipboard_has_text,
+            share_supported: false,
+        }
+    }
+
+    fn expanded_viewport(bounds: Rect) -> Rect {
+        Rect::new(
+            bounds.x - 160,
+            bounds.y - 72,
+            bounds.width + 320,
+            bounds.height + 144,
+        )
+    }
+
+    /// Advances internal touch gesture clock so long-press triggers word selection
+    /// and opens the contextual selection toolbar while a finger is held down.
+    pub fn tick_touch(&mut self, dt_ms: f32, bounds: Rect, clipboard_has_text: bool) -> bool {
+        let (lp, _) = self.interaction.tick(dt_ms);
+        if let Some(pos) = lp {
+            self.place_caret_at_x(pos.x, bounds, !self.masked);
+            self.interaction.show_toolbar(
+                bounds,
+                Self::expanded_viewport(bounds),
+                self.toolbar_ctx(clipboard_has_text),
+            );
+            return true;
+        }
+        false
+    }
+
+    fn apply_toolbar_action(
+        &mut self,
+        act: crate::text_interaction::SelectionToolbarAction,
+        ctx: &mut EventContext<'_>,
+    ) {
+        use crate::text_interaction::SelectionToolbarAction as STA;
+        match act {
+            STA::SelectAll => {
+                self.buffer.select_all();
+                self.interaction.selection.select_all(self.buffer.text());
+                self.sync_handle_points(ctx.bounds);
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                self.interaction.show_toolbar(
+                    ctx.bounds,
+                    Self::expanded_viewport(ctx.bounds),
+                    self.toolbar_ctx(has_clip),
+                );
+            }
+            STA::Copy => {
+                if !self.masked {
+                    ctx.clipboard_write = self.buffer.copy_selection();
+                }
+                self.interaction.dismiss_toolbar();
+            }
+            STA::Cut => {
+                if !self.masked && !self.read_only {
+                    ctx.clipboard_write = self.buffer.cut_selection();
+                    if let Some(cb) = &mut self.on_change {
+                        cb(self.buffer.text());
+                    }
+                    self.sync_handle_points(ctx.bounds);
+                }
+                self.interaction.dismiss_toolbar();
+            }
+            STA::Paste => {
+                if !self.read_only {
+                    if let Some(pasted) = ctx.clipboard_read.clone() {
+                        self.accept_text(&pasted, ctx);
+                        self.sync_handle_points(ctx.bounds);
+                    }
+                }
+                self.interaction.dismiss_toolbar();
+            }
+            STA::Share => {
+                self.interaction.dismiss_toolbar();
+            }
+        }
+        ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
     }
 
     pub fn displayed(&self) -> String {
@@ -472,6 +609,7 @@ impl Component for TextFieldComponent {
         use crate::gestures::TouchCapabilities as TC;
         TC::TAP
             .union(TC::DOUBLE_TAP)
+            .union(TC::LONG_PRESS)
             .union(TC::TEXT_SELECTION)
             .union(TC::KEYBOARD)
             .union(TC::POINTER)
@@ -722,6 +860,11 @@ impl Component for TextFieldComponent {
             ),
             ValidationState::Valid => {}
         }
+        if state.focused {
+            self.interaction
+                .paint_handles(painter, box_h.saturating_sub(16) as i32);
+            self.interaction.toolbar.paint(painter);
+        }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -754,6 +897,11 @@ impl Component for TextFieldComponent {
                 ..
             } => {
                 ctx.request_focus = Some(ctx.node);
+                if let Some(act) = self.interaction.toolbar.hit_test(*pos) {
+                    self.apply_toolbar_action(act, ctx);
+                    return EventOutcome::StopPropagation;
+                }
+                let _ = self.interaction.toolbar.on_outside_interaction(*pos);
                 if self
                     .clear_button_rect(ctx.bounds)
                     .is_some_and(|r| r.contains(*pos))
@@ -761,6 +909,7 @@ impl Component for TextFieldComponent {
                     self.set_text("");
                     self.clear_hovered = false;
                     self.clear_pressed = false;
+                    self.interaction.dismiss_toolbar();
                     if let Some(cb) = &mut self.on_change {
                         cb("");
                     }
@@ -771,8 +920,12 @@ impl Component for TextFieldComponent {
                 }
                 EventOutcome::StopPropagation
             }
-            UiEvent::TouchDown { pos, .. } => {
+            UiEvent::TouchDown { slot, pos } => {
                 ctx.request_focus = Some(ctx.node);
+                if let Some(act) = self.interaction.touch_down(*slot, *pos, None) {
+                    self.apply_toolbar_action(act, ctx);
+                    return EventOutcome::StopPropagation;
+                }
                 if self
                     .clear_button_rect(ctx.bounds)
                     .is_some_and(|r| r.contains(*pos))
@@ -780,29 +933,92 @@ impl Component for TextFieldComponent {
                     self.set_text("");
                     self.clear_hovered = false;
                     self.clear_pressed = false;
+                    self.interaction.toolbar.dismiss();
                     if let Some(cb) = &mut self.on_change {
                         cb("");
                     }
                     ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
-                } else {
-                    self.place_caret_at_x(pos.x, ctx.bounds, false);
-                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                } else if self.interaction.is_dragging_handle() {
+                    ctx.capture_pointer = true;
                 }
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { .. }
-            | UiEvent::TouchUp { .. }
-            | UiEvent::PointerCancel
-            | UiEvent::TouchCancel { .. } => {
+            UiEvent::TouchMotion { slot, pos } => {
+                if let Some(handle) = self.interaction.selection.active_handle {
+                    let (ch_idx, byte_off) = self.char_and_byte_at_x(pos.x, ctx.bounds);
+                    self.interaction.selection.update_handle(byte_off);
+                    if let Some((s, e)) = self.buffer.selection_range() {
+                        match handle {
+                            crate::gestures::SelectionHandleKind::Start => {
+                                self.buffer.set_cursor(e, false);
+                                self.buffer.set_cursor(ch_idx, true);
+                            }
+                            crate::gestures::SelectionHandleKind::End => {
+                                self.buffer.set_cursor(s, false);
+                                self.buffer.set_cursor(ch_idx, true);
+                            }
+                            crate::gestures::SelectionHandleKind::Insertion => {
+                                self.buffer.set_cursor(ch_idx, false);
+                            }
+                        }
+                    } else {
+                        self.buffer.set_cursor(ch_idx, false);
+                    }
+                    self.sync_handle_points(ctx.bounds);
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    return EventOutcome::StopPropagation;
+                }
+                let _ = self.interaction.touch_motion(*slot, *pos, None);
+                EventOutcome::Handled
+            }
+            UiEvent::TouchUp { slot, pos } => {
+                use crate::text_interaction::TextTouchResult as TTR;
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                match self.interaction.touch_up(*slot, *pos, None) {
+                    TTR::PlaceCaret { pos: tp } => {
+                        self.place_caret_at_x(tp.x, ctx.bounds, false);
+                    }
+                    TTR::SelectWord { pos: wp } => {
+                        self.place_caret_at_x(wp.x, ctx.bounds, !self.masked);
+                        self.interaction.show_toolbar(
+                            ctx.bounds,
+                            Self::expanded_viewport(ctx.bounds),
+                            self.toolbar_ctx(has_clip),
+                        );
+                    }
+                    TTR::HandleReleased => {
+                        ctx.release_pointer = true;
+                        if self.buffer.selection_range().is_some() {
+                            self.interaction.show_toolbar(
+                                ctx.bounds,
+                                Self::expanded_viewport(ctx.bounds),
+                                self.toolbar_ctx(has_clip),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+                if self.clear_pressed {
+                    self.clear_pressed = false;
+                }
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. } => {
                 if self.clear_pressed {
                     self.clear_pressed = false;
                     ctx.request_repaint();
                 }
-                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
-                    EventOutcome::Cancelled
-                } else {
-                    EventOutcome::Ignored
+                EventOutcome::Ignored
+            }
+            UiEvent::PointerCancel | UiEvent::TouchCancel { .. } => {
+                self.interaction.cancel();
+                if self.clear_pressed {
+                    self.clear_pressed = false;
                 }
+                ctx.release_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::Cancelled
             }
             UiEvent::Ime(ime) => {
                 if self.buffer.handle_ime(ime.clone()) {
@@ -828,17 +1044,25 @@ impl Component for TextFieldComponent {
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_C => {
-                            ctx.clipboard_write = self.buffer.copy_selection();
+                            if !self.masked {
+                                ctx.clipboard_write = self.buffer.copy_selection();
+                            }
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_X => {
-                            ctx.clipboard_write = self.buffer.cut_selection();
-                            ctx.request_repaint();
+                            if !self.masked && !self.read_only {
+                                ctx.clipboard_write = self.buffer.cut_selection();
+                                if let Some(cb) = &mut self.on_change {
+                                    cb(self.buffer.text());
+                                }
+                            }
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_V => {
-                            if let Some(pasted) = ctx.clipboard_read.clone() {
-                                self.accept_text(&pasted, ctx);
+                            if !self.read_only {
+                                if let Some(pasted) = ctx.clipboard_read.clone() {
+                                    self.accept_text(&pasted, ctx);
+                                }
                             }
                             return EventOutcome::StopPropagation;
                         }
@@ -952,6 +1176,9 @@ pub struct TextAreaComponent {
     pub buffer: TextBuffer,
     pub show_line_numbers: bool,
     pub show_counters: bool,
+    pub read_only: bool,
+    pub interaction: crate::text_interaction::TextInteractionController,
+    scroll_accum_y: f32,
 }
 
 impl TextAreaComponent {
@@ -960,7 +1187,195 @@ impl TextAreaComponent {
             buffer: TextBuffer::new(initial, true),
             show_line_numbers: code_mode,
             show_counters: true,
+            read_only: false,
+            interaction: crate::text_interaction::TextInteractionController::default(),
+            scroll_accum_y: 0.0,
         }
+    }
+
+    fn face(&self) -> FontFace {
+        if self.show_line_numbers {
+            FontFace::Mono
+        } else {
+            FontFace::Sans
+        }
+    }
+
+    fn text_origin(&self, bounds: Rect) -> (i32, i32) {
+        let gutter_w = if self.show_line_numbers { 38 } else { 0 };
+        (bounds.x + gutter_w + 10, bounds.y + 8)
+    }
+
+    fn char_and_byte_at_point(&self, pos: Point, bounds: Rect, px: f32) -> (usize, usize) {
+        let line_h = 20i32;
+        let (ox, oy) = self.text_origin(bounds);
+        let rel_row = ((pos.y - oy) / line_h).max(0) as usize;
+        let target_line = self.buffer.scroll_y_lines + rel_row;
+        let text = self.buffer.text();
+        let lines: Vec<&str> = text.split('\n').collect();
+        let clamped_line = target_line.min(lines.len().saturating_sub(1));
+        let mut char_start = 0usize;
+        let mut byte_start = 0usize;
+        for l in &lines[..clamped_line] {
+            char_start += l.chars().count() + 1;
+            byte_start += l.len() + 1;
+        }
+        let line = lines.get(clamped_line).copied().unwrap_or("");
+        let rel_x = (pos.x - ox).max(0) as f32;
+        let atlas = FontAtlas::for_face(self.face());
+        let mut prefix = String::new();
+        let mut best_c = 0usize;
+        let mut best_b = 0usize;
+        for (i, (b, ch)) in line.char_indices().enumerate() {
+            let w0 = atlas.measure_width(&prefix, px);
+            prefix.push(ch);
+            let w1 = atlas.measure_width(&prefix, px);
+            if rel_x <= (w0 + w1) * 0.5 {
+                best_c = i;
+                best_b = b;
+                return (char_start + best_c, byte_start + best_b);
+            }
+            best_c = i + 1;
+            best_b = b + ch.len_utf8();
+        }
+        (char_start + best_c, byte_start + best_b)
+    }
+
+    fn char_to_point(&self, char_idx: usize, bounds: Rect, px: f32) -> Option<Point> {
+        let line_h = 20i32;
+        let (ox, oy) = self.text_origin(bounds);
+        let atlas = FontAtlas::for_face(self.face());
+        let text = self.buffer.text();
+        let mut seen = 0usize;
+        for (line_i, line) in text.split('\n').enumerate() {
+            let len = line.chars().count();
+            if char_idx <= seen + len {
+                let col = char_idx - seen;
+                let pre: String = line.chars().take(col).collect();
+                let x = ox + atlas.measure_width(&pre, px).round() as i32;
+                let y = oy + (line_i as i32 - self.buffer.scroll_y_lines as i32) * line_h;
+                return Some(Point { x, y });
+            }
+            seen += len + 1;
+        }
+        None
+    }
+
+    fn sync_handle_points(&mut self, bounds: Rect, px: f32) {
+        if let Some((s, e)) = self.buffer.selection_range() {
+            self.interaction.handle_start_pt = self.char_to_point(s, bounds, px);
+            self.interaction.handle_end_pt = self.char_to_point(e, bounds, px);
+        } else {
+            self.interaction.handle_start_pt = None;
+            self.interaction.handle_end_pt = self.char_to_point(self.buffer.cursor(), bounds, px);
+        }
+    }
+
+    fn place_caret_or_word(&mut self, pos: Point, bounds: Rect, px: f32, select_word: bool) {
+        let (ch_idx, byte_off) = self.char_and_byte_at_point(pos, bounds, px);
+        if select_word {
+            let raw = self.buffer.text().to_owned();
+            let (s_b, e_b) = self.interaction.selection.select_word(&raw, byte_off);
+            let s_c = raw[..s_b].chars().count();
+            let e_c = raw[..e_b].chars().count();
+            self.buffer.set_cursor(s_c, false);
+            self.buffer.set_cursor(e_c, true);
+        } else {
+            self.buffer.set_cursor(ch_idx, false);
+            self.interaction.selection.place_caret(byte_off);
+        }
+        self.sync_handle_points(bounds, px);
+    }
+
+    fn toolbar_ctx(
+        &self,
+        clipboard_has_text: bool,
+    ) -> crate::text_interaction::SelectionToolbarContext {
+        let sel = self.buffer.selection_range();
+        let total = self.buffer.char_count();
+        crate::text_interaction::SelectionToolbarContext {
+            has_selection: sel.is_some(),
+            all_selected: sel.is_some_and(|(s, e)| s == 0 && e == total && total > 0),
+            read_only: self.read_only,
+            masked: false,
+            clipboard_has_text,
+            share_supported: false,
+        }
+    }
+
+    /// Advances internal gesture clock for live long-press word selection and scroll momentum.
+    pub fn tick_touch(&mut self, dt_ms: f32, bounds: Rect, clipboard_has_text: bool) -> bool {
+        let (lp, (_mdx, mdy)) = self.interaction.tick(dt_ms);
+        let mut changed = false;
+        if let Some(pos) = lp {
+            self.place_caret_or_word(pos, bounds, 12.5, true);
+            let anchor = Rect::new(pos.x.saturating_sub(24), pos.y.saturating_sub(10), 48, 20);
+            self.interaction
+                .show_toolbar(anchor, bounds, self.toolbar_ctx(clipboard_has_text));
+            changed = true;
+        }
+        if mdy.abs() > 0.25 {
+            self.scroll_accum_y += mdy;
+            let lines = (self.scroll_accum_y / 20.0).trunc() as i32;
+            if lines != 0 {
+                self.scroll_accum_y -= lines as f32 * 20.0;
+                let max_l = self.buffer.line_count().saturating_sub(1) as i32;
+                let next = (self.buffer.scroll_y_lines as i32 + lines).clamp(0, max_l) as usize;
+                if next != self.buffer.scroll_y_lines {
+                    self.buffer.scroll_y_lines = next;
+                    self.interaction.on_scroll();
+                    self.sync_handle_points(bounds, 12.5);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn apply_toolbar_action(
+        &mut self,
+        act: crate::text_interaction::SelectionToolbarAction,
+        ctx: &mut EventContext<'_>,
+        px: f32,
+        vis: usize,
+    ) {
+        use crate::text_interaction::SelectionToolbarAction as STA;
+        match act {
+            STA::SelectAll => {
+                self.buffer.select_all();
+                self.interaction.selection.select_all(self.buffer.text());
+                self.sync_handle_points(ctx.bounds, px);
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                self.interaction.show_toolbar(
+                    Rect::new(ctx.bounds.x + 24, ctx.bounds.y + 48, 48, 20),
+                    ctx.bounds,
+                    self.toolbar_ctx(has_clip),
+                );
+            }
+            STA::Copy => {
+                ctx.clipboard_write = self.buffer.copy_selection();
+                self.interaction.dismiss_toolbar();
+            }
+            STA::Cut => {
+                if !self.read_only {
+                    ctx.clipboard_write = self.buffer.cut_selection();
+                    self.sync_handle_points(ctx.bounds, px);
+                }
+                self.interaction.dismiss_toolbar();
+            }
+            STA::Paste => {
+                if !self.read_only {
+                    if let Some(p) = ctx.clipboard_read.clone() {
+                        self.buffer.insert_text(&p, None);
+                        self.buffer.ensure_cursor_visible(vis);
+                        self.sync_handle_points(ctx.bounds, px);
+                    }
+                }
+                self.interaction.dismiss_toolbar();
+            }
+            STA::Share => self.interaction.dismiss_toolbar(),
+        }
+        ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
     }
 }
 
@@ -978,7 +1393,10 @@ impl Component for TextAreaComponent {
     fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
         use crate::gestures::TouchCapabilities as TC;
         TC::TAP
+            .union(TC::DOUBLE_TAP)
+            .union(TC::LONG_PRESS)
             .union(TC::SCROLL)
+            .union(TC::TEXT_SELECTION)
             .union(TC::KEYBOARD)
             .union(TC::POINTER)
             .union(TC::A11Y_ACTION)
@@ -1028,39 +1446,66 @@ impl Component for TextAreaComponent {
         let footer_h = if self.show_counters { 22i32 } else { 4i32 };
         let vis_lines = ((bounds.height as i32 - footer_h - 10) / line_h).max(1) as usize;
         let disp = self.buffer.display_with_preedit();
-        let face = if self.show_line_numbers {
-            FontFace::Mono
+        let face = self.face();
+        let text_px = (env.text_base_px - 0.5).max(11.0);
+        let atlas = FontAtlas::for_face(face);
+        let sel_chars = if state.focused {
+            self.buffer.selection_range()
         } else {
-            FontFace::Sans
+            None
         };
-        for (idx, line) in disp
-            .split('\n')
-            .skip(self.buffer.scroll_y_lines)
-            .take(vis_lines)
-            .enumerate()
-        {
-            let line_no = self.buffer.scroll_y_lines + idx + 1;
-            let y = bounds.y + 8 + idx as i32 * line_h;
-            if self.show_line_numbers {
+        let mut char_cursor = 0usize;
+        for (line_idx, line) in disp.split('\n').enumerate() {
+            let line_len = line.chars().count();
+            if line_idx >= self.buffer.scroll_y_lines
+                && line_idx < self.buffer.scroll_y_lines + vis_lines
+            {
+                let vis_idx = line_idx - self.buffer.scroll_y_lines;
+                let y = bounds.y + 8 + vis_idx as i32 * line_h;
+                if self.show_line_numbers {
+                    painter.draw_text(
+                        bounds.x + 8,
+                        y,
+                        &format!("{:>3}", line_idx + 1),
+                        theme.resolved().colors.text.tertiary,
+                        FontFace::Mono,
+                        11.0,
+                        Some(26),
+                    );
+                }
+                if let Some((ss, se)) = sel_chars {
+                    let lo = ss.max(char_cursor).min(char_cursor + line_len);
+                    let hi = se.max(char_cursor).min(char_cursor + line_len);
+                    if lo < hi {
+                        let pre: String = line.chars().take(lo - char_cursor).collect();
+                        let sel_s: String =
+                            line.chars().skip(lo - char_cursor).take(hi - lo).collect();
+                        let sx = bounds.x
+                            + gutter_w
+                            + 10
+                            + atlas.measure_width(&pre, text_px).round() as i32;
+                        let sw = atlas.measure_width(&sel_s, text_px).round().max(4.0) as u32;
+                        painter.fill_rect(
+                            Rect::new(sx, y, sw, line_h as u32),
+                            theme.resolved().colors.accent.primary.with_alpha(80),
+                        );
+                    }
+                }
                 painter.draw_text(
-                    bounds.x + 8,
+                    bounds.x + gutter_w + 10,
                     y,
-                    &format!("{:>3}", line_no),
-                    theme.resolved().colors.text.tertiary,
-                    FontFace::Mono,
-                    11.0,
-                    Some(26),
+                    line,
+                    theme.resolved().colors.text.primary,
+                    face,
+                    text_px,
+                    Some(bounds.width.saturating_sub((gutter_w + 18) as u32)),
                 );
             }
-            painter.draw_text(
-                bounds.x + gutter_w + 10,
-                y,
-                line,
-                theme.resolved().colors.text.primary,
-                face,
-                (env.text_base_px - 0.5).max(11.0),
-                Some(bounds.width.saturating_sub((gutter_w + 18) as u32)),
-            );
+            char_cursor += line_len + 1;
+        }
+        if state.focused {
+            self.interaction.paint_handles(painter, line_h);
+            self.interaction.toolbar.paint(painter);
         }
         if self.show_counters {
             let stats = format!(
@@ -1086,15 +1531,139 @@ impl Component for TextAreaComponent {
             return EventOutcome::Ignored;
         }
         let vis = ((ctx.bounds.height as i32 - 32) / 20).max(1) as usize;
+        let px = (ctx.env.text_base_px - 0.5).max(11.0);
         match event {
-            UiEvent::PointerDown { .. } | UiEvent::TouchDown { .. } => {
+            UiEvent::PointerDown {
+                pos, click_count, ..
+            } => {
                 ctx.request_focus = Some(ctx.node);
+                if let Some(act) = self.interaction.toolbar.hit_test(*pos) {
+                    self.apply_toolbar_action(act, ctx, px, vis);
+                    return EventOutcome::StopPropagation;
+                }
+                let _ = self.interaction.toolbar.on_outside_interaction(*pos);
+                self.place_caret_or_word(*pos, ctx.bounds, px, *click_count >= 2);
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 EventOutcome::StopPropagation
             }
+            UiEvent::TouchDown { slot, pos } => {
+                ctx.request_focus = Some(ctx.node);
+                if let Some(act) = self.interaction.touch_down(*slot, *pos, None) {
+                    self.apply_toolbar_action(act, ctx, px, vis);
+                    return EventOutcome::StopPropagation;
+                }
+                if self.interaction.is_dragging_handle() {
+                    ctx.capture_pointer = true;
+                }
+                EventOutcome::StopPropagation
+            }
+            UiEvent::TouchMotion { slot, pos } => {
+                if let Some(handle) = self.interaction.selection.active_handle {
+                    let auto_dy = crate::gestures::TextTouchSelection::edge_autoscroll(
+                        pos.y,
+                        ctx.bounds.y + 8,
+                        ctx.bounds.bottom() - 22,
+                        24,
+                    );
+                    if auto_dy != 0 {
+                        let max_l = self.buffer.line_count().saturating_sub(1) as i32;
+                        let step = if auto_dy > 0 { 1 } else { -1 };
+                        self.buffer.scroll_y_lines =
+                            (self.buffer.scroll_y_lines as i32 + step).clamp(0, max_l) as usize;
+                    }
+                    let (ch_idx, byte_off) = self.char_and_byte_at_point(*pos, ctx.bounds, px);
+                    self.interaction.selection.update_handle(byte_off);
+                    if let Some((s, e)) = self.buffer.selection_range() {
+                        match handle {
+                            crate::gestures::SelectionHandleKind::Start => {
+                                self.buffer.set_cursor(e, false);
+                                self.buffer.set_cursor(ch_idx, true);
+                            }
+                            crate::gestures::SelectionHandleKind::End => {
+                                self.buffer.set_cursor(s, false);
+                                self.buffer.set_cursor(ch_idx, true);
+                            }
+                            crate::gestures::SelectionHandleKind::Insertion => {
+                                self.buffer.set_cursor(ch_idx, false);
+                            }
+                        }
+                    } else {
+                        self.buffer.set_cursor(ch_idx, false);
+                    }
+                    self.sync_handle_points(ctx.bounds, px);
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                    return EventOutcome::StopPropagation;
+                }
+                let (_g, _dx, dy) = self.interaction.touch_motion(*slot, *pos, None);
+                if self.interaction.is_scrolling() {
+                    self.scroll_accum_y += dy as f32;
+                    let lines = (self.scroll_accum_y / 20.0).trunc() as i32;
+                    if lines != 0 {
+                        self.scroll_accum_y -= lines as f32 * 20.0;
+                        let max_l = self.buffer.line_count().saturating_sub(1) as i32;
+                        let next =
+                            (self.buffer.scroll_y_lines as i32 + lines).clamp(0, max_l) as usize;
+                        if next != self.buffer.scroll_y_lines {
+                            self.buffer.scroll_y_lines = next;
+                            self.sync_handle_points(ctx.bounds, px);
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+                EventOutcome::Handled
+            }
+            UiEvent::TouchUp { slot, pos } => {
+                use crate::text_interaction::TextTouchResult as TTR;
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                match self.interaction.touch_up(*slot, *pos, None) {
+                    TTR::PlaceCaret { pos: tp } => {
+                        self.place_caret_or_word(tp, ctx.bounds, px, false);
+                    }
+                    TTR::SelectWord { pos: wp } => {
+                        self.place_caret_or_word(wp, ctx.bounds, px, true);
+                        self.interaction.show_toolbar(
+                            Rect::new(wp.x.saturating_sub(24), wp.y.saturating_sub(10), 48, 20),
+                            ctx.bounds,
+                            self.toolbar_ctx(has_clip),
+                        );
+                    }
+                    TTR::HandleReleased => {
+                        ctx.release_pointer = true;
+                        if self.buffer.selection_range().is_some() {
+                            self.interaction.show_toolbar(
+                                Rect::new(
+                                    pos.x.saturating_sub(24),
+                                    pos.y.saturating_sub(10),
+                                    48,
+                                    20,
+                                ),
+                                ctx.bounds,
+                                self.toolbar_ctx(has_clip),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerCancel | UiEvent::TouchCancel { .. } => {
+                self.interaction.cancel();
+                ctx.release_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::Cancelled
+            }
             UiEvent::Scroll { dy, .. } => {
+                let max_l = self.buffer.line_count().saturating_sub(1) as i32;
                 let next = (self.buffer.scroll_y_lines as i32 + (*dy / 20.0).round() as i32)
-                    .clamp(0, self.buffer.line_count().saturating_sub(1) as i32);
+                    .clamp(0, max_l);
+                if next as usize == self.buffer.scroll_y_lines && *dy != 0.0 {
+                    // Propagate to enclosing scroll container when at top/bottom boundary.
+                    return EventOutcome::Ignored;
+                }
                 self.buffer.scroll_y_lines = next as usize;
+                self.interaction.on_scroll();
+                self.sync_handle_points(ctx.bounds, px);
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
             }
@@ -1136,15 +1705,19 @@ impl Component for TextAreaComponent {
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_X => {
-                            ctx.clipboard_write = self.buffer.cut_selection();
-                            ctx.request_repaint();
+                            if !self.read_only {
+                                ctx.clipboard_write = self.buffer.cut_selection();
+                                ctx.request_repaint();
+                            }
                             return EventOutcome::StopPropagation;
                         }
                         keycode::KEY_V => {
-                            if let Some(p) = ctx.clipboard_read.clone() {
-                                self.buffer.insert_text(&p, None);
-                                self.buffer.ensure_cursor_visible(vis);
-                                ctx.request_repaint();
+                            if !self.read_only {
+                                if let Some(p) = ctx.clipboard_read.clone() {
+                                    self.buffer.insert_text(&p, None);
+                                    self.buffer.ensure_cursor_visible(vis);
+                                    ctx.request_repaint();
+                                }
                             }
                             return EventOutcome::StopPropagation;
                         }

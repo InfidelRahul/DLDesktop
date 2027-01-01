@@ -158,6 +158,24 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
         );
     }
 
+    fn take_drag_start(&mut self) -> Option<dl_ui::multi_window::OutgoingDrag> {
+        let req = self
+            .runtime
+            .ctx
+            .take_drag_start()
+            .or_else(|| self.runtime.app.take_drag_start())?;
+        let action = match req.operation {
+            dl_core::DragDropOperation::Copy => dl_ui::multi_window::DndAction::Copy,
+            dl_core::DragDropOperation::Move => dl_ui::multi_window::DndAction::Move,
+            dl_core::DragDropOperation::Link => dl_ui::multi_window::DndAction::Link,
+        };
+        Some(dl_ui::multi_window::OutgoingDrag {
+            mime_types: req.mime_types,
+            payload: req.payload,
+            action,
+        })
+    }
+
     fn on_drag_drop(&mut self, window_id: u64, event: DragDropEvent) {
         let drag_ev = match event {
             DragDropEvent::Enter { x, y, mime_types } => DragEvent::Enter {

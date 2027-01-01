@@ -241,26 +241,56 @@ impl TextTouchSelection {
         self.toolbar_visible = false;
     }
 
-    /// Selects the Unicode word surrounding `byte_offset` (double-tap / long-press).
+    pub fn is_collapsed(&self) -> bool {
+        self.anchor == self.cursor
+    }
+
+    pub fn select_all(&mut self, text: &str) {
+        self.anchor = 0;
+        self.cursor = text.len();
+        self.active_handle = None;
+        self.toolbar_visible = !text.is_empty();
+    }
+
+    /// Selects the Unicode grapheme-safe word surrounding `byte_offset`
+    /// (preserving combining marks such as accents and Indic vowel signs).
     pub fn select_word(&mut self, text: &str, byte_offset: usize) -> (usize, usize) {
-        let clamped = floor_char_boundary(text, byte_offset.min(text.len()));
-        let is_word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut start = clamped;
-        for (idx, ch) in text[..clamped].char_indices().rev() {
-            if is_word(ch) {
-                start = idx;
+        let clamped = snap_to_grapheme_floor(text, byte_offset.min(text.len()));
+        let is_word_cluster = |g: &str| {
+            g.chars()
+                .any(|c| c.is_alphanumeric() || c == '_' || is_combining_mark(c))
+        };
+        let bounds = grapheme_offsets(text);
+        if bounds.len() < 2 {
+            self.place_caret(0);
+            return (0, 0);
+        }
+        // Locate cluster index containing `clamped` (or preceding cluster when at EOF).
+        let mut idx = bounds
+            .windows(2)
+            .position(|w| clamped >= w[0] && clamped < w[1])
+            .unwrap_or(bounds.len() - 2);
+        // If user tapped whitespace immediately after a word, leave caret collapsed unless adjacent word?
+        // Only expand when the tapped cluster is itself word-like.
+        let cluster_at = |i: usize| &text[bounds[i]..bounds[i + 1]];
+        if !is_word_cluster(cluster_at(idx)) {
+            if idx > 0 && clamped == bounds[idx] && is_word_cluster(cluster_at(idx - 1)) {
+                idx -= 1;
             } else {
-                break;
+                self.place_caret(bounds[idx]);
+                return (bounds[idx], bounds[idx]);
             }
         }
-        let mut end = clamped;
-        for (idx, ch) in text[clamped..].char_indices() {
-            if is_word(ch) {
-                end = clamped + idx + ch.len_utf8();
-            } else {
-                break;
-            }
+        let mut start_i = idx;
+        while start_i > 0 && is_word_cluster(cluster_at(start_i - 1)) {
+            start_i -= 1;
         }
+        let mut end_i = idx + 1;
+        while end_i < bounds.len() - 1 && is_word_cluster(cluster_at(end_i)) {
+            end_i += 1;
+        }
+        let start = bounds[start_i];
+        let end = bounds[end_i];
         self.anchor = start;
         self.cursor = end;
         self.toolbar_visible = start < end;
@@ -335,4 +365,49 @@ fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
         idx -= 1;
     }
     idx
+}
+
+fn is_combining_mark(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0300..=0x036F // Combining Diacritical Marks
+            | 0x0591..=0x05C7 // Hebrew marks
+            | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 // Arabic marks
+            | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0951..=0x0957 | 0x0962..=0x0963 // Devanagari marks
+            | 0x1AB0..=0x1AFF // Combining Extended
+            | 0x1DC0..=0x1DFF // Combining Supplement
+            | 0x20D0..=0x20FF // Combining for Symbols
+            | 0xFE20..=0xFE2F // Combining Half Marks
+    )
+}
+
+#[cfg(feature = "shaping")]
+pub fn grapheme_offsets(text: &str) -> Vec<usize> {
+    dl_ui::text_engine::grapheme_boundaries(text)
+}
+
+#[cfg(not(feature = "shaping"))]
+pub fn grapheme_offsets(text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (idx, ch) in text.char_indices() {
+        if out.is_empty() || !is_combining_mark(ch) {
+            out.push(idx);
+        }
+    }
+    out.push(text.len());
+    out
+}
+
+pub fn snap_to_grapheme_floor(text: &str, byte_offset: usize) -> usize {
+    let clamped = floor_char_boundary(text, byte_offset);
+    let bounds = grapheme_offsets(text);
+    let mut best = 0;
+    for b in bounds {
+        if b <= clamped {
+            best = b;
+        } else {
+            break;
+        }
+    }
+    best
 }

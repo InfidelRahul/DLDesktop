@@ -20,7 +20,9 @@ pub mod tree;
 pub mod window;
 
 pub use animation::{eval_curve, AnimationId, AnimationScheduler, SpringSpec};
-pub use app::{AppConfig, AppContext, AppPhase, AppRuntime, Application, TestHarness};
+pub use app::{
+    AppConfig, AppContext, AppPhase, AppRuntime, Application, OutgoingDragRequest, TestHarness,
+};
 pub use command::{
     std_commands, CommandArg, CommandDescriptor, CommandDispatchResult, CommandHub, CommandId,
     CommandProvider, CommandRegistry, CommandScope, Shortcut,
