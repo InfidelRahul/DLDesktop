@@ -40,10 +40,10 @@ The eight hex identities never change between appearance modes; only semantic as
 
 | Semantic Token | Light Mode | Dark Mode | Notes |
 |---|---|---|---|
-| `text.primary` | `DL Black` (`#000000`) | `DL White` (`#FFFFFF`) | High-contrast primary copy |
-| `text.secondary` | `DL Black @ alpha 196` | `DL White @ alpha 204` | Passes AA normal text on composited HLG surfaces |
-| `text.tertiary` | `DL Black @ alpha 166` | `DL White @ alpha 178` | Passes AA normal text on composited HLG surfaces |
-| `text.icon` | `DL Black` (`#000000`) | `DL White` (`#FFFFFF`) | Default icon foreground |
+| `text.primary` | `DL Black` (`#000000`, `a = 255`) | `DL White` (`#FFFFFF`, `a = 255`) | Pure opaque primary copy |
+| `text.secondary` | `DL Black` (`#000000`, `a = 255`) | `DL White` (`#FFFFFF`, `a = 255`) | Pure opaque — hierarchy via weight, size & spacing (no alpha grey) |
+| `text.tertiary` | `DL Black` (`#000000`, `a = 255`) | `DL White` (`#FFFFFF`, `a = 255`) | Pure opaque — hierarchy via weight, size & spacing (no alpha grey) |
+| `text.icon` | `DL Black` (`#000000`, `a = 255`) | `DL White` (`#FFFFFF`, `a = 255`) | Default opaque icon foreground |
 | `accent.primary` | `accent_swatch(accent, mode)` | `accent_swatch(accent, mode)` | Mapped strictly to `DlPaletteV1` identities |
 | `accent.foreground` | `adaptive_ink(accent.primary)` | `adaptive_ink(accent.primary)` | Strictly `DL Black` on all 6 chromatic fills |
 | `accent.ink` | `DL Black` (`#000000`) | `DL White` (`#FFFFFF`) | Links/emphasis guaranteed AA/AAA on HLG glass |
@@ -86,11 +86,33 @@ Official WCAG 2.2 sRGB relative luminance (`0.04045` threshold) and contrast-rat
   - White on Red `3.55:1` · White on Blue `4.40:1` · White on Green `3.77:1` · White on Yellow `1.43:1` · White on Cyan `2.29:1` · White on Purple `3.87:1`.
 - Standalone **DL Yellow** (`1.43:1`) and **DL Cyan** (`2.29:1`) icons on White fail even `UiComponent` (`3.0:1`); pair them with a contrasting fill and `DL Black` icon foreground instead (`DlColorId::allowed_as_standalone_icon_on_white()`).
 
+### Typography Colour Policy (Pure Black & White + Coloured Surfaces)
+
+Typography uses strictly opaque **`DL White` (`#FFFFFF`, `a = 255`)** or **`DL Black` (`#000000`, `a = 255`)** — never alpha-reduced greys or arbitrary coloured text. Visual hierarchy comes from font weight, size, spacing, and composition.
+
+Foregrounds are never chosen solely from the active Light/Dark appearance; `resolve_foreground`, `resolve_foreground_strict`, `resolve_foreground_over_range`, and `Painter::resolve_foreground` resolve ink against the **actual effective composited background** (`SurfaceStack`, up to 4 HLG translucent layers composited source-over onto the opaque backdrop):
+
+| Surface Identity | Large Headings / Prominent Labels (`>= 24px` regular or `>= 18.67px` bold, `3.0:1`) | Normal Text / Labels / Small Controls (`4.5:1`) | Exact Ratios (White / Black) |
+|---|---|---|---|
+| `DL Red (#E65A43)` | **DL White** (preferred expressive) | **DL Black** | `3.55:1` / `5.91:1` |
+| `DL Blue (#3978D0)` | **DL White** (preferred expressive) | **DL Black** | `4.40:1` / `4.77:1` |
+| `DL Green (#39945C)` | **DL White** (preferred expressive) | **DL Black** | `3.77:1` / `5.56:1` |
+| `DL Purple (#8F6EDB)` | **DL White** (preferred expressive) | **DL Black** | `3.87:1` / `5.42:1` |
+| `DL Yellow (#FBD530)` | **DL Black** | **DL Black** | `1.43:1` / `14.66:1` |
+| `DL Cyan (#00BDCE)` | **DL Black** | **DL Black** | `2.29:1` / `9.17:1` |
+| `DL White (#FFFFFF)` | **DL Black** | **DL Black** | `1.00:1` / `21.00:1` |
+| `DL Black (#000000)` | **DL White** | **DL White** | `21.00:1` / `1.00:1` |
+
+- Inverted surfaces always override mode defaults (a dark surface inside Light Mode resolves `DL White`; a light surface inside Dark Mode resolves `DL Black`).
+- Small `ProminentLabel` text (`< 18.67px` bold / `< 24px` regular) stays at the `NormalText` (`4.5:1`) threshold.
+- If an uncomposited background (`a < 255`) or a dynamic backdrop range (e.g., clear glass over both pure black and pure white) fails contrast for **both** pure inks, `resolve_foreground_strict` / `resolve_foreground_over_range` return `Err(ForegroundContrastError)` with `SurfaceRemediation` (`UseOpaqueBacking`, `AdjustMaterialOpacity`, or `AddContrastingScrim`) instead of silently accepting an invalid pairing.
+- All eight `InteractionState` variants (`Default`, `Hover`, `Pressed`, `Focused`, `Selected`, `Active`, `Disabled`, `ReadOnly`) preserve pure opaque ink and communicate state through borders, geometry, semantic indicator dots/icons, fill opacity, and focus rings rather than grey/faded text.
+
 ### Composited HLG Translucent Surface Ratios
 
 Using Porter-Duff source-over `alpha_composite(fg, bg)` and `meets_wcag_22_composited(...)`:
-- Dark HLG (`canvas`, `card`, `elevated`, `dock`): `text.primary` `15.11–18.22:1`, `text.secondary` `10.18–11.83:1`, `text.tertiary` `8.06–9.21:1`.
-- Light HLG (`canvas`, `card`, `elevated`, `dock`): `text.primary` `18.44–20.00:1`, `text.secondary` `10.32–10.84:1`, `text.tertiary` `6.66–6.87:1`.
+- Dark HLG (`canvas`, `card`, `elevated`, `dock`): pure `DL White` (`15.11–18.22:1` across `text.{primary,secondary,tertiary,icon}`).
+- Light HLG (`canvas`, `card`, `elevated`, `dock`): pure `DL Black` (`18.44–20.00:1` across `text.{primary,secondary,tertiary,icon}`).
 
 Note: Live rendered backdrop contrast against photographic wallpapers and physical-device display calibration are **not yet claimed** as complete WCAG 2.2 conformance.
 
@@ -109,7 +131,7 @@ Hover, pressed, selected, focused, active, and disabled states remain distinguis
 ## 6. Hardcoded Colour Classification
 
 1. **Palette identity (migrated):** `StatusPalette`, `accent_swatch`, `dl-kit/src/{icons,inputs,settings,icon_system,window_kit}.rs`, `dl-kit/src/components/{overlays,data}.rs`, `dl-compositor/src/chrome.rs` clock foreground.
-2. **Semantic colour (migrated):** `SemanticColors::{text, status, accent, interaction}`, `adaptive_ink`, all 34 legacy `.on_color()` call sites across 13 `dl-kit` files (`widgets.rs`, `controls.rs`, `navigation.rs`, `media.rs`, `components/{controls,text,navigation,overlays,data,window_chrome,elements,forms}.rs`) migrated to `dl_design::adaptive_ink(...)`, `accent.foreground`, and `status.on_error`, plus status-circle/close-button ink in `components/hlg.rs`, `window_kit.rs`, and `apps/dl-edit/src/chrome.rs`.
+2. **Semantic colour (migrated):** `SemanticColors::{text, status, accent, interaction}`, `adaptive_ink`, all 34 legacy `.on_color()` call sites across 13 `dl-kit` files (`widgets.rs`, `controls.rs`, `navigation.rs`, `media.rs`, `components/{controls,text,navigation,overlays,data,window_chrome,elements,forms}.rs`) migrated to `dl_design::adaptive_ink(...)`, `accent.foreground`, and `status.on_error`; status-circle/close-button ink in `components/hlg.rs`, `window_kit.rs`, `dl-shell/src/scene.rs`, and `apps/dl-edit/src/chrome.rs`; pure opaque typography cleanup in `components/{controls,text,hlg}.rs`, `text_interaction.rs`, and `dl-shell/src/scene.rs` (disabled Primary/Destructive text, Tertiary button ink, validation error/warning dots + pure text, QuickSettings/TopBar/Notification/Launcher pure Black/White, `LogOut` menu item pure text + bold).
 3. **HLG material colour (preserved):** `NeutralPalette`, `HlgOpticalTokens`, `dl-graphics/src/materials.rs`, `dl-ui/src/canvas.rs` shadows/rims, `dl-kit` translucent control/scrim fills, `dl-shell/src/scene.rs` glass gradients.
 4. **Decorative / app-specific colour (preserved):** `dl-terminal/src/{config,emulator,render}.rs` VT/ANSI 16-colour terminal palette, `IconTilePalette` app launcher tile artwork.
 5. **Compatibility / third-party:** `dl-core/src/tokens.rs` kept strictly for sibling `DroidLinux` compatibility; third-party bundled font/icon assets unchanged.
