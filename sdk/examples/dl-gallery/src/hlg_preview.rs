@@ -15,6 +15,7 @@ use dl_design::{
     MaterialRole, NeutralPalette, RadiusScale, StatusPalette,
 };
 use dl_kit::components::*;
+use dl_kit::controls::{ButtonSize, ButtonVariant, CheckState};
 use dl_kit::icon_system::{AppIconId, IconName, IconVariant};
 use dl_kit::runtime::{CommandId, Component, Environment, NodeId, NodeInteraction, Painter};
 use dl_kit::KitTheme;
@@ -762,6 +763,657 @@ fn render_material_matrix() -> Canvas {
     canvas
 }
 
+fn render_button_showcase(logical: Size, scale_120: u32, mode: ThemeMode, title: &str) -> Canvas {
+    let pw = dl_core::scale_120_to_phys_u32(logical.width, scale_120);
+    let ph = dl_core::scale_120_to_phys_u32(logical.height, scale_120);
+    let mut canvas = Canvas::new(pw as usize, ph as usize, PixelFormat::Argb8888);
+    draw_alpine_reflection_wallpaper(&mut canvas);
+    if mode == ThemeMode::Dark {
+        // Subtle dusk veil over alpine wallpaper so Dark HLG buttons stand out naturally.
+        canvas.fill_rect(Rect::new(0, 0, pw, ph), ColorRgba::rgba(10, 14, 26, 158));
+    }
+
+    let mut caps = PlatformCapabilities::minimal();
+    caps.graphics.hardware_acceleration = true;
+    caps.graphics.blur_supported = true;
+    let env = Environment {
+        theme_mode: mode,
+        material_policy: MaterialPolicy::resolve(caps, false, false),
+        scale: (scale_120 / 120).max(1) as i32,
+        scale_120,
+        text_base_px: 13.0,
+        touch_first: false,
+        glass_blur_pct: 30,
+        glass_opacity_pct: 20,
+        ..Environment::default()
+    };
+    let sys = DesignSystem {
+        appearance: if mode == ThemeMode::Dark {
+            AppearancePreference::Dark
+        } else {
+            AppearancePreference::Light
+        },
+        system_mode: mode,
+        density: DensityMode::PointerFirst,
+        glass_blur_pct: 45,
+        glass_opacity_pct: if mode == ThemeMode::Dark { 68 } else { 62 },
+        blur_enabled: true,
+        hardware_accelerated: true,
+        ..DesignSystem::default()
+    };
+    let theme = KitTheme::from_system(sys).with_scale_120(scale_120);
+    let mut painter = Painter::new(&mut canvas, &theme, None, None);
+    let colors = theme.resolved().colors;
+
+    let pad = 28i32;
+    let card_w = (logical.width as i32 - pad * 2).max(960) as u32;
+    let card_h = (logical.height as i32 - pad * 2).max(600) as u32;
+    let panel = Rect::new(pad, pad, card_w, card_h);
+    painter.draw_material_role(panel, 20.0, MaterialRole::Panel, ElevationToken::HIGH);
+    let on = NodeInteraction {
+        enabled: true,
+        ..NodeInteraction::default()
+    };
+
+    painter.draw_text(
+        panel.x + 28,
+        panel.y + 22,
+        title,
+        colors.text.primary,
+        FontFace::SansBold,
+        22.0,
+        Some(card_w.saturating_sub(56)),
+    );
+    painter.draw_text(
+        panel.x + 28,
+        panel.y + 52,
+        "Shared DLKit optical-glass button system · Blur 30% / Opacity 20% · Zero layout shift on press & load",
+        colors.text.secondary,
+        FontFace::Sans,
+        13.0,
+        Some(card_w.saturating_sub(56)),
+    );
+
+    // Section 1: 5 Variants x 7 Interaction States matrix
+    let variants = [
+        ("Primary", ButtonVariant::Primary, "Apply", IconName::Check),
+        ("Secondary", ButtonVariant::Secondary, "Copy", IconName::Copy),
+        ("Tertiary", ButtonVariant::Tertiary, "Details", IconName::Information),
+        ("Ghost", ButtonVariant::Ghost, "Cancel", IconName::Cross),
+        ("Destructive", ButtonVariant::Destructive, "Delete", IconName::Trash),
+    ];
+    let states = [
+        ("Resting", on, false, false),
+        (
+            "Hover",
+            NodeInteraction {
+                hovered: true,
+                ..on
+            },
+            false,
+            false,
+        ),
+        (
+            "Pressed",
+            NodeInteraction {
+                pressed: true,
+                ..on
+            },
+            false,
+            false,
+        ),
+        (
+            "Focused",
+            NodeInteraction {
+                focused: true,
+                ..on
+            },
+            false,
+            false,
+        ),
+        ("Selected", on, true, false),
+        (
+            "Disabled",
+            NodeInteraction {
+                enabled: false,
+                ..on
+            },
+            false,
+            false,
+        ),
+        ("Loading", on, false, true),
+    ];
+
+    let label_col_w = 112i32;
+    let grid_x = panel.x + 28 + label_col_w;
+    let avail_grid_w = (panel.right() - 28 - grid_x).max(700);
+    let col_step = avail_grid_w / states.len() as i32;
+    let btn_w = (col_step - 14).clamp(112, 168) as u32;
+    let row_y0 = panel.y + 114;
+    let row_step = 52i32;
+
+    for (ci, (st_lbl, _, _, _)) in states.iter().enumerate() {
+        painter.draw_text_centered(
+            Rect::new(grid_x + ci as i32 * col_step, panel.y + 84, btn_w, 22),
+            st_lbl,
+            colors.text.tertiary,
+            FontFace::SansBold,
+            11.5,
+        );
+    }
+
+    for (ri, (vname, var, blabel, icon)) in variants.into_iter().enumerate() {
+        let ry = row_y0 + ri as i32 * row_step;
+        painter.draw_text_vcentered(
+            Rect::new(panel.x + 28, ry, label_col_w as u32 - 8, 36),
+            vname,
+            colors.text.secondary,
+            FontFace::SansBold,
+            12.5,
+        );
+        for (ci, (_, st, selected, loading)) in states.iter().enumerate() {
+            let btn = ButtonComponent::new(blabel)
+                .variant(var)
+                .icon(icon)
+                .selected(*selected)
+                .loading(*loading);
+            btn.paint(
+                &mut painter,
+                Rect::new(grid_x + ci as i32 * col_step, ry, btn_w, 36),
+                *st,
+                &env,
+            );
+        }
+    }
+
+    // Section 2: Size Tiers (Compact / Default / Large / Touch)
+    let sz_y = row_y0 + variants.len() as i32 * row_step + 26;
+    painter.draw_text(
+        panel.x + 28,
+        sz_y,
+        "Size Tiers",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    let mut sx = panel.x + 28;
+    let sz_cases = [
+        ("Compact · 28px", ButtonSize::Compact, 28u32, 136u32),
+        ("Default · 36px", ButtonSize::Default, 36, 152),
+        ("Large · 46px", ButtonSize::Large, 46, 168),
+        ("Touch · 44px", ButtonSize::Touch, 44, 168),
+    ];
+    for (lbl, sz, h, w) in sz_cases {
+        let y_off = (46 - h) as i32 / 2;
+        let btn = ButtonComponent::primary(lbl)
+            .icon(IconName::Check)
+            .size(sz);
+        btn.paint(
+            &mut painter,
+            Rect::new(sx, sz_y + 30 + y_off, w, h),
+            on,
+            &env,
+        );
+        sx += w as i32 + 18;
+    }
+
+    // Section 3: Composite Action Controls (Icon Buttons, Split, Toggle, FAB, Segmented)
+    let comp_y = sz_y + 98;
+    painter.draw_text(
+        panel.x + 28,
+        comp_y,
+        "Icon Buttons · Split · Toggle · FAB · Segmented Control",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    let mut cx = panel.x + 28;
+    let cy = comp_y + 34;
+
+    let icon_cases = [
+        (ButtonVariant::Secondary, IconName::Search, false, false, false, on),
+        (ButtonVariant::Primary, IconName::Plus, true, false, false, on),
+        (ButtonVariant::Ghost, IconName::Refresh, false, false, false, NodeInteraction { hovered: true, ..on }),
+        (ButtonVariant::Destructive, IconName::Trash, false, false, false, NodeInteraction { focused: true, ..on }),
+        (ButtonVariant::Secondary, IconName::Settings, true, true, false, on),
+        (ButtonVariant::Secondary, IconName::Download, false, false, true, on),
+    ];
+    for (var, ic, circ, sel, load, st) in icon_cases {
+        let ib = GlassIconButton::new(ic, ic.label(), "showcase.icon")
+            .variant(var)
+            .circular(circ)
+            .selected(sel)
+            .loading(load);
+        ib.paint(&mut painter, Rect::new(cx, cy + 4, 38, 38), st, &env);
+        cx += 50;
+    }
+
+    cx += 18;
+    let sp1 = SplitButtonComponent {
+        label: "Export".into(),
+        variant: ButtonVariant::Primary,
+        primary_command: None,
+        dropdown_command: None,
+        dropdown_open: false,
+    };
+    sp1.paint(&mut painter, Rect::new(cx, cy + 5, 134, 36), on, &env);
+    cx += 150;
+    let sp2 = SplitButtonComponent {
+        label: "More".into(),
+        variant: ButtonVariant::Secondary,
+        primary_command: None,
+        dropdown_command: None,
+        dropdown_open: true,
+    };
+    sp2.paint(
+        &mut painter,
+        Rect::new(cx, cy + 5, 124, 36),
+        NodeInteraction {
+            focused: true,
+            ..on
+        },
+        &env,
+    );
+    cx += 140;
+
+    let tg_off = ToggleButtonComponent::new("Pin", false).icon(IconName::Check);
+    tg_off.paint(&mut painter, Rect::new(cx, cy + 5, 86, 36), on, &env);
+    cx += 98;
+    let tg_on = ToggleButtonComponent::new("Pinned", true).icon(IconName::Check);
+    tg_on.paint(&mut painter, Rect::new(cx, cy + 5, 102, 36), on, &env);
+    cx += 118;
+
+    let fab_ic = FabComponent::new(IconName::Plus);
+    fab_ic.paint(&mut painter, Rect::new(cx, cy - 2, 50, 50), on, &env);
+    cx += 66;
+    let fab_ext = FabComponent::extended(IconName::Plus, "New");
+    fab_ext.paint(&mut painter, Rect::new(cx, cy, 114, 46), on, &env);
+
+    // Segmented controls directly below composite row
+    let seg_y = cy + 68;
+    let seg1 = SegmentedControlComponent::new(
+        vec!["Light".into(), "Dark".into(), "Adaptive".into()],
+        0,
+    );
+    seg1.paint(&mut painter, Rect::new(panel.x + 28, seg_y, 336, 38), on, &env);
+    let seg2 = SegmentedControlComponent::new(
+        vec!["Compact".into(), "Default".into(), "Spacious".into()],
+        1,
+    );
+    seg2.paint(
+        &mut painter,
+        Rect::new(panel.x + 388, seg_y, 336, 38),
+        NodeInteraction {
+            focused: true,
+            ..on
+        },
+        &env,
+    );
+
+    canvas
+}
+
+fn render_components_showcase(logical: Size, scale_120: u32, mode: ThemeMode, title: &str) -> Canvas {
+    let pw = dl_core::scale_120_to_phys_u32(logical.width, scale_120);
+    let ph = dl_core::scale_120_to_phys_u32(logical.height, scale_120);
+    let mut canvas = Canvas::new(pw as usize, ph as usize, PixelFormat::Argb8888);
+    draw_alpine_reflection_wallpaper(&mut canvas);
+    if mode == ThemeMode::Dark {
+        canvas.fill_rect(Rect::new(0, 0, pw, ph), ColorRgba::rgba(10, 14, 26, 158));
+    }
+
+    let mut caps = PlatformCapabilities::minimal();
+    caps.graphics.hardware_acceleration = true;
+    caps.graphics.blur_supported = true;
+    let env = Environment {
+        theme_mode: mode,
+        material_policy: MaterialPolicy::resolve(caps, false, false),
+        scale: (scale_120 / 120).max(1) as i32,
+        scale_120,
+        text_base_px: 13.0,
+        touch_first: false,
+        glass_blur_pct: 30,
+        glass_opacity_pct: 20,
+        ..Environment::default()
+    };
+    let sys = DesignSystem {
+        appearance: if mode == ThemeMode::Dark {
+            AppearancePreference::Dark
+        } else {
+            AppearancePreference::Light
+        },
+        system_mode: mode,
+        density: DensityMode::PointerFirst,
+        glass_blur_pct: 45,
+        glass_opacity_pct: if mode == ThemeMode::Dark { 68 } else { 62 },
+        blur_enabled: true,
+        hardware_accelerated: true,
+        ..DesignSystem::default()
+    };
+    let theme = KitTheme::from_system(sys).with_scale_120(scale_120);
+    let mut painter = Painter::new(&mut canvas, &theme, None, None);
+    let colors = theme.resolved().colors;
+    let on = NodeInteraction {
+        enabled: true,
+        ..NodeInteraction::default()
+    };
+    let focused = NodeInteraction {
+        focused: true,
+        ..on
+    };
+    let disabled = NodeInteraction {
+        enabled: false,
+        ..on
+    };
+
+    let pad = 28i32;
+    let card_w = (logical.width as i32 - pad * 2).max(1200) as u32;
+    let card_h = (logical.height as i32 - pad * 2).max(800) as u32;
+    let panel = Rect::new(pad, pad, card_w, card_h);
+    painter.draw_material_role(panel, 20.0, MaterialRole::Panel, ElevationToken::HIGH);
+
+    painter.draw_text(
+        panel.x + 28,
+        panel.y + 22,
+        title,
+        colors.text.primary,
+        FontFace::SansBold,
+        22.0,
+        Some(card_w.saturating_sub(56)),
+    );
+    painter.draw_text(
+        panel.x + 28,
+        panel.y + 52,
+        "Core HLG inputs, selection controls, progress indicators, status pills, key-value rows, selectable cards, and forms",
+        colors.text.secondary,
+        FontFace::Sans,
+        13.0,
+        Some(card_w.saturating_sub(56)),
+    );
+
+    let col_gap = 36i32;
+    let col_w = ((card_w as i32 - 56 - col_gap) / 2) as u32;
+    let lx = panel.x + 28;
+    let rx = lx + col_w as i32 + col_gap;
+    let top_y = panel.y + 92;
+
+    // ── Left Column: Core Controls & Inputs ──
+    let mut ly = top_y;
+    painter.draw_text(
+        lx,
+        ly,
+        "Text Fields & Select",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ly += 28;
+
+    let mut tf_name = TextFieldComponent::new("Display profile name");
+    tf_name.set_text("Studio 4K Reference");
+    tf_name.paint(&mut painter, Rect::new(lx, ly, col_w, 38), on, &env);
+    ly += 48;
+
+    let mut tf_search = TextFieldComponent::search("Search settings...");
+    tf_search.set_text("appearance");
+    tf_search.paint(&mut painter, Rect::new(lx, ly, col_w, 38), focused, &env);
+    ly += 48;
+
+    let mut sel = SelectComponent::new(
+        "Color profile",
+        vec!["Display P3".into(), "sRGB IEC61966".into(), "Rec. 2020".into()],
+        0,
+    );
+    sel.paint(&mut painter, Rect::new(lx, ly, col_w, 38), on, &env);
+    ly += 58;
+
+    painter.draw_text(
+        lx,
+        ly,
+        "Switches, Checkboxes & Radio",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ly += 28;
+
+    let sw1 = SwitchComponent::new("Adaptive Retina Scaling", true);
+    sw1.paint(&mut painter, Rect::new(lx, ly, col_w, 34), on, &env);
+    ly += 40;
+    let sw2 = SwitchComponent::new("Reduce Transparency", false);
+    sw2.paint(&mut painter, Rect::new(lx, ly, col_w, 34), focused, &env);
+    ly += 40;
+    let sw3 = SwitchComponent::new("Hardware HDR (unavailable)", false);
+    sw3.paint(&mut painter, Rect::new(lx, ly, col_w, 34), disabled, &env);
+    ly += 46;
+
+    let chk_w = (col_w - 24) / 3;
+    CheckboxComponent::new("Checked", CheckState::Checked).paint(
+        &mut painter,
+        Rect::new(lx, ly, chk_w, 32),
+        on,
+        &env,
+    );
+    CheckboxComponent::new("Mixed", CheckState::Indeterminate).paint(
+        &mut painter,
+        Rect::new(lx + chk_w as i32 + 12, ly, chk_w, 32),
+        focused,
+        &env,
+    );
+    CheckboxComponent::new("Off", CheckState::Unchecked).paint(
+        &mut painter,
+        Rect::new(lx + (chk_w as i32 + 12) * 2, ly, chk_w, 32),
+        on,
+        &env,
+    );
+    ly += 44;
+
+    RadioGroupComponent::new(
+        vec![
+            "Left window controls (Default)".into(),
+            "Right window controls".into(),
+            "Match active compositor theme".into(),
+        ],
+        0,
+    )
+    .paint(&mut painter, Rect::new(lx, ly, col_w, 102), on, &env);
+    ly += 116;
+
+    painter.draw_text(
+        lx,
+        ly,
+        "Sliders & Progress Bars",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ly += 28;
+    SliderComponent::new("Glass Blur", 0.30).paint(
+        &mut painter,
+        Rect::new(lx, ly, col_w, 42),
+        on,
+        &env,
+    );
+    ly += 48;
+    SliderComponent::new("Glass Opacity", 0.72).paint(
+        &mut painter,
+        Rect::new(lx, ly, col_w, 42),
+        focused,
+        &env,
+    );
+    ly += 54;
+    ProgressBarComponent::new("System Index", 0.72).paint(
+        &mut painter,
+        Rect::new(lx, ly, col_w, 28),
+        on,
+        &env,
+    );
+    ly += 38;
+    ProgressBarComponent::new("Shader Cache", 0.38).paint(
+        &mut painter,
+        Rect::new(lx, ly, col_w, 28),
+        on,
+        &env,
+    );
+
+    // ── Right Column: Status, Rings, Key-Value, Selectable Cards & Forms ──
+    let mut ry = top_y;
+    painter.draw_text(
+        rx,
+        ry,
+        "Status Indicators & Progress Rings",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ry += 28;
+    let tones = [
+        (StatusTone::Success, "Online", 104u32),
+        (StatusTone::Warning, "Degraded", 122),
+        (StatusTone::Error, "Offline", 104),
+        (StatusTone::Info, "Syncing", 110),
+        (StatusTone::Offline, "Idle", 88),
+    ];
+    let mut tx = rx;
+    for (tone, lbl, w) in tones {
+        StatusIndicatorComponent::new(tone, lbl).paint(
+            &mut painter,
+            Rect::new(tx, ry, w, 26),
+            on,
+            &env,
+        );
+        tx += w as i32 + 10;
+    }
+    ry += 44;
+
+    let mut ring_x = rx;
+    for (lbl, frac) in [("CPU", 0.24f32), ("GPU", 0.68), ("Storage", 0.94)] {
+        ProgressRingComponent::new(lbl, frac).diameter(58).paint(
+            &mut painter,
+            Rect::new(ring_x, ry, 58, 58),
+            on,
+            &env,
+        );
+        painter.draw_text_vcentered(
+            Rect::new(ring_x + 70, ry, 100, 58),
+            lbl,
+            colors.text.secondary,
+            FontFace::SansBold,
+            13.0,
+        );
+        ring_x += 186;
+    }
+    ry += 78;
+
+    painter.draw_text(
+        rx,
+        ry,
+        "Key-Value Readouts",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ry += 26;
+    let kv_box = Rect::new(rx, ry, col_w, 106);
+    painter.draw_material_role(kv_box, 12.0, MaterialRole::Card, ElevationToken::LOW);
+    let mut kvy = kv_box.y + 8;
+    for (k, v, mono) in [
+        ("Display", "3840 × 2160 @ 60Hz (2.0×)", true),
+        ("Renderer", "HLG Optical Glass · DLGraphics", false),
+        ("Window Controls", "Left · Single-owner SSD/CSD", false),
+    ] {
+        KeyValueRowComponent::new(k, v).mono(mono).paint(
+            &mut painter,
+            Rect::new(kv_box.x + 14, kvy, col_w - 28, 28),
+            on,
+            &env,
+        );
+        kvy += 30;
+    }
+    ry += 126;
+
+    painter.draw_text(
+        rx,
+        ry,
+        "Selectable Cards",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ry += 28;
+    let card_half = (col_w - 14) / 2;
+    SelectableCardComponent::new("Horizon Light", "Clean frosted daylight glass", true)
+        .icon(IconName::Settings)
+        .paint(&mut painter, Rect::new(rx, ry, card_half, 68), on, &env);
+    SelectableCardComponent::new("Obsidian Dark", "Smoked neutral dark glass", false)
+        .icon(IconName::Power)
+        .paint(
+            &mut painter,
+            Rect::new(rx + card_half as i32 + 14, ry, card_half, 68),
+            focused,
+            &env,
+        );
+    ry += 88;
+
+    painter.draw_text(
+        rx,
+        ry,
+        "Form Field, Validation Summary & Button Group",
+        colors.text.primary,
+        FontFace::SansBold,
+        15.0,
+        None,
+    );
+    ry += 26;
+    let ff = FormFieldComponent::new("Hostname")
+        .required(true)
+        .error("Use letters, digits, or hyphens only");
+    let ff_rect = Rect::new(rx, ry, col_w, 82);
+    ff.paint(&mut painter, ff_rect, on, &env);
+    let mut tf_host = TextFieldComponent::new("workstation-01");
+    tf_host.set_text("dl host!");
+    tf_host.paint(&mut painter, Rect::new(rx, ry + 23, col_w, 36), focused, &env);
+    ry += 92;
+
+    ValidationSummaryComponent::new(
+        "Please fix 2 errors before applying",
+        vec![
+            "Hostname contains whitespace or symbols".into(),
+            "Custom scaling ratio must be between 1.0× and 3.0×".into(),
+        ],
+    )
+    .paint(&mut painter, Rect::new(rx, ry, col_w, 72), on, &env);
+    ry += 88;
+
+    let bg_rect = Rect::new(rx, ry, 342, 42);
+    ButtonGroupComponent::default().paint(&mut painter, bg_rect, on, &env);
+    let mut gx = bg_rect.x + 3;
+    for (lbl, var, bw) in [
+        ("Cancel", ButtonVariant::Ghost, 98u32),
+        ("Reset", ButtonVariant::Secondary, 108),
+        ("Save Changes", ButtonVariant::Primary, 126),
+    ] {
+        ButtonComponent::new(lbl).variant(var).paint(
+            &mut painter,
+            Rect::new(gx, bg_rect.y + 3, bw, 36),
+            on,
+            &env,
+        );
+        gx += bw as i32 + 2;
+    }
+
+    let _ = &mut sel;
+    canvas
+}
+
 pub fn render_all(out_dir: &Path) {
     let files = [
         (
@@ -780,6 +1432,51 @@ pub fn render_all(out_dir: &Path) {
         (
             "hlg-portrait.png",
             render_desktop(Size::new(412, 860), DockPosition::Bottom, 30, 20),
+        ),
+        (
+            "hlg-buttons-light-4k.png",
+            render_button_showcase(
+                Size::new(1920, 1080),
+                240,
+                ThemeMode::Light,
+                "DLKit HLG Button System — Light (3840×2160 @ 2.0×)",
+            ),
+        ),
+        (
+            "hlg-buttons-dark-4k.png",
+            render_button_showcase(
+                Size::new(1920, 1080),
+                240,
+                ThemeMode::Dark,
+                "DLKit HLG Button System — Dark (3840×2160 @ 2.0×)",
+            ),
+        ),
+        (
+            "hlg-buttons-adaptive-3168x1440.png",
+            render_button_showcase(
+                Size::new(1584, 720),
+                240,
+                ThemeMode::Light,
+                "DLKit HLG Button System — Adaptive 2.2:1 (3168×1440 @ 2.0×)",
+            ),
+        ),
+        (
+            "hlg-components-light-4k.png",
+            render_components_showcase(
+                Size::new(1920, 1080),
+                240,
+                ThemeMode::Light,
+                "DLKit HLG Core Controls & Forms — Light (3840×2160 @ 2.0×)",
+            ),
+        ),
+        (
+            "hlg-components-dark-4k.png",
+            render_components_showcase(
+                Size::new(1920, 1080),
+                240,
+                ThemeMode::Dark,
+                "DLKit HLG Core Controls & Forms — Dark (3840×2160 @ 2.0×)",
+            ),
         ),
     ];
     for (name, c) in files {
