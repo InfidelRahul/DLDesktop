@@ -96,6 +96,7 @@ impl EnvironmentValues {
     /// Resolves the canonical `dl_design::DesignSystem` for this view subtree.
     pub fn design_system(&self) -> dl_design::DesignSystem {
         dl_design::DesignSystem {
+            theme_id: dl_design::ThemeId::HLG,
             appearance: match self.theme_mode {
                 ThemeMode::Light => dl_design::AppearancePreference::Light,
                 ThemeMode::Dark => dl_design::AppearancePreference::Dark,

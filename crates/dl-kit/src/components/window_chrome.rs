@@ -81,8 +81,14 @@ impl Component for TitleBarComponent {
         );
         if self.show_controls {
             let wc_r = theme.recipes().window_chrome;
+            let wc_t = theme.window_chrome();
             let ctrl_h = wc_r.control_size_px;
             let cy = bounds.y + (bounds.height as i32 - ctrl_h as i32) / 2;
+            let edge_alpha = if self.active {
+                wc_t.active_border_alpha
+            } else {
+                wc_t.inactive_border_alpha
+            };
             let specs = [
                 (bounds.right() - 96, IconName::WindowMinimize),
                 (bounds.right() - 66, IconName::WindowMaximize),
@@ -94,7 +100,7 @@ impl Component for TitleBarComponent {
                     r,
                     wc_r.radius_px.min(6.0),
                     theme.control_bg(),
-                    Some(theme.divider()),
+                    Some(theme.divider().with_alpha(edge_alpha)),
                 );
                 painter.draw_icon(
                     Rect::new(r.x + 6, r.y + 4, 14, 14),

@@ -227,6 +227,8 @@ pub struct ShellState {
     pub accent_color: AccentColor,
     pub ui_style: UiStyle,
     pub blur_enabled: bool,
+    /// Active theme ID resolved through `dl_design::ThemeRuntime` (built-in: HLG).
+    pub theme_id: dl_design::ThemeId,
     /// Independent HLG background blur percentage (`0..=100`, default `30%`).
     pub glass_blur_pct: u8,
     /// Independent HLG optical tint opacity percentage (`0..=100`, default `20%`).
@@ -279,6 +281,7 @@ impl ShellState {
             accent_color: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
             blur_enabled: true,
+            theme_id: dl_design::ThemeId::HLG,
             glass_blur_pct: dl_design::HLG_DEFAULT_BLUR_PCT,
             glass_opacity_pct: dl_design::HLG_DEFAULT_OPACITY_PCT,
             dock_position: dl_core::DockPosition::Bottom,
@@ -408,6 +411,7 @@ impl ShellState {
     pub fn resolved_theme(&self) -> dl_design::ResolvedTheme {
         let policy = self.material_policy();
         dl_design::DesignSystem {
+            theme_id: self.theme_id,
             appearance: match self.theme_mode {
                 ThemeMode::Light => dl_design::AppearancePreference::Light,
                 ThemeMode::Dark => dl_design::AppearancePreference::Dark,

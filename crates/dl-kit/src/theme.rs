@@ -33,6 +33,7 @@ impl KitTheme {
     /// Constructs an immutable [`KitTheme`] from an already-resolved snapshot.
     pub fn from_resolved(resolved: ResolvedTheme) -> Self {
         let system = DesignSystem {
+            theme_id: resolved.theme_id,
             appearance: match resolved.mode {
                 ThemeMode::Light => AppearancePreference::Light,
                 ThemeMode::Dark => AppearancePreference::Dark,
@@ -270,9 +271,57 @@ impl KitTheme {
         Self::from_system_and_resolved(sys, resolved)
     }
 
+    #[inline]
+    pub const fn theme_id(&self) -> dl_design::ThemeId {
+        self.resolved.theme_id
+    }
+
+    #[inline]
+    pub const fn contract_version(&self) -> dl_design::ThemeContractVersion {
+        self.resolved.contract_version
+    }
+
+    #[inline]
+    pub const fn theme_version(&self) -> (u16, u16, u16) {
+        self.resolved.theme_version
+    }
+
+    #[inline]
+    pub const fn effects(&self) -> &dl_design::EffectsThemeTokens {
+        &self.resolved.effects
+    }
+
+    #[inline]
+    pub const fn window_chrome(&self) -> &dl_design::WindowChromeThemeTokens {
+        &self.resolved.window_chrome
+    }
+
+    #[inline]
+    pub const fn icon_tokens(&self) -> &dl_design::IconThemeTokens {
+        &self.resolved.icon_tokens
+    }
+
+    #[inline]
+    pub const fn material_tokens(&self) -> &dl_design::MaterialSystemTokens {
+        &self.resolved.material_tokens
+    }
+
+    #[inline]
+    pub const fn typography_tokens(&self) -> &dl_design::TypographySystemTokens {
+        &self.resolved.typography_tokens
+    }
+
+    /// Re-resolves through the theme registry with `theme_id` (falling back safely to HLG if missing).
+    pub fn with_theme_id(self, theme_id: dl_design::ThemeId) -> Self {
+        let mut sys = self.system;
+        sys.theme_id = theme_id;
+        Self::from_system(sys)
+    }
+
     /// Returns true if all derived accessors match `self.resolved()` identically.
     pub fn is_consistent(&self) -> bool {
-        self.mode() == self.resolved.mode
+        self.theme_id() == self.resolved.theme_id
+            && self.mode() == self.resolved.mode
             && self.material_policy() == self.resolved.material_policy
             && self.glass_opacity_pct() == self.resolved.glass_opacity_pct
             && self.control_bg() == self.resolved.colors.surface.control

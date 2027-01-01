@@ -139,6 +139,8 @@ impl core::ops::BitOrAssign for DirtyFlags {
 /// Inherited display, appearance, and accessibility context propagated down the tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Environment {
+    /// Active theme contract identifier (default and sole built-in theme: `ThemeId::HLG`).
+    pub theme_id: dl_design::ThemeId,
     pub theme_mode: ThemeMode,
     pub accent: AccentColor,
     pub material_policy: MaterialPolicy,
@@ -175,6 +177,7 @@ impl Default for Environment {
         let mut caps = PlatformCapabilities::minimal();
         caps.graphics.hardware_acceleration = true;
         Self {
+            theme_id: dl_design::ThemeId::HLG,
             theme_mode: ThemeMode::Dark,
             accent: AccentColor::Blue,
             material_policy: MaterialPolicy::resolve(caps, false, false),
@@ -204,6 +207,7 @@ impl Environment {
         let reduced = self.reduce_motion || self.material_policy.reduced_motion;
         let hc = self.high_contrast || self.material_policy.high_contrast;
         dl_design::DesignSystem {
+            theme_id: self.theme_id,
             appearance: match self.theme_mode {
                 ThemeMode::Light => dl_design::AppearancePreference::Light,
                 ThemeMode::Dark => dl_design::AppearancePreference::Dark,

@@ -84,21 +84,28 @@ pub mod layout {
     };
 }
 
-/// Canonical `dl-design` theme resolution, recipes, materials, and immutable [`KitTheme`].
+/// Canonical `dl-design` theme contract, registry, runtime, recipes, materials, and immutable [`KitTheme`].
 pub mod theme {
     pub use crate::theme::KitTheme;
     pub use dl_design::{
-        accent_swatch, adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio,
-        AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonMetrics,
-        ButtonRecipe, ButtonSize, ChipRecipe, ComponentRecipes, ControlHeightScale, DensityMetrics,
-        DensityMode, DesignSystem, DialogRecipe, DockItemRecipe, ElevationToken, FallbackMode,
-        FontFamilyRole, FontWeight, IconSizeScale, InputRecipe, InspectorRecipe, ListTableRecipe,
-        MaterialRecipe, MaterialRole, MaterialStyle, MenuRecipe, MotionCurve, MotionSpec,
-        NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme, SearchFieldRecipe,
+        accent_swatch, adaptive_ink, meets_wcag_aa, parse_package_manifest_toml,
+        relative_luminance, validate_package_file_on_dir, validate_package_manifest,
+        validate_relative_asset_path, wcag_contrast_ratio, AccentColor, AppThemeOverrides,
+        AppearancePreference, BannerRecipe, BorderWidthScale, ButtonMetrics, ButtonRecipe,
+        ButtonSize, ChipRecipe, ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode,
+        DesignSystem, DialogRecipe, DockItemRecipe, EffectsThemeTokens, ElevationToken,
+        FallbackMode, FontFamilyRole, FontWeight, HlgTheme, IconSizeScale, IconThemeTokens,
+        InputRecipe, InspectorRecipe, ListTableRecipe, MaterialFamily, MaterialFamilyProfile,
+        MaterialRecipe, MaterialRole, MaterialStyle, MaterialSystemTokens, MenuRecipe, MotionCurve,
+        MotionSpec, NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme, SearchFieldRecipe,
         SemanticColors, SpacingScale, SpringSpec, StateViewRecipe, StatusPalette, TabRecipe,
-        TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale,
-        WindowChromeRecipe, ZLayerTokens, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
-        HLG_EDGE_TINT_INTENSITY,
+        TextStyle, ThemeAssetDecl, ThemeAssetKind, ThemeCapabilities, ThemeContext,
+        ThemeContractVersion, ThemeDefinition, ThemeError, ThemeId, ThemeMetadata, ThemeMode,
+        ThemePackageError, ThemePackageLimits, ThemePackageManifest, ThemeRegistry, ThemeResolver,
+        ThemeRuntime, ThemeValidationError, ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale,
+        TypographySystemTokens, WindowChromeRecipe, WindowChromeThemeTokens, ZLayerTokens,
+        HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY,
+        THEME_PACKAGE_FORMAT_VERSION,
     };
 }
 

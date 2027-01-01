@@ -103,10 +103,12 @@ impl FocusManager {
 pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let sc_120 = theme.scale_120();
     let sf = theme.scale_f32();
-    let c = theme.resolved().colors.accent.primary;
+    let eff = theme.effects();
+    let c = theme.resolved().colors.interaction.focus;
     let clear = ColorRgba::rgba(0, 0, 0, 0);
-    // Outer soft halo ring (hollow).
-    let pad_outer = 3i32;
+    // Outer soft halo ring (hollow), derived from active theme focus offset.
+    let pad_inner = eff.focus_ring_offset_px.round().clamp(1.0, 4.0) as i32;
+    let pad_outer = pad_inner + 1;
     let halo = Rect::new(
         rect.x - pad_outer,
         rect.y - pad_outer,
@@ -120,7 +122,6 @@ pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &Kit
         Some(c.with_alpha(96)),
     );
     // Primary crisp 1px outer ring (hollow).
-    let pad_inner = 2i32;
     let ring = Rect::new(
         rect.x - pad_inner,
         rect.y - pad_inner,
@@ -131,7 +132,7 @@ pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &Kit
         dl_core::scale_120_rect(ring, sc_120),
         (radius + pad_inner as f32) * sf,
         clear,
-        Some(c),
+        Some(c.with_alpha(255)),
     );
 }
 
