@@ -209,3 +209,45 @@ Every interactive `dl-kit` component conforms to these shared rules:
   - `integration_tests::full_dlkit_inventory_renders_and_behaves_cohesively`
 - First-party consumer `apps/dl-about` compiles and passes (`1/1`) against `dl-kit`.
 - Workspace check `--no-default-features` and `scripts/compliance-check.sh --sbom` enforce zero Android leakage and clean-room Horizon Glass naming.
+
+---
+
+## v0.2 Retained Component Inventory & HLG Button System (Source-Backed)
+
+> The earlier sections above retain historical mapping of legacy `#[deprecated]` immediate-mode helpers (`draw_*`). Active applications and `dl-shell` consume the retained `Component` framework re-exported via `dl_kit::sdk::*`.
+
+### Shared HLG Button System (`dl-design` + `dl-kit`)
+
+- **Size Tiers (`dl_design::ButtonSize` / `ButtonRecipe::resolve_size`):** `Compact` (`28px`), `Default` (`36px`), `Large` (`46px`), `Touch` (`44px+`).
+- **Variants (`dl_kit::controls::ButtonVariant`):** `Primary`, `Secondary`, `Tertiary`, `Ghost`, `Destructive`.
+- **Shared Surface Renderer (`components/controls.rs::paint_hlg_button_surface`):** unified optical-glass surface used by `ButtonComponent`, `GlassButton` (double-draw removed), `GlassIconButton` (Light-mode invisible-icon bug fixed), `SplitButtonComponent`, `ToggleButtonComponent`, and `FabComponent`.
+- **7 Interaction States:** `Resting`, `Hover`, `Pressed` (restrained inset, zero layout shift), `Focused` (hollow exterior double-ring in `focus.rs::draw_focus_ring`), `Selected`, `Disabled` (high-legibility muted ink), `Loading` (integrated spinner preserving exact button width/height and blocking activation).
+- **App Integration:** Semantic hierarchy adopted in `apps/dl-settings/src/app.rs`, `crates/dl-shell/src/kit_view.rs`, and rounded chrome buttons in `apps/dl-terminal/src/main.rs` (using semantic `theme.foreground.with_alpha(72)` edge highlight).
+
+### Source-Backed Module Inventory (`crates/dl-kit/src/components/*.rs`)
+
+| Module | Public Components / Types | Status | Validation Tier |
+|---|---|---|---|
+| `controls.rs` | `ButtonComponent`, `SplitButtonComponent`, `SwitchComponent`, `CheckboxComponent`, `RadioGroupComponent`, `SliderComponent`, `RangeSliderComponent`, `StepperComponent`, `SegmentedControlComponent`, `SelectComponent`, `HoldToConfirmComponent`, `RepeatButtonComponent`, `RatingControlComponent`, `ColorWellComponent`, `DatePickerComponent`, `TimePickerComponent`, `MediaControlsComponent` | Complete (optical glass + focus rings); `Date`/`Time`/`Color` pickers & `MediaControls` Partial on full OS codec/calendar integration | Unit + Integration + 4K Screenshot (`hlg-buttons-*`, `hlg-components-*`) |
+| `forms.rs` *(new)* | `StatusTone`, `StatusIndicatorComponent`, `KeyValueRowComponent`, `ProgressRingComponent`, `SelectableCardComponent`, `ButtonGroupComponent`, `ValidationSummaryComponent`, `FormFieldComponent`, `FormContainerComponent` | Complete | Unit (`structural_foundations`) + 4K Screenshot (`hlg-components-*`) |
+| `text.rs` | `LabelComponent`, `RichSpan`, `RichTextComponent`, `TextFieldComponent`, `TextAreaComponent`, `TokenInputComponent`, `AutocompleteComponent`, `ComboBoxComponent`, `FontPickerComponent` | Complete core; IME preedit & clipboard live Wayland verification pending | Unit + Integration + 4K Screenshot |
+| `hlg.rs` & `glass.rs` | `GlassSurface`, `GlassWindow`, `GlassButton`, `GlassIconButton`, `GlassDialog`, `GlassMenu`, `GlassToolbar`, `GlassTooltip`, `GlassNotification`, `GlassSlider`, `GlassToggle`, `GlassInput`, `GlassSearch`, `GlassDock`, `GlassDockItem`, `DesktopIcon`, `SystemBar`, `ControlCenter` | Complete (`GlassButton` double-draw & `GlassIconButton` adaptive ink fixed) | Unit + Integration + 4K Screenshot |
+| `elements.rs` | `FabComponent`, `ToggleButtonComponent`, `BadgeComponent`, `ChipComponent`, `AvatarComponent`, `IconComponent`, `ImageContainerComponent` | Complete (`Fab`/`ToggleButton` migrated to `paint_hlg_button_surface`) | Unit + 4K Screenshot |
+| `data.rs` | `ListItemComponent`, `ListViewComponent`, `DataTableComponent`, `TreeViewComponent`, `TimelineComponent`, `EmptyStateComponent`, `SkeletonComponent`, `ProgressBarComponent`, `SpinnerComponent`, `LoadingStateComponent`, `ErrorStateComponent`, `CalendarGridComponent`, `SparklineComponent` | Complete (`ProgressBar` upgraded to recessed luminous track) | Unit + Integration + 4K Screenshot |
+| `containers.rs` | `SurfaceComponent`, `StackComponent`, `OverlayContainerComponent`, `GridContainerComponent`, `ScrollContainerComponent`, `SplitContainerComponent`, `AccordionComponent`, `ResizableRegionComponent`, `AspectRatioComponent`, `DividerComponent`, `ZStackComponent`, `DisclosureComponent`, `InspectorPanelComponent` | Complete | Unit + Integration + `dl-gallery` |
+| `navigation.rs` | `NavEntry`, `TabBarComponent`, `SidebarNavComponent`, `BreadcrumbComponent`, `ToolbarAction`, `ToolbarComponent`, `PaginationComponent`, `NavDrawerComponent`, `HistoryControlsComponent` | Complete | Unit + Integration + `dl-gallery` |
+| `overlays.rs` | `MenuViewComponent`, `DialogComponent`, `PopoverComponent`, `TooltipComponent`, `SheetPlacement`, `SheetComponent`, `ToastHostComponent`, `CommandPaletteComponent`, `InlineErrorComponent`, `BannerComponent`, `PrintPanelComponent`, `ColorPanelComponent`, `RadialMenuItem`, `RadialMenuComponent` | Complete; `PrintPanel` backend CUPS integration pending | Unit + Integration + `dl-gallery` |
+| `window_chrome.rs` | `TitleBarComponent`, `SnapPreviewComponent`, `WorkspaceSelectorComponent`, `DockItemComponent` | Complete | Unit + Integration + `dl-gallery` |
+
+### Visual-Inspection Fixes Caught in This Pass
+
+1. **Dark-mode optical neutral (`crates/dl-graphics/src/materials.rs`):** `neutral` in `MaterialClass::resolve_config` was `228.0` (bright silver-white) in Dark mode, washing out all 10 dark material classes even after tint tables were darkened. Fixed to `20.0` smoked obsidian with a regression test asserting luminance bounds across all classes.
+2. **Alpha-inverted `surface.control` / `control_bg()` overlays:** Replaced multiplied fills in `TextFieldComponent`, `SelectComponent`, `CheckboxComponent`, `RadioGroupComponent`, `ButtonComponent` (`Ghost` & `Tertiary`), and `dl-settings` Desktop Preview (`c.surface.elevated`) so Light stays luminous white glass and Dark stays smoked obsidian glass.
+3. **Hollow focus ring (`crates/dl-kit/src/focus.rs`):** Eliminated interior wash fill that dulled focused Ghost/Tertiary buttons.
+4. **Disabled `Primary`/`Destructive` button contrast & spinner sweep (`components/controls.rs`):** Raised disabled label legibility and tightened spinner arc.
+5. **Status indicator contrast (`components/forms.rs`):** Scaled icon/border ink cleanly per theme mode (`1.24×` Dark, `0.74×` Light).
+
+### Remaining Limitations & Hardware Validation Pending
+
+- **Still Missing / Out of Scope in `dl-kit`:** full PDF/video/audio media players, WYSIWYG rich-text editor, Kanban board drag-drop, screen-magnification/screenshot overlays, and live CUPS printing backend.
+- **Validation Status:** Automated tests (`dl-graphics 13/13`, `dl-design 4/4`, `dl-kit 43/43 + 9/9 + 7/7`, `dl-shell 12/12`, `dl-settings 10/10`, `dl-files 7/7`, `dl-edit 25/25`, `dl-terminal 13/13`, `dl-monitor 4/4`, `dl-about 2/2`), `dl-gallery` (`25/25` baselines, `total_diags=0`), `cargo clippy --workspace --no-default-features --all-targets -- -D warnings`, `12/12` architecture boundary checks, `compliance-check.sh --sbom`, and 4K Light/Dark/Adaptive PNG visual inspection all pass. Physical-device Wayland compositor, real GPU backdrop blur, touch/stylus, and AT-SPI2 screen-reader runtime validation remain pending.
