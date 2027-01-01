@@ -1888,14 +1888,18 @@ impl Application for SettingsRuntimeApp {
                             UiNode::new(StackComponent::row(8))
                                 .child(UiNode::new(
                                     ButtonComponent::primary("Open GitHub")
+                                        .icon(IconName::Open)
                                         .command(CMD_OPEN_GITHUB),
                                 ))
                                 .child(UiNode::new(
                                     ButtonComponent::new("Copy System Info")
+                                        .icon(IconName::Copy)
                                         .command(CMD_COPY_SYSINFO),
                                 ))
                                 .child(UiNode::new(
-                                    ButtonComponent::new("Refresh").command(CMD_REFRESH_CAPS),
+                                    ButtonComponent::new("Refresh")
+                                        .icon(IconName::Refresh)
+                                        .command(CMD_REFRESH_CAPS),
                                 )),
                         ),
                 ),
@@ -1939,13 +1943,14 @@ impl Application for SettingsRuntimeApp {
                             UiNode::new(StackComponent::row(8))
                                 .child(
                                     UiNode::new(
-                                        ButtonComponent::new("Technical Details")
+                                        ButtonComponent::ghost("Technical Details")
                                             .command(CMD_TOGGLE_SYS_DETAILS),
                                     )
                                     .key("system_details_btn"),
                                 )
                                 .child(UiNode::new(
-                                    ButtonComponent::new("Reset All Settings")
+                                    ButtonComponent::destructive("Reset All Settings")
+                                        .icon(IconName::Refresh)
                                         .command(CMD_RESET_ALL_REQUEST),
                                 )),
                         )
@@ -1973,10 +1978,12 @@ impl Application for SettingsRuntimeApp {
                         }),
                     )
                     .child(UiNode::new(
-                        ButtonComponent::new("Cancel").command(CMD_RESET_ALL_CANCEL),
+                        ButtonComponent::ghost("Cancel").command(CMD_RESET_ALL_CANCEL),
                     ))
                     .child(UiNode::new(
-                        ButtonComponent::primary("Confirm Reset").command(CMD_RESET_ALL_CONFIRM),
+                        ButtonComponent::destructive("Confirm Reset")
+                            .icon(IconName::Trash)
+                            .command(CMD_RESET_ALL_CONFIRM),
                     )),
             );
 
@@ -2128,9 +2135,11 @@ impl Application for SettingsRuntimeApp {
                         .visible(false)
                         .child(UiNode::new(LabelComponent::muted("")).key("status"))
                         .child(
-                            UiNode::new(ButtonComponent::new("Cancel").command(CMD_CANCEL_STAGED))
-                                .key("cancel_staged_btn")
-                                .visible(false),
+                            UiNode::new(
+                                ButtonComponent::ghost("Cancel").command(CMD_CANCEL_STAGED),
+                            )
+                            .key("cancel_staged_btn")
+                            .visible(false),
                         )
                         .child(
                             UiNode::new(

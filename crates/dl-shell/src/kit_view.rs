@@ -375,13 +375,15 @@ pub fn build_shell_tree_with_windows(
                         ButtonComponent::new("About").command("shell.launch.org.dl.about.desktop"),
                     ))
                     .child(UiNode::new(
-                        ButtonComponent::new("Log Out").command("shell.power.logout"),
+                        ButtonComponent::ghost("Log Out").command("shell.power.logout"),
                     ))
                     .child(UiNode::new(
                         ButtonComponent::new("Restart").command("shell.power.reboot"),
                     ))
                     .child(UiNode::new(
-                        ButtonComponent::new("Shut Down").command("shell.power.poweroff"),
+                        ButtonComponent::destructive("Shut Down")
+                            .icon(IconName::Power)
+                            .command("shell.power.poweroff"),
                     )),
             ),
         ),

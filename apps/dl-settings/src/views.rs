@@ -895,7 +895,7 @@ impl Component for DesktopPreviewComponent {
         painter.fill_rounded_rect(
             Rect::new(cx, body_y + 20, cw, body_h.saturating_sub(22)),
             5.0,
-            c.surface.control.with_alpha(if dark { 92 } else { 128 }),
+            c.surface.elevated.with_alpha(if dark { 155 } else { 196 }),
             Some(c.border.subtle),
         );
 

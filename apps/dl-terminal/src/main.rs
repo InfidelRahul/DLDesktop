@@ -728,7 +728,17 @@ impl TerminalState {
                 } else {
                     ui_surface.surface.control
                 };
-                canvas.fill_rounded_rect(phys(br), 5.0 * sf, bg, Some(theme.border));
+                let btn_rad = (br.height as f32 * 0.32).clamp(7.0, 9.0) * sf;
+                canvas.fill_rounded_rect(phys(br), btn_rad, bg, Some(theme.border));
+                if active {
+                    let spec = phys(Rect::new(
+                        br.x + 6,
+                        br.y + 1,
+                        br.width.saturating_sub(12),
+                        1,
+                    ));
+                    canvas.fill_rect(spec, theme.foreground.with_alpha(72));
+                }
                 match label {
                     "+" => dl_kit::sdk::icons::draw_glyph_cached(
                         canvas,
