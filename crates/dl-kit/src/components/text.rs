@@ -483,7 +483,55 @@ impl Component for TextFieldComponent {
         } else {
             theme.recipes().input.radius_px
         };
-        painter.fill_rounded_rect(box_r, rad, theme.control_bg(), border);
+        painter.draw_material_role_interactive(
+            box_r,
+            rad,
+            dl_design::MaterialRole::Card,
+            dl_design::ElevationToken::NONE,
+            if state.focused {
+                26
+            } else if state.hovered {
+                16
+            } else {
+                0
+            },
+        );
+        let is_dark = theme.mode() == dl_core::ThemeMode::Dark;
+        painter.fill_rounded_rect(
+            box_r,
+            rad,
+            if is_dark {
+                dl_core::ColorRgba::rgba(10, 14, 24, 132)
+            } else {
+                dl_design::NeutralPalette::WHITE.with_alpha(186)
+            },
+            border,
+        );
+        if box_r.width > 18 {
+            painter.fill_rect(
+                Rect::new(
+                    box_r.x + (rad as i32).min(box_r.width as i32 / 3),
+                    box_r.y + 1,
+                    box_r
+                        .width
+                        .saturating_sub(((rad as u32) * 2).min(box_r.width * 2 / 3)),
+                    1,
+                ),
+                dl_core::ColorRgba::rgba(
+                    0,
+                    0,
+                    0,
+                    if theme.mode() == dl_core::ThemeMode::Dark {
+                        44
+                    } else {
+                        18
+                    },
+                ),
+            );
+        }
+        if state.focused {
+            painter.draw_focus_ring(box_r, rad);
+        }
         let pad_x = if self.is_search {
             theme.recipes().search_field.pad_x_px
         } else {

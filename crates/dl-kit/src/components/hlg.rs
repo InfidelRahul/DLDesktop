@@ -301,6 +301,18 @@ impl GlassButton {
         self.inner = self.inner.variant(v);
         self
     }
+    pub fn size(mut self, s: crate::controls::ButtonSize) -> Self {
+        self.inner = self.inner.size(s);
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.inner = self.inner.selected(selected);
+        self
+    }
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.inner = self.inner.loading(loading);
+        self
+    }
     pub fn command(mut self, cmd: impl Into<CommandId>) -> Self {
         self.inner = self.inner.command(cmd);
         self
@@ -326,20 +338,6 @@ impl Component for GlassButton {
         self.inner.measure(c, ch, env)
     }
     fn paint(&self, painter: &mut Painter<'_>, b: Rect, s: NodeInteraction, env: &Environment) {
-        let inter = if s.pressed {
-            95
-        } else if s.hovered || s.focused {
-            55
-        } else {
-            0
-        };
-        painter.draw_material_role_interactive(
-            b,
-            painter.theme().recipes().button.radius_px,
-            MaterialRole::Translucent,
-            ElevationToken::NONE,
-            inter,
-        );
         self.inner.paint(painter, b, s, env);
     }
     fn handle_event(&mut self, ev: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -350,13 +348,17 @@ impl Component for GlassButton {
     }
 }
 
-/// Compact circular/rounded-square HLG icon-only button.
+/// Compact circular/rounded-square HLG icon-only button using the shared
+/// optical-glass button renderer (theme-adaptive ink, focus ring, loading state).
 pub struct GlassIconButton {
     pub icon: IconName,
     pub label: String,
     pub command: CommandId,
     pub circular: bool,
     pub size_px: u32,
+    pub variant: ButtonVariant,
+    pub selected: bool,
+    pub loading: bool,
 }
 
 impl GlassIconButton {
@@ -365,13 +367,41 @@ impl GlassIconButton {
             icon,
             label: label.into(),
             command: command.into(),
-            circular: true,
+            circular: false,
             size_px: 34,
+            variant: ButtonVariant::Secondary,
+            selected: false,
+            loading: false,
         }
     }
 
     pub fn circular(mut self, circular: bool) -> Self {
         self.circular = circular;
+        self
+    }
+
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub fn size(mut self, size: crate::controls::ButtonSize) -> Self {
+        self.size_px = match size {
+            crate::controls::ButtonSize::Compact => 28,
+            crate::controls::ButtonSize::Default => 34,
+            crate::controls::ButtonSize::Large => 46,
+            crate::controls::ButtonSize::Touch => 44,
+        };
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
 }
@@ -400,48 +430,87 @@ impl Component for GlassIconButton {
         let sz = c.clamp(s, s);
         MeasureResult::new(sz.width, sz.height)
     }
-    fn paint(&self, painter: &mut Painter<'_>, b: Rect, s: NodeInteraction, _: &Environment) {
+    fn paint(&self, painter: &mut Painter<'_>, b: Rect, s: NodeInteraction, env: &Environment) {
+        let btn_r = painter.theme().recipes().button;
         let rad = if self.circular {
             b.width.min(b.height) as f32 * 0.5
         } else {
-            painter.theme().recipes().button.radius_px
+            btn_r.radius_px.min(b.width.min(b.height) as f32 * 0.34)
         };
-        let inter = if s.pressed {
-            95
-        } else if s.hovered || s.focused {
-            58
-        } else {
-            0
+        let effective_state = NodeInteraction {
+            hovered: s.hovered && !self.loading,
+            pressed: s.pressed && !self.loading,
+            ..s
         };
-        painter.draw_material_role_interactive(
+        let (draw_r, fg) = crate::components::controls::paint_hlg_button_surface(
+            painter,
             b,
             rad,
-            MaterialRole::Translucent,
-            ElevationToken::NONE,
-            inter,
+            self.variant,
+            self.selected,
+            effective_state,
+            env,
         );
-        let isz = (b.width.min(b.height) * 52 / 100).clamp(12, 22);
+        if self.loading {
+            crate::components::controls::paint_button_spinner(
+                painter,
+                Point {
+                    x: draw_r.x + (draw_r.width / 2) as i32,
+                    y: draw_r.y + (draw_r.height / 2) as i32,
+                },
+                btn_r.spinner_size_px.min(draw_r.width.saturating_sub(10)),
+                fg,
+            );
+            return;
+        }
+        let isz = (draw_r.width.min(draw_r.height) * 50 / 100).clamp(12, 22);
         let ir = Rect::new(
-            b.x + (b.width as i32 - isz as i32) / 2,
-            b.y + (b.height as i32 - isz as i32) / 2,
+            draw_r.x + (draw_r.width as i32 - isz as i32) / 2,
+            draw_r.y + (draw_r.height as i32 - isz as i32) / 2,
             isz,
             isz,
         );
-        painter.draw_icon(ir, self.icon, IconVariant::Outline, NeutralPalette::WHITE);
+        painter.draw_icon(
+            ir,
+            self.icon,
+            if self.selected {
+                IconVariant::Filled
+            } else {
+                IconVariant::Outline
+            },
+            fg,
+        );
     }
     fn handle_event(&mut self, ev: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
-        if ctx.phase == EventPhase::Target
-            && matches!(ev, UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. })
-        {
-            ctx.emit_command(self.command.clone());
-            return EventOutcome::StopPropagation;
+        if ctx.phase != EventPhase::Target || !ctx.interaction.enabled || self.loading {
+            return EventOutcome::Ignored;
         }
-        EventOutcome::Ignored
+        match ev {
+            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } => {
+                ctx.emit_command(self.command.clone());
+                EventOutcome::StopPropagation
+            }
+            UiEvent::KeyDown { keycode: code, .. }
+                if matches!(
+                    *code,
+                    crate::runtime::event::keycode::ENTER | crate::runtime::event::keycode::SPACE
+                ) =>
+            {
+                ctx.emit_command(self.command.clone());
+                EventOutcome::StopPropagation
+            }
+            _ => EventOutcome::Ignored,
+        }
     }
     fn semantics(&self, id: NodeId, b: Rect, s: NodeInteraction) -> Option<A11yNode> {
-        let mut n = A11yNode::new(id.raw(), A11yRole::Button, &self.label, b);
-        n.disabled = !s.enabled;
-        n.focused = s.focused;
+        let mut n = A11yNode::button(id.raw(), &self.label, b, s.focused);
+        n.disabled = !s.enabled || self.loading;
+        if self.selected {
+            n.checked = Some(true);
+        }
+        if self.loading {
+            n.value_text = Some("loading".into());
+        }
         n.action_command = Some(self.command.as_str().to_owned());
         Some(n)
     }

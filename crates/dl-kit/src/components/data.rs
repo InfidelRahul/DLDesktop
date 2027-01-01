@@ -760,14 +760,22 @@ impl Component for ProgressBarComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let theme = *painter.theme();
         let r = bounds.height as f32 * 0.5;
-        painter.fill_rounded_rect(bounds, r, theme.track_off(), None);
+        painter.fill_rounded_rect(
+            bounds,
+            r,
+            theme.track_off(),
+            Some(theme.resolved().colors.border.subtle.with_alpha(96)),
+        );
         let fw = (bounds.width as f32 * self.fraction.clamp(0.0, 1.0)).round() as u32;
         if fw > 0 {
-            painter.fill_rounded_rect(
+            let fill = self.color.unwrap_or(theme.resolved().colors.accent.primary);
+            painter.fill_rounded_gradient_glass(
                 Rect::new(bounds.x, bounds.y, fw, bounds.height),
                 r,
-                self.color.unwrap_or(theme.resolved().colors.accent.primary),
+                fill.scale_brightness(1.09),
+                fill.scale_brightness(0.92),
                 None,
+                Some(dl_design::NeutralPalette::WHITE.with_alpha(92)),
             );
         }
     }

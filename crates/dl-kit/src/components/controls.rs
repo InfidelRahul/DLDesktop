@@ -7,7 +7,7 @@ use dl_core::{ColorRgba, Point, Rect};
 use dl_ui::FontFace;
 
 use crate::a11y::{A11yNode, A11yRole};
-use crate::controls::{ButtonVariant, CheckState};
+use crate::controls::{ButtonSize, ButtonVariant, CheckState};
 use crate::icon_system::{IconName, IconVariant};
 use crate::runtime::command::CommandId;
 use crate::runtime::event::{
@@ -19,13 +19,304 @@ use crate::runtime::tree::{
     Component, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
 };
 use crate::tokens::RadiusScale;
+use dl_design::{ElevationToken, MaterialRole, NeutralPalette};
 
-/// Button supporting variants, icon-only mode, loading state, keyboard activation,
-/// command dispatch, and optional callback.
+/// Shared Horizon Luminous Glass optical-glass surface renderer used across
+/// `ButtonComponent`, `GlassButton`, `GlassIconButton`, `SplitButtonComponent`,
+/// `ToggleButtonComponent`, and `FabComponent`.
+///
+/// Returns `(drawn_rect, foreground_color)`. Pressing applies a restrained inward
+/// visual inset without shifting surrounding layout.
+pub(crate) fn paint_hlg_button_surface(
+    painter: &mut Painter<'_>,
+    bounds: Rect,
+    radius: f32,
+    variant: ButtonVariant,
+    selected: bool,
+    state: NodeInteraction,
+    env: &Environment,
+) -> (Rect, ColorRgba) {
+    let theme = *painter.theme();
+    let colors = theme.resolved().colors;
+    let btn_r = theme.recipes().button;
+    let dark = theme.mode() == dl_core::ThemeMode::Dark;
+    let enabled = state.enabled;
+    let pressed = enabled && state.pressed;
+    let hovered = enabled && state.hovered;
+    let inset = if pressed && !env.reduce_motion {
+        btn_r.pressed_inset_px
+    } else {
+        0
+    };
+    let draw_r = if inset > 0 && bounds.width > inset * 2 + 4 && bounds.height > inset * 2 + 4 {
+        Rect::new(
+            bounds.x + inset as i32,
+            bounds.y + inset as i32,
+            bounds.width - inset * 2,
+            bounds.height - inset * 2,
+        )
+    } else {
+        bounds
+    };
+    let draw_rad = (radius - inset as f32).max(4.0);
+    let elev = if enabled && !pressed {
+        ElevationToken::LOW
+    } else {
+        ElevationToken::NONE
+    };
+    let eff_primary = selected && !matches!(variant, ButtonVariant::Destructive);
+
+    let fg = if !enabled {
+        match variant {
+            ButtonVariant::Primary | ButtonVariant::Destructive => {
+                let base = if matches!(variant, ButtonVariant::Destructive) {
+                    colors.status.error
+                } else {
+                    colors.accent.primary
+                };
+                painter.fill_rounded_gradient_glass(
+                    draw_r,
+                    draw_rad,
+                    base.with_alpha(if dark { 86 } else { 102 }),
+                    base.scale_brightness(0.92)
+                        .with_alpha(if dark { 76 } else { 94 }),
+                    Some(colors.border.subtle),
+                    None,
+                );
+                if dark {
+                    NeutralPalette::WHITE.with_alpha(155)
+                } else {
+                    NeutralPalette::WHITE.with_alpha(205)
+                }
+            }
+            ButtonVariant::Secondary => {
+                painter.fill_rounded_rect(
+                    draw_r,
+                    draw_rad,
+                    if dark {
+                        NeutralPalette::WHITE.with_alpha(18)
+                    } else {
+                        NeutralPalette::WHITE.with_alpha(96)
+                    },
+                    Some(colors.border.subtle.with_alpha(96)),
+                );
+                colors.text.tertiary
+            }
+            ButtonVariant::Tertiary | ButtonVariant::Ghost => colors.text.tertiary,
+        }
+    } else if eff_primary || matches!(variant, ButtonVariant::Primary) {
+        let base = colors.accent.primary;
+        let (top_k, bot_k, edge_a, spec_a) = if pressed {
+            (0.90, 0.83, 86, 68)
+        } else if hovered {
+            (1.13, 0.98, 120, 162)
+        } else {
+            (1.07, 0.93, 96, 124)
+        };
+        if !pressed {
+            painter.draw_elevation_shadow(draw_r, draw_rad, elev);
+        }
+        let border = if dark {
+            NeutralPalette::WHITE.with_alpha(edge_a)
+        } else {
+            base.scale_brightness(0.76).with_alpha(165)
+        };
+        painter.fill_rounded_gradient_glass(
+            draw_r,
+            draw_rad,
+            base.scale_brightness(top_k).with_alpha(238),
+            base.scale_brightness(bot_k).with_alpha(244),
+            Some(border),
+            Some(NeutralPalette::WHITE.with_alpha(spec_a)),
+        );
+        base.on_color()
+    } else if matches!(variant, ButtonVariant::Destructive) {
+        let red = colors.status.error;
+        let (top_k, bot_k, spec_a) = if pressed {
+            (0.90, 0.82, 60)
+        } else if hovered {
+            (1.11, 0.97, 148)
+        } else {
+            (1.05, 0.92, 114)
+        };
+        if !pressed {
+            painter.draw_elevation_shadow(draw_r, draw_rad, elev);
+        }
+        let border = if dark {
+            NeutralPalette::WHITE.with_alpha(90)
+        } else {
+            red.scale_brightness(0.72).with_alpha(180)
+        };
+        painter.fill_rounded_gradient_glass(
+            draw_r,
+            draw_rad,
+            red.scale_brightness(top_k).with_alpha(236),
+            red.scale_brightness(bot_k).with_alpha(244),
+            Some(border),
+            Some(NeutralPalette::WHITE.with_alpha(spec_a)),
+        );
+        red.on_color()
+    } else if matches!(variant, ButtonVariant::Secondary) {
+        let inter = if pressed {
+            btn_r.pressed_interaction_pct
+        } else if hovered {
+            btn_r.hover_interaction_pct
+        } else {
+            0
+        };
+        painter.draw_material_role_interactive(draw_r, draw_rad, MaterialRole::Card, elev, inter);
+        let fill_overlay = if dark {
+            NeutralPalette::WHITE.with_alpha(if pressed {
+                18
+            } else if hovered {
+                42
+            } else {
+                26
+            })
+        } else {
+            NeutralPalette::WHITE.with_alpha(if pressed {
+                118
+            } else if hovered {
+                192
+            } else {
+                156
+            })
+        };
+        painter.fill_rounded_rect(
+            draw_r,
+            draw_rad,
+            fill_overlay,
+            Some(if hovered {
+                colors.border.strong
+            } else {
+                colors.border.subtle
+            }),
+        );
+        if !pressed && draw_r.width > 12 {
+            painter.fill_rect(
+                Rect::new(
+                    draw_r.x + (draw_rad as i32).min(draw_r.width as i32 / 3),
+                    draw_r.y + 1,
+                    draw_r
+                        .width
+                        .saturating_sub(((draw_rad as u32) * 2).min(draw_r.width * 2 / 3)),
+                    1,
+                ),
+                NeutralPalette::WHITE.with_alpha(if dark {
+                    if hovered {
+                        78
+                    } else {
+                        48
+                    }
+                } else if hovered {
+                    186
+                } else {
+                    142
+                }),
+            );
+        }
+        colors.text.primary
+    } else if matches!(variant, ButtonVariant::Tertiary) {
+        if hovered || pressed {
+            painter.draw_material_role_interactive(
+                draw_r,
+                draw_rad,
+                MaterialRole::Translucent,
+                ElevationToken::NONE,
+                if pressed {
+                    btn_r.pressed_interaction_pct
+                } else {
+                    btn_r.hover_interaction_pct
+                },
+            );
+            painter.fill_rounded_rect(
+                draw_r,
+                draw_rad,
+                colors.accent.primary.with_alpha(if dark {
+                    if pressed {
+                        52
+                    } else {
+                        32
+                    }
+                } else if pressed {
+                    42
+                } else {
+                    22
+                }),
+                Some(
+                    colors
+                        .accent
+                        .primary
+                        .with_alpha(if pressed { 96 } else { 52 }),
+                ),
+            );
+        }
+        colors.accent.primary
+    } else {
+        if hovered || pressed {
+            painter.draw_material_role_interactive(
+                draw_r,
+                draw_rad,
+                MaterialRole::Translucent,
+                ElevationToken::NONE,
+                if pressed {
+                    btn_r.pressed_interaction_pct
+                } else {
+                    btn_r.hover_interaction_pct
+                },
+            );
+            painter.fill_rounded_rect(
+                draw_r,
+                draw_rad,
+                if dark {
+                    NeutralPalette::WHITE.with_alpha(if pressed { 44 } else { 24 })
+                } else {
+                    ColorRgba::rgba(18, 22, 40, if pressed { 34 } else { 18 })
+                },
+                Some(
+                    colors
+                        .border
+                        .subtle
+                        .with_alpha(if pressed { 140 } else { 88 }),
+                ),
+            );
+        }
+        colors.text.primary
+    };
+
+    if state.focused {
+        painter.draw_focus_ring(bounds, radius);
+    }
+    (draw_r, fg)
+}
+
+/// Renders an integrated spinner ring inside `bounds` without altering button geometry.
+pub(crate) fn paint_button_spinner(
+    painter: &mut Painter<'_>,
+    center: Point,
+    diameter_px: u32,
+    fg: ColorRgba,
+) {
+    let rad = (diameter_px as f32 * 0.5).max(4.5);
+    painter.draw_arc_ring(
+        center,
+        rad,
+        1.9,
+        0.0,
+        std::f32::consts::TAU,
+        fg.with_alpha((fg.a / 5).max(32)),
+    );
+    painter.draw_arc_ring(center, rad, 1.9, -1.1, std::f32::consts::PI * 1.15, fg);
+}
+
+/// Button supporting variants, size tiers, icon-only mode, selected & loading
+/// states, keyboard focus/activation, command dispatch, and optional callback.
 pub struct ButtonComponent {
     pub label: String,
     pub icon: Option<IconName>,
     pub variant: ButtonVariant,
+    pub size: ButtonSize,
+    pub selected: bool,
     pub loading: bool,
     pub command: Option<CommandId>,
     pub on_click: Option<Box<dyn FnMut()>>,
@@ -37,6 +328,8 @@ impl ButtonComponent {
             label: label.into(),
             icon: None,
             variant: ButtonVariant::Secondary,
+            size: ButtonSize::Default,
+            selected: false,
             loading: false,
             command: None,
             on_click: None,
@@ -48,8 +341,35 @@ impl ButtonComponent {
         self
     }
 
+    pub fn size(mut self, s: ButtonSize) -> Self {
+        self.size = s;
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
     pub fn primary(label: impl Into<String>) -> Self {
         Self::new(label).variant(ButtonVariant::Primary)
+    }
+
+    pub fn tertiary(label: impl Into<String>) -> Self {
+        Self::new(label).variant(ButtonVariant::Tertiary)
+    }
+
+    pub fn ghost(label: impl Into<String>) -> Self {
+        Self::new(label).variant(ButtonVariant::Ghost)
+    }
+
+    pub fn destructive(label: impl Into<String>) -> Self {
+        Self::new(label).variant(ButtonVariant::Destructive)
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -98,28 +418,36 @@ impl Component for ButtonComponent {
         _: &[MeasureResult],
         env: &Environment,
     ) -> MeasureResult {
-        let recipes = env.resolved_theme().recipes;
-        let px = env.text_base_px;
+        let m = env
+            .resolved_theme()
+            .recipes
+            .button
+            .resolve_size(self.size, env.text_base_px);
         let text_w = dl_ui::FontAtlas::for_face(FontFace::SansBold)
-            .measure_width(&self.label, px)
+            .measure_width(&self.label, m.font_px)
             .ceil() as u32;
-        let icon_w = if self.icon.is_some() {
+        let has_leading = self.icon.is_some() || self.loading;
+        let lead_w = if has_leading {
             if self.label.is_empty() {
-                20
+                m.icon_size_px
             } else {
-                16 + recipes.button.icon_gap_px
+                m.icon_size_px + m.icon_gap_px
             }
         } else {
             0
         };
         let pad_x = if self.label.is_empty() {
-            recipes.button.pad_x_px
+            m.pad_x_px.min(m.height_px / 2)
         } else {
-            recipes.button.pad_x_px.saturating_mul(2)
+            m.pad_x_px.saturating_mul(2)
         };
-        let w = (text_w + icon_w + pad_x).max(env.min_hit_target());
-        let h = env.min_hit_target().max(recipes.button.min_height_px);
-        let sz = constraints.clamp(w, h);
+        let min_h = match self.size {
+            ButtonSize::Compact => m.height_px,
+            ButtonSize::Touch => m.height_px.max(44),
+            _ => env.min_hit_target().max(m.height_px),
+        };
+        let w = (text_w + lead_w + pad_x).max(min_h);
+        let sz = constraints.clamp(w, min_h);
         MeasureResult::with_baseline(sz.width, sz.height, sz.height / 2 + 4)
     }
 
@@ -130,105 +458,103 @@ impl Component for ButtonComponent {
         state: NodeInteraction,
         env: &Environment,
     ) {
-        let theme = *painter.theme();
-        let (bg, fg, border) = match self.variant {
-            ButtonVariant::Primary => {
-                let b = if state.pressed {
-                    theme
-                        .resolved()
-                        .colors
-                        .accent
-                        .primary
-                        .scale_brightness(0.84)
-                } else if state.hovered {
-                    theme
-                        .resolved()
-                        .colors
-                        .accent
-                        .primary
-                        .scale_brightness(1.08)
-                } else {
-                    theme.resolved().colors.accent.primary
-                };
-                (b, b.on_color(), None)
-            }
-            ButtonVariant::Secondary => (
-                if state.pressed || state.hovered {
-                    theme.control_hover()
-                } else {
-                    theme.control_bg()
-                },
-                theme.resolved().colors.text.primary,
-                Some(theme.divider()),
-            ),
-            ButtonVariant::Tertiary => (
-                if state.pressed || state.hovered {
-                    theme.control_bg()
-                } else {
-                    ColorRgba::rgba(0, 0, 0, 0)
-                },
-                theme.resolved().colors.accent.primary,
-                None,
-            ),
-            ButtonVariant::Destructive => {
-                let red = theme.resolved().colors.status.error;
-                let b = if state.pressed {
-                    red.scale_brightness(0.84)
-                } else {
-                    red
-                };
-                (b, b.on_color(), None)
-            }
+        let btn_r = painter.theme().recipes().button;
+        let m = btn_r.resolve_size(self.size, env.text_base_px);
+        let effective_state = NodeInteraction {
+            hovered: state.hovered && !self.loading,
+            pressed: state.pressed && !self.loading,
+            ..state
         };
-        let bg = if !state.enabled {
-            bg.with_alpha(bg.a / 2)
-        } else {
-            bg
-        };
-        let fg = if !state.enabled {
-            theme.resolved().colors.text.tertiary
-        } else {
-            fg
-        };
-        let btn_r = theme.recipes().button;
-        if bg.a > 0 || border.is_some() {
-            painter.fill_rounded_rect(bounds, btn_r.radius_px, bg, border);
-        }
-        let text = if self.loading {
-            "Loading..."
-        } else {
-            self.label.as_str()
-        };
+        let (draw_r, fg) = paint_hlg_button_surface(
+            painter,
+            bounds,
+            m.radius_px,
+            self.variant,
+            self.selected,
+            effective_state,
+            env,
+        );
         let face = if matches!(
             self.variant,
             ButtonVariant::Primary | ButtonVariant::Destructive
-        ) {
+        ) || self.selected
+        {
             FontFace::SansBold
         } else {
             FontFace::Sans
         };
-        if let Some(ic) = self.icon.filter(|_| !self.loading) {
-            let id = theme.resolved().icons.sm;
-            let iy = bounds.y + ((bounds.height.saturating_sub(id)) / 2) as i32;
+        let text = self.label.as_str();
+        let has_glyph = self.icon.is_some() || self.loading;
+        let icon_d = m.icon_size_px.min(draw_r.height.saturating_sub(8));
+        if has_glyph {
+            let iy = draw_r.y + ((draw_r.height.saturating_sub(icon_d)) / 2) as i32;
             if text.is_empty() {
-                let ix = bounds.x + ((bounds.width.saturating_sub(id)) / 2) as i32;
-                painter.draw_icon(Rect::new(ix, iy, id, id), ic, IconVariant::Outline, fg);
+                if self.loading {
+                    paint_button_spinner(
+                        painter,
+                        Point {
+                            x: draw_r.x + (draw_r.width / 2) as i32,
+                            y: draw_r.y + (draw_r.height / 2) as i32,
+                        },
+                        btn_r.spinner_size_px.min(icon_d),
+                        fg,
+                    );
+                } else if let Some(ic) = self.icon {
+                    let ix = draw_r.x + ((draw_r.width.saturating_sub(icon_d)) / 2) as i32;
+                    painter.draw_icon(
+                        Rect::new(ix, iy, icon_d, icon_d),
+                        ic,
+                        if self.selected {
+                            IconVariant::Filled
+                        } else {
+                            IconVariant::Outline
+                        },
+                        fg,
+                    );
+                }
             } else {
-                let ix = bounds.x + btn_r.pad_x_px.min(12) as i32;
-                painter.draw_icon(Rect::new(ix, iy, id, id), ic, IconVariant::Outline, fg);
-                let gap = btn_r.icon_gap_px as i32;
+                let tw = painter.measure_text(text, face, m.font_px).ceil() as u32;
+                let total_w = icon_d + m.icon_gap_px + tw;
+                let start_x = if total_w + 8 <= draw_r.width {
+                    draw_r.x + ((draw_r.width - total_w) / 2) as i32
+                } else {
+                    draw_r.x + m.pad_x_px.min(12) as i32
+                };
+                if self.loading {
+                    paint_button_spinner(
+                        painter,
+                        Point {
+                            x: start_x + (icon_d / 2) as i32,
+                            y: draw_r.y + (draw_r.height / 2) as i32,
+                        },
+                        btn_r.spinner_size_px.min(icon_d),
+                        fg,
+                    );
+                } else if let Some(ic) = self.icon {
+                    painter.draw_icon(
+                        Rect::new(start_x, iy, icon_d, icon_d),
+                        ic,
+                        if self.selected {
+                            IconVariant::Filled
+                        } else {
+                            IconVariant::Outline
+                        },
+                        fg,
+                    );
+                }
                 let tr = Rect::new(
-                    ix + id as i32 + gap,
-                    bounds.y,
-                    bounds
-                        .width
-                        .saturating_sub(id + btn_r.pad_x_px.min(12) + btn_r.icon_gap_px + 7),
-                    bounds.height,
+                    start_x + icon_d as i32 + m.icon_gap_px as i32,
+                    draw_r.y,
+                    draw_r
+                        .right()
+                        .saturating_sub(start_x + icon_d as i32 + m.icon_gap_px as i32 + 4)
+                        .max(0) as u32,
+                    draw_r.height,
                 );
-                painter.draw_text_vcentered(tr, text, fg, face, env.text_base_px);
+                painter.draw_text_vcentered(tr, text, fg, face, m.font_px);
             }
         } else {
-            painter.draw_text_centered(bounds, text, fg, face, env.text_base_px);
+            painter.draw_text_centered(draw_r, text, fg, face, m.font_px);
         }
     }
 
@@ -267,7 +593,7 @@ impl Component for ButtonComponent {
         let mut n = A11yNode::button(
             id.raw(),
             if self.label.is_empty() {
-                "Button"
+                self.icon.map(|ic| ic.label()).unwrap_or("Button")
             } else {
                 &self.label
             },
@@ -275,6 +601,14 @@ impl Component for ButtonComponent {
             state.focused,
         );
         n.disabled = !state.enabled || self.loading;
+        if self.selected {
+            n.checked = Some(true);
+        }
+        if self.loading {
+            n.value_text = Some("loading".into());
+        } else if matches!(self.variant, ButtonVariant::Destructive) {
+            n.value_text = Some("destructive".into());
+        }
         n.action_command = self.command.as_ref().map(|c| c.as_str().to_owned());
         Some(n)
     }
@@ -321,43 +655,57 @@ impl Component for SplitButtonComponent {
         &self,
         painter: &mut Painter<'_>,
         bounds: Rect,
-        _: NodeInteraction,
+        state: NodeInteraction,
         env: &Environment,
     ) {
-        let drop_w = 32u32.min(bounds.width / 3);
+        let m = painter
+            .theme()
+            .recipes()
+            .button
+            .resolve_size(ButtonSize::Default, env.text_base_px);
+        let (draw_r, fg) = paint_hlg_button_surface(
+            painter,
+            bounds,
+            m.radius_px,
+            self.variant,
+            false,
+            state,
+            env,
+        );
+        let drop_w = 32u32.min(draw_r.width / 3);
         let main_r = Rect::new(
-            bounds.x,
-            bounds.y,
-            bounds.width.saturating_sub(drop_w + 1),
-            bounds.height,
+            draw_r.x,
+            draw_r.y,
+            draw_r.width.saturating_sub(drop_w),
+            draw_r.height,
         );
-        let drop_r = Rect::new(main_r.right() + 1, bounds.y, drop_w, bounds.height);
-        let theme = *painter.theme();
-        let bg = match self.variant {
-            ButtonVariant::Primary => theme.resolved().colors.accent.primary,
-            ButtonVariant::Destructive => theme.resolved().colors.status.error,
-            _ => theme.control_bg(),
+        let drop_r = Rect::new(main_r.right(), draw_r.y, drop_w, draw_r.height);
+        painter.fill_rect(
+            Rect::new(drop_r.x, draw_r.y + 7, 1, draw_r.height.saturating_sub(14)),
+            fg.with_alpha(58),
+        );
+        if self.dropdown_open {
+            painter.fill_rounded_rect(
+                Rect::new(
+                    drop_r.x + 2,
+                    drop_r.y + 2,
+                    drop_r.width.saturating_sub(4),
+                    drop_r.height.saturating_sub(4),
+                ),
+                (m.radius_px - 3.0).max(4.0),
+                fg.with_alpha(32),
+                None,
+            );
+        }
+        let face = if matches!(
+            self.variant,
+            ButtonVariant::Primary | ButtonVariant::Destructive
+        ) {
+            FontFace::SansBold
+        } else {
+            FontFace::Sans
         };
-        let fg = bg.on_color();
-        painter.fill_rounded_rect(
-            main_r,
-            RadiusScale::DEFAULT.control,
-            bg,
-            Some(theme.divider()),
-        );
-        painter.fill_rounded_rect(
-            drop_r,
-            RadiusScale::DEFAULT.control,
-            bg,
-            Some(theme.divider()),
-        );
-        painter.draw_text_centered(
-            main_r,
-            &self.label,
-            fg,
-            FontFace::SansBold,
-            env.text_base_px,
-        );
+        painter.draw_text_centered(main_r, &self.label, fg, face, m.font_px);
         let ic = Rect::new(
             drop_r.x + (drop_r.width as i32 - 14) / 2,
             drop_r.y + (drop_r.height as i32 - 14) / 2,
@@ -551,12 +899,22 @@ impl Component for SwitchComponent {
             );
         }
         let phys = dl_core::scale_120_rect(sw_r, painter.scale_120());
-        painter.canvas_mut().draw_toggle_switch(
-            phys,
-            self.checked,
-            theme.resolved().colors.accent.primary,
-            theme.track_off(),
-        );
+        let on_col = if state.enabled {
+            theme.resolved().colors.accent.primary
+        } else {
+            theme.resolved().colors.accent.primary.with_alpha(110)
+        };
+        let off_col = if state.enabled {
+            theme.track_off()
+        } else {
+            theme.track_off().with_alpha(110)
+        };
+        painter
+            .canvas_mut()
+            .draw_toggle_switch(phys, self.checked, on_col, off_col);
+        if state.focused {
+            painter.draw_focus_ring(sw_r, sw_h as f32 * 0.5);
+        }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -665,17 +1023,53 @@ impl Component for CheckboxComponent {
         let bx = bounds.x + 2;
         let by = bounds.y + (bounds.height as i32 - d as i32) / 2;
         let active = !matches!(self.state, CheckState::Unchecked);
-        let fill = if active {
-            theme.resolved().colors.accent.primary
+        let box_r = Rect::new(bx, by, d, d);
+        if active {
+            let acc = theme.resolved().colors.accent.primary;
+            painter.fill_rounded_gradient_glass(
+                box_r,
+                tg.checkbox_radius_px,
+                acc.scale_brightness(if state.hovered { 1.12 } else { 1.06 })
+                    .with_alpha(if state.enabled { 242 } else { 112 }),
+                acc.scale_brightness(0.92)
+                    .with_alpha(if state.enabled { 248 } else { 102 }),
+                Some(if theme.mode() == dl_core::ThemeMode::Dark {
+                    NeutralPalette::WHITE.with_alpha(72)
+                } else {
+                    acc.scale_brightness(0.76).with_alpha(150)
+                }),
+                Some(NeutralPalette::WHITE.with_alpha(if state.enabled { 120 } else { 42 })),
+            );
         } else {
-            theme.control_bg()
-        };
-        painter.fill_rounded_rect(
-            Rect::new(bx, by, d, d),
-            tg.checkbox_radius_px,
-            fill,
-            if active { None } else { Some(theme.divider()) },
-        );
+            painter.draw_material_role_interactive(
+                box_r,
+                tg.checkbox_radius_px,
+                MaterialRole::Card,
+                ElevationToken::NONE,
+                if state.hovered && state.enabled {
+                    42
+                } else {
+                    0
+                },
+            );
+            painter.fill_rounded_rect(
+                box_r,
+                tg.checkbox_radius_px,
+                if theme.mode() == dl_core::ThemeMode::Dark {
+                    ColorRgba::rgba(12, 16, 26, 128)
+                } else {
+                    NeutralPalette::WHITE.with_alpha(178)
+                },
+                Some(if state.hovered && state.enabled {
+                    theme.resolved().colors.border.strong
+                } else {
+                    theme.divider()
+                }),
+            );
+        }
+        if state.focused {
+            painter.draw_focus_ring(box_r, tg.checkbox_radius_px);
+        }
         match self.state {
             CheckState::Checked => painter.draw_icon(
                 Rect::new(bx + 3, by + 3, 14, 14),
@@ -812,7 +1206,7 @@ impl Component for RadioGroupComponent {
         &self,
         painter: &mut Painter<'_>,
         bounds: Rect,
-        _: NodeInteraction,
+        state: NodeInteraction,
         env: &Environment,
     ) {
         let theme = *painter.theme();
@@ -826,23 +1220,43 @@ impl Component for RadioGroupComponent {
             let ry = bounds.y + (i as u32 * row_h) as i32;
             let cy = ry + (row_h as i32 - d as i32) / 2;
             let sel = i == self.selected;
-            painter.fill_rounded_rect(
-                Rect::new(bounds.x + 2, cy, d, d),
+            let dot_r = Rect::new(bounds.x + 2, cy, d, d);
+            painter.draw_material_role_interactive(
+                dot_r,
                 rad,
-                theme.control_bg(),
+                MaterialRole::Card,
+                ElevationToken::NONE,
+                if sel { 36 } else { 0 },
+            );
+            painter.fill_rounded_rect(
+                dot_r,
+                rad,
+                if theme.mode() == dl_core::ThemeMode::Dark {
+                    ColorRgba::rgba(12, 16, 26, 128)
+                } else {
+                    NeutralPalette::WHITE.with_alpha(178)
+                },
                 Some(if sel {
                     theme.resolved().colors.accent.primary
+                } else if state.hovered && state.enabled {
+                    theme.resolved().colors.border.strong
                 } else {
                     theme.divider()
                 }),
             );
             if sel {
-                painter.fill_rounded_rect(
+                let acc = theme.resolved().colors.accent.primary;
+                painter.fill_rounded_gradient_glass(
                     Rect::new(bounds.x + 2 + inset, cy + inset, inner_d, inner_d),
                     inner_d as f32 * 0.5,
-                    theme.resolved().colors.accent.primary,
+                    acc.scale_brightness(1.08),
+                    acc.scale_brightness(0.92),
                     None,
+                    Some(NeutralPalette::WHITE.with_alpha(120)),
                 );
+                if state.focused {
+                    painter.draw_focus_ring(dot_r, rad);
+                }
             }
             painter.draw_text_vcentered(
                 Rect::new(
@@ -852,7 +1266,11 @@ impl Component for RadioGroupComponent {
                     row_h,
                 ),
                 label,
-                theme.resolved().colors.text.primary,
+                if state.enabled {
+                    theme.resolved().colors.text.primary
+                } else {
+                    theme.resolved().colors.text.tertiary
+                },
                 FontFace::Sans,
                 env.text_base_px,
             );
@@ -980,7 +1398,13 @@ impl Component for SliderComponent {
         MeasureResult::new(sz.width, sz.height)
     }
 
-    fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
+    fn paint(
+        &self,
+        painter: &mut Painter<'_>,
+        bounds: Rect,
+        state: NodeInteraction,
+        _: &Environment,
+    ) {
         let theme = *painter.theme();
         let th = theme.recipes().toggle.slider_track_h_px;
         let ty = bounds.y + (bounds.height as i32 - th as i32) / 2;
@@ -988,32 +1412,48 @@ impl Component for SliderComponent {
             Rect::new(bounds.x, ty, bounds.width, th),
             th as f32 * 0.5,
             theme.track_off(),
-            None,
+            Some(theme.resolved().colors.border.subtle.with_alpha(96)),
         );
         let fw = (bounds.width as f32 * self.value).round() as u32;
         if fw > 0 {
-            painter.fill_rounded_rect(
+            let acc = theme.resolved().colors.accent.primary;
+            painter.fill_rounded_gradient_glass(
                 Rect::new(bounds.x, ty, fw, th),
                 th as f32 * 0.5,
-                theme.resolved().colors.accent.primary,
+                acc.scale_brightness(1.08)
+                    .with_alpha(if state.enabled { 244 } else { 112 }),
+                acc.scale_brightness(0.92)
+                    .with_alpha(if state.enabled { 248 } else { 104 }),
                 None,
+                Some(NeutralPalette::WHITE.with_alpha(86)),
             );
         }
-        let kd = 18u32;
+        let kd = if state.pressed && state.enabled {
+            20u32
+        } else {
+            18u32
+        };
         let kx =
             (bounds.x + fw as i32 - (kd / 2) as i32).clamp(bounds.x, bounds.right() - kd as i32);
         let ky = bounds.y + (bounds.height as i32 - kd as i32) / 2;
-        painter.draw_elevation_shadow(
-            Rect::new(kx, ky, kd, kd),
-            9.0,
-            crate::tokens::ElevationToken::LOW,
-        );
+        let kr = Rect::new(kx, ky, kd, kd);
+        let krad = kd as f32 * 0.5;
+        if state.enabled {
+            painter.draw_elevation_shadow(kr, krad, ElevationToken::LOW);
+        }
         painter.fill_rounded_rect(
-            Rect::new(kx, ky, kd, kd),
-            9.0,
+            kr,
+            krad,
             ColorRgba::rgb(255, 255, 255),
-            Some(ColorRgba::rgba(0, 0, 0, 32)),
+            Some(if state.hovered && state.enabled {
+                theme.resolved().colors.accent.primary
+            } else {
+                ColorRgba::rgba(0, 0, 0, 38)
+            }),
         );
+        if state.focused {
+            painter.draw_focus_ring(kr, krad);
+        }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -1446,36 +1886,74 @@ impl Component for SegmentedControlComponent {
         &self,
         painter: &mut Painter<'_>,
         bounds: Rect,
-        _: NodeInteraction,
+        state: NodeInteraction,
         env: &Environment,
     ) {
         let theme = *painter.theme();
-        let tab_r = theme.recipes().tab;
+        let colors = theme.resolved().colors;
+        let btn_r = theme.recipes().button;
+        let dark = theme.mode() == dl_core::ThemeMode::Dark;
+        let inset = btn_r.segmented_inset_px;
+        let track_rad = btn_r.segmented_radius_px;
+        let pill_rad = (track_rad - inset as f32).max(6.0);
+
+        painter.draw_material_role(bounds, track_rad, MaterialRole::Card, ElevationToken::NONE);
         painter.fill_rounded_rect(
             bounds,
-            tab_r.radius_px,
-            theme.control_bg(),
-            Some(theme.divider()),
+            track_rad,
+            if dark {
+                ColorRgba::rgba(0, 0, 0, 62)
+            } else {
+                ColorRgba::rgba(18, 22, 40, 22)
+            },
+            Some(colors.border.subtle),
         );
         if self.segments.is_empty() {
+            if state.focused {
+                painter.draw_focus_ring(bounds, track_rad);
+            }
             return;
         }
-        let seg_w = bounds.width.saturating_sub(6) / self.segments.len() as u32;
+        let inner_w = bounds.width.saturating_sub(inset * 2);
+        let seg_w = inner_w / self.segments.len() as u32;
+        let pill_h = bounds.height.saturating_sub(inset * 2);
         for (i, label) in self.segments.iter().enumerate() {
             let sr = Rect::new(
-                bounds.x + 3 + (i as u32 * seg_w) as i32,
-                bounds.y + 3,
+                bounds.x + inset as i32 + (i as u32 * seg_w) as i32,
+                bounds.y + inset as i32,
                 seg_w,
-                bounds.height.saturating_sub(6),
+                pill_h,
             );
             let active = i == self.active;
             if active {
-                painter.fill_rounded_rect(sr, 7.0, theme.resolved().colors.accent.primary, None);
+                let acc = colors.accent.primary;
+                painter.draw_elevation_shadow(sr, pill_rad, ElevationToken::LOW);
+                painter.fill_rounded_gradient_glass(
+                    sr,
+                    pill_rad,
+                    acc.scale_brightness(1.06)
+                        .with_alpha(if state.enabled { 238 } else { 110 }),
+                    acc.scale_brightness(0.94)
+                        .with_alpha(if state.enabled { 244 } else { 98 }),
+                    Some(if dark {
+                        NeutralPalette::WHITE.with_alpha(72)
+                    } else {
+                        acc.scale_brightness(0.78).with_alpha(132)
+                    }),
+                    Some(NeutralPalette::WHITE.with_alpha(if state.enabled { 118 } else { 42 })),
+                );
+            } else if i + 1 < self.segments.len() && i + 1 != self.active {
+                painter.fill_rect(
+                    Rect::new(sr.right(), sr.y + 7, 1, sr.height.saturating_sub(14)),
+                    colors.border.subtle,
+                );
             }
-            let fg = if active {
-                theme.resolved().colors.accent.primary.on_color()
+            let fg = if !state.enabled {
+                colors.text.tertiary
+            } else if active {
+                colors.accent.primary.on_color()
             } else {
-                theme.resolved().colors.text.secondary
+                colors.text.secondary
             };
             painter.draw_text_centered(
                 sr,
@@ -1488,6 +1966,9 @@ impl Component for SegmentedControlComponent {
                 },
                 (env.text_base_px - 0.5).max(11.0),
             );
+        }
+        if state.focused {
+            painter.draw_focus_ring(bounds, track_rad);
         }
     }
 
@@ -1588,23 +2069,48 @@ impl Component for SelectComponent {
         &self,
         painter: &mut Painter<'_>,
         bounds: Rect,
-        _: NodeInteraction,
+        state: NodeInteraction,
         env: &Environment,
     ) {
         let theme = *painter.theme();
+        let colors = theme.resolved().colors;
         let p_r = theme.recipes().picker;
         let pill_h = p_r.min_hit_target_px.max(36).min(bounds.height);
         let pill = Rect::new(bounds.x, bounds.y, bounds.width, pill_h);
+        painter.draw_material_role_interactive(
+            pill,
+            p_r.item_radius_px,
+            MaterialRole::Card,
+            if state.enabled {
+                ElevationToken::LOW
+            } else {
+                ElevationToken::NONE
+            },
+            if state.hovered && state.enabled {
+                36
+            } else {
+                0
+            },
+        );
         painter.fill_rounded_rect(
             pill,
             p_r.item_radius_px,
-            theme.control_bg(),
-            Some(if self.open {
-                theme.resolved().colors.accent.primary
+            if theme.mode() == dl_core::ThemeMode::Dark {
+                NeutralPalette::WHITE.with_alpha(24)
             } else {
-                theme.divider()
+                NeutralPalette::WHITE.with_alpha(158)
+            },
+            Some(if self.open {
+                colors.accent.primary
+            } else if state.hovered && state.enabled {
+                colors.border.strong
+            } else {
+                colors.border.subtle
             }),
         );
+        if state.focused {
+            painter.draw_focus_ring(pill, p_r.item_radius_px);
+        }
         let shown = self
             .options
             .get(self.selected)
@@ -1618,7 +2124,11 @@ impl Component for SelectComponent {
                 pill.height,
             ),
             shown,
-            theme.resolved().colors.text.primary,
+            if state.enabled {
+                colors.text.primary
+            } else {
+                colors.text.tertiary
+            },
             FontFace::Sans,
             env.text_base_px,
         );
@@ -1631,7 +2141,7 @@ impl Component for SelectComponent {
             ),
             IconName::ChevronDown,
             IconVariant::Outline,
-            theme.resolved().colors.text.secondary,
+            colors.text.secondary,
         );
         if self.open && bounds.height > pill_h + 10 {
             let opt_step = p_r.row_height_px.min(44);
@@ -1641,11 +2151,17 @@ impl Component for SelectComponent {
                 bounds.width,
                 bounds.height.saturating_sub(pill_h + 4),
             );
+            painter.draw_material_role(
+                menu_r,
+                p_r.item_radius_px,
+                MaterialRole::Popover,
+                ElevationToken::MEDIUM,
+            );
             painter.fill_rounded_rect(
                 menu_r,
                 p_r.item_radius_px,
-                theme.control_bg(),
-                Some(theme.divider()),
+                colors.surface.elevated.with_alpha(192),
+                Some(colors.border.strong),
             );
             for (i, opt) in self.options.iter().enumerate() {
                 let row = Rect::new(

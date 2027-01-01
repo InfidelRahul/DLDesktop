@@ -98,23 +98,39 @@ impl FocusManager {
     }
 }
 
-/// Draws a crisp double-ring keyboard focus indicator strictly around `rect`.
+/// Draws a crisp hollow double-ring keyboard focus indicator strictly outside `rect`
+/// (never washes a translucent film across the control's interior or text).
 pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let sc_120 = theme.scale_120();
     let sf = theme.scale_f32();
-    let pad = 2i32;
-    let outer = Rect::new(
-        rect.x - pad,
-        rect.y - pad,
-        rect.width.saturating_add((pad * 2) as u32),
-        rect.height.saturating_add((pad * 2) as u32),
-    );
-    let scaled = dl_core::scale_120_rect(outer, sc_120);
     let c = theme.resolved().colors.accent.primary;
+    let clear = ColorRgba::rgba(0, 0, 0, 0);
+    // Outer soft halo ring (hollow).
+    let pad_outer = 3i32;
+    let halo = Rect::new(
+        rect.x - pad_outer,
+        rect.y - pad_outer,
+        rect.width.saturating_add((pad_outer * 2) as u32),
+        rect.height.saturating_add((pad_outer * 2) as u32),
+    );
     canvas.fill_rounded_rect(
-        scaled,
-        (radius + pad as f32) * sf,
-        ColorRgba::rgba(c.r, c.g, c.b, 38),
+        dl_core::scale_120_rect(halo, sc_120),
+        (radius + pad_outer as f32) * sf,
+        clear,
+        Some(c.with_alpha(96)),
+    );
+    // Primary crisp 1px outer ring (hollow).
+    let pad_inner = 2i32;
+    let ring = Rect::new(
+        rect.x - pad_inner,
+        rect.y - pad_inner,
+        rect.width.saturating_add((pad_inner * 2) as u32),
+        rect.height.saturating_add((pad_inner * 2) as u32),
+    );
+    canvas.fill_rounded_rect(
+        dl_core::scale_120_rect(ring, sc_120),
+        (radius + pad_inner as f32) * sf,
+        clear,
         Some(c),
     );
 }

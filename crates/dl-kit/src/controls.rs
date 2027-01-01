@@ -8,11 +8,14 @@ use dl_ui::{BootstrapIcon, Canvas, FontAtlas, FontFace};
 use crate::theme::KitTheme;
 use crate::widgets::{sr, HitEntry, WidgetState};
 
+pub use dl_design::ButtonSize;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {
     Primary,
     Secondary,
     Tertiary,
+    Ghost,
     Destructive,
 }
 
@@ -78,6 +81,15 @@ pub fn draw_button_variant(
                 ColorRgba::rgba(0, 0, 0, 0)
             },
             theme.resolved().colors.accent.primary,
+            None,
+        ),
+        ButtonVariant::Ghost => (
+            if state.pressed || state.hovered {
+                theme.control_bg()
+            } else {
+                ColorRgba::rgba(0, 0, 0, 0)
+            },
+            theme.resolved().colors.text.primary,
             None,
         ),
         ButtonVariant::Destructive => {

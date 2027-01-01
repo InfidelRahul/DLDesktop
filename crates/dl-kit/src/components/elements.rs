@@ -24,7 +24,7 @@ use crate::runtime::painter::Painter;
 use crate::runtime::tree::{
     Component, DirtyFlags, Environment, EventContext, FocusPolicy, NodeId, NodeInteraction,
 };
-use crate::tokens::{ElevationToken, RadiusScale};
+use crate::tokens::RadiusScale;
 
 /// Elevated floating action button (icon-only circular or extended pill).
 pub struct FabComponent {
@@ -116,44 +116,30 @@ impl Component for FabComponent {
         state: NodeInteraction,
         env: &Environment,
     ) {
-        let theme = *painter.theme();
-        let base = if !state.enabled {
-            theme.resolved().colors.interaction.disabled
-        } else if state.pressed {
-            theme
-                .resolved()
-                .colors
-                .accent
-                .primary
-                .scale_brightness(0.84)
-        } else if state.hovered {
-            theme
-                .resolved()
-                .colors
-                .accent
-                .primary
-                .scale_brightness(1.08)
-        } else {
-            theme.resolved().colors.accent.primary
-        };
-        let fg = base.on_color();
         let radius = (bounds.height as f32 * 0.5).min(RadiusScale::DEFAULT.pill);
-        painter.draw_elevation_shadow(bounds, radius, ElevationToken::MEDIUM);
-        painter.fill_rounded_rect(bounds, radius, base, None);
+        let (draw_r, fg) = crate::components::controls::paint_hlg_button_surface(
+            painter,
+            bounds,
+            radius,
+            crate::controls::ButtonVariant::Primary,
+            false,
+            state,
+            env,
+        );
         if let Some(lbl) = self.label.as_deref().filter(|s| !s.is_empty()) {
-            let iy = bounds.y + (bounds.height as i32 - 20) / 2;
+            let iy = draw_r.y + (draw_r.height as i32 - 20) / 2;
             painter.draw_icon(
-                Rect::new(bounds.x + 16, iy, 20, 20),
+                Rect::new(draw_r.x + 16, iy, 20, 20),
                 self.icon,
                 IconVariant::Outline,
                 fg,
             );
             painter.draw_text_vcentered(
                 Rect::new(
-                    bounds.x + 42,
-                    bounds.y,
-                    bounds.width.saturating_sub(56),
-                    bounds.height,
+                    draw_r.x + 42,
+                    draw_r.y,
+                    draw_r.width.saturating_sub(56),
+                    draw_r.height,
                 ),
                 lbl,
                 fg,
@@ -161,8 +147,8 @@ impl Component for FabComponent {
                 env.text_base_px,
             );
         } else {
-            let ix = bounds.x + (bounds.width as i32 - 22) / 2;
-            let iy = bounds.y + (bounds.height as i32 - 22) / 2;
+            let ix = draw_r.x + (draw_r.width as i32 - 22) / 2;
+            let iy = draw_r.y + (draw_r.height as i32 - 22) / 2;
             painter.draw_icon(
                 Rect::new(ix, iy, 22, 22),
                 self.icon,
@@ -295,40 +281,20 @@ impl Component for ToggleButtonComponent {
         state: NodeInteraction,
         env: &Environment,
     ) {
-        let theme = *painter.theme();
-        let (bg, fg, border) = if self.selected {
-            let b = if state.pressed {
-                theme
-                    .resolved()
-                    .colors
-                    .accent
-                    .primary
-                    .scale_brightness(0.86)
-            } else {
-                theme.resolved().colors.accent.primary
-            };
-            (b, b.on_color(), None)
-        } else {
-            (
-                if state.hovered || state.pressed {
-                    theme.control_hover()
-                } else {
-                    theme.control_bg()
-                },
-                theme.resolved().colors.text.primary,
-                Some(theme.divider()),
-            )
-        };
-        let fg = if state.enabled {
-            fg
-        } else {
-            theme.resolved().colors.text.tertiary
-        };
-        painter.fill_rounded_rect(bounds, theme.recipes().button.radius_px, bg, border);
+        let btn_r = painter.theme().recipes().button;
+        let (draw_r, fg) = crate::components::controls::paint_hlg_button_surface(
+            painter,
+            bounds,
+            btn_r.radius_px,
+            crate::controls::ButtonVariant::Secondary,
+            self.selected,
+            state,
+            env,
+        );
         if let Some(ic) = self.icon {
-            let iy = bounds.y + (bounds.height as i32 - 16) / 2;
+            let iy = draw_r.y + (draw_r.height as i32 - 16) / 2;
             painter.draw_icon(
-                Rect::new(bounds.x + 10, iy, 16, 16),
+                Rect::new(draw_r.x + 10, iy, 16, 16),
                 ic,
                 if self.selected {
                     IconVariant::Filled
@@ -339,10 +305,10 @@ impl Component for ToggleButtonComponent {
             );
             painter.draw_text_vcentered(
                 Rect::new(
-                    bounds.x + 32,
-                    bounds.y,
-                    bounds.width.saturating_sub(42),
-                    bounds.height,
+                    draw_r.x + 32,
+                    draw_r.y,
+                    draw_r.width.saturating_sub(42),
+                    draw_r.height,
                 ),
                 &self.label,
                 fg,
@@ -351,7 +317,7 @@ impl Component for ToggleButtonComponent {
             );
         } else {
             painter.draw_text_centered(
-                bounds,
+                draw_r,
                 &self.label,
                 fg,
                 FontFace::SansBold,

@@ -27,16 +27,17 @@ pub use dl_core::{
 };
 pub use dl_design::{
     accent_swatch, adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio,
-    AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonRecipe, ChipRecipe,
-    ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode, DesignSystem, DialogRecipe,
-    DisplayClass, DisplayValidationTarget, DockItemRecipe, ElevationToken, FallbackMode,
-    FontFamilyRole, FontWeight, IconSizeScale, InputRecipe, InspectorRecipe, ListTableRecipe,
-    MaterialRecipe, MaterialRole, MaterialStyle, MenuRecipe, MotionCurve, MotionSpec,
-    NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme, ResponsiveBreakpoints,
-    ResponsivePolicy, SearchFieldRecipe, SemanticColors, SpacingScale, SpringSpec, StateViewRecipe,
-    StatusPalette, TabRecipe, TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe,
-    ToolbarRecipe, TypeScale, WindowChromeRecipe, ZLayerTokens, HLG_DEFAULT_BLUR_PCT,
-    HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY, VALIDATION_DISPLAY_MATRIX,
+    AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonMetrics, ButtonRecipe,
+    ButtonSize, ChipRecipe, ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode,
+    DesignSystem, DialogRecipe, DisplayClass, DisplayValidationTarget, DockItemRecipe,
+    ElevationToken, FallbackMode, FontFamilyRole, FontWeight, IconSizeScale, InputRecipe,
+    InspectorRecipe, ListTableRecipe, MaterialRecipe, MaterialRole, MaterialStyle, MenuRecipe,
+    MotionCurve, MotionSpec, NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme,
+    ResponsiveBreakpoints, ResponsivePolicy, SearchFieldRecipe, SemanticColors, SpacingScale,
+    SpringSpec, StateViewRecipe, StatusPalette, TabRecipe, TextStyle, ThemeMode, ThemeResolver,
+    ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale, WindowChromeRecipe, ZLayerTokens,
+    HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY,
+    VALIDATION_DISPLAY_MATRIX,
 };
 pub use dl_ui::{FontAtlas, FontFace};
 
@@ -88,15 +89,16 @@ pub mod theme {
     pub use crate::theme::KitTheme;
     pub use dl_design::{
         accent_swatch, adaptive_ink, meets_wcag_aa, relative_luminance, wcag_contrast_ratio,
-        AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonRecipe,
-        ChipRecipe, ComponentRecipes, ControlHeightScale, DensityMetrics, DensityMode,
-        DesignSystem, DialogRecipe, DockItemRecipe, ElevationToken, FallbackMode, FontFamilyRole,
-        FontWeight, IconSizeScale, InputRecipe, InspectorRecipe, ListTableRecipe, MaterialRecipe,
-        MaterialRole, MaterialStyle, MenuRecipe, MotionCurve, MotionSpec, NavEntryRecipe,
-        PickerRecipe, RadiusScale, ResolvedTheme, SearchFieldRecipe, SemanticColors, SpacingScale,
-        SpringSpec, StateViewRecipe, StatusPalette, TabRecipe, TextStyle, ThemeMode, ThemeResolver,
-        ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale, WindowChromeRecipe, ZLayerTokens,
-        HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT, HLG_EDGE_TINT_INTENSITY,
+        AccentColor, AppearancePreference, BannerRecipe, BorderWidthScale, ButtonMetrics,
+        ButtonRecipe, ButtonSize, ChipRecipe, ComponentRecipes, ControlHeightScale, DensityMetrics,
+        DensityMode, DesignSystem, DialogRecipe, DockItemRecipe, ElevationToken, FallbackMode,
+        FontFamilyRole, FontWeight, IconSizeScale, InputRecipe, InspectorRecipe, ListTableRecipe,
+        MaterialRecipe, MaterialRole, MaterialStyle, MenuRecipe, MotionCurve, MotionSpec,
+        NavEntryRecipe, PickerRecipe, RadiusScale, ResolvedTheme, SearchFieldRecipe,
+        SemanticColors, SpacingScale, SpringSpec, StateViewRecipe, StatusPalette, TabRecipe,
+        TextStyle, ThemeMode, ThemeResolver, ToastRecipe, ToggleRecipe, ToolbarRecipe, TypeScale,
+        WindowChromeRecipe, ZLayerTokens, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT,
+        HLG_EDGE_TINT_INTENSITY,
     };
 }
 
@@ -121,7 +123,7 @@ pub mod icons {
 
 /// Dialog, menu, toast, and input model types.
 pub mod overlays {
-    pub use crate::controls::{ButtonVariant, CheckState};
+    pub use crate::controls::{ButtonSize, ButtonVariant, CheckState};
     pub use crate::data::{SortOrder, TableColumn};
     pub use crate::inputs::{DateValue, TimeValue, ValidationState};
     pub use crate::overlays::{DialogKind, MenuItem, ToastItem};
@@ -163,29 +165,31 @@ pub use crate::a11y::{A11yNode, A11yRole, A11yTree, LiveRegion};
 pub use crate::components::{
     clamp_overlay_rect, AccordionComponent, AspectRatioComponent, AutocompleteComponent,
     AvatarComponent, BadgeComponent, BannerComponent, BreadcrumbComponent, ButtonComponent,
-    CalendarGridComponent, CheckboxComponent, ChipComponent, ColorPanelComponent,
-    ColorWellComponent, ComboBoxComponent, CommandPaletteComponent, ControlCenter,
-    DataTableComponent, DatePickerComponent, DesktopIcon, DialogComponent, DisclosureComponent,
-    DividerComponent, DockItemComponent, DockSurface, EmptyStateComponent, ErrorStateComponent,
-    FabComponent, FloatingSurface, FontPickerComponent, GlassButton, GlassCard, GlassDialog,
-    GlassDock, GlassDockItem, GlassIconButton, GlassInput, GlassMenu, GlassNotification,
-    GlassPanel, GlassPopover, GlassSearch, GlassSlider, GlassSurface, GlassToggle, GlassToolbar,
-    GlassTooltip, GlassWindow, GridContainerComponent, HistoryControlsComponent,
-    HoldToConfirmComponent, IconComponent, ImageContainerComponent, InlineErrorComponent,
-    InspectorPanelComponent, LabelComponent, ListItemComponent, ListViewComponent,
+    ButtonGroupComponent, CalendarGridComponent, CheckboxComponent, ChipComponent,
+    ColorPanelComponent, ColorWellComponent, ComboBoxComponent, CommandPaletteComponent,
+    ControlCenter, DataTableComponent, DatePickerComponent, DesktopIcon, DialogComponent,
+    DisclosureComponent, DividerComponent, DockItemComponent, DockSurface, EmptyStateComponent,
+    ErrorStateComponent, FabComponent, FloatingSurface, FontPickerComponent,
+    FormContainerComponent, FormFieldComponent, GlassButton, GlassCard, GlassDialog, GlassDock,
+    GlassDockItem, GlassIconButton, GlassInput, GlassMenu, GlassNotification, GlassPanel,
+    GlassPopover, GlassSearch, GlassSlider, GlassSurface, GlassToggle, GlassToolbar, GlassTooltip,
+    GlassWindow, GridContainerComponent, HistoryControlsComponent, HoldToConfirmComponent,
+    IconComponent, ImageContainerComponent, InlineErrorComponent, InspectorPanelComponent,
+    KeyValueRowComponent, LabelComponent, ListItemComponent, ListViewComponent,
     LoadingStateComponent, MediaControlsComponent, MenuViewComponent, ModalSurface,
     NavDrawerComponent, NavEntry, OverlayContainerComponent, PaginationComponent, PopoverComponent,
-    PrintPanelComponent, ProgressBarComponent, RadialMenuComponent, RadialMenuItem,
-    RadioGroupComponent, RangeSliderComponent, RatingControlComponent, RepeatButtonComponent,
-    ResizableRegionComponent, RichSpan, RichTextComponent, ScrollContainerComponent,
-    SegmentedControlComponent, SelectComponent, SheetComponent, SheetPlacement,
-    SidebarNavComponent, SkeletonComponent, SliderComponent, SnapPreviewComponent,
-    SparklineComponent, SpinnerComponent, SplitButtonComponent, SplitContainerComponent,
-    StackComponent, StepperComponent, SurfaceComponent, SwitchComponent, SystemBar,
-    TabBarComponent, TextAreaComponent, TextFieldComponent, TimePickerComponent, TimelineComponent,
+    PrintPanelComponent, ProgressBarComponent, ProgressRingComponent, RadialMenuComponent,
+    RadialMenuItem, RadioGroupComponent, RangeSliderComponent, RatingControlComponent,
+    RepeatButtonComponent, ResizableRegionComponent, RichSpan, RichTextComponent,
+    ScrollContainerComponent, SegmentedControlComponent, SelectComponent, SelectableCardComponent,
+    SheetComponent, SheetPlacement, SidebarNavComponent, SkeletonComponent, SliderComponent,
+    SnapPreviewComponent, SparklineComponent, SpinnerComponent, SplitButtonComponent,
+    SplitContainerComponent, StackComponent, StatusIndicatorComponent, StatusTone,
+    StepperComponent, SurfaceComponent, SwitchComponent, SystemBar, TabBarComponent,
+    TextAreaComponent, TextFieldComponent, TimePickerComponent, TimelineComponent,
     TitleBarComponent, ToastHostComponent, ToggleButtonComponent, TokenInputComponent,
     ToolbarAction, ToolbarComponent, TooltipComponent, TreeViewComponent,
-    WorkspaceSelectorComponent, ZStackComponent,
+    ValidationSummaryComponent, WorkspaceSelectorComponent, ZStackComponent,
 };
 pub use crate::controls::{ButtonVariant, CheckState};
 pub use crate::data::{SortOrder, TableColumn};

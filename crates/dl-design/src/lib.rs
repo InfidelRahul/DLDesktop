@@ -36,10 +36,10 @@ pub use palette::{
     accent_swatch, HlgOpticalTokens, IconTilePalette, NeutralPalette, StatusPalette,
 };
 pub use recipes::{
-    BannerRecipe, ButtonRecipe, ChipRecipe, ComponentRecipes, DialogRecipe, DockItemRecipe,
-    InputRecipe, InspectorRecipe, ListTableRecipe, MenuRecipe, NavEntryRecipe, PickerRecipe,
-    SearchFieldRecipe, StateViewRecipe, TabRecipe, ToastRecipe, ToggleRecipe, ToolbarRecipe,
-    WindowChromeRecipe,
+    BannerRecipe, ButtonMetrics, ButtonRecipe, ButtonSize, ChipRecipe, ComponentRecipes,
+    DialogRecipe, DockItemRecipe, InputRecipe, InspectorRecipe, ListTableRecipe, MenuRecipe,
+    NavEntryRecipe, PickerRecipe, SearchFieldRecipe, StateViewRecipe, TabRecipe, ToastRecipe,
+    ToggleRecipe, ToolbarRecipe, WindowChromeRecipe,
 };
 pub use responsive::{
     DisplayClass, DisplayValidationTarget, ResponsiveBreakpoints, ResponsivePolicy,

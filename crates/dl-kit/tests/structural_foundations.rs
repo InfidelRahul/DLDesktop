@@ -453,3 +453,242 @@ fn phase9_minimal_dirty_invalidation_and_layout_cache_preservation() {
     tree.layout(Size::new(320, 200));
     assert!(tree.layout_passes() > passes_1);
 }
+
+#[test]
+fn hlg_buttons_system_variants_sizes_loading_and_a11y_contract() {
+    use dl_kit::sdk::ButtonSize;
+
+    let env = Environment {
+        touch_first: false,
+        ..Environment::default()
+    };
+
+    // 1. All 4 size tiers resolve monotonically with Touch >= 44px.
+    let mut b_cmp = ButtonComponent::primary("Save").size(ButtonSize::Compact);
+    let mut b_def = ButtonComponent::primary("Save").size(ButtonSize::Default);
+    let mut b_lrg = ButtonComponent::primary("Save").size(ButtonSize::Large);
+    let mut b_tch = ButtonComponent::primary("Save").size(ButtonSize::Touch);
+    let m_cmp = b_cmp.measure(loose(400, 100), &[], &env);
+    let m_def = b_def.measure(loose(400, 100), &[], &env);
+    let m_lrg = b_lrg.measure(loose(400, 100), &[], &env);
+    let m_tch = b_tch.measure(loose(400, 100), &[], &env);
+    assert!(m_cmp.size.height < m_def.size.height);
+    assert!(m_def.size.height < m_lrg.size.height);
+    assert!(m_tch.size.height >= 44);
+
+    // 2. Loading with leading icon preserves exact width & height (zero layout shift).
+    let mut b_icon = ButtonComponent::primary("Apply").icon(IconName::Check);
+    let mut b_load = ButtonComponent::primary("Apply")
+        .icon(IconName::Check)
+        .loading(true);
+    let m_icon = b_icon.measure(loose(400, 100), &[], &env);
+    let m_load = b_load.measure(loose(400, 100), &[], &env);
+    assert_eq!(m_icon.size, m_load.size);
+
+    // 3. Semantic metadata for Ghost, Destructive, Selected, and Loading.
+    let a_load = b_load
+        .semantics(
+            NodeId::from_raw(1),
+            Rect::new(0, 0, 100, 36),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert!(a_load.disabled);
+    assert_eq!(a_load.value_text.as_deref(), Some("loading"));
+
+    let b_dest = ButtonComponent::destructive("Delete").icon(IconName::Trash);
+    let a_dest = b_dest
+        .semantics(
+            NodeId::from_raw(2),
+            Rect::new(0, 0, 100, 36),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert_eq!(a_dest.value_text.as_deref(), Some("destructive"));
+
+    let b_sel = ButtonComponent::ghost("Filter").selected(true);
+    let a_sel = b_sel
+        .semantics(
+            NodeId::from_raw(3),
+            Rect::new(0, 0, 100, 36),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert_eq!(a_sel.checked, Some(true));
+
+    // 4. Loading blocks click activation.
+    let clicks = Rc::new(Cell::new(0u32));
+    let clicks_cb = Rc::clone(&clicks);
+    let mut tree = ComponentTree::new(env);
+    let id = tree.insert(
+        ButtonComponent::primary("Submit")
+            .loading(true)
+            .on_click(move || clicks_cb.set(clicks_cb.get() + 1)),
+    );
+    tree.set_root(id);
+    tree.layout(Size::new(300, 120));
+    let b = tree.bounds(id).unwrap();
+    let _ = tree.dispatch_event(UiEvent::PointerUp {
+        pos: Point {
+            x: b.x + b.width as i32 / 2,
+            y: b.y + b.height as i32 / 2,
+        },
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::NONE,
+    });
+    assert_eq!(clicks.get(), 0);
+}
+
+#[test]
+fn forms_status_key_value_progress_ring_selectable_card_and_button_group_contract() {
+    use dl_kit::sdk::{
+        ButtonGroupComponent, FormContainerComponent, FormFieldComponent, KeyValueRowComponent,
+        LiveRegion, ProgressRingComponent, SelectableCardComponent, StatusIndicatorComponent,
+        StatusTone, ValidationSummaryComponent,
+    };
+
+    let env = Environment {
+        touch_first: false,
+        ..Environment::default()
+    };
+
+    // 1. StatusIndicator pairs semantic tone text+icon and assertive live region on Error/Warning.
+    let mut st_ok = StatusIndicatorComponent::new(StatusTone::Success, "Connected");
+    let st_err = StatusIndicatorComponent::new(StatusTone::Error, "Link lost");
+    assert!(st_ok.measure(loose(300, 60), &[], &env).size.width >= 60);
+    let a_ok = st_ok
+        .semantics(
+            NodeId::from_raw(1),
+            Rect::new(0, 0, 120, 24),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    let a_err = st_err
+        .semantics(
+            NodeId::from_raw(2),
+            Rect::new(0, 0, 120, 24),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert_eq!(a_ok.label, "OK: Connected");
+    assert_eq!(a_ok.live, LiveRegion::Off);
+    assert_eq!(a_err.label, "Error: Link lost");
+    assert_eq!(a_err.live, LiveRegion::Assertive);
+
+    // 2. KeyValueRow exposes key label + value_text.
+    let mut kv = KeyValueRowComponent::new("GPU", "Adreno 830").mono(true);
+    let a_kv = kv
+        .semantics(
+            NodeId::from_raw(3),
+            Rect::new(0, 0, 320, 28),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert_eq!(a_kv.label, "GPU");
+    assert_eq!(a_kv.value_text.as_deref(), Some("Adreno 830"));
+    assert!(kv.measure(loose(400, 60), &[], &env).size.height >= 26);
+
+    // 3. ProgressRing clamps fraction to [0.0, 1.0] and reports percentage.
+    let mut pr = ProgressRingComponent::new("Sync", 1.4).diameter(52);
+    assert_eq!(
+        pr.measure(loose(200, 200), &[], &env).size,
+        Size::new(52, 52)
+    );
+    let a_pr = pr
+        .semantics(
+            NodeId::from_raw(4),
+            Rect::new(0, 0, 52, 52),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert_eq!(a_pr.role, A11yRole::ProgressBar);
+    assert_eq!(a_pr.value_text.as_deref(), Some("100%"));
+
+    // 4. SelectableCard activates via Space/Enter and marks checked=true.
+    let picked = Rc::new(Cell::new(0u32));
+    let picked_cb = Rc::clone(&picked);
+    let mut tree = ComponentTree::new(env);
+    let card_id = tree.insert(
+        SelectableCardComponent::new("Horizon Light", "Clean frosted glass", false)
+            .icon(IconName::Settings)
+            .on_select(move || picked_cb.set(picked_cb.get() + 1)),
+    );
+    tree.set_root(card_id);
+    tree.layout(Size::new(360, 100));
+    tree.set_focus(card_id);
+    let _ = tree.dispatch_event(UiEvent::KeyDown {
+        keycode: keycode::SPACE,
+        text: None,
+        modifiers: Modifiers::NONE,
+        repeat: false,
+    });
+    assert_eq!(picked.get(), 1);
+    let a11y_card = tree.rebuild_semantics().clone();
+    let a_card = a11y_card
+        .nodes
+        .iter()
+        .find(|n| n.label == "Horizon Light")
+        .unwrap();
+    assert_eq!(a_card.checked, Some(true));
+
+    // 5. ValidationSummary returns Alert + Assertive when non-empty and None/zero height when empty.
+    let mut vs_empty = ValidationSummaryComponent::new("Errors", vec![]);
+    assert_eq!(
+        vs_empty.measure(loose(400, 200), &[], &env).size,
+        Size::new(0, 0)
+    );
+    assert!(vs_empty
+        .semantics(
+            NodeId::from_raw(5),
+            Rect::new(0, 0, 0, 0),
+            NodeInteraction::default()
+        )
+        .is_none());
+
+    let mut vs = ValidationSummaryComponent::new(
+        "Fix 2 fields",
+        vec!["Hostname required".into(), "Port out of range".into()],
+    );
+    assert!(vs.measure(loose(400, 200), &[], &env).size.height >= 60);
+    let a_vs = vs
+        .semantics(
+            NodeId::from_raw(6),
+            Rect::new(0, 0, 360, 72),
+            NodeInteraction::default(),
+        )
+        .unwrap();
+    assert_eq!(a_vs.role, A11yRole::Alert);
+    assert_eq!(a_vs.live, LiveRegion::Assertive);
+    assert_eq!(
+        a_vs.value_text.as_deref(),
+        Some("Hostname required; Port out of range")
+    );
+
+    // 6. FormContainer + FormField + ButtonGroup layout and semantics.
+    let mut ftree = ComponentTree::new(env);
+    let form = ftree.insert(FormContainerComponent::new(Some("Display")));
+    let field = ftree.insert(
+        FormFieldComponent::new("Label")
+            .required(true)
+            .error("Cannot be empty"),
+    );
+    let input = ftree.insert(TextFieldComponent::new("Monitor 1"));
+    ftree.set_children(field, vec![input]);
+    let group = ftree.insert(ButtonGroupComponent::default());
+    let b1 = ftree.insert(ButtonComponent::new("Reset"));
+    let b2 = ftree.insert(ButtonComponent::primary("Save"));
+    ftree.set_children(group, vec![b1, b2]);
+    ftree.set_children(form, vec![field, group]);
+    ftree.set_root(form);
+    ftree.layout(Size::new(420, 300));
+    let a11y = ftree.rebuild_semantics().clone();
+    let a_field = a11y.nodes.iter().find(|n| n.label == "Label").unwrap();
+    assert_eq!(a_field.value_text.as_deref(), Some("required"));
+    assert_eq!(a_field.description.as_deref(), Some("Cannot be empty"));
+    assert!(a11y
+        .nodes
+        .iter()
+        .any(|n| n.role == A11yRole::Toolbar && n.label == "Button group"));
+    assert!(ftree.bounds(b2).unwrap().x > ftree.bounds(b1).unwrap().x);
+}

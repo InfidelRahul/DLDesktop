@@ -5,6 +5,7 @@ pub mod containers;
 pub mod controls;
 pub mod data;
 pub mod elements;
+pub mod forms;
 pub mod glass;
 pub mod hlg;
 pub mod navigation;
@@ -15,6 +16,11 @@ pub mod window_chrome;
 pub use elements::{
     AvatarComponent, BadgeComponent, ChipComponent, FabComponent, IconComponent,
     ImageContainerComponent, ToggleButtonComponent,
+};
+pub use forms::{
+    ButtonGroupComponent, FormContainerComponent, FormFieldComponent, KeyValueRowComponent,
+    ProgressRingComponent, SelectableCardComponent, StatusIndicatorComponent, StatusTone,
+    ValidationSummaryComponent,
 };
 pub use glass::{
     DockSurface, FloatingSurface, GlassCard, GlassPanel, GlassPopover, GlassSurface, ModalSurface,

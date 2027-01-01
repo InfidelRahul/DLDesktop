@@ -7,6 +7,28 @@ use crate::geometry::{
 };
 use crate::materials::{MaterialRecipe, MaterialRole};
 
+/// Canonical button sizing tier shared across DLKit buttons, icon buttons,
+/// split buttons, and toggle buttons (logical pixels).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ButtonSize {
+    Compact,
+    #[default]
+    Default,
+    Large,
+    Touch,
+}
+
+/// Resolved optical dimensions for a [`ButtonSize`] tier derived from [`ButtonRecipe`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonMetrics {
+    pub height_px: u32,
+    pub pad_x_px: u32,
+    pub radius_px: f32,
+    pub icon_size_px: u32,
+    pub icon_gap_px: u32,
+    pub font_px: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonRecipe {
     pub radius_px: f32,
@@ -14,6 +36,72 @@ pub struct ButtonRecipe {
     pub pad_x_px: u32,
     pub icon_gap_px: u32,
     pub border_width_px: f32,
+    pub icon_size_px: u32,
+    pub spinner_size_px: u32,
+    pub focus_ring_px: f32,
+    pub pressed_inset_px: u32,
+    pub hover_interaction_pct: u8,
+    pub pressed_interaction_pct: u8,
+    pub selected_interaction_pct: u8,
+    pub segmented_inset_px: u32,
+    pub segmented_radius_px: f32,
+}
+
+impl ButtonRecipe {
+    /// Resolves balanced optical geometry for a button size tier without hardcoding physical px.
+    pub const fn resolve_size(&self, size: ButtonSize, text_base_px: f32) -> ButtonMetrics {
+        let base_font = if text_base_px > 6.0 {
+            text_base_px
+        } else {
+            13.0
+        };
+        match size {
+            ButtonSize::Compact => ButtonMetrics {
+                height_px: ControlHeightScale::DEFAULT.compact,
+                pad_x_px: SpacingScale::DEFAULT.md,
+                radius_px: self.radius_px - 2.0,
+                icon_size_px: 14,
+                icon_gap_px: 6,
+                font_px: if base_font > 12.5 {
+                    base_font - 1.0
+                } else {
+                    11.5
+                },
+            },
+            ButtonSize::Default => ButtonMetrics {
+                height_px: if self.min_height_px > 34 {
+                    self.min_height_px
+                } else {
+                    34
+                },
+                pad_x_px: self.pad_x_px,
+                radius_px: self.radius_px,
+                icon_size_px: self.icon_size_px,
+                icon_gap_px: self.icon_gap_px,
+                font_px: base_font,
+            },
+            ButtonSize::Large => ButtonMetrics {
+                height_px: ControlHeightScale::DEFAULT.large - 2,
+                pad_x_px: 22,
+                radius_px: self.radius_px + 2.0,
+                icon_size_px: 18,
+                icon_gap_px: 9,
+                font_px: base_font + 1.0,
+            },
+            ButtonSize::Touch => ButtonMetrics {
+                height_px: if self.min_height_px > ControlHeightScale::DEFAULT.touch_min {
+                    self.min_height_px
+                } else {
+                    ControlHeightScale::DEFAULT.touch_min
+                },
+                pad_x_px: 18,
+                radius_px: self.radius_px + 1.0,
+                icon_size_px: 18,
+                icon_gap_px: 9,
+                font_px: if base_font > 13.5 { base_font } else { 13.5 },
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +286,15 @@ impl ComponentRecipes {
                 pad_x_px: SpacingScale::DEFAULT.lg,
                 icon_gap_px: SpacingScale::DEFAULT.sm,
                 border_width_px: BorderWidthScale::DEFAULT.thin,
+                icon_size_px: IconSizeScale::DEFAULT.sm,
+                spinner_size_px: 14,
+                focus_ring_px: BorderWidthScale::DEFAULT.focus_ring,
+                pressed_inset_px: 1,
+                hover_interaction_pct: 38,
+                pressed_interaction_pct: 72,
+                selected_interaction_pct: 58,
+                segmented_inset_px: 3,
+                segmented_radius_px: RadiusScale::DEFAULT.control + 1.0,
             },
             input: InputRecipe {
                 radius_px: RadiusScale::DEFAULT.control,

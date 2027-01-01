@@ -42,7 +42,7 @@ pub struct RadiusScale {
 impl RadiusScale {
     pub const DEFAULT: Self = Self {
         xs: 5.0,
-        control: 9.0,
+        control: 10.0,
         menu: 11.0,
         card: 13.0,
         window: 14.0,
