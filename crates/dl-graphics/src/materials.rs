@@ -285,23 +285,13 @@ impl MaterialClass {
             match (self, dark) {
                 (Self::Base, true) => ((18, 22, 34), 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.18),
                 (Self::Base, false) => ((238, 243, 250), 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.24),
-                (Self::Clear, true) => {
-                    ((228, 240, 252), 0.72, 22.0, 1.18, 0.0, 0.0, 0.0, 0.30, 0.48)
-                }
+                (Self::Clear, true) => ((26, 34, 48), 0.72, 22.0, 1.18, 0.0, 0.0, 0.0, 0.30, 0.48),
                 (Self::Clear, false) => {
                     ((242, 247, 253), 0.78, 22.0, 1.14, 0.0, 0.0, 0.0, 0.28, 0.54)
                 }
-                (Self::Translucent, true) => (
-                    (226, 238, 252),
-                    0.85,
-                    24.0,
-                    1.20,
-                    12.0,
-                    4.0,
-                    0.18,
-                    0.34,
-                    0.56,
-                ),
+                (Self::Translucent, true) => {
+                    ((24, 30, 44), 0.85, 24.0, 1.20, 12.0, 4.0, 0.18, 0.34, 0.56)
+                }
                 (Self::Translucent, false) => (
                     (238, 245, 252),
                     0.88,
@@ -313,17 +303,9 @@ impl MaterialClass {
                     0.30,
                     0.62,
                 ),
-                (Self::Frosted, true) => (
-                    (222, 236, 252),
-                    0.96,
-                    28.0,
-                    1.26,
-                    20.0,
-                    8.0,
-                    0.26,
-                    0.42,
-                    0.66,
-                ),
+                (Self::Frosted, true) => {
+                    ((26, 33, 48), 0.96, 28.0, 1.26, 20.0, 8.0, 0.26, 0.42, 0.66)
+                }
                 (Self::Frosted, false) => (
                     (236, 244, 253),
                     0.98,
@@ -335,17 +317,9 @@ impl MaterialClass {
                     0.38,
                     0.70,
                 ),
-                (Self::Elevated, true) => (
-                    (226, 238, 252),
-                    1.0,
-                    26.0,
-                    1.22,
-                    18.0,
-                    6.0,
-                    0.24,
-                    0.36,
-                    0.64,
-                ),
+                (Self::Elevated, true) => {
+                    ((32, 40, 56), 1.0, 26.0, 1.22, 18.0, 6.0, 0.24, 0.36, 0.64)
+                }
                 (Self::Elevated, false) => (
                     (238, 245, 253),
                     1.0,
@@ -357,17 +331,9 @@ impl MaterialClass {
                     0.32,
                     0.68,
                 ),
-                (Self::Floating, true) => (
-                    (224, 238, 253),
-                    1.0,
-                    30.0,
-                    1.24,
-                    26.0,
-                    10.0,
-                    0.30,
-                    0.44,
-                    0.70,
-                ),
+                (Self::Floating, true) => {
+                    ((22, 28, 40), 1.0, 30.0, 1.24, 26.0, 10.0, 0.30, 0.44, 0.70)
+                }
                 (Self::Floating, false) => (
                     (238, 245, 253),
                     1.0,
@@ -379,17 +345,7 @@ impl MaterialClass {
                     0.40,
                     0.74,
                 ),
-                (Self::Dock, true) => (
-                    (228, 240, 253),
-                    1.0,
-                    30.0,
-                    1.28,
-                    26.0,
-                    10.0,
-                    0.32,
-                    0.46,
-                    0.76,
-                ),
+                (Self::Dock, true) => ((22, 28, 42), 1.0, 30.0, 1.28, 26.0, 10.0, 0.32, 0.46, 0.76),
                 (Self::Dock, false) => (
                     (240, 246, 254),
                     1.0,
@@ -401,31 +357,15 @@ impl MaterialClass {
                     0.42,
                     0.80,
                 ),
-                (Self::Sidebar, true) => (
-                    (216, 230, 248),
-                    1.0,
-                    24.0,
-                    1.18,
-                    10.0,
-                    0.0,
-                    0.14,
-                    0.26,
-                    0.50,
-                ),
+                (Self::Sidebar, true) => {
+                    ((18, 23, 34), 1.0, 24.0, 1.18, 10.0, 0.0, 0.14, 0.26, 0.50)
+                }
                 (Self::Sidebar, false) => {
                     ((232, 241, 251), 1.0, 24.0, 1.14, 8.0, 0.0, 0.10, 0.22, 0.56)
                 }
-                (Self::Popover, true) => (
-                    (226, 238, 252),
-                    1.0,
-                    28.0,
-                    1.24,
-                    24.0,
-                    8.0,
-                    0.30,
-                    0.42,
-                    0.72,
-                ),
+                (Self::Popover, true) => {
+                    ((28, 35, 50), 1.0, 28.0, 1.24, 24.0, 8.0, 0.30, 0.42, 0.72)
+                }
                 (Self::Popover, false) => (
                     (240, 246, 254),
                     1.0,
@@ -437,17 +377,9 @@ impl MaterialClass {
                     0.38,
                     0.76,
                 ),
-                (Self::Notification, true) => (
-                    (228, 240, 253),
-                    1.0,
-                    28.0,
-                    1.24,
-                    22.0,
-                    8.0,
-                    0.28,
-                    0.40,
-                    0.74,
-                ),
+                (Self::Notification, true) => {
+                    ((26, 34, 48), 1.0, 28.0, 1.24, 22.0, 8.0, 0.28, 0.40, 0.74)
+                }
                 (Self::Notification, false) => (
                     (242, 248, 254),
                     1.0,
@@ -459,17 +391,9 @@ impl MaterialClass {
                     0.36,
                     0.78,
                 ),
-                (Self::Modal, true) => (
-                    (218, 232, 250),
-                    1.0,
-                    34.0,
-                    1.28,
-                    34.0,
-                    12.0,
-                    0.38,
-                    0.48,
-                    0.76,
-                ),
+                (Self::Modal, true) => {
+                    ((20, 26, 38), 1.0, 34.0, 1.28, 34.0, 12.0, 0.38, 0.48, 0.76)
+                }
                 (Self::Modal, false) => (
                     (236, 243, 252),
                     1.0,
@@ -496,7 +420,7 @@ impl MaterialClass {
             // Subtle optical crystal tint: whisper of ice-blue without plastic cast.
             HLG_EDGE_TINT_INTENSITY * 2.8
         };
-        let neutral = if dark { 228.0 } else { 246.0 };
+        let neutral = if dark { 20.0 } else { 246.0 };
         let tint = if config.tint_override.is_some() {
             raw_tint
         } else {
@@ -507,7 +431,8 @@ impl MaterialClass {
                 (neutral * (1.0 - k) + raw_tint.g as f32 * k)
                     .round()
                     .clamp(0.0, 255.0) as u8,
-                ((neutral + 8.0).min(255.0) * (1.0 - k) + raw_tint.b as f32 * k)
+                ((neutral + if dark { 10.0 } else { 8.0 }).min(255.0) * (1.0 - k)
+                    + raw_tint.b as f32 * k)
                     .round()
                     .clamp(0.0, 255.0) as u8,
             )
@@ -711,5 +636,32 @@ mod hlg_tests {
         assert!(hover.params.lighting.interaction_highlight > 0.2);
         assert!(hover.params.lighting.permanent_edge_alpha >= 0.7);
         assert!((hover.params.lighting.edge_tint_intensity - HLG_EDGE_TINT_INTENSITY).abs() < 1e-4);
+
+        // Dark-mode default HLG tints must remain deep smoked obsidian; Light mode must stay luminous bright.
+        for cls in [
+            MaterialClass::Clear,
+            MaterialClass::Translucent,
+            MaterialClass::Frosted,
+            MaterialClass::Elevated,
+            MaterialClass::Floating,
+            MaterialClass::Dock,
+            MaterialClass::Sidebar,
+            MaterialClass::Popover,
+            MaterialClass::Notification,
+            MaterialClass::Modal,
+        ] {
+            let dark_p = cls.resolve(ThemeMode::Dark, 50, policy);
+            assert!(
+                dark_p.tint.r < 60 && dark_p.tint.g < 60 && dark_p.tint.b < 80,
+                "dark tint for {cls:?} unexpectedly bright: {:?}",
+                dark_p.tint
+            );
+            let light_p = cls.resolve(ThemeMode::Light, 50, policy);
+            assert!(
+                light_p.tint.r > 220 && light_p.tint.g > 225 && light_p.tint.b > 235,
+                "light tint for {cls:?} unexpectedly dark: {:?}",
+                light_p.tint
+            );
+        }
     }
 }
