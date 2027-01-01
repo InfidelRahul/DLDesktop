@@ -121,3 +121,9 @@ DL_EDIT_RENDER_DIR=/tmp/dl-edit-shots cargo test -p dl-edit --no-default-feature
 ./scripts/test-architecture-boundaries.sh
 ./scripts/compliance-check.sh --sbom
 ```
+
+## DL Touch Integration Status
+
+- **Implemented & Automated unit-tested / Integration-tested (`TestHarness`):** shared `dl_kit::sdk::touch::TextInteractionController` (`GestureArbiter` + `TextTouchSelection` + `SelectionToolbarState` + `ScrollMomentum`), tap caret placement, live long-press & double-tap word selection, start/end selection handles with edge auto-scroll, contextual HLG selection toolbar (`Select All`, `Copy`, `Cut`, `Paste`, read-only `Cut`/`Paste` disable), drag-to-scroll with momentum, split-divider drag, outgoing `text/plain;charset=utf-8` drag queue (`queue_drag_selection` / `take_drag_start`), and `TouchCancel` cleanup preserving IME preedit.
+- **Live Wayland-tested:** Pending.
+- **Physical-device-tested:** Pending.

@@ -61,3 +61,9 @@ Covered by `12` automated unit/integration tests (`config` round-trip/clamping/P
 ## Responsive Display & Fractional Scaling
 
 Uses exact fractional `scale_120` via `CellMetrics::compute_120`, `grid_for_rect_120`, `PaneRenderParams.scale_120`, `dl_core::scale_120_rect`, and `UiEvent::WindowScale120Changed` (avoiding integer scale rounding blur at `1.25×`/`1.5×`/`1.75×`). See [DISPLAY_ARCHITECTURE.md](DISPLAY_ARCHITECTURE.md).
+
+## DL Touch Integration Status
+
+- **Implemented & Automated unit-tested / Integration-tested (`TestHarness`, `14/14`):** shared `TextInteractionController` scrollback drag + `ScrollMomentum`, word selection (`TermEngine::select_word_at`), start/end viewport handles, contextual HLG selection toolbar (`Copy`, `Paste`, `Select All`), real two-finger pinch-to-zoom modifying `TerminalConfig::font_size` (`8.0..=36.0`) + grid recalculation + `pty.resize` + atomic `config.toml` persistence (`LoadedSettings::save_config`), safe incoming `text/plain` & shell-quoted `text/uri-list` drops (bounded `64 KiB`), and `TouchCancel` recovery isolated from PTY input.
+- **Live Wayland-tested:** Pending.
+- **Physical-device-tested:** Pending.

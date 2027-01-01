@@ -94,3 +94,9 @@ Operations and settings are strictly gated at runtime by `BackendCapabilities::d
 ## Responsive Display & Fractional Scaling
 
 Consumes `dl_kit::sdk::ResponsivePolicy` for portrait sidebar width clamping (`use_sidebar_drawer`) and dynamic `file_grid_cols` calculation, plus exact fractional `scale_120` rendering via `Painter`. See [DISPLAY_ARCHITECTURE.md](DISPLAY_ARCHITECTURE.md).
+
+## DL Touch Integration Status
+
+- **Implemented & Automated unit-tested / Integration-tested (`TestHarness`, `8/8`):** shared `GestureArbiter` + `ScrollMomentum` vertical drag-to-scroll with inertia, long-press `touch_selection_mode` + context menu without accidental opening, multi-select taps, intra-app folder & split-pane `DragDropSession` (`Move`, `Copy`, `Link`) with drop-target highlights and invalid-destination rejection, outgoing `text/uri-list` Wayland drag queue (`take_drag_start`), non-blocking background transfers, and `TouchCancel` / shutdown cleanup.
+- **Live Wayland-tested:** Pending.
+- **Physical-device-tested:** Pending.
