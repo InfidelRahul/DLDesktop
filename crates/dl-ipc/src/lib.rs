@@ -42,6 +42,9 @@ pub enum PowerAction {
     PowerOff,
     Reboot,
     Logout,
+    Suspend,
+    Lock,
+    SwitchUser,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -357,6 +360,9 @@ pub fn encode_payload(msg: &Message) -> Result<Vec<u8>, IpcError> {
                 PowerAction::PowerOff => 1,
                 PowerAction::Reboot => 2,
                 PowerAction::Logout => 3,
+                PowerAction::Suspend => 4,
+                PowerAction::Lock => 5,
+                PowerAction::SwitchUser => 6,
             });
         }
         Message::AppearanceState {
@@ -508,6 +514,9 @@ pub fn decode_payload(kind: u16, payload: &[u8]) -> Result<Message, IpcError> {
                 1 => PowerAction::PowerOff,
                 2 => PowerAction::Reboot,
                 3 => PowerAction::Logout,
+                4 => PowerAction::Suspend,
+                5 => PowerAction::Lock,
+                6 => PowerAction::SwitchUser,
                 _ => return Err(IpcError::InvalidValue),
             };
             Message::RequestPower { action }
@@ -645,6 +654,15 @@ mod tests {
             Message::TerminateInstance { instance_id: 7 },
             Message::RequestPower {
                 action: PowerAction::Reboot,
+            },
+            Message::RequestPower {
+                action: PowerAction::Suspend,
+            },
+            Message::RequestPower {
+                action: PowerAction::Lock,
+            },
+            Message::RequestPower {
+                action: PowerAction::SwitchUser,
             },
             Message::GetAppearance,
             Message::AppearanceState {

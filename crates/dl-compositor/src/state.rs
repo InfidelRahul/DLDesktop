@@ -47,6 +47,9 @@ use smithay::wayland::selection::data_device::{
     ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
 };
 use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
+use smithay::wayland::session_lock::{
+    LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
+};
 use smithay::wayland::shell::wlr_layer::{
     Layer, LayerSurface as WlrLayerSurface, LayerSurfaceConfigure, WlrLayerShellHandler,
     WlrLayerShellState,
@@ -64,7 +67,7 @@ use smithay::wayland::xdg_activation::{
 };
 use smithay::{
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
-    delegate_layer_shell, delegate_output, delegate_seat, delegate_shm,
+    delegate_layer_shell, delegate_output, delegate_seat, delegate_session_lock, delegate_shm,
     delegate_text_input_manager, delegate_viewporter, delegate_xdg_activation,
     delegate_xdg_decoration, delegate_xdg_shell,
 };
@@ -99,6 +102,7 @@ pub struct DlCompositorState {
     pub xdg_decoration_state: XdgDecorationState,
     pub xdg_activation_state: XdgActivationState,
     pub text_input_state: TextInputManagerState,
+    pub session_lock_state: SessionLockManagerState,
 
     pub space: Space<Window>,
     pub popups: PopupManager,
@@ -120,6 +124,9 @@ pub struct DlCompositorState {
 
     window_map: HashMap<WindowId, Window>,
     sized_windows: HashSet<WindowId>,
+    session_locked: bool,
+    pre_lock_focused_window: Option<WindowId>,
+    lock_surfaces: HashMap<String, LockSurface>,
     surface_to_window: HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowId>,
     destroyed_buffers: Vec<smithay::reexports::wayland_server::backend::ObjectId>,
     cascade_index: usize,
@@ -173,6 +180,7 @@ impl DlCompositorState {
         let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(dh);
         let text_input_state = TextInputManagerState::new::<Self>(dh);
+        let session_lock_state = SessionLockManagerState::new::<Self, _>(dh, |_| true);
 
         let output = Output::new(
             "dl-output-0".into(),
@@ -234,6 +242,7 @@ impl DlCompositorState {
             xdg_decoration_state,
             xdg_activation_state,
             text_input_state,
+            session_lock_state,
             space,
             popups: PopupManager::default(),
             output,
@@ -250,6 +259,9 @@ impl DlCompositorState {
             shell,
             window_map: HashMap::new(),
             sized_windows: HashSet::new(),
+            session_locked: false,
+            pre_lock_focused_window: None,
+            lock_surfaces: HashMap::new(),
             surface_to_window: HashMap::new(),
             destroyed_buffers: Vec::new(),
             cascade_index: 0,
@@ -609,7 +621,17 @@ impl DlCompositorState {
                     self.emit(HostEvent::LaunchAppRequested { desktop_id });
                 }
                 ShellAction::RequestPower(act) => {
-                    self.emit(HostEvent::PowerRequested(act));
+                    if matches!(act, dl_ipc::PowerAction::Lock) {
+                        self.begin_session_lock();
+                    } else {
+                        self.emit(HostEvent::PowerRequested(act));
+                    }
+                }
+                ShellAction::LockSession => {
+                    self.begin_session_lock();
+                }
+                ShellAction::SwitchUser => {
+                    self.emit(HostEvent::PowerRequested(dl_ipc::PowerAction::SwitchUser));
                 }
                 ShellAction::SetThemeMode(mode) => {
                     self.shell.theme_mode = mode;
@@ -742,7 +764,79 @@ impl DlCompositorState {
         }
     }
 
+    /// Returns `true` when `ext-session-lock-v1` (or compositor lock) is active.
+    pub fn is_session_locked(&self) -> bool {
+        self.session_locked
+    }
+
+    /// Returns the active lock surface bound to `output_name`, if still alive.
+    pub fn lock_surface_for_output(&self, output_name: &str) -> Option<&LockSurface> {
+        self.lock_surfaces.get(output_name).filter(|s| s.alive())
+    }
+
+    /// Number of currently alive output lock surfaces.
+    pub fn lock_surface_count(&self) -> usize {
+        self.lock_surfaces.values().filter(|s| s.alive()).count()
+    }
+
+    /// Activates fail-closed session locking: hides client content, clears client
+    /// input focus, cancels grabs/gestures, and preserves all open user windows.
+    pub fn begin_session_lock(&mut self) {
+        if !self.session_locked {
+            self.pre_lock_focused_window = self.wm.focused_window();
+        }
+        self.session_locked = true;
+        self.grabbed_touch_slot = None;
+        let _ = self.gesture_arbiter.cancel_all();
+        self.shell.mode = dl_shell::ShellMode::Desktop;
+        if let Some(kbd) = self.seat.get_keyboard() {
+            let serial = SERIAL_COUNTER.next_serial();
+            kbd.set_focus(self, None, serial);
+        }
+        if let Some(touch) = self.seat.get_touch() {
+            touch.cancel(self);
+        }
+        if let Some(ptr) = self.seat.get_pointer() {
+            let serial = SERIAL_COUNTER.next_serial();
+            ptr.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location: self.pointer_pos,
+                    serial,
+                    time: 0,
+                },
+            );
+            ptr.frame(self);
+        }
+    }
+
+    /// Releases the session lock after authenticated unlock and restores the
+    /// exact pre-lock window focus without terminating the session.
+    pub fn finish_session_unlock(&mut self) {
+        self.session_locked = false;
+        self.lock_surfaces.clear();
+        if let Some(wid) = self.pre_lock_focused_window.take() {
+            if self.wm.window(wid).is_some() {
+                self.focus_window(wid);
+            }
+        }
+    }
+
+    /// Explicit compositor recovery hook for a crashed lock client (never exposed
+    /// to ordinary Wayland clients).
+    pub fn recover_session_lock_after_crash(&mut self) {
+        if self.session_locked && self.lock_surface_count() == 0 {
+            // Keep locked unless explicitly recovered after re-spawning greeter/auth;
+            // caller invokes `finish_session_unlock` only after verified re-auth.
+            self.lock_surfaces.clear();
+        }
+    }
+
     fn focus_window(&mut self, id: WindowId) {
+        if self.session_locked {
+            return;
+        }
         if self.wm.focus_window(id).is_err() {
             return;
         }
@@ -931,6 +1025,25 @@ impl DlCompositorState {
             }
             HostCommand::PointerMotion { x, y, time_ms } => {
                 self.pointer_pos = (x, y).into();
+                if self.session_locked {
+                    let lock_under = self
+                        .lock_surface_for_output(&self.output.name())
+                        .map(|s| (s.wl_surface().clone(), (0.0, 0.0).into()));
+                    if let Some(ptr) = self.seat.get_pointer() {
+                        let serial = SERIAL_COUNTER.next_serial();
+                        ptr.motion(
+                            self,
+                            lock_under,
+                            &MotionEvent {
+                                location: self.pointer_pos,
+                                serial,
+                                time: time_ms,
+                            },
+                        );
+                        ptr.frame(self);
+                    }
+                    return;
+                }
                 let all = self.wm.all_windows();
                 let actions = self.shell.on_pointer_move(
                     DlPoint {
@@ -963,6 +1076,27 @@ impl DlCompositorState {
                 time_ms,
             } => {
                 let serial = SERIAL_COUNTER.next_serial();
+                if self.session_locked {
+                    if self.lock_surface_for_output(&self.output.name()).is_some() {
+                        if let Some(ptr) = self.seat.get_pointer() {
+                            ptr.button(
+                                self,
+                                &ButtonEvent {
+                                    serial,
+                                    time: time_ms,
+                                    button,
+                                    state: if pressed {
+                                        ButtonState::Pressed
+                                    } else {
+                                        ButtonState::Released
+                                    },
+                                },
+                            );
+                            ptr.frame(self);
+                        }
+                    }
+                    return;
+                }
                 if pressed {
                     let dl_pt = DlPoint {
                         x: self.pointer_pos.x as i32,
@@ -1079,6 +1213,9 @@ impl DlCompositorState {
                 y,
                 time_ms,
             } => {
+                if self.session_locked {
+                    return;
+                }
                 let loc: Point<f64, Logical> = (x, y).into();
                 let dl_pt = DlPoint {
                     x: x as i32,
@@ -1278,6 +1415,31 @@ impl DlCompositorState {
                 pressed,
                 time_ms,
             } => {
+                if self.session_locked {
+                    if let Some(lock_surf) = self
+                        .lock_surface_for_output(&self.output.name())
+                        .map(|s| s.wl_surface().clone())
+                    {
+                        if let Some(kbd) = self.seat.get_keyboard() {
+                            let s = SERIAL_COUNTER.next_serial();
+                            kbd.set_focus(self, Some(lock_surf), s);
+                            let key_state = if pressed {
+                                smithay::backend::input::KeyState::Pressed
+                            } else {
+                                smithay::backend::input::KeyState::Released
+                            };
+                            kbd.input::<(), _>(
+                                self,
+                                (evdev_keycode + 8).into(),
+                                key_state,
+                                s,
+                                time_ms,
+                                |_, _, _| FilterResult::Forward,
+                            );
+                        }
+                    }
+                    return;
+                }
                 match evdev_keycode {
                     56 | 100 => self.mod_alt = pressed,
                     125 | 126 => {
@@ -1330,9 +1492,16 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TextCommit { text } => {
+                if self.session_locked
+                    && self.lock_surface_for_output(&self.output.name()).is_none()
+                {
+                    return;
+                }
                 // Bridge Android IME committed text straight through the active wl_keyboard
                 // seat so dl-terminal, dl-settings search, and GTK/Qt Wayland apps all work.
-                self.ensure_keyboard_focus();
+                if !self.session_locked {
+                    self.ensure_keyboard_focus();
+                }
                 if let Some(kbd) = self.seat.get_keyboard() {
                     let mut t = 0u32;
                     for ch in text.chars() {
@@ -1980,6 +2149,37 @@ impl XdgActivationHandler for DlCompositorState {
     }
 }
 
+impl SessionLockHandler for DlCompositorState {
+    fn lock_state(&mut self) -> &mut SessionLockManagerState {
+        &mut self.session_lock_state
+    }
+
+    fn lock(&mut self, confirmation: SessionLocker) {
+        self.begin_session_lock();
+        confirmation.lock();
+    }
+
+    fn unlock(&mut self) {
+        self.finish_session_unlock();
+    }
+
+    fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
+        let out_name = Output::from_resource(&output)
+            .map(|o| o.name())
+            .unwrap_or_else(|| self.output.name());
+        let logical = self.output_info.logical_size;
+        surface.with_pending_state(|st| {
+            st.size = Some((logical.width, logical.height).into());
+        });
+        surface.send_configure();
+        if let Some(kbd) = self.seat.get_keyboard() {
+            let serial = SERIAL_COUNTER.next_serial();
+            kbd.set_focus(self, Some(surface.wl_surface().clone()), serial);
+        }
+        self.lock_surfaces.insert(out_name, surface);
+    }
+}
+
 delegate_compositor!(DlCompositorState);
 delegate_shm!(DlCompositorState);
 delegate_dmabuf!(DlCompositorState);
@@ -1993,6 +2193,7 @@ delegate_viewporter!(DlCompositorState);
 delegate_fractional_scale!(DlCompositorState);
 delegate_xdg_activation!(DlCompositorState);
 delegate_text_input_manager!(DlCompositorState);
+delegate_session_lock!(DlCompositorState);
 
 fn char_to_evdev(ch: char) -> Option<(u32, bool)> {
     let pair = match ch {
@@ -2221,5 +2422,81 @@ mod tests {
         assert_eq!(st.output_info.scale_120, 120);
         assert_eq!(st.output_info.logical_size, Size::new(2376, 1080));
         assert_eq!(st.wm.focused_window(), Some(w1));
+    }
+
+    #[test]
+    fn session_lock_isolates_input_keeps_windows_and_restores_on_unlock() {
+        let mut display = smithay::reexports::wayland_server::Display::<DlCompositorState>::new()
+            .expect("create wayland display");
+        let info = DisplayPreset::Standard720.output_info(
+            1,
+            1920,
+            1080,
+            DisplayScaleOverride::Auto,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let mut st = DlCompositorState::new(
+            &display.handle(),
+            info,
+            PlatformCapabilities::default(),
+            None,
+        )
+        .expect("init compositor state");
+        let w1 = st.wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.edit",
+            "Editor",
+            Rect::new(40, 40, 700, 500),
+        );
+        st.wm.map_window(w1).unwrap();
+        st.wm.focus_window(w1).unwrap();
+        let w2 = st.wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.files",
+            "Files",
+            Rect::new(100, 100, 600, 400),
+        );
+        st.wm.map_window(w2).unwrap();
+        st.wm.focus_window(w1).unwrap();
+
+        st.begin_session_lock();
+        assert!(st.is_session_locked());
+        // Fail-closed: recovery without re-auth keeps lock active when lock surface dies.
+        st.recover_session_lock_after_crash();
+        assert!(st.is_session_locked());
+
+        // Clients cannot steal focus while locked, and windows are NOT terminated.
+        st.focus_window(w2);
+        assert_eq!(st.wm.focused_window(), Some(w1));
+        assert!(st.wm.window(w1).is_some() && st.wm.window(w2).is_some());
+
+        // Input events drop safely when no lock surface is attached.
+        st.handle_command(HostCommand::Key {
+            evdev_keycode: 125,
+            pressed: true,
+            time_ms: 10,
+        });
+        st.handle_command(HostCommand::Key {
+            evdev_keycode: 125,
+            pressed: false,
+            time_ms: 20,
+        });
+        assert_eq!(st.shell.mode, dl_shell::ShellMode::Desktop);
+        st.handle_command(HostCommand::TouchDown {
+            slot: 0,
+            x: 100.0,
+            y: 100.0,
+            time_ms: 30,
+        });
+        assert!(st.grabbed_touch_slot.is_none());
+
+        // Authenticated unlock restores existing session and prior focused window.
+        st.finish_session_unlock();
+        assert!(!st.is_session_locked());
+        assert_eq!(st.wm.focused_window(), Some(w1));
+        assert!(st.wm.window(w1).is_some() && st.wm.window(w2).is_some());
+        let _ = display.flush_clients();
     }
 }

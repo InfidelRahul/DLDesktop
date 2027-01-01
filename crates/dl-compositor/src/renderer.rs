@@ -760,6 +760,48 @@ impl EglPresenter {
         }
         let scale = state.output.current_scale().fractional_scale();
         let buf_scale = if scale >= 1.75 { 2 } else { 1 };
+        // Fail-closed ext-session-lock-v1 rendering: NEVER composite normal client
+        // windows or shell chrome while the session is locked.
+        if state.is_session_locked() {
+            let lock_clear = Color32F::new(0.03, 0.04, 0.06, 1.0);
+            let mut lock_elements: Vec<ShellRenderElement> = Vec::new();
+            if let Some(lock_surf) = state.lock_surface_for_output(&state.output.name()) {
+                let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                    smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                        &mut self.renderer,
+                        lock_surf.wl_surface(),
+                        Point::<i32, Physical>::from((0, 0)),
+                        Scale::from(scale),
+                        1.0,
+                        Kind::Unspecified,
+                    );
+                for elem in elems {
+                    lock_elements.push(ShellRenderElement::Surface(elem));
+                }
+            }
+            let Some(ref mut egl_surface) = self.surface else {
+                return Ok(false);
+            };
+            let age = egl_surface.buffer_age().unwrap_or(0).max(0) as usize;
+            let mut fb = self
+                .renderer
+                .bind(egl_surface)
+                .map_err(|e| format!("renderer.bind (locked) failed: {e}"))?;
+            let result = self
+                .damage_tracker
+                .render_output(&mut self.renderer, &mut fb, age, &lock_elements, lock_clear)
+                .map_err(|e| format!("render_output (locked) failed: {e}"))?;
+            drop(fb);
+            if result.damage.is_none() {
+                self.metrics.record_idle_skip();
+                return Ok(false);
+            }
+            let mut damage = result.damage.cloned();
+            egl_surface
+                .swap_buffers(damage.as_deref_mut())
+                .map_err(|e| format!("swap_buffers (locked) failed: {e}"))?;
+            return Ok(true);
+        }
         let scene = state.build_backdrop_and_windows_scene();
         if scene != self.last_scene || buf_scale != self.last_buf_scale {
             self.rebuild_layers(&scene, buf_scale);

@@ -355,10 +355,22 @@ impl Supervisor {
     }
 
     pub fn request_power(&mut self, action: PowerAction) -> Result<(), (u16, String)> {
+        // Guard against duplicate in-flight power/logout transitions.
+        if self.power_requested.is_some()
+            && matches!(
+                action,
+                PowerAction::PowerOff | PowerAction::Reboot | PowerAction::Logout
+            )
+        {
+            return Err((409, "power action already in progress".into()));
+        }
         let text = match action {
             PowerAction::PowerOff => "poweroff\n",
             PowerAction::Reboot => "reboot\n",
             PowerAction::Logout => "logout\n",
+            PowerAction::Suspend => "suspend\n",
+            PowerAction::Lock => "lock\n",
+            PowerAction::SwitchUser => "switch-user\n",
         };
         let tmp = self.cfg.power_file.with_extension("tmp");
         if let Some(parent) = self.cfg.power_file.parent() {
@@ -367,7 +379,13 @@ impl Supervisor {
         fs::write(&tmp, text).map_err(|e| (500, format!("write power_action: {e}")))?;
         fs::rename(&tmp, &self.cfg.power_file)
             .map_err(|e| (500, format!("commit power_action: {e}")))?;
-        self.power_requested = Some(action);
+        // Lock, Suspend, and SwitchUser MUST NOT terminate the active user session.
+        if matches!(
+            action,
+            PowerAction::PowerOff | PowerAction::Reboot | PowerAction::Logout
+        ) {
+            self.power_requested = Some(action);
+        }
         Ok(())
     }
 
