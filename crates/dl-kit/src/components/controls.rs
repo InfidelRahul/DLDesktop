@@ -129,7 +129,7 @@ pub(crate) fn paint_hlg_button_surface(
             Some(border),
             Some(NeutralPalette::WHITE.with_alpha(spec_a)),
         );
-        base.on_color()
+        dl_design::adaptive_ink(base)
     } else if matches!(variant, ButtonVariant::Destructive) {
         let red = colors.status.error;
         let (top_k, bot_k, spec_a) = if pressed {
@@ -155,7 +155,7 @@ pub(crate) fn paint_hlg_button_surface(
             Some(border),
             Some(NeutralPalette::WHITE.with_alpha(spec_a)),
         );
-        red.on_color()
+        colors.status.on_error
     } else if matches!(variant, ButtonVariant::Secondary) {
         let inter = if pressed {
             btn_r.pressed_interaction_pct
@@ -1084,13 +1084,13 @@ impl Component for CheckboxComponent {
                 Rect::new(bx + 3, by + 3, 14, 14),
                 IconName::Check,
                 IconVariant::Outline,
-                theme.resolved().colors.accent.primary.on_color(),
+                theme.resolved().colors.accent.foreground,
             ),
             CheckState::Indeterminate => painter.draw_icon(
                 Rect::new(bx + 3, by + 3, 14, 14),
                 IconName::Remove,
                 IconVariant::Outline,
-                theme.resolved().colors.accent.primary.on_color(),
+                theme.resolved().colors.accent.foreground,
             ),
             CheckState::Unchecked => {}
         }
@@ -1967,7 +1967,7 @@ impl Component for SegmentedControlComponent {
             let fg = if !state.enabled {
                 colors.text.tertiary
             } else if active {
-                colors.accent.primary.on_color()
+                colors.accent.foreground
             } else {
                 colors.text.secondary
             };
@@ -3042,7 +3042,7 @@ impl Component for MediaControlsComponent {
         painter.draw_text_centered(
             Rect::new(bounds.x + 16 + bw as i32, by, bw, 28),
             if self.playing { "Pause" } else { "Play" },
-            theme.resolved().colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.foreground,
             FontFace::SansBold,
             11.5,
         );

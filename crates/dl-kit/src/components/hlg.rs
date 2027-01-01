@@ -201,7 +201,7 @@ impl Component for GlassWindow {
                 }),
             );
             let fg = if is_close && self.active {
-                NeutralPalette::WHITE
+                colors.status.on_error
             } else if self.active {
                 colors.text.primary
             } else {
@@ -741,7 +741,7 @@ impl Component for GlassNotification {
             Rect::new(circle.x + 8, circle.y + 8, 18, 18),
             IconName::Check,
             IconVariant::Outline,
-            NeutralPalette::WHITE,
+            dl_design::adaptive_ink(badge_c),
         );
         let tx = circle.right() + 14;
         let tw = (b.right() - tx - 28).max(40) as u32;

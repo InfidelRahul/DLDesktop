@@ -276,8 +276,8 @@ pub fn rasterize_span_to_canvas(cmds: &[&SceneCommand], buf_scale: i32) -> Optio
                 let top_c = ColorRgba::rgba(255, 255, 255, 18);
                 let bot_c = ColorRgba::rgba(10, 12, 20, 46);
                 let border = ColorRgba::rgba(255, 255, 255, 68);
-                let fg = ColorRgba::rgb(255, 255, 255);
-                let sub = ColorRgba::rgba(255, 255, 255, 235);
+                let fg = dl_design::DlPaletteV1::WHITE;
+                let sub = dl_design::DlPaletteV1::WHITE.with_alpha(235);
                 canvas.fill_rounded_rect_shadow(
                     Rect::new(rx, ry, rw, rh),
                     rad,

@@ -63,7 +63,7 @@ pub fn draw_button_variant(
             } else {
                 theme.resolved().colors.accent.primary
             };
-            (b, b.on_color(), None)
+            (b, dl_design::adaptive_ink(b), None)
         }
         ButtonVariant::Secondary => (
             if state.pressed || state.hovered {
@@ -99,7 +99,7 @@ pub fn draw_button_variant(
             } else {
                 red
             };
-            (b, b.on_color(), None)
+            (b, dl_design::adaptive_ink(b), None)
         }
     };
     let bg = if state.disabled {
@@ -168,7 +168,7 @@ pub fn draw_icon_button(
         theme.control_bg()
     };
     let fg = if state.active {
-        theme.resolved().colors.accent.primary.on_color()
+        theme.resolved().colors.accent.foreground
     } else if state.disabled {
         theme.resolved().colors.text.tertiary
     } else {
@@ -283,13 +283,13 @@ pub fn draw_checkbox_tristate(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
-            theme.resolved().colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.foreground,
         ),
         CheckState::Indeterminate => crate::icon_system::draw_bootstrap_compat(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Dash,
-            theme.resolved().colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.foreground,
         ),
         CheckState::Unchecked => {}
     }

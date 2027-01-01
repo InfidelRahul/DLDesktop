@@ -1002,7 +1002,7 @@ impl Component for ErrorStateComponent {
             bounds,
             RadiusScale::DEFAULT.card,
             theme.control_bg(),
-            Some(dl_core::ColorRgba::rgba(220, 62, 62, 120)),
+            Some(dl_design::StatusPalette::ERROR.with_alpha(120)),
         );
         painter.draw_icon(
             Rect::new(
@@ -1055,7 +1055,7 @@ impl Component for ErrorStateComponent {
             painter.draw_text_centered(
                 rr,
                 &self.retry_label,
-                bg.on_color(),
+                dl_design::adaptive_ink(bg),
                 FontFace::SansBold,
                 env.text_base_px,
             );
@@ -1240,7 +1240,7 @@ impl Component for CalendarGridComponent {
                 painter.draw_text_centered(
                     r,
                     &day.to_string(),
-                    theme.resolved().colors.accent.primary.on_color(),
+                    theme.resolved().colors.accent.foreground,
                     FontFace::SansBold,
                     12.0,
                 );

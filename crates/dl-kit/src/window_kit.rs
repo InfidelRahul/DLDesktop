@@ -62,7 +62,7 @@ pub fn draw_window_pill_controls(
         (
             BootstrapIcon::Close,
             if focused {
-                ColorRgba::rgba(230, 82, 76, 220)
+                dl_design::StatusPalette::ERROR.with_alpha(220)
             } else {
                 theme.control_bg()
             },
@@ -92,7 +92,11 @@ pub fn draw_window_pill_controls(
             canvas,
             sr(Rect::new(r.x + 5, r.y + 3, 12, 12), s),
             icon,
-            theme.resolved().colors.text.primary,
+            if i == 0 && focused {
+                theme.resolved().colors.status.on_error
+            } else {
+                theme.resolved().colors.text.primary
+            },
         );
         rects[i] = r;
     }

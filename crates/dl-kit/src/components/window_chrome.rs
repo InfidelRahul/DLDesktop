@@ -248,7 +248,7 @@ impl Component for WorkspaceSelectorComponent {
                 r,
                 &(i + 1).to_string(),
                 if active {
-                    theme.resolved().colors.accent.primary.on_color()
+                    theme.resolved().colors.accent.foreground
                 } else {
                     theme.resolved().colors.text.primary
                 },

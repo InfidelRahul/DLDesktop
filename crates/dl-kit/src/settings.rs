@@ -110,9 +110,9 @@ pub fn draw_battery_meter(
     let sf = s as f32;
     let clamped = pct.min(100);
     let fill_c = if clamped <= 20 && !charging {
-        ColorRgba::rgb(255, 69, 58)
+        dl_design::StatusPalette::ERROR
     } else if power_saver {
-        ColorRgba::rgb(48, 209, 88)
+        dl_design::StatusPalette::SUCCESS
     } else {
         theme.resolved().colors.text.primary
     };
@@ -167,8 +167,8 @@ pub fn draw_battery_meter(
             sr(bolt, s),
             crate::icon_system::IconName::PerformanceMode,
             crate::icon_system::IconVariant::Filled,
-            ColorRgba::rgb(255, 214, 10),
-            ColorRgba::rgb(255, 214, 10),
+            dl_design::StatusPalette::WARNING,
+            dl_design::StatusPalette::WARNING,
         );
     }
 }

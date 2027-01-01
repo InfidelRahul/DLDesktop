@@ -30,10 +30,10 @@ pub enum Severity {
 impl Severity {
     pub fn color(self) -> ColorRgba {
         match self {
-            Self::Info => ColorRgba::rgb(100, 210, 255),
-            Self::Success => ColorRgba::rgb(48, 209, 88),
-            Self::Warning => ColorRgba::rgb(255, 214, 10),
-            Self::Error => ColorRgba::rgb(255, 69, 58),
+            Self::Info => dl_design::StatusPalette::INFO,
+            Self::Success => dl_design::StatusPalette::SUCCESS,
+            Self::Warning => dl_design::StatusPalette::WARNING,
+            Self::Error => dl_design::StatusPalette::ERROR,
         }
     }
 
@@ -58,10 +58,10 @@ pub enum PresenceStatus {
 impl PresenceStatus {
     pub fn color(self) -> ColorRgba {
         match self {
-            Self::Online => ColorRgba::rgb(48, 209, 88),
-            Self::Away => ColorRgba::rgb(255, 195, 10),
-            Self::Busy => ColorRgba::rgb(255, 69, 58),
-            Self::Offline => ColorRgba::rgb(132, 138, 152),
+            Self::Online => dl_design::StatusPalette::SUCCESS,
+            Self::Away => dl_design::StatusPalette::WARNING,
+            Self::Busy => dl_design::StatusPalette::ERROR,
+            Self::Offline => dl_design::NeutralPalette::SLATE_400,
         }
     }
 }
@@ -118,13 +118,13 @@ pub fn draw_counter_badge(canvas: &mut Canvas, top_left: (i32, i32), count: u32,
     canvas.fill_rounded_rect(
         sr(r, theme.scale()),
         8.0 * theme.scale() as f32,
-        ColorRgba::rgb(255, 69, 58),
+        dl_design::StatusPalette::ERROR,
         None,
     );
     canvas.draw_text_ttf_centered(
         sr(r, theme.scale()),
         &label,
-        ColorRgba::rgb(255, 255, 255),
+        dl_design::DlPaletteV1::BLACK,
         FontFace::SansBold,
         9.5 * theme.scale() as f32,
         false,

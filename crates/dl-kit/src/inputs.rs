@@ -72,8 +72,8 @@ impl InputField {
         let s = theme.scale();
         let sf = s as f32;
         let border = match &self.validation {
-            ValidationState::Error(_) => Some(ColorRgba::rgb(255, 69, 58)),
-            ValidationState::Warning(_) => Some(ColorRgba::rgb(255, 195, 10)),
+            ValidationState::Error(_) => Some(dl_design::StatusPalette::ERROR),
+            ValidationState::Warning(_) => Some(dl_design::StatusPalette::WARNING),
             ValidationState::Valid if self.field.focused => {
                 Some(theme.resolved().colors.accent.primary)
             }
@@ -375,6 +375,6 @@ impl ColorPickerModel {
         self.palette
             .get(self.selected)
             .copied()
-            .unwrap_or(ColorRgba::rgb(10, 132, 255))
+            .unwrap_or(dl_design::DlPaletteV1::BLUE)
     }
 }

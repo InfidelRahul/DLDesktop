@@ -98,41 +98,43 @@ impl FocusManager {
     }
 }
 
-/// Draws a crisp hollow double-ring keyboard focus indicator strictly outside `rect`
-/// (never washes a translucent film across the control's interior or text).
+/// Draws the high-contrast two-colour DLDesign v1.0 keyboard focus indicator
+/// strictly outside `rect` (hollow — never obscures interior content):
+/// - **Black outer ring** (`interaction.focus_outer`, `#000000`)
+/// - **White inner ring** (`interaction.focus_inner`, `#FFFFFF`)
 pub fn draw_focus_ring(canvas: &mut Canvas, rect: Rect, radius: f32, theme: &KitTheme) {
     let sc_120 = theme.scale_120();
     let sf = theme.scale_f32();
     let eff = theme.effects();
-    let c = theme.resolved().colors.interaction.focus;
+    let colors = theme.resolved().colors.interaction;
     let clear = ColorRgba::rgba(0, 0, 0, 0);
-    // Outer soft halo ring (hollow), derived from active theme focus offset.
+    // White inner ring strictly outside control bounds.
     let pad_inner = eff.focus_ring_offset_px.round().clamp(1.0, 4.0) as i32;
-    let pad_outer = pad_inner + 1;
-    let halo = Rect::new(
-        rect.x - pad_outer,
-        rect.y - pad_outer,
-        rect.width.saturating_add((pad_outer * 2) as u32),
-        rect.height.saturating_add((pad_outer * 2) as u32),
-    );
-    canvas.fill_rounded_rect(
-        dl_core::scale_120_rect(halo, sc_120),
-        (radius + pad_outer as f32) * sf,
-        clear,
-        Some(c.with_alpha(96)),
-    );
-    // Primary crisp 1px outer ring (hollow).
-    let ring = Rect::new(
+    let inner_ring = Rect::new(
         rect.x - pad_inner,
         rect.y - pad_inner,
         rect.width.saturating_add((pad_inner * 2) as u32),
         rect.height.saturating_add((pad_inner * 2) as u32),
     );
     canvas.fill_rounded_rect(
-        dl_core::scale_120_rect(ring, sc_120),
+        dl_core::scale_120_rect(inner_ring, sc_120),
         (radius + pad_inner as f32) * sf,
         clear,
-        Some(c.with_alpha(255)),
+        Some(colors.focus_inner),
+    );
+    // Black outer ring strictly outside the white inner ring.
+    let pad_outer = pad_inner + 1;
+    let outer_ring = Rect::new(
+        rect.x - pad_outer,
+        rect.y - pad_outer,
+        rect.width.saturating_add((pad_outer * 2) as u32),
+        rect.height.saturating_add((pad_outer * 2) as u32),
+    );
+    canvas.fill_rounded_rect(
+        dl_core::scale_120_rect(outer_ring, sc_120),
+        (radius + pad_outer as f32) * sf,
+        clear,
+        Some(colors.focus_outer),
     );
 }
 

@@ -149,7 +149,7 @@ impl Component for MenuViewComponent {
                     let fg = if !enabled {
                         theme.resolved().colors.text.tertiary
                     } else if self.hovered_index == Some(idx) {
-                        theme.resolved().colors.accent.primary.on_color()
+                        theme.resolved().colors.accent.foreground
                     } else {
                         theme.resolved().colors.text.primary
                     };
@@ -868,7 +868,7 @@ impl Component for CommandPaletteComponent {
                 painter.fill_rounded_rect(row, 7.0, theme.resolved().colors.accent.primary, None);
             }
             let fg = if i == self.selected {
-                theme.resolved().colors.accent.primary.on_color()
+                theme.resolved().colors.accent.foreground
             } else if !cmd.enabled {
                 theme.resolved().colors.text.tertiary
             } else {
@@ -1320,7 +1320,7 @@ impl Component for PrintPanelComponent {
         painter.draw_text_centered(
             Rect::new(bounds.x + 24 + half as i32, bounds.y + 130, half, 34),
             "Print",
-            theme.resolved().colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.foreground,
             FontFace::SansBold,
             env.text_base_px,
         );
@@ -1411,12 +1411,12 @@ impl ColorPanelComponent {
         Self {
             color: initial,
             swatches: vec![
-                ColorRgba::rgb(10, 132, 255),
-                ColorRgba::rgb(175, 82, 222),
-                ColorRgba::rgb(255, 45, 146),
-                ColorRgba::rgb(255, 69, 58),
-                ColorRgba::rgb(255, 159, 10),
-                ColorRgba::rgb(48, 209, 88),
+                dl_design::DlPaletteV1::BLUE,
+                dl_design::DlPaletteV1::PURPLE,
+                dl_design::DlPaletteV1::RED,
+                dl_design::DlPaletteV1::YELLOW,
+                dl_design::DlPaletteV1::CYAN,
+                dl_design::DlPaletteV1::GREEN,
             ],
             on_change: None,
         }
@@ -1473,9 +1473,9 @@ impl Component for ColorPanelComponent {
         );
         // R / G / B bars
         let channels = [
-            (self.color.r, ColorRgba::rgb(255, 69, 58)),
-            (self.color.g, ColorRgba::rgb(48, 209, 88)),
-            (self.color.b, ColorRgba::rgb(10, 132, 255)),
+            (self.color.r, dl_design::DlPaletteV1::RED),
+            (self.color.g, dl_design::DlPaletteV1::GREEN),
+            (self.color.b, dl_design::DlPaletteV1::BLUE),
         ];
         let bw = bounds.width.saturating_sub(28);
         for (i, (val, tint)) in channels.iter().enumerate() {
@@ -1677,7 +1677,7 @@ impl Component for RadialMenuComponent {
                 theme.control_bg()
             };
             let fg = if active {
-                theme.resolved().colors.accent.primary.on_color()
+                theme.resolved().colors.accent.foreground
             } else {
                 theme.resolved().colors.text.primary
             };

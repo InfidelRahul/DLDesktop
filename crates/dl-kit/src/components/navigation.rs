@@ -102,7 +102,7 @@ impl Component for TabBarComponent {
                 r,
                 t,
                 if active {
-                    theme.resolved().colors.accent.primary.on_color()
+                    theme.resolved().colors.accent.foreground
                 } else {
                     theme.resolved().colors.text.secondary
                 },
@@ -241,7 +241,7 @@ impl Component for SidebarNavComponent {
                 );
             }
             let fg = if active {
-                theme.resolved().colors.accent.primary.on_color()
+                theme.resolved().colors.accent.foreground
             } else {
                 theme.resolved().colors.text.primary
             };
@@ -305,7 +305,7 @@ impl Component for SidebarNavComponent {
                     painter.draw_text_centered(
                         b,
                         &item.badge.min(99).to_string(),
-                        theme.resolved().colors.accent.primary.on_color(),
+                        theme.resolved().colors.accent.foreground,
                         FontFace::SansBold,
                         10.0,
                     );

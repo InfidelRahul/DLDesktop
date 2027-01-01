@@ -2377,7 +2377,7 @@ impl Component for FontPickerComponent {
             theme.control_hover()
         };
         let b_fg = if self.bold {
-            b_bg.on_color()
+            dl_design::adaptive_ink(b_bg)
         } else {
             theme.resolved().colors.text.primary
         };

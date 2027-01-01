@@ -48,7 +48,7 @@ pub fn draw_sidebar_nav(
             );
         }
         let fg = if active {
-            theme.resolved().colors.accent.primary.on_color()
+            theme.resolved().colors.accent.foreground
         } else {
             theme.resolved().colors.text.primary
         };
@@ -298,7 +298,7 @@ pub fn draw_workspace_pills(
             theme.control_bg()
         };
         let fg = if is_cur {
-            theme.resolved().colors.accent.primary.on_color()
+            theme.resolved().colors.accent.foreground
         } else {
             theme.resolved().colors.text.secondary
         };

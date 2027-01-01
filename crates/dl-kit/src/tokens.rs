@@ -22,11 +22,11 @@ mod tests {
         assert!(meets_wcag_aa(black, white, false));
         assert_eq!(
             adaptive_ink(ColorRgba::rgb(240, 242, 246)),
-            ColorRgba::rgb(24, 26, 32)
+            dl_design::DlPaletteV1::BLACK
         );
         assert_eq!(
             adaptive_ink(ColorRgba::rgb(20, 22, 30)),
-            ColorRgba::rgb(246, 248, 252)
+            dl_design::DlPaletteV1::WHITE
         );
         assert_eq!(MotionSpec::WINDOW_OPEN.effective_duration_ms(false), 240);
         assert_eq!(MotionSpec::WINDOW_OPEN.effective_duration_ms(true), 40);

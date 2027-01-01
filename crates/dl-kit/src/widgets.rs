@@ -94,7 +94,7 @@ pub fn draw_button(
     };
     canvas.fill_rounded_rect(sr(rect, s), 10.0 * sf, bg, border);
     let fg = if primary {
-        theme.resolved().colors.accent.primary.on_color()
+        theme.resolved().colors.accent.foreground
     } else if state.disabled {
         theme.resolved().colors.text.tertiary
     } else {
@@ -200,7 +200,7 @@ pub fn draw_badge(
         canvas,
         sr(Rect::new(ix, iy, id, id), s),
         icon,
-        color.on_color(),
+        dl_design::adaptive_ink(color),
     );
 }
 
@@ -274,7 +274,7 @@ pub fn draw_checkbox(
             canvas,
             sr(Rect::new(bx + 3, by + 3, 14, 14), s),
             BootstrapIcon::Check,
-            theme.resolved().colors.accent.primary.on_color(),
+            theme.resolved().colors.accent.foreground,
         );
     }
     let sans = FontAtlas::for_face(FontFace::Sans);
@@ -397,7 +397,7 @@ pub fn draw_tabs(
             );
         }
         let fg = if active {
-            theme.resolved().colors.accent.primary.on_color()
+            theme.resolved().colors.accent.foreground
         } else {
             theme.resolved().colors.text.secondary
         };

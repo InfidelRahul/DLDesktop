@@ -1069,7 +1069,7 @@ impl Component for ConfirmChangesOverlay {
             let (bg, fg) = if cmd == CMD_CONFIRM_SAVE {
                 (c.accent.primary, c.accent.foreground)
             } else if cmd == CMD_CONFIRM_DISCARD {
-                (c.status.error, c.accent.foreground)
+                (c.status.error, c.status.on_error)
             } else {
                 (c.surface.control, c.text.primary)
             };

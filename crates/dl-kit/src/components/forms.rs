@@ -525,7 +525,7 @@ impl Component for SelectableCardComponent {
                 Rect::new(badge.x + 3, badge.y + 3, 12, 12),
                 IconName::Check,
                 IconVariant::Outline,
-                c.accent.primary.on_color(),
+                c.accent.foreground,
             );
         }
         if state.focused {

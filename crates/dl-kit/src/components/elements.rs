@@ -421,7 +421,7 @@ impl Component for BadgeComponent {
             .tint
             .unwrap_or_else(|| theme.resolved().colors.accent.primary.with_alpha(56));
         let fg = if self.tint.is_some() {
-            bg.on_color()
+            dl_design::adaptive_ink(bg)
         } else if theme.mode() == dl_core::ThemeMode::Dark {
             theme.resolved().colors.text.primary
         } else {
@@ -667,7 +667,7 @@ impl Component for AvatarComponent {
         painter.draw_text_centered(
             circle,
             &self.initials,
-            bg.on_color(),
+            dl_design::adaptive_ink(bg),
             FontFace::SansBold,
             (side as f32 * 0.36).clamp(10.0, 28.0),
         );

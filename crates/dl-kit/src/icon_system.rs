@@ -211,10 +211,10 @@ impl DLIconTheme {
             IconColor::Secondary => self.secondary,
             IconColor::Tertiary => self.tertiary,
             IconColor::Accent => self.accent,
-            IconColor::Success => ColorRgba::rgb(48, 209, 88),
-            IconColor::Warning => ColorRgba::rgb(255, 214, 10),
-            IconColor::Danger => ColorRgba::rgb(255, 69, 58),
-            IconColor::Info => ColorRgba::rgb(100, 210, 255),
+            IconColor::Success => dl_design::StatusPalette::SUCCESS,
+            IconColor::Warning => dl_design::StatusPalette::WARNING,
+            IconColor::Danger => dl_design::StatusPalette::ERROR,
+            IconColor::Info => dl_design::StatusPalette::INFO,
             IconColor::Custom(c) => c,
         };
         if disabled {

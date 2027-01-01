@@ -41,7 +41,7 @@ pub fn draw_color_swatch(
                 s,
             ),
             BootstrapIcon::Check,
-            color.on_color(),
+            dl_design::adaptive_ink(color),
         );
     }
 }
@@ -65,7 +65,7 @@ pub fn draw_avatar(
     canvas.draw_text_ttf_centered(
         sr(rect, s),
         &short,
-        bg.on_color(),
+        dl_design::adaptive_ink(bg),
         FontFace::SansBold,
         (rect.height as f32 * 0.42) * sf,
         false,
@@ -140,7 +140,7 @@ pub fn draw_media_controls(
             theme.control_bg()
         };
         let fg = if active {
-            theme.resolved().colors.accent.primary.on_color()
+            theme.resolved().colors.accent.foreground
         } else {
             theme.resolved().colors.text.primary
         };
