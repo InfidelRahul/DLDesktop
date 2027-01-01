@@ -1473,6 +1473,31 @@ impl SceneBuilder {
                                 SystemMenuItem::ToggleHighContrast => {
                                     ("Increase Contrast", shell.high_contrast, true)
                                 }
+                                SystemMenuItem::Lock => ("Lock Screen", false, false),
+                                SystemMenuItem::SwitchUser => ("Switch User", false, false),
+                                SystemMenuItem::Suspend => ("Suspend", false, false),
+                                SystemMenuItem::Restart => (
+                                    if shell.pending_power_confirm
+                                        == Some(dl_ipc::PowerAction::Reboot)
+                                    {
+                                        "Confirm Restart"
+                                    } else {
+                                        "Restart…"
+                                    },
+                                    false,
+                                    false,
+                                ),
+                                SystemMenuItem::ShutDown => (
+                                    if shell.pending_power_confirm
+                                        == Some(dl_ipc::PowerAction::PowerOff)
+                                    {
+                                        "Confirm Shut Down"
+                                    } else {
+                                        "Shut Down…"
+                                    },
+                                    false,
+                                    false,
+                                ),
                                 SystemMenuItem::LogOut => ("Log Out", false, false),
                             };
                             if checked {

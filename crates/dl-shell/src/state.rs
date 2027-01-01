@@ -159,6 +159,8 @@ pub enum ShellAction {
         command: String,
     },
     RequestPower(PowerAction),
+    LockSession,
+    SwitchUser,
     SetThemeMode(ThemeMode),
     SetUiStyle(UiStyle),
     SetReducedMotion(bool),
@@ -177,6 +179,11 @@ pub(crate) enum SystemMenuItem {
     TogglePowerSaver,
     ToggleReducedMotion,
     ToggleHighContrast,
+    Lock,
+    SwitchUser,
+    Suspend,
+    Restart,
+    ShutDown,
     LogOut,
 }
 
@@ -281,6 +288,10 @@ pub struct ShellState {
     pub dock_context_menu: Option<(String, Rect, Vec<DockIconAction>)>,
     /// Active Overview window drag `(window_id, start_pos, target_workspace, moved)`.
     pub overview_drag: Option<(WindowId, Point, Option<WorkspaceId>, bool)>,
+    /// True while compositor `ext-session-lock-v1` lock is active (suppresses shell overlays).
+    pub session_locked: bool,
+    /// Two-step confirmation guard for destructive `Restart` / `Shut Down` menu actions.
+    pub pending_power_confirm: Option<PowerAction>,
 }
 
 /// Contextual actions exposed by long-pressing a Dock icon.
@@ -346,6 +357,8 @@ impl ShellState {
             dock_drag: None,
             dock_context_menu: None,
             overview_drag: None,
+            session_locked: false,
+            pending_power_confirm: None,
         }
     }
 
@@ -1544,6 +1557,11 @@ impl ShellState {
                     (SystemMenuItem::TogglePowerSaver, false),
                     (SystemMenuItem::ToggleReducedMotion, false),
                     (SystemMenuItem::ToggleHighContrast, true),
+                    (SystemMenuItem::Lock, false),
+                    (SystemMenuItem::SwitchUser, false),
+                    (SystemMenuItem::Suspend, false),
+                    (SystemMenuItem::Restart, false),
+                    (SystemMenuItem::ShutDown, false),
                     (SystemMenuItem::LogOut, false),
                 ];
                 let sep_count = items.iter().filter(|(_, sep)| *sep).count() as u32;
@@ -2374,7 +2392,50 @@ impl ShellState {
                     ShellAction::Redraw,
                 ]
             }
+            SystemMenuItem::Lock => {
+                self.pending_power_confirm = None;
+                self.session_locked = true;
+                vec![ShellAction::LockSession, ShellAction::Redraw]
+            }
+            SystemMenuItem::SwitchUser => {
+                self.pending_power_confirm = None;
+                vec![ShellAction::SwitchUser, ShellAction::Redraw]
+            }
+            SystemMenuItem::Suspend => {
+                self.pending_power_confirm = None;
+                vec![
+                    ShellAction::RequestPower(PowerAction::Suspend),
+                    ShellAction::Redraw,
+                ]
+            }
+            SystemMenuItem::Restart => {
+                if self.pending_power_confirm == Some(PowerAction::Reboot) {
+                    self.pending_power_confirm = None;
+                    vec![
+                        ShellAction::RequestPower(PowerAction::Reboot),
+                        ShellAction::Redraw,
+                    ]
+                } else {
+                    self.pending_power_confirm = Some(PowerAction::Reboot);
+                    self.mode = ShellMode::SystemMenu;
+                    vec![ShellAction::Redraw]
+                }
+            }
+            SystemMenuItem::ShutDown => {
+                if self.pending_power_confirm == Some(PowerAction::PowerOff) {
+                    self.pending_power_confirm = None;
+                    vec![
+                        ShellAction::RequestPower(PowerAction::PowerOff),
+                        ShellAction::Redraw,
+                    ]
+                } else {
+                    self.pending_power_confirm = Some(PowerAction::PowerOff);
+                    self.mode = ShellMode::SystemMenu;
+                    vec![ShellAction::Redraw]
+                }
+            }
             SystemMenuItem::LogOut => {
+                self.pending_power_confirm = None;
                 vec![
                     ShellAction::RequestPower(PowerAction::Logout),
                     ShellAction::Redraw,

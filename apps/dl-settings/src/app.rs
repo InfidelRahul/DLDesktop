@@ -443,6 +443,9 @@ struct UiNodes {
     timeout_sel: NodeId,
     apps_status: NodeId,
     users_status: NodeId,
+    autologin_status: NodeId,
+    auth_after_sleep_sw: NodeId,
+    auth_after_lock_sw: NodeId,
     motion_sw: NodeId,
     contrast_sw: NodeId,
     a11y_status: NodeId,
@@ -710,7 +713,45 @@ impl SettingsRuntimeApp {
             eff_scale_str,
             DisplayPreset::from_id(s.resolution_preset).label()
         );
-        let users_txt = Self::read_uid_summary();
+        let pam_avail = dl_platform_linux::probe_pam_availability(
+            &dl_platform_linux::PamServiceConfig::default(),
+        );
+        let greetd_sock = std::env::var_os("GREETD_SOCK").is_some();
+        let greetd_cfg = std::fs::read_to_string("/etc/greetd/config.toml")
+            .ok()
+            .and_then(|t| dl_platform_linux::parse_greetd_autologin(&t).ok());
+        let autologin_txt = match greetd_cfg {
+            Some(c) if c.enabled => format!(
+                "Automatic login: Enabled for '{}' (next boot only; logout returns to greeter; zero password stored; requires Polkit admin auth to change)",
+                c.username.as_deref().unwrap_or("unknown")
+            ),
+            Some(_) => "Automatic login: Disabled (greetd config found; requires Polkit admin auth to change; applies next boot)".into(),
+            None => "Automatic login: Unavailable (no /etc/greetd/config.toml on host; never stores passwords)".into(),
+        };
+        let logind_present = std::path::Path::new("/run/systemd/system").exists()
+            || std::path::Path::new("/run/elogind.pid").exists();
+        let power_backend_summary = if logind_present {
+            "logind/elogind active"
+        } else {
+            "logind/elogind unavailable on host"
+        };
+        let users_txt = format!(
+            "{}\nPAM: {}  ·  greetd socket: {}  ·  Session backend: {}",
+            Self::read_uid_summary(),
+            pam_avail.summary(),
+            if greetd_sock { "present" } else { "absent" },
+            power_backend_summary
+        );
+        let power_txt = format!(
+            "{}\nSession power backend: {}  ·  Lock after sleep: {}",
+            power_txt,
+            power_backend_summary,
+            if s.require_auth_after_sleep {
+                "Required"
+            } else {
+                "Off"
+            }
+        );
         let sys_report = if cat == SettingsCategory::System || self.cached_sys_report.is_none() {
             Some(self.ensure_sys_report(
                 ctx,
@@ -999,6 +1040,21 @@ impl SettingsRuntimeApp {
                 nodes.users_status,
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                 |l| l.text = users_txt,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.autologin_status,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = autologin_txt,
+            );
+            let _ = win.tree.update::<SwitchComponent, _>(
+                nodes.auth_after_sleep_sw,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.checked = s.require_auth_after_sleep,
+            );
+            let _ = win.tree.update::<SwitchComponent, _>(
+                nodes.auth_after_lock_sw,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.checked = s.require_auth_after_lock,
             );
             let _ = win.tree.update::<LabelComponent, _>(
                 nodes.a11y_status,
@@ -1577,6 +1633,28 @@ impl Application for SettingsRuntimeApp {
                     core.save("Contrast preference synced live");
                     core.pending_cmd = Some(CMD_SYNC_UI.into());
                 });
+        let c_sleep = Rc::clone(&self.core);
+        let auth_after_sleep_sw = SwitchComponent::new(
+            "Require Password After Sleep",
+            self.core.borrow().settings.require_auth_after_sleep,
+        )
+        .on_change(move |_| {
+            let mut core = c_sleep.borrow_mut();
+            core.settings.require_auth_after_sleep = !core.settings.require_auth_after_sleep;
+            core.save("Sleep lock policy saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_lock = Rc::clone(&self.core);
+        let auth_after_lock_sw = SwitchComponent::new(
+            "Require Password After Locking",
+            self.core.borrow().settings.require_auth_after_lock,
+        )
+        .on_change(move |_| {
+            let mut core = c_lock.borrow_mut();
+            core.settings.require_auth_after_lock = !core.settings.require_auth_after_lock;
+            core.save("Screen lock authentication policy saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
 
         // Build the 16 dedicated category pages matching our HLG visual architecture.
         // Using `GridContainerComponent` ensures responsive column wrapping and
@@ -2095,13 +2173,23 @@ impl Application for SettingsRuntimeApp {
                     UiNode::new(LabelComponent::muted("Loading apps...")).key("apps_status"),
                 ));
 
-        let page_users =
-            UiNode::new(GlassCard::new())
-                .key("page_users")
-                .visible(false)
-                .child(UiNode::new(StackComponent::column(8)).child(
-                    UiNode::new(LabelComponent::muted("Loading user...")).key("users_status"),
-                ));
+        let page_users = UiNode::new(GlassCard::new())
+            .key("page_users")
+            .visible(false)
+            .child(
+                UiNode::new(StackComponent::column(10))
+                    .child(UiNode::new(LabelComponent::heading("Accounts & Sign-in & Security", 15.0)))
+                    .child(UiNode::new(LabelComponent::muted("Loading user...")).key("users_status"))
+                    .child(
+                        UiNode::new(LabelComponent::muted("Checking automatic login..."))
+                            .key("autologin_status"),
+                    )
+                    .child(UiNode::new(auth_after_sleep_sw).key("auth_after_sleep_sw"))
+                    .child(UiNode::new(auth_after_lock_sw).key("auth_after_lock_sw"))
+                    .child(UiNode::new(LabelComponent::muted(
+                        "Security warning: Automatic login skips the initial boot password prompt only; logout always returns to the greeter and lock authentication stays enforced. Changing privileged login settings requires Polkit admin authentication (never stores passwords).",
+                    ))),
+            );
 
         let page_accessibility = UiNode::new(GlassCard::new())
             .key("page_accessibility")
@@ -2485,6 +2573,9 @@ impl Application for SettingsRuntimeApp {
                 timeout_sel: win.tree.find_by_key("timeout_sel").unwrap(),
                 apps_status: win.tree.find_by_key("apps_status").unwrap(),
                 users_status: win.tree.find_by_key("users_status").unwrap(),
+                autologin_status: win.tree.find_by_key("autologin_status").unwrap(),
+                auth_after_sleep_sw: win.tree.find_by_key("auth_after_sleep_sw").unwrap(),
+                auth_after_lock_sw: win.tree.find_by_key("auth_after_lock_sw").unwrap(),
                 motion_sw: win.tree.find_by_key("motion_sw").unwrap(),
                 contrast_sw: win.tree.find_by_key("contrast_sw").unwrap(),
                 a11y_status: win.tree.find_by_key("a11y_status").unwrap(),

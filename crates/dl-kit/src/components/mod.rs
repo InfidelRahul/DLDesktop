@@ -10,6 +10,7 @@ pub mod glass;
 pub mod hlg;
 pub mod navigation;
 pub mod overlays;
+pub mod session_ui;
 pub mod text;
 pub mod window_chrome;
 
@@ -57,6 +58,9 @@ pub use overlays::{
     DialogComponent, InlineErrorComponent, MenuViewComponent, PopoverComponent,
     PrintPanelComponent, RadialMenuComponent, RadialMenuItem, SheetComponent, SheetPlacement,
     ToastHostComponent, TooltipComponent,
+};
+pub use session_ui::{
+    LoginAccountItem, LoginScreenAction, LoginScreenComponent, PowerMenuAction, PowerMenuComponent,
 };
 pub use text::{
     AutocompleteComponent, ComboBoxComponent, FontPickerComponent, LabelComponent, RichSpan,

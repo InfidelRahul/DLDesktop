@@ -84,6 +84,9 @@ fn schema_round_trip_migration_validation_and_custom_wallpaper() {
         touch_scroll_momentum: false,
         touch_three_finger_swipe: false,
         touch_four_finger_overview: true,
+        require_auth_after_sleep: true,
+        require_auth_after_lock: true,
+        auto_lock_enabled: true,
         last_category: SettingsCategory::Display,
     };
     save_settings_atomic(&dir, &desired).unwrap();

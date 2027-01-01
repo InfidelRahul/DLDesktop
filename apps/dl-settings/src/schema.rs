@@ -22,7 +22,7 @@ use dl_kit::sdk::icons::IconName;
 use dl_kit::sdk::theme::{HlgTheme, ThemeId, ThemeRegistry};
 use dl_kit::sdk::{AccentColor, ThemeMode, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT};
 
-pub const CONFIG_VERSION: u32 = 9;
+pub const CONFIG_VERSION: u32 = 10;
 pub const OPACITY_MIN: u8 = 0;
 pub const OPACITY_MAX: u8 = 100;
 pub const TEXT_SIZE_MIN: u8 = 11;
@@ -788,6 +788,30 @@ pub const SETTING_CATALOG: &[SettingMeta] = &[
         description: "Current UID, session sockets, and polkit boundary",
         keywords: "users security account uid session lock polkit",
     },
+    SettingMeta {
+        id: "autologin_status",
+        target_key: "autologin_status",
+        category: SettingsCategory::UsersSecurity,
+        label: "Automatic Login (Sign-in & Security)",
+        description: "Password-free boot-only greetd initial_session status (requires admin auth)",
+        keywords: "autologin automatic login greetd initial session boot password security",
+    },
+    SettingMeta {
+        id: "auth_after_sleep",
+        target_key: "auth_after_sleep_sw",
+        category: SettingsCategory::UsersSecurity,
+        label: "Require Password After Sleep",
+        description: "Lock session automatically on suspend/resume",
+        keywords: "sleep resume suspend lock password authentication security",
+    },
+    SettingMeta {
+        id: "auth_after_lock",
+        target_key: "auth_after_lock_sw",
+        category: SettingsCategory::UsersSecurity,
+        label: "Require Password After Lock",
+        description: "Enforce Linux PAM/greetd authentication to unlock session",
+        keywords: "lock unlock password pam security screen",
+    },
     // Accessibility
     SettingMeta {
         id: "reduced_motion",
@@ -980,6 +1004,10 @@ pub struct DlSettings {
     pub touch_scroll_momentum: bool,
     pub touch_three_finger_swipe: bool,
     pub touch_four_finger_overview: bool,
+    // --- Security & Session Lock policy (v10, password-free) ---
+    pub require_auth_after_sleep: bool,
+    pub require_auth_after_lock: bool,
+    pub auto_lock_enabled: bool,
     pub last_category: SettingsCategory,
 }
 
@@ -1025,6 +1053,9 @@ impl Default for DlSettings {
             touch_scroll_momentum: true,
             touch_three_finger_swipe: true,
             touch_four_finger_overview: true,
+            require_auth_after_sleep: true,
+            require_auth_after_lock: true,
+            auto_lock_enabled: true,
             last_category: SettingsCategory::Appearance,
         }
     }
@@ -1145,11 +1176,15 @@ impl DlSettings {
                 self.touch_three_finger_swipe = d.touch_three_finger_swipe;
                 self.touch_four_finger_overview = d.touch_four_finger_overview;
             }
+            SettingsCategory::UsersSecurity => {
+                self.require_auth_after_sleep = d.require_auth_after_sleep;
+                self.require_auth_after_lock = d.require_auth_after_lock;
+                self.auto_lock_enabled = d.auto_lock_enabled;
+            }
             SettingsCategory::Input
             | SettingsCategory::Sound
             | SettingsCategory::Network
             | SettingsCategory::Applications
-            | SettingsCategory::UsersSecurity
             | SettingsCategory::System => {}
         }
         self.validate();
@@ -1217,6 +1252,9 @@ touch_edge_zone_px = {}\n\
 touch_scroll_momentum = {}\n\
 touch_three_finger_swipe = {}\n\
 touch_four_finger_overview = {}\n\
+require_auth_after_sleep = {}\n\
+require_auth_after_lock = {}\n\
+auto_lock_enabled = {}\n\
 last_category = \"{}\"\n",
         CONFIG_VERSION,
         c.theme_id,
@@ -1257,6 +1295,9 @@ last_category = \"{}\"\n",
         c.touch_scroll_momentum,
         c.touch_three_finger_swipe,
         c.touch_four_finger_overview,
+        c.require_auth_after_sleep,
+        c.require_auth_after_lock,
+        c.auto_lock_enabled,
         c.last_category.as_key(),
     )
 }
@@ -1390,6 +1431,15 @@ pub fn parse_settings(text: &str) -> DlSettings {
             }
             "touch_four_finger_overview" => {
                 s.touch_four_finger_overview = !val.eq_ignore_ascii_case("false");
+            }
+            "require_auth_after_sleep" => {
+                s.require_auth_after_sleep = !val.eq_ignore_ascii_case("false");
+            }
+            "require_auth_after_lock" => {
+                s.require_auth_after_lock = !val.eq_ignore_ascii_case("false");
+            }
+            "auto_lock_enabled" => {
+                s.auto_lock_enabled = !val.eq_ignore_ascii_case("false");
             }
             "last_category" => s.last_category = SettingsCategory::from_key(val),
             _ => {}
