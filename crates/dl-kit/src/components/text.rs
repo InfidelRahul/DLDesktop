@@ -393,6 +393,39 @@ impl TextFieldComponent {
         self.buffer = TextBuffer::new(text, false);
     }
 
+    fn place_caret_at_x(&mut self, target_x: i32, bounds: Rect, select_word: bool) {
+        let shown = self.displayed();
+        let pad_x = if self.is_search { 34 } else { 12 };
+        let rel_x = (target_x - (bounds.x + pad_x)).max(0) as f32;
+        let atlas = FontAtlas::for_face(FontFace::Sans);
+        let mut best_char = 0usize;
+        let mut best_byte = 0usize;
+        let mut prefix = String::new();
+        for (idx, (b_idx, ch)) in shown.char_indices().enumerate() {
+            let w_before = atlas.measure_width(&prefix, 13.0);
+            prefix.push(ch);
+            let w_after = atlas.measure_width(&prefix, 13.0);
+            if rel_x <= (w_before + w_after) * 0.5 {
+                best_char = idx;
+                best_byte = b_idx;
+                break;
+            }
+            best_char = idx + 1;
+            best_byte = b_idx + ch.len_utf8();
+        }
+        if select_word && !self.masked {
+            let raw = self.buffer.text().to_owned();
+            let mut sel = crate::gestures::TextTouchSelection::new();
+            let (s_b, e_b) = sel.select_word(&raw, best_byte);
+            let s_c = raw[..s_b].chars().count();
+            let e_c = raw[..e_b].chars().count();
+            self.buffer.set_cursor(s_c, false);
+            self.buffer.set_cursor(e_c, true);
+        } else {
+            self.buffer.set_cursor(best_char, false);
+        }
+    }
+
     pub fn displayed(&self) -> String {
         let raw = self.buffer.display_with_preedit();
         if self.masked {
@@ -433,6 +466,16 @@ impl Component for TextFieldComponent {
     }
     fn focus_policy(&self) -> FocusPolicy {
         FocusPolicy::PointerAndKeyboard
+    }
+
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        use crate::gestures::TouchCapabilities as TC;
+        TC::TAP
+            .union(TC::DOUBLE_TAP)
+            .union(TC::TEXT_SELECTION)
+            .union(TC::KEYBOARD)
+            .union(TC::POINTER)
+            .union(TC::A11Y_ACTION)
     }
 
     fn measure(
@@ -707,9 +750,9 @@ impl Component for TextFieldComponent {
             UiEvent::PointerDown {
                 pos,
                 button: PointerButton::Primary,
+                click_count,
                 ..
-            }
-            | UiEvent::TouchDown { pos, .. } => {
+            } => {
                 ctx.request_focus = Some(ctx.node);
                 if self
                     .clear_button_rect(ctx.bounds)
@@ -722,15 +765,44 @@ impl Component for TextFieldComponent {
                         cb("");
                     }
                     ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                } else {
+                    self.place_caret_at_x(pos.x, ctx.bounds, *click_count >= 2);
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
                 }
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } => {
+            UiEvent::TouchDown { pos, .. } => {
+                ctx.request_focus = Some(ctx.node);
+                if self
+                    .clear_button_rect(ctx.bounds)
+                    .is_some_and(|r| r.contains(*pos))
+                {
+                    self.set_text("");
+                    self.clear_hovered = false;
+                    self.clear_pressed = false;
+                    if let Some(cb) = &mut self.on_change {
+                        cb("");
+                    }
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                } else {
+                    self.place_caret_at_x(pos.x, ctx.bounds, false);
+                    ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                }
+                EventOutcome::StopPropagation
+            }
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. } => {
                 if self.clear_pressed {
                     self.clear_pressed = false;
                     ctx.request_repaint();
                 }
-                EventOutcome::Ignored
+                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Ignored
+                }
             }
             UiEvent::Ime(ime) => {
                 if self.buffer.handle_ime(ime.clone()) {
@@ -901,6 +973,15 @@ impl Component for TextAreaComponent {
     }
     fn focus_policy(&self) -> FocusPolicy {
         FocusPolicy::PointerAndKeyboard
+    }
+
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        use crate::gestures::TouchCapabilities as TC;
+        TC::TAP
+            .union(TC::SCROLL)
+            .union(TC::KEYBOARD)
+            .union(TC::POINTER)
+            .union(TC::A11Y_ACTION)
     }
 
     fn measure(
@@ -1129,6 +1210,11 @@ impl Component for TokenInputComponent {
         FocusPolicy::PointerAndKeyboard
     }
 
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        use crate::gestures::TouchCapabilities as TC;
+        TC::KEYBOARD.union(TC::POINTER).union(TC::A11Y_ACTION)
+    }
+
     fn measure(
         &mut self,
         constraints: LayoutConstraints,
@@ -1283,6 +1369,10 @@ impl Component for AutocompleteComponent {
         FocusPolicy::PointerAndKeyboard
     }
 
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        self.field.touch_capabilities()
+    }
+
     fn measure(
         &mut self,
         constraints: LayoutConstraints,
@@ -1408,6 +1498,10 @@ impl Component for ComboBoxComponent {
     }
     fn focus_policy(&self) -> FocusPolicy {
         FocusPolicy::PointerAndKeyboard
+    }
+
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        self.field.touch_capabilities()
     }
 
     fn measure(
@@ -1613,6 +1707,14 @@ impl Component for FontPickerComponent {
     }
     fn focus_policy(&self) -> FocusPolicy {
         FocusPolicy::PointerAndKeyboard
+    }
+
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        use crate::gestures::TouchCapabilities as TC;
+        TC::TAP
+            .union(TC::KEYBOARD)
+            .union(TC::POINTER)
+            .union(TC::A11Y_ACTION)
     }
 
     fn measure(

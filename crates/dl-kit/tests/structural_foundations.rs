@@ -784,3 +784,199 @@ fn dl_touch_capabilities_selection_dnd_cancel_and_hit_target_contracts() {
         val_after_cancel
     );
 }
+
+#[test]
+fn dl_touch_cancel_recovery_and_textfield_caret_word_selection() {
+    use dl_kit::sdk::prelude::{Modifiers, PointerButton, PointerKind};
+    use dl_kit::sdk::touch::TouchCapabilities;
+
+    // 1. SplitContainerComponent cancels divider drag cleanly.
+    let mut tree = ComponentTree::new(Environment::default());
+    let split = tree.insert(SplitContainerComponent::horizontal(120));
+    tree.set_root(split);
+    tree.layout(Size::new(400, 200));
+    let sb = tree.bounds(split).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: sb.x + 120,
+            y: sb.y + 80,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    let ratio_after_cancel = tree
+        .get::<SplitContainerComponent>(split)
+        .unwrap()
+        .primary_px;
+    let _ = tree.dispatch_event(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: sb.x + 300,
+            y: sb.y + 80,
+        },
+    });
+    assert_eq!(
+        tree.get::<SplitContainerComponent>(split)
+            .unwrap()
+            .primary_px,
+        ratio_after_cancel
+    );
+
+    // 2. ResizableRegionComponent cancels resize drag cleanly.
+    let mut tree = ComponentTree::new(Environment::default());
+    let rr = tree.insert(ResizableRegionComponent::new(200, 140, (80, 60)));
+    tree.set_root(rr);
+    tree.layout(Size::new(400, 300));
+    let rb = tree.bounds(rr).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: rb.right() - 4,
+            y: rb.bottom() - 4,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    let w_after_cancel = tree.get::<ResizableRegionComponent>(rr).unwrap().width_px;
+    let _ = tree.dispatch_event(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: rb.right() + 120,
+            y: rb.bottom() + 80,
+        },
+    });
+    assert_eq!(
+        tree.get::<ResizableRegionComponent>(rr).unwrap().width_px,
+        w_after_cancel
+    );
+
+    // 3. RangeSliderComponent cancels thumb drag cleanly.
+    let mut tree = ComponentTree::new(Environment::default());
+    let rs = tree.insert(RangeSliderComponent::new("Range", 0.2, 0.8));
+    tree.set_root(rs);
+    tree.layout(Size::new(240, 48));
+    let rsb = tree.bounds(rs).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: rsb.x + 48,
+            y: rsb.y + 24,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    let start_after_cancel = tree.get::<RangeSliderComponent>(rs).unwrap().start;
+    let _ = tree.dispatch_event(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: rsb.x + 150,
+            y: rsb.y + 24,
+        },
+    });
+    assert_eq!(
+        tree.get::<RangeSliderComponent>(rs).unwrap().start,
+        start_after_cancel
+    );
+
+    // 4. HoldToConfirmComponent & RepeatButtonComponent reset holding on TouchCancel.
+    let mut tree = ComponentTree::new(Environment::default());
+    let htc = tree.insert(HoldToConfirmComponent::new("Erase", 600));
+    tree.set_root(htc);
+    tree.layout(Size::new(200, 48));
+    let hb = tree.bounds(htc).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: hb.x + 80,
+            y: hb.y + 24,
+        },
+    });
+    assert!(tree.get::<HoldToConfirmComponent>(htc).unwrap().holding);
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    assert!(!tree.get::<HoldToConfirmComponent>(htc).unwrap().holding);
+    assert_eq!(
+        tree.get::<HoldToConfirmComponent>(htc)
+            .unwrap()
+            .model
+            .progress(),
+        0.0
+    );
+
+    let mut tree = ComponentTree::new(Environment::default());
+    let rep = tree.insert(RepeatButtonComponent::new("+", 100));
+    tree.set_root(rep);
+    tree.layout(Size::new(120, 44));
+    let repb = tree.bounds(rep).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: repb.x + 40,
+            y: repb.y + 22,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    let mut fired = false;
+    tree.update::<RepeatButtonComponent, _>(rep, DirtyFlags::PAINT, |c| {
+        fired = c.tick(200);
+    });
+    assert!(!fired);
+
+    // 5. TextFieldComponent places caret on TouchDown, selects word on double-click, cancels cleanly.
+    let mut tf_comp = TextFieldComponent::new("Name");
+    tf_comp.set_text("hello world");
+    let mut tree = ComponentTree::new(Environment::default());
+    let tf = tree.insert(tf_comp);
+    tree.set_root(tf);
+    tree.layout(Size::new(320, 44));
+    let tfb = tree.bounds(tf).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: tfb.x + 12,
+            y: tfb.y + 22,
+        },
+    });
+    assert_eq!(
+        tree.get::<TextFieldComponent>(tf).unwrap().buffer.cursor(),
+        0,
+        "tapping start of TextField must move caret to 0"
+    );
+    let _ = tree.dispatch_event(UiEvent::PointerDown {
+        pos: Point {
+            x: tfb.x + 28,
+            y: tfb.y + 22,
+        },
+        button: PointerButton::Primary,
+        kind: PointerKind::Mouse,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    assert_eq!(
+        tree.get::<TextFieldComponent>(tf)
+            .unwrap()
+            .buffer
+            .selected_text()
+            .as_deref(),
+        Some("hello"),
+        "double-click must select surrounding word"
+    );
+
+    // 6. Accurate TouchCapabilities across text/picker components.
+    let tf_caps = tree
+        .get::<TextFieldComponent>(tf)
+        .unwrap()
+        .touch_capabilities();
+    assert!(tf_caps.contains(TouchCapabilities::TAP));
+    assert!(tf_caps.contains(TouchCapabilities::TEXT_SELECTION));
+    assert!(!tf_caps.contains(TouchCapabilities::LONG_PRESS));
+
+    let ta = TextAreaComponent::new("Notes", false);
+    assert!(ta.touch_capabilities().contains(TouchCapabilities::SCROLL));
+    assert!(!ta
+        .touch_capabilities()
+        .contains(TouchCapabilities::TEXT_SELECTION));
+
+    let fp = FontPickerComponent::new(vec!["Inter".into()], 14, false);
+    assert!(fp.touch_capabilities().contains(TouchCapabilities::TAP));
+    assert!(!fp
+        .touch_capabilities()
+        .contains(TouchCapabilities::TEXT_SELECTION));
+}

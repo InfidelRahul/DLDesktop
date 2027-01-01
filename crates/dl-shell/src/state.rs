@@ -1916,6 +1916,76 @@ impl ShellState {
         }
     }
 
+    /// Aborts any active touch drag/grid interaction without triggering tap/launch actions.
+    pub fn cancel_interaction(&mut self) {
+        self.mobile_grid_drag = None;
+        self.active_drag = None;
+    }
+
+    /// Handles double-tap on a floating window's titlebar (toggles maximize/restore).
+    pub fn on_titlebar_double_tap(
+        &mut self,
+        pos: Point,
+        windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+        top_first: &[WindowId],
+    ) -> Vec<ShellAction> {
+        let tb_h = self
+            .resolved_theme()
+            .recipes
+            .window_chrome
+            .titlebar_height_px as i32;
+        for &wid in top_first {
+            let Some(win) = windows.iter().find(|w| w.id == wid) else {
+                continue;
+            };
+            if win.workspace != active_workspace || win.state == WindowState::Minimized {
+                continue;
+            }
+            let r = win.geometry;
+            let tb = Rect::new(r.x, r.y, r.width, tb_h.max(28) as u32);
+            if tb.contains(pos) {
+                let act = if win.state == WindowState::Maximized {
+                    ShellAction::RestoreWindow(wid)
+                } else {
+                    ShellAction::MaximizeWindow(wid)
+                };
+                return vec![act, ShellAction::Redraw];
+            }
+        }
+        Vec::new()
+    }
+
+    /// Navigates workspaces on a configured horizontal three-finger swipe.
+    pub fn on_workspace_swipe(
+        &mut self,
+        dx: f32,
+        workspaces: &[Workspace],
+        active_workspace: WorkspaceId,
+    ) -> Vec<ShellAction> {
+        if !self.touch_config.three_finger_workspace_swipe
+            || workspaces.len() < 2
+            || dx.abs() < self.touch_config.swipe_threshold_px
+        {
+            return Vec::new();
+        }
+        let Some(cur) = workspaces.iter().position(|w| w.id == active_workspace) else {
+            return Vec::new();
+        };
+        let next = if dx < 0.0 {
+            (cur + 1).min(workspaces.len() - 1)
+        } else {
+            cur.saturating_sub(1)
+        };
+        if next == cur {
+            return Vec::new();
+        }
+        vec![
+            ShellAction::SwitchWorkspace(workspaces[next].id),
+            ShellAction::Redraw,
+        ]
+    }
+
     fn apply_system_menu_item(&mut self, item: SystemMenuItem) -> Vec<ShellAction> {
         self.mode = ShellMode::Desktop;
         match item {

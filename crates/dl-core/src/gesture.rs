@@ -89,6 +89,76 @@ impl TouchGestureConfig {
         self.validate();
         self
     }
+
+    /// Parses `touch_*` keys from an `appearance.toml` document without allocating
+    /// or panicking, preserving defaults for omitted keys and returning `Err` only
+    /// when a present `touch_*` value is malformed.
+    pub fn parse_toml_fields(text: &str) -> Result<Self, String> {
+        let mut cfg = Self::default();
+        for (idx, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim().trim_matches('"');
+            match key {
+                "touch_long_press_ms" => {
+                    cfg.long_press_ms = val
+                        .parse::<u32>()
+                        .map_err(|_| format!("line {}: invalid touch_long_press_ms", idx + 1))?;
+                }
+                "touch_double_tap_ms" => {
+                    cfg.double_tap_ms = val
+                        .parse::<u32>()
+                        .map_err(|_| format!("line {}: invalid touch_double_tap_ms", idx + 1))?;
+                }
+                "touch_tap_tolerance_px" => {
+                    cfg.tap_tolerance_px = val
+                        .parse::<f32>()
+                        .map_err(|_| format!("line {}: invalid touch_tap_tolerance_px", idx + 1))?;
+                }
+                "touch_drag_threshold_px" => {
+                    cfg.drag_threshold_px = val.parse::<f32>().map_err(|_| {
+                        format!("line {}: invalid touch_drag_threshold_px", idx + 1)
+                    })?;
+                }
+                "touch_edge_zone_px" => {
+                    cfg.edge_zone_px = val
+                        .parse::<i32>()
+                        .map_err(|_| format!("line {}: invalid touch_edge_zone_px", idx + 1))?;
+                }
+                "touch_scroll_momentum" => {
+                    cfg.scroll_momentum_enabled = parse_bool_strict(val, key, idx + 1)?;
+                }
+                "touch_three_finger_swipe" => {
+                    cfg.three_finger_workspace_swipe = parse_bool_strict(val, key, idx + 1)?;
+                }
+                "touch_four_finger_overview" => {
+                    cfg.four_finger_overview_gesture = parse_bool_strict(val, key, idx + 1)?;
+                }
+                "reduced_motion" => {
+                    cfg.reduced_motion = val.eq_ignore_ascii_case("true");
+                }
+                _ => {}
+            }
+        }
+        cfg.validate();
+        Ok(cfg)
+    }
+}
+
+fn parse_bool_strict(raw: &str, key: &str, line: usize) -> Result<bool, String> {
+    if raw.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if raw.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(format!("line {line}: invalid boolean for {key}"))
+    }
 }
 
 /// Ownership of the active gesture sequence preventing double dispatch.
@@ -407,6 +477,11 @@ impl GestureArbiter {
         let drag_thr = self.config.drag_threshold_px;
         let (start, moved_tap, moved_drag) = {
             let tp = self.find_mut(slot)?;
+            // Guard duplicate or out-of-order motion packets cleanly.
+            let last = tp.samples[(tp.sample_head + VEL_SAMPLES - 1) % VEL_SAMPLES];
+            if time_ms < last.time_ms || (pos == last.pos && time_ms == last.time_ms) {
+                return None;
+            }
             let dx = (pos.x - tp.start.x) as f32;
             let dy = (pos.y - tp.start.y) as f32;
             let d = (dx * dx + dy * dy).sqrt();
@@ -555,6 +630,11 @@ impl GestureArbiter {
         if self.touch_count < 2 {
             self.initial_pinch_dist = None;
             self.initial_angle_rad = None;
+            if self.touch_count == 1
+                && matches!(self.state, GestureState::Pinching | GestureState::Rotating)
+            {
+                self.state = GestureState::Panning;
+            }
         }
         let gesture = if !tp.moved_past_tap && !tp.long_press_fired {
             if time_ms.saturating_sub(tp.start_ms) >= self.config.long_press_ms {
@@ -608,6 +688,11 @@ impl GestureArbiter {
         if self.touch_count < 2 {
             self.initial_pinch_dist = None;
             self.initial_angle_rad = None;
+            if self.touch_count == 1
+                && matches!(self.state, GestureState::Pinching | GestureState::Rotating)
+            {
+                self.state = GestureState::Panning;
+            }
         }
         if self.touch_count == 0 {
             self.owner = GestureOwner::Unclaimed;
@@ -632,6 +717,11 @@ impl GestureArbiter {
 
     /// Alias for surface destruction / device removal cleanup so no stale state lingers.
     pub fn on_surface_destroyed(&mut self) -> GestureKind {
+        self.cancel_all()
+    }
+
+    /// Cancels all contacts owned by a disconnected device cleanly.
+    pub fn on_device_removed(&mut self) -> GestureKind {
         self.cancel_all()
     }
 
@@ -917,5 +1007,68 @@ mod tests {
         cfg.reduced_motion = true;
         m.fling(0.0, 1200.0, &cfg);
         assert!(!m.is_active());
+    }
+
+    #[test]
+    fn handles_duplicate_out_of_order_pinch_recovery_longpress_drag_and_owner_locks() {
+        let mut ga = GestureArbiter::new(1000, 600);
+
+        // 1. Out-of-order & duplicate motion packets are safely ignored.
+        ga.touch_down(0, Point { x: 200, y: 200 }, 100);
+        assert_eq!(ga.touch_motion(0, Point { x: 200, y: 200 }, 100), None);
+        assert_eq!(ga.touch_motion(0, Point { x: 240, y: 200 }, 90), None);
+        ga.cancel_all();
+
+        // 2. Delayed second tap past double_tap_ms (300ms) yields fresh Tap, not DoubleTap.
+        ga.touch_down(0, Point { x: 200, y: 200 }, 0);
+        assert!(matches!(ga.touch_up(0, 60), Some(GestureKind::Tap { .. })));
+        ga.touch_down(0, Point { x: 201, y: 200 }, 420);
+        assert!(matches!(ga.touch_up(0, 480), Some(GestureKind::Tap { .. })));
+
+        // 3. Long press followed by drag transitions cleanly without duplicate tap/long-press.
+        ga.touch_down(0, Point { x: 300, y: 300 }, 1000);
+        assert!(matches!(ga.tick(1500), Some(GestureKind::LongPress { .. })));
+        assert!(matches!(
+            ga.touch_motion(0, Point { x: 315, y: 300 }, 1520),
+            Some(GestureKind::DragStart { .. })
+        ));
+        assert_eq!(ga.touch_up(0, 1550), None);
+
+        // 4. Application ownership prevents edge-swipe stealing.
+        ga.touch_down(0, Point { x: 10, y: 300 }, 2000);
+        ga.claim(GestureOwner::Application);
+        let res = ga.touch_motion(0, Point { x: 50, y: 300 }, 2020);
+        assert!(!matches!(res, Some(GestureKind::EdgeSwipe { .. })));
+        assert_eq!(ga.owner(), GestureOwner::Application);
+        ga.on_device_removed();
+        assert_eq!(ga.owner(), GestureOwner::Unclaimed);
+        assert_eq!(ga.active_touch_count(), 0);
+
+        // 5. Second finger arriving mid-drag triggers Pinch; releasing one recovers cleanly.
+        ga.touch_down(0, Point { x: 300, y: 300 }, 3000);
+        let _ = ga.touch_motion(0, Point { x: 320, y: 300 }, 3016);
+        ga.touch_down(1, Point { x: 420, y: 300 }, 3020);
+        let pinch = ga.touch_motion(1, Point { x: 480, y: 300 }, 3040);
+        assert!(matches!(pinch, Some(GestureKind::Pinch { .. })));
+        assert_eq!(ga.touch_up(1, 3060), None);
+        assert_eq!(ga.active_touch_count(), 1);
+        assert_eq!(ga.state(), GestureState::Panning);
+        ga.touch_up(0, 3080);
+        assert_eq!(ga.owner(), GestureOwner::Unclaimed);
+
+        // 6. TouchGestureConfig::parse_toml_fields parses valid values, clamps, rejects malformed.
+        let parsed = TouchGestureConfig::parse_toml_fields(
+            "touch_long_press_ms = 650\ntouch_double_tap_ms = 260\ntouch_tap_tolerance_px = 12\ntouch_drag_threshold_px = 6\ntouch_edge_zone_px = 32\ntouch_scroll_momentum = false\ntouch_three_finger_swipe = false\n",
+        )
+        .expect("parse valid touch TOML");
+        assert_eq!(parsed.long_press_ms, 650);
+        assert_eq!(parsed.double_tap_ms, 260);
+        assert_eq!(parsed.tap_tolerance_px, 12.0);
+        assert_eq!(parsed.drag_threshold_px, 12.0);
+        assert_eq!(parsed.edge_zone_px, 32);
+        assert!(!parsed.scroll_momentum_enabled);
+        assert!(!parsed.three_finger_workspace_swipe);
+        assert!(TouchGestureConfig::parse_toml_fields("touch_long_press_ms = nope").is_err());
+        assert!(TouchGestureConfig::parse_toml_fields("touch_scroll_momentum = maybe").is_err());
     }
 }

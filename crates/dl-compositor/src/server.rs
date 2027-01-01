@@ -449,12 +449,20 @@ impl DlCompositorServer {
         let session_sock = self.run_dir.join("dl-launcher.sock");
         let mut last_mtime: Option<SystemTime> = None;
         let mut last_ext: Option<dl_shell::AppearanceExtSnapshot> = None;
+        let mut last_touch_mtime: Option<SystemTime> = None;
+        let mut last_touch_cfg: Option<dl_core::TouchGestureConfig> = None;
         sync_appearance_ext(
             &mut self.state,
             &session_sock,
             &appearance_path,
             &mut last_mtime,
             &mut last_ext,
+        );
+        sync_touch_config_from_toml(
+            &mut self.state,
+            &appearance_path,
+            &mut last_touch_mtime,
+            &mut last_touch_cfg,
         );
         let _ = loop_handle.insert_source(
             Timer::from_duration(Duration::from_millis(500)),
@@ -465,6 +473,12 @@ impl DlCompositorServer {
                     &appearance_path,
                     &mut last_mtime,
                     &mut last_ext,
+                );
+                sync_touch_config_from_toml(
+                    st,
+                    &appearance_path,
+                    &mut last_touch_mtime,
+                    &mut last_touch_cfg,
                 );
                 TimeoutAction::ToDuration(Duration::from_millis(500))
             },
@@ -510,6 +524,45 @@ fn sync_appearance_ext(
         if ext_slot.as_ref() != Some(&ext) {
             *ext_slot = Some(ext.clone());
             st.handle_command(HostCommand::ApplyAppearanceExt(ext));
+        }
+    }
+}
+
+/// Synchronizes persisted `TouchGestureConfig` directly from `appearance.toml`
+/// without altering `DLIP v4` wire messages (preserving full compatibility with
+/// older `DroidLinux` hosts). Rejects malformed files safely while retaining
+/// the last valid active configuration.
+fn sync_touch_config_from_toml(
+    st: &mut DlCompositorState,
+    appearance_path: &Path,
+    mtime_slot: &mut Option<SystemTime>,
+    cfg_slot: &mut Option<dl_core::TouchGestureConfig>,
+) {
+    let cur_mtime = match fs::metadata(appearance_path).and_then(|m| m.modified()) {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    if cfg_slot.is_some() && mtime_slot.is_some_and(|prev| cur_mtime <= prev) {
+        return;
+    }
+    let Ok(text) = fs::read_to_string(appearance_path) else {
+        return;
+    };
+    match dl_core::TouchGestureConfig::parse_toml_fields(&text) {
+        Ok(cfg) => {
+            *mtime_slot = Some(cur_mtime);
+            if cfg_slot.as_ref() != Some(&cfg) {
+                *cfg_slot = Some(cfg);
+                st.handle_command(HostCommand::ApplyTouchConfig(cfg));
+            }
+        }
+        Err(err) => {
+            // Keep last valid active configuration untouched and record diagnostic once per mtime.
+            *mtime_slot = Some(cur_mtime);
+            eprintln!(
+                "dl-compositor: ignoring invalid touch config in {}: {err}",
+                appearance_path.display()
+            );
         }
     }
 }
@@ -590,5 +643,114 @@ fn dup_cloexec(fd: i32) -> io::Result<i32> {
         Err(io::Error::last_os_error())
     } else {
         Ok(dup)
+    }
+}
+
+#[cfg(test)]
+mod touch_sync_tests {
+    use super::*;
+    use dl_core::{
+        DisplayCapabilities, DisplayPreset, DisplayScaleOverride, GraphicsCapabilities,
+        InputCapabilities, Insets, IntegrationCapabilities, Rotation, SystemCapabilities,
+    };
+
+    fn test_caps() -> PlatformCapabilities {
+        PlatformCapabilities {
+            graphics: GraphicsCapabilities::default(),
+            display: DisplayCapabilities {
+                rotation: true,
+                multiple_outputs: true,
+                refresh_rate_control: true,
+                safe_area_insets: true,
+            },
+            input: InputCapabilities {
+                touch: true,
+                pointer: true,
+                keyboard: true,
+                stylus: false,
+            },
+            system: SystemCapabilities::default(),
+            integration: IntegrationCapabilities {
+                clipboard: true,
+                ime: true,
+                file_portal: false,
+            },
+        }
+    }
+
+    #[test]
+    fn sync_touch_config_loads_updates_skips_unchanged_and_preserves_on_invalid() {
+        static TEST_XKB_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let xkb_root = TEST_XKB_DIR.get_or_init(|| {
+            let dir = env::temp_dir().join(format!("dl-comp-xkb-sync-{}", std::process::id()));
+            ensure_xkb_config_root(&dir)
+                .expect("ensure xkb")
+                .unwrap_or_default()
+        });
+        if !xkb_root.as_os_str().is_empty() {
+            env::set_var("XKB_CONFIG_ROOT", xkb_root);
+        }
+
+        let display: Display<DlCompositorState> = Display::new().unwrap();
+        let out = DisplayPreset::Standard720.output_info(
+            1,
+            2376,
+            1080,
+            DisplayScaleOverride::Auto,
+            120_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let mut st = DlCompositorState::new(&display.handle(), out, test_caps(), None).unwrap();
+
+        let dir = env::temp_dir().join(format!("dl-comp-touch-sync-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("appearance.toml");
+
+        let mut last_mtime = None;
+        let mut last_cfg = None;
+
+        // 1. Initial load parses valid touch_* fields and updates both arbiter and shell.
+        fs::write(
+            &path,
+            "touch_long_press_ms = 650\ntouch_double_tap_ms = 240\ntouch_tap_tolerance_px = 12\ntouch_drag_threshold_px = 16\ntouch_edge_zone_px = 36\ntouch_scroll_momentum = false\ntouch_three_finger_swipe = false\ntouch_four_finger_overview = false\n",
+        )
+        .unwrap();
+        sync_touch_config_from_toml(&mut st, &path, &mut last_mtime, &mut last_cfg);
+        assert_eq!(st.touch_config().long_press_ms, 650);
+        assert_eq!(st.shell.touch_config.double_tap_ms, 240);
+        assert_eq!(st.touch_config().edge_zone_px, 36);
+        assert!(!st.shell.touch_config.scroll_momentum_enabled);
+        assert!(!st.shell.touch_config.three_finger_workspace_swipe);
+        assert!(!st.shell.touch_config.four_finger_overview_gesture);
+
+        // 2. Unchanged mtime skips reload even if file contents changed within same tick.
+        fs::write(&path, "touch_long_press_ms = 900\n").unwrap();
+        let saved_mtime = last_mtime;
+        // Force stored mtime strictly newer than file mtime to assert deterministic skip path.
+        last_mtime = saved_mtime.map(|m| m + Duration::from_secs(10));
+        sync_touch_config_from_toml(&mut st, &path, &mut last_mtime, &mut last_cfg);
+        assert_eq!(st.touch_config().long_press_ms, 650);
+
+        // 3. Invalid TOML preserves last valid active config cleanly.
+        fs::write(&path, "touch_long_press_ms = invalid_value\n").unwrap();
+        last_mtime = Some(SystemTime::UNIX_EPOCH);
+        sync_touch_config_from_toml(&mut st, &path, &mut last_mtime, &mut last_cfg);
+        assert_eq!(st.touch_config().long_press_ms, 650);
+        assert!(!st.shell.touch_config.three_finger_workspace_swipe);
+
+        // 4. Subsequent valid update reloads live into both arbiter and shell.
+        fs::write(
+            &path,
+            "touch_long_press_ms = 750\ntouch_three_finger_swipe = true\n",
+        )
+        .unwrap();
+        last_mtime = Some(SystemTime::UNIX_EPOCH);
+        sync_touch_config_from_toml(&mut st, &path, &mut last_mtime, &mut last_cfg);
+        assert_eq!(st.touch_config().long_press_ms, 750);
+        assert!(st.shell.touch_config.three_finger_workspace_swipe);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

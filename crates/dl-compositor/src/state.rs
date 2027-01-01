@@ -885,6 +885,11 @@ impl DlCompositorState {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn touch_config(&self) -> dl_core::TouchGestureConfig {
+        self.gesture_arbiter.config()
+    }
+
     pub fn handle_command(&mut self, cmd: HostCommand) {
         match cmd {
             HostCommand::UpdateOutput {
@@ -1140,21 +1145,52 @@ impl DlCompositorState {
                     },
                     time_ms,
                 );
-                if let Some(GestureKind::EdgeSwipe {
-                    edge: ScreenEdge::Right,
-                    delta,
-                }) = gesture
-                {
-                    let trigger = self.gesture_arbiter.config().swipe_threshold_px.min(64.0);
-                    if delta > trigger && self.grabbed_touch_slot.is_none() {
-                        // Cancel active client touch sequence so the app never gets stuck down.
+                match gesture {
+                    Some(GestureKind::EdgeSwipe {
+                        edge: ScreenEdge::Right,
+                        delta,
+                    }) => {
+                        let trigger = self.gesture_arbiter.config().swipe_threshold_px.min(64.0);
+                        if delta > trigger && self.grabbed_touch_slot.is_none() {
+                            // Cancel active client touch sequence so the app never gets stuck down.
+                            if let Some(touch) = self.seat.get_touch() {
+                                touch.cancel(self);
+                            }
+                            self.grabbed_touch_slot = Some(slot);
+                            self.shell.mode = dl_shell::ShellMode::QuickSettings;
+                            return;
+                        }
+                    }
+                    Some(GestureKind::ThreeFingerSwipe { dx, .. }) => {
+                        if self.grabbed_touch_slot.is_none() {
+                            let actions = self.shell.on_workspace_swipe(
+                                dx,
+                                self.wm.workspaces(),
+                                self.wm.active_workspace(),
+                            );
+                            if !actions.is_empty() {
+                                if let Some(touch) = self.seat.get_touch() {
+                                    touch.cancel(self);
+                                }
+                                self.grabbed_touch_slot = Some(slot);
+                                let _ = self.apply_shell_actions(actions);
+                                return;
+                            }
+                        }
+                    }
+                    Some(GestureKind::FourFingerGesture { dy, .. })
+                        if self.grabbed_touch_slot.is_none()
+                            && self.shell.touch_config.four_finger_overview_gesture
+                            && dy.abs() >= self.shell.touch_config.swipe_threshold_px =>
+                    {
                         if let Some(touch) = self.seat.get_touch() {
                             touch.cancel(self);
                         }
                         self.grabbed_touch_slot = Some(slot);
-                        self.shell.mode = dl_shell::ShellMode::QuickSettings;
+                        self.shell.toggle_mode(dl_shell::ShellMode::Overview);
                         return;
                     }
+                    _ => {}
                 }
                 if self.grabbed_touch_slot == Some(slot) {
                     let all = self.wm.all_windows();
@@ -1187,7 +1223,21 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchUp { slot, time_ms } => {
-                let _ = self.gesture_arbiter.touch_up(slot, time_ms);
+                let g = self.gesture_arbiter.touch_up(slot, time_ms);
+                if let Some(GestureKind::DoubleTap { pos }) = g {
+                    let all = self.wm.all_windows();
+                    let top_first: Vec<WindowId> =
+                        self.wm.z_order().iter().rev().copied().collect();
+                    let acts = self.shell.on_titlebar_double_tap(
+                        pos,
+                        &all,
+                        self.wm.active_workspace(),
+                        &top_first,
+                    );
+                    if !acts.is_empty() {
+                        let _ = self.apply_shell_actions(acts);
+                    }
+                }
                 if self.grabbed_touch_slot == Some(slot) {
                     self.grabbed_touch_slot = None;
                     let actions = self.shell.on_pointer_up();
@@ -1211,7 +1261,7 @@ impl DlCompositorState {
             HostCommand::TouchCancel => {
                 let _ = self.gesture_arbiter.cancel_all();
                 self.grabbed_touch_slot = None;
-                let _ = self.shell.on_pointer_up();
+                self.shell.cancel_interaction();
                 self.flush_pending_resizes(true);
                 if let Some(touch) = self.seat.get_touch() {
                     touch.cancel(self);

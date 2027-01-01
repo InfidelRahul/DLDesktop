@@ -846,4 +846,83 @@ mod tests {
             assert!(!overlaps(title_rect, chrome.max_btn));
         }
     }
+
+    #[test]
+    fn titlebar_double_tap_workspace_swipe_and_cancel_interaction() {
+        let mut wm = WindowManager::new();
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.files",
+            "Files",
+            Rect::new(40, 60, 640, 420),
+        );
+        wm.map_window(w1).unwrap();
+        let mut shell = ShellState::new(phone_output_portrait(), touch_caps());
+
+        // 1. Double-tap inside titlebar maximizes floating window, then restores maximized window.
+        let win_floating = wm.window(w1).unwrap().clone();
+        let tb_pt = Point {
+            x: win_floating.geometry.x + 180,
+            y: win_floating.geometry.y + 12,
+        };
+        let acts = shell.on_titlebar_double_tap(
+            tb_pt,
+            std::slice::from_ref(&win_floating),
+            wm.active_workspace(),
+            &[w1],
+        );
+        assert_eq!(
+            acts,
+            vec![ShellAction::MaximizeWindow(w1), ShellAction::Redraw]
+        );
+
+        let mut win_max = win_floating.clone();
+        win_max.state = dl_core::WindowState::Maximized;
+        let acts_restore =
+            shell.on_titlebar_double_tap(tb_pt, &[win_max], wm.active_workspace(), &[w1]);
+        assert_eq!(
+            acts_restore,
+            vec![ShellAction::RestoreWindow(w1), ShellAction::Redraw]
+        );
+
+        // Double-tap in client body does not trigger maximize/restore.
+        let body_pt = Point {
+            x: win_floating.geometry.x + 180,
+            y: win_floating.geometry.y + 180,
+        };
+        assert!(shell
+            .on_titlebar_double_tap(body_pt, &[win_floating], wm.active_workspace(), &[w1])
+            .is_empty());
+
+        // 2. Three-finger workspace swipe respects enabled flag, threshold, and workspace bounds.
+        let _ = wm.add_workspace("Work");
+        let ws = wm.workspaces();
+        assert!(ws.len() >= 2);
+        let first_ws = ws[0].id;
+        let second_ws = ws[1].id;
+        assert!(shell.on_workspace_swipe(-20.0, ws, first_ws).is_empty());
+        assert_eq!(
+            shell.on_workspace_swipe(-120.0, ws, first_ws),
+            vec![ShellAction::SwitchWorkspace(second_ws), ShellAction::Redraw]
+        );
+        assert!(shell.on_workspace_swipe(120.0, ws, first_ws).is_empty());
+        assert_eq!(
+            shell.on_workspace_swipe(120.0, ws, second_ws),
+            vec![ShellAction::SwitchWorkspace(first_ws), ShellAction::Redraw]
+        );
+        shell.touch_config.three_finger_workspace_swipe = false;
+        assert!(shell.on_workspace_swipe(-120.0, ws, first_ws).is_empty());
+
+        // 3. cancel_interaction aborts mobile grid touch without emitting LaunchApp.
+        shell.mode = ShellMode::Launcher;
+        let _ = shell.on_pointer_down(Point { x: 100, y: 260 }, ws, &[], first_ws, &[]);
+        shell.cancel_interaction();
+        let after_cancel = shell.on_pointer_up();
+        assert!(
+            !after_cancel
+                .iter()
+                .any(|a| matches!(a, ShellAction::LaunchApp { .. })),
+            "cancelled touch must never launch an app: {after_cancel:?}"
+        );
+    }
 }

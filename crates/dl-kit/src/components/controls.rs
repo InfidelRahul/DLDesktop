@@ -1648,10 +1648,17 @@ impl Component for RangeSliderComponent {
                 }
                 EventOutcome::Ignored
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } => {
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. } => {
                 self.dragging_thumb = None;
                 ctx.release_pointer = true;
-                EventOutcome::Handled
+                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Handled
+                }
             }
             _ => EventOutcome::Ignored,
         }
@@ -2340,12 +2347,19 @@ impl Component for HoldToConfirmComponent {
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel => {
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. } => {
                 self.holding = false;
                 self.model.advance(0, false);
                 ctx.release_pointer = true;
                 ctx.request_repaint();
-                EventOutcome::Handled
+                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Handled
+                }
             }
             _ => EventOutcome::Ignored,
         }
@@ -2462,11 +2476,18 @@ impl Component for RepeatButtonComponent {
                 ctx.request_repaint();
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } | UiEvent::PointerCancel => {
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. } => {
                 self.holding = false;
                 ctx.release_pointer = true;
                 ctx.request_repaint();
-                EventOutcome::Handled
+                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Handled
+                }
             }
             _ => EventOutcome::Ignored,
         }

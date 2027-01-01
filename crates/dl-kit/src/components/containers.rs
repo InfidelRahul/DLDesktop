@@ -733,10 +733,19 @@ impl Component for SplitContainerComponent {
                 ctx.request_relayout();
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } if self.dragging => {
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. }
+                if self.dragging =>
+            {
                 self.dragging = false;
                 ctx.release_pointer = true;
-                EventOutcome::Handled
+                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Handled
+                }
             }
             _ => EventOutcome::Ignored,
         }
@@ -878,6 +887,17 @@ pub struct ResizableRegionComponent {
     resizing: bool,
 }
 
+impl ResizableRegionComponent {
+    pub fn new(width_px: u32, height_px: u32, min_size: (u32, u32)) -> Self {
+        Self {
+            width_px,
+            height_px,
+            min_size,
+            resizing: false,
+        }
+    }
+}
+
 impl Component for ResizableRegionComponent {
     fn as_any(&self) -> &dyn Any {
         self
@@ -935,10 +955,19 @@ impl Component for ResizableRegionComponent {
                 ctx.request_relayout();
                 EventOutcome::StopPropagation
             }
-            UiEvent::PointerUp { .. } | UiEvent::TouchUp { .. } if self.resizing => {
+            UiEvent::PointerUp { .. }
+            | UiEvent::TouchUp { .. }
+            | UiEvent::PointerCancel
+            | UiEvent::TouchCancel { .. }
+                if self.resizing =>
+            {
                 self.resizing = false;
                 ctx.release_pointer = true;
-                EventOutcome::Handled
+                if matches!(event, UiEvent::PointerCancel | UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Handled
+                }
             }
             _ => EventOutcome::Ignored,
         }
