@@ -419,6 +419,20 @@ struct UiNodes {
     scale_sel: NodeId,
     orient_seg: NodeId,
     display_info: NodeId,
+    // Touch & Gestures
+    touch_lp_slider: NodeId,
+    touch_lp_label: NodeId,
+    touch_dt_slider: NodeId,
+    touch_dt_label: NodeId,
+    touch_tap_slider: NodeId,
+    touch_tap_label: NodeId,
+    touch_drag_slider: NodeId,
+    touch_drag_label: NodeId,
+    touch_edge_slider: NodeId,
+    touch_edge_label: NodeId,
+    touch_momentum_sw: NodeId,
+    touch_3f_sw: NodeId,
+    touch_4f_sw: NodeId,
     // Notifications / Sound / Network / Power / Apps / Users / A11y / System
     dnd_sw: NodeId,
     sound_status: NodeId,
@@ -772,7 +786,6 @@ impl SettingsRuntimeApp {
                 !matches!(
                     cat,
                     SettingsCategory::Input
-                        | SettingsCategory::Gestures
                         | SettingsCategory::Sound
                         | SettingsCategory::Network
                         | SettingsCategory::Applications
@@ -992,6 +1005,72 @@ impl SettingsRuntimeApp {
                 DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
                 |l| l.text = a11y_txt,
             );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.touch_lp_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = (s.touch_long_press_ms.saturating_sub(250)) as f32 / 1250.0,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.touch_lp_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Long-Press Delay: {} ms", s.touch_long_press_ms),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.touch_dt_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = (s.touch_double_tap_ms.saturating_sub(150)) as f32 / 550.0,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.touch_dt_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Double-Tap Interval: {} ms", s.touch_double_tap_ms),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.touch_tap_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = (s.touch_tap_tolerance_px.saturating_sub(4)) as f32 / 20.0,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.touch_tap_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Tap Tolerance: {} logical px", s.touch_tap_tolerance_px),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.touch_drag_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = (s.touch_drag_threshold_px.saturating_sub(4)) as f32 / 32.0,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.touch_drag_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| l.text = format!("Drag Threshold: {} logical px", s.touch_drag_threshold_px),
+            );
+            let _ = win.tree.update::<SliderComponent, _>(
+                nodes.touch_edge_slider,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |c| c.value = (s.touch_edge_zone_px.saturating_sub(8)) as f32 / 56.0,
+            );
+            let _ = win.tree.update::<LabelComponent, _>(
+                nodes.touch_edge_label,
+                DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                |l| {
+                    l.text = format!(
+                        "System Edge Gesture Region: {} logical px",
+                        s.touch_edge_zone_px
+                    )
+                },
+            );
+            for (nid, val) in [
+                (nodes.touch_momentum_sw, s.touch_scroll_momentum),
+                (nodes.touch_3f_sw, s.touch_three_finger_swipe),
+                (nodes.touch_4f_sw, s.touch_four_finger_overview),
+            ] {
+                let _ = win.tree.update::<SwitchComponent, _>(
+                    nid,
+                    DirtyFlags::PAINT | DirtyFlags::SEMANTICS,
+                    |c| c.checked = val,
+                );
+            }
             if !hw_txt.is_empty() {
                 let _ = win.tree.update::<LabelComponent, _>(
                     nodes.system_hw_info,
@@ -1767,18 +1846,182 @@ impl Application for SettingsRuntimeApp {
                     ),
             );
 
-        let page_gestures = UiNode::new(GlassCard::new())
+        let init_lp = (self
+            .core
+            .borrow()
+            .settings
+            .touch_long_press_ms
+            .saturating_sub(250)) as f32
+            / 1250.0;
+        let c_lp = Rc::clone(&self.core);
+        let mut touch_lp_sl = SliderComponent::new("Long-Press Delay", init_lp);
+        touch_lp_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_lp.borrow_mut();
+            core.settings.touch_long_press_ms = (250.0 + f.clamp(0.0, 1.0) * 1250.0).round() as u32;
+            core.save("Long-press delay saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let init_dt = (self
+            .core
+            .borrow()
+            .settings
+            .touch_double_tap_ms
+            .saturating_sub(150)) as f32
+            / 550.0;
+        let c_dt = Rc::clone(&self.core);
+        let mut touch_dt_sl = SliderComponent::new("Double-Tap Interval", init_dt);
+        touch_dt_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_dt.borrow_mut();
+            core.settings.touch_double_tap_ms = (150.0 + f.clamp(0.0, 1.0) * 550.0).round() as u32;
+            core.save("Double-tap interval saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let init_tap = (self
+            .core
+            .borrow()
+            .settings
+            .touch_tap_tolerance_px
+            .saturating_sub(4)) as f32
+            / 20.0;
+        let c_tap = Rc::clone(&self.core);
+        let mut touch_tap_sl = SliderComponent::new("Tap Tolerance", init_tap);
+        touch_tap_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_tap.borrow_mut();
+            core.settings.touch_tap_tolerance_px = (4.0 + f.clamp(0.0, 1.0) * 20.0).round() as u8;
+            core.settings.validate();
+            core.save("Tap tolerance saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let init_drag = (self
+            .core
+            .borrow()
+            .settings
+            .touch_drag_threshold_px
+            .saturating_sub(4)) as f32
+            / 32.0;
+        let c_drag = Rc::clone(&self.core);
+        let mut touch_drag_sl = SliderComponent::new("Drag Threshold", init_drag);
+        touch_drag_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_drag.borrow_mut();
+            core.settings.touch_drag_threshold_px = (4.0 + f.clamp(0.0, 1.0) * 32.0).round() as u8;
+            core.settings.validate();
+            core.save("Drag threshold saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let init_edge = (self
+            .core
+            .borrow()
+            .settings
+            .touch_edge_zone_px
+            .saturating_sub(8)) as f32
+            / 56.0;
+        let c_edge = Rc::clone(&self.core);
+        let mut touch_edge_sl = SliderComponent::new("System Edge Gesture Region", init_edge);
+        touch_edge_sl.on_change = Some(Box::new(move |f| {
+            let mut core = c_edge.borrow_mut();
+            core.settings.touch_edge_zone_px = (8.0 + f.clamp(0.0, 1.0) * 56.0).round() as u8;
+            core.save("Edge gesture region saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        }));
+        let c_mom = Rc::clone(&self.core);
+        let touch_momentum_sw = SwitchComponent::new(
+            "Scroll Momentum",
+            self.core.borrow().settings.touch_scroll_momentum,
+        )
+        .on_change(move |_| {
+            let mut core = c_mom.borrow_mut();
+            core.settings.touch_scroll_momentum = !core.settings.touch_scroll_momentum;
+            core.save("Scroll momentum saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_3f = Rc::clone(&self.core);
+        let touch_3f_sw = SwitchComponent::new(
+            "3-Finger Workspace Swipe",
+            self.core.borrow().settings.touch_three_finger_swipe,
+        )
+        .on_change(move |_| {
+            let mut core = c_3f.borrow_mut();
+            core.settings.touch_three_finger_swipe = !core.settings.touch_three_finger_swipe;
+            core.save("3-finger gesture saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+        let c_4f = Rc::clone(&self.core);
+        let touch_4f_sw = SwitchComponent::new(
+            "4-Finger Overview Gesture",
+            self.core.borrow().settings.touch_four_finger_overview,
+        )
+        .on_change(move |_| {
+            let mut core = c_4f.borrow_mut();
+            core.settings.touch_four_finger_overview = !core.settings.touch_four_finger_overview;
+            core.save("4-finger gesture saved");
+            core.pending_cmd = Some(CMD_SYNC_UI.into());
+        });
+
+        let page_gestures = UiNode::new(StackComponent::column(10))
             .key("page_gestures")
             .visible(false)
             .child(
-                UiNode::new(StackComponent::column(8))
-                    .child(UiNode::new(LabelComponent::heading("Touch Gestures", 13.0)))
-                    .child(
-                        UiNode::new(LabelComponent::muted(
-                            "Multi-touch edge swipes, window dragging, and pinch policies are coordinated by dl-core::GestureArbiter. Custom gesture remapping UI is pending compositor protocol bindings.",
-                        ))
-                        .key("gestures_info"),
-                    ),
+                UiNode::new(GlassCard::new()).child(
+                    UiNode::new(StackComponent::column(8))
+                        .child(UiNode::new(LabelComponent::heading(
+                            "Tap & Long Press",
+                            13.0,
+                        )))
+                        .child(
+                            UiNode::new(LabelComponent::muted("Long-Press Delay: 500 ms"))
+                                .key("touch_lp_label"),
+                        )
+                        .child(UiNode::new(touch_lp_sl).key("touch_lp_slider"))
+                        .child(
+                            UiNode::new(LabelComponent::muted("Double-Tap Interval: 300 ms"))
+                                .key("touch_dt_label"),
+                        )
+                        .child(UiNode::new(touch_dt_sl).key("touch_dt_slider"))
+                        .child(
+                            UiNode::new(LabelComponent::muted("Tap Tolerance: 8 logical px"))
+                                .key("touch_tap_label"),
+                        )
+                        .child(UiNode::new(touch_tap_sl).key("touch_tap_slider")),
+                ),
+            )
+            .child(
+                UiNode::new(GlassCard::new()).child(
+                    UiNode::new(StackComponent::column(8))
+                        .child(UiNode::new(LabelComponent::heading(
+                            "Drag, Edges & Scrolling",
+                            13.0,
+                        )))
+                        .child(
+                            UiNode::new(LabelComponent::muted("Drag Threshold: 10 logical px"))
+                                .key("touch_drag_label"),
+                        )
+                        .child(UiNode::new(touch_drag_sl).key("touch_drag_slider"))
+                        .child(
+                            UiNode::new(LabelComponent::muted(
+                                "System Edge Gesture Region: 24 logical px",
+                            ))
+                            .key("touch_edge_label"),
+                        )
+                        .child(UiNode::new(touch_edge_sl).key("touch_edge_slider"))
+                        .child(UiNode::new(touch_momentum_sw).key("touch_momentum_sw")),
+                ),
+            )
+            .child(
+                UiNode::new(GlassCard::new()).child(
+                    UiNode::new(StackComponent::column(8))
+                        .child(UiNode::new(LabelComponent::heading(
+                            "Multitouch Navigation & Device Status",
+                            13.0,
+                        )))
+                        .child(UiNode::new(touch_3f_sw).key("touch_3f_sw"))
+                        .child(UiNode::new(touch_4f_sw).key("touch_4f_sw"))
+                        .child(
+                            UiNode::new(LabelComponent::muted(
+                                "Connected Touch Devices: Managed live via wl_seat / libinput.\nHaptics: Unavailable (no haptic device detected on this host).\nAll essential gestures have visible UI and keyboard alternatives.",
+                            ))
+                            .key("gestures_info"),
+                        ),
+                ),
             );
 
         let page_notifications = UiNode::new(GlassCard::new())
@@ -2220,6 +2463,19 @@ impl Application for SettingsRuntimeApp {
                 scale_sel: win.tree.find_by_key("scale_select").unwrap(),
                 orient_seg: win.tree.find_by_key("orient_seg").unwrap(),
                 display_info: win.tree.find_by_key("display_info").unwrap(),
+                touch_lp_slider: win.tree.find_by_key("touch_lp_slider").unwrap(),
+                touch_lp_label: win.tree.find_by_key("touch_lp_label").unwrap(),
+                touch_dt_slider: win.tree.find_by_key("touch_dt_slider").unwrap(),
+                touch_dt_label: win.tree.find_by_key("touch_dt_label").unwrap(),
+                touch_tap_slider: win.tree.find_by_key("touch_tap_slider").unwrap(),
+                touch_tap_label: win.tree.find_by_key("touch_tap_label").unwrap(),
+                touch_drag_slider: win.tree.find_by_key("touch_drag_slider").unwrap(),
+                touch_drag_label: win.tree.find_by_key("touch_drag_label").unwrap(),
+                touch_edge_slider: win.tree.find_by_key("touch_edge_slider").unwrap(),
+                touch_edge_label: win.tree.find_by_key("touch_edge_label").unwrap(),
+                touch_momentum_sw: win.tree.find_by_key("touch_momentum_sw").unwrap(),
+                touch_3f_sw: win.tree.find_by_key("touch_3f_sw").unwrap(),
+                touch_4f_sw: win.tree.find_by_key("touch_4f_sw").unwrap(),
                 dnd_sw: win.tree.find_by_key("dnd_sw").unwrap(),
                 sound_status: win.tree.find_by_key("sound_status").unwrap(),
                 sound_mute_sw: win.tree.find_by_key("sound_mute_sw").unwrap(),

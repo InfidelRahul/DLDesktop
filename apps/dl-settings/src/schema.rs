@@ -22,7 +22,7 @@ use dl_kit::sdk::icons::IconName;
 use dl_kit::sdk::theme::{HlgTheme, ThemeId, ThemeRegistry};
 use dl_kit::sdk::{AccentColor, ThemeMode, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT};
 
-pub const CONFIG_VERSION: u32 = 8;
+pub const CONFIG_VERSION: u32 = 9;
 pub const OPACITY_MIN: u8 = 0;
 pub const OPACITY_MAX: u8 = 100;
 pub const TEXT_SIZE_MIN: u8 = 11;
@@ -672,12 +672,52 @@ pub const SETTING_CATALOG: &[SettingMeta] = &[
         keywords: "input keyboard mouse trackpad touch pointer libinput xkb",
     },
     SettingMeta {
-        id: "touch_gestures",
-        target_key: "gestures_info",
+        id: "touch_long_press",
+        target_key: "touch_lp_slider",
         category: SettingsCategory::Gestures,
-        label: "Touch Gestures",
-        description: "GestureArbiter edge swipes, drags, and pinch",
-        keywords: "gestures touch swipe pinch arbiter",
+        label: "Long-Press Delay",
+        description: "Hold duration before contextual actions open (250–1500 ms)",
+        keywords: "touch long press delay hold gesture timing",
+    },
+    SettingMeta {
+        id: "touch_double_tap",
+        target_key: "touch_dt_slider",
+        category: SettingsCategory::Gestures,
+        label: "Double-Tap Interval",
+        description: "Maximum delay between taps for double-tap (150–700 ms)",
+        keywords: "touch double tap interval timing gesture",
+    },
+    SettingMeta {
+        id: "touch_edge_zone",
+        target_key: "touch_edge_slider",
+        category: SettingsCategory::Gestures,
+        label: "System Edge Gesture Region",
+        description: "Logical edge width reserved for system swipes (8–64 px)",
+        keywords: "touch edge swipe region zone gesture",
+    },
+    SettingMeta {
+        id: "touch_momentum",
+        target_key: "touch_momentum_sw",
+        category: SettingsCategory::Gestures,
+        label: "Scroll Momentum",
+        description: "Smooth inertial deceleration after touch scroll flings",
+        keywords: "touch scroll momentum inertia deceleration",
+    },
+    SettingMeta {
+        id: "touch_three_finger",
+        target_key: "touch_3f_sw",
+        category: SettingsCategory::Gestures,
+        label: "3-Finger Workspace Swipe",
+        description: "Use three-finger swipes to navigate workspaces",
+        keywords: "touch three finger workspace swipe multitouch",
+    },
+    SettingMeta {
+        id: "touch_four_finger",
+        target_key: "touch_4f_sw",
+        category: SettingsCategory::Gestures,
+        label: "4-Finger Overview Gesture",
+        description: "Use four-finger swipes to open Overview",
+        keywords: "touch four finger overview multitouch",
     },
     // Notifications
     SettingMeta {
@@ -826,6 +866,12 @@ pub fn setting_value_label(id: &str, s: &DlSettings) -> String {
         }
         "reduced_motion" => on_off(s.reduced_motion),
         "high_contrast" => on_off(s.high_contrast),
+        "touch_long_press" => format!("{} ms", s.touch_long_press_ms),
+        "touch_double_tap" => format!("{} ms", s.touch_double_tap_ms),
+        "touch_edge_zone" => format!("{} px", s.touch_edge_zone_px),
+        "touch_momentum" => on_off(s.touch_scroll_momentum),
+        "touch_three_finger" => on_off(s.touch_three_finger_swipe),
+        "touch_four_finger" => on_off(s.touch_four_finger_overview),
         _ => String::new(),
     }
 }
@@ -925,6 +971,15 @@ pub struct DlSettings {
     pub orientation_pref: OrientationPref,
     pub dnd_enabled: bool,
     pub screen_timeout_min: u16,
+    // --- Native DL Touch & Gestures configuration (v9, validated via TouchGestureConfig) ---
+    pub touch_long_press_ms: u32,
+    pub touch_double_tap_ms: u32,
+    pub touch_tap_tolerance_px: u8,
+    pub touch_drag_threshold_px: u8,
+    pub touch_edge_zone_px: u8,
+    pub touch_scroll_momentum: bool,
+    pub touch_three_finger_swipe: bool,
+    pub touch_four_finger_overview: bool,
     pub last_category: SettingsCategory,
 }
 
@@ -962,6 +1017,14 @@ impl Default for DlSettings {
             orientation_pref: OrientationPref::Auto,
             dnd_enabled: false,
             screen_timeout_min: 10,
+            touch_long_press_ms: dl_core::DEFAULT_LONG_PRESS_MS,
+            touch_double_tap_ms: dl_core::DEFAULT_DOUBLE_TAP_MS,
+            touch_tap_tolerance_px: dl_core::DEFAULT_TOUCH_SLOP_PX as u8,
+            touch_drag_threshold_px: dl_core::DEFAULT_DRAG_THRESHOLD_PX as u8,
+            touch_edge_zone_px: dl_core::DEFAULT_EDGE_ZONE_PX as u8,
+            touch_scroll_momentum: true,
+            touch_three_finger_swipe: true,
+            touch_four_finger_overview: true,
             last_category: SettingsCategory::Appearance,
         }
     }
@@ -989,6 +1052,32 @@ impl DlSettings {
         self.dock_size_px = self.dock_size_px.clamp(DOCK_SIZE_MIN, DOCK_SIZE_MAX);
         self.workspace_count = self.workspace_count.clamp(1, 8);
         self.screen_timeout_min = self.screen_timeout_min.min(120);
+        let cfg = self.touch_gesture_config().validated();
+        self.touch_long_press_ms = cfg.long_press_ms;
+        self.touch_double_tap_ms = cfg.double_tap_ms;
+        self.touch_tap_tolerance_px = cfg.tap_tolerance_px.round() as u8;
+        self.touch_drag_threshold_px = cfg.drag_threshold_px.round() as u8;
+        self.touch_edge_zone_px = cfg.edge_zone_px as u8;
+        self.touch_scroll_momentum = cfg.scroll_momentum_enabled;
+        self.touch_three_finger_swipe = cfg.three_finger_workspace_swipe;
+        self.touch_four_finger_overview = cfg.four_finger_overview_gesture;
+    }
+
+    /// Exports the validated centralized [`dl_core::TouchGestureConfig`].
+    pub fn touch_gesture_config(&self) -> dl_core::TouchGestureConfig {
+        dl_core::TouchGestureConfig {
+            long_press_ms: self.touch_long_press_ms,
+            double_tap_ms: self.touch_double_tap_ms,
+            tap_tolerance_px: self.touch_tap_tolerance_px as f32,
+            drag_threshold_px: self.touch_drag_threshold_px as f32,
+            edge_zone_px: self.touch_edge_zone_px as i32,
+            scroll_momentum_enabled: self.touch_scroll_momentum,
+            three_finger_workspace_swipe: self.touch_three_finger_swipe,
+            four_finger_overview_gesture: self.touch_four_finger_overview,
+            reduced_motion: self.reduced_motion,
+            ..dl_core::TouchGestureConfig::default()
+        }
+        .validated()
     }
 
     /// Resets **only** the persisted settings owned by `cat`, preserving all
@@ -1046,8 +1135,17 @@ impl DlSettings {
                 self.reduced_motion = d.reduced_motion;
                 self.high_contrast = d.high_contrast;
             }
+            SettingsCategory::Gestures => {
+                self.touch_long_press_ms = d.touch_long_press_ms;
+                self.touch_double_tap_ms = d.touch_double_tap_ms;
+                self.touch_tap_tolerance_px = d.touch_tap_tolerance_px;
+                self.touch_drag_threshold_px = d.touch_drag_threshold_px;
+                self.touch_edge_zone_px = d.touch_edge_zone_px;
+                self.touch_scroll_momentum = d.touch_scroll_momentum;
+                self.touch_three_finger_swipe = d.touch_three_finger_swipe;
+                self.touch_four_finger_overview = d.touch_four_finger_overview;
+            }
             SettingsCategory::Input
-            | SettingsCategory::Gestures
             | SettingsCategory::Sound
             | SettingsCategory::Network
             | SettingsCategory::Applications
@@ -1111,6 +1209,14 @@ titlebar_buttons_side = \"{}\"\n\
 orientation_pref = \"{}\"\n\
 dnd_enabled = {}\n\
 screen_timeout_min = {}\n\
+touch_long_press_ms = {}\n\
+touch_double_tap_ms = {}\n\
+touch_tap_tolerance_px = {}\n\
+touch_drag_threshold_px = {}\n\
+touch_edge_zone_px = {}\n\
+touch_scroll_momentum = {}\n\
+touch_three_finger_swipe = {}\n\
+touch_four_finger_overview = {}\n\
 last_category = \"{}\"\n",
         CONFIG_VERSION,
         c.theme_id,
@@ -1143,6 +1249,14 @@ last_category = \"{}\"\n",
         c.orientation_pref.as_str(),
         c.dnd_enabled,
         c.screen_timeout_min,
+        c.touch_long_press_ms,
+        c.touch_double_tap_ms,
+        c.touch_tap_tolerance_px,
+        c.touch_drag_threshold_px,
+        c.touch_edge_zone_px,
+        c.touch_scroll_momentum,
+        c.touch_three_finger_swipe,
+        c.touch_four_finger_overview,
         c.last_category.as_key(),
     )
 }
@@ -1242,6 +1356,40 @@ pub fn parse_settings(text: &str) -> DlSettings {
                 if let Ok(m) = val.parse::<u16>() {
                     s.screen_timeout_min = m;
                 }
+            }
+            "touch_long_press_ms" => {
+                if let Ok(ms) = val.parse::<u32>() {
+                    s.touch_long_press_ms = ms;
+                }
+            }
+            "touch_double_tap_ms" => {
+                if let Ok(ms) = val.parse::<u32>() {
+                    s.touch_double_tap_ms = ms;
+                }
+            }
+            "touch_tap_tolerance_px" => {
+                if let Ok(px) = val.parse::<u8>() {
+                    s.touch_tap_tolerance_px = px;
+                }
+            }
+            "touch_drag_threshold_px" => {
+                if let Ok(px) = val.parse::<u8>() {
+                    s.touch_drag_threshold_px = px;
+                }
+            }
+            "touch_edge_zone_px" => {
+                if let Ok(px) = val.parse::<u8>() {
+                    s.touch_edge_zone_px = px;
+                }
+            }
+            "touch_scroll_momentum" => {
+                s.touch_scroll_momentum = !val.eq_ignore_ascii_case("false");
+            }
+            "touch_three_finger_swipe" => {
+                s.touch_three_finger_swipe = !val.eq_ignore_ascii_case("false");
+            }
+            "touch_four_finger_overview" => {
+                s.touch_four_finger_overview = !val.eq_ignore_ascii_case("false");
             }
             "last_category" => s.last_category = SettingsCategory::from_key(val),
             _ => {}

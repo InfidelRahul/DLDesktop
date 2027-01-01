@@ -76,6 +76,14 @@ fn schema_round_trip_migration_validation_and_custom_wallpaper() {
         orientation_pref: OrientationPref::Landscape,
         dnd_enabled: true,
         screen_timeout_min: 15,
+        touch_long_press_ms: 650,
+        touch_double_tap_ms: 350,
+        touch_tap_tolerance_px: 10,
+        touch_drag_threshold_px: 14,
+        touch_edge_zone_px: 32,
+        touch_scroll_momentum: false,
+        touch_three_finger_swipe: false,
+        touch_four_finger_overview: true,
         last_category: SettingsCategory::Display,
     };
     save_settings_atomic(&dir, &desired).unwrap();
@@ -103,6 +111,29 @@ fn schema_round_trip_migration_validation_and_custom_wallpaper() {
     let v8_unknown = "version = 8\ntheme_id = \"org.example.theme.missing\"\ntheme = \"light\"\n";
     let fb2 = parse_settings(v8_unknown);
     assert_eq!(fb2.theme_id, dl_kit::sdk::theme::ThemeId::HLG.as_str());
+    assert_eq!(fb2.version, CONFIG_VERSION);
+    assert_eq!(fb2.touch_long_press_ms, dl_core::DEFAULT_LONG_PRESS_MS);
+    assert_eq!(fb2.touch_double_tap_ms, dl_core::DEFAULT_DOUBLE_TAP_MS);
+    assert_eq!(fb2.touch_edge_zone_px, dl_core::DEFAULT_EDGE_ZONE_PX as u8);
+
+    // Out-of-range touch gesture values clamp safely and reset cleanly.
+    let mut bad_touch = parse_settings(
+        "version = 9\ntouch_long_press_ms = 50\ntouch_double_tap_ms = 9999\ntouch_tap_tolerance_px = 18\ntouch_drag_threshold_px = 6\ntouch_edge_zone_px = 200\n",
+    );
+    assert_eq!(bad_touch.touch_long_press_ms, 250);
+    assert_eq!(bad_touch.touch_double_tap_ms, 700);
+    assert_eq!(bad_touch.touch_tap_tolerance_px, 18);
+    assert!(bad_touch.touch_drag_threshold_px >= bad_touch.touch_tap_tolerance_px);
+    assert_eq!(bad_touch.touch_edge_zone_px, 64);
+    bad_touch.reset_category(SettingsCategory::Gestures);
+    assert_eq!(
+        bad_touch.touch_long_press_ms,
+        dl_core::DEFAULT_LONG_PRESS_MS
+    );
+    assert_eq!(
+        bad_touch.touch_edge_zone_px,
+        dl_core::DEFAULT_EDGE_ZONE_PX as u8
+    );
 
     // Corrupt input safely recovers to defaults.
     let corrupt = parse_settings(":::invalid\nwallpaper_id = abc\n");

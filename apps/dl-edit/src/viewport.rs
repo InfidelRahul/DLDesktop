@@ -1187,6 +1187,15 @@ impl Component for EditorViewportComponent {
                 }
                 EventOutcome::Ignored
             }
+            UiEvent::TouchCancel { .. } => {
+                st.dragging_split = false;
+                st.dragging_handle = None;
+                st.touch_start_pos = None;
+                st.touch_scrolled = false;
+                ctx.release_pointer = true;
+                ctx.request_repaint();
+                EventOutcome::Cancelled
+            }
             UiEvent::TouchUp { pos, .. } => {
                 if st.dragging_split || st.dragging_handle.is_some() {
                     st.dragging_split = false;

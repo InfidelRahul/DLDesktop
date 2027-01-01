@@ -1449,7 +1449,7 @@ impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
                     inner.touch_scroll = Some(ts);
                 }
             }
-            UiEvent::TouchUp { .. } => {
+            UiEvent::TouchUp { .. } | UiEvent::TouchCancel { .. } => {
                 inner.touch_scroll = None;
             }
             UiEvent::Scroll { dy, .. } => {

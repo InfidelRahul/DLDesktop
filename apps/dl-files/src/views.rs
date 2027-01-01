@@ -946,14 +946,15 @@ impl Component for FilesWorkspaceComponent {
                 }
                 EventOutcome::StopPropagation
             }
-            UiEvent::TouchDown { pos, .. } => {
+            UiEvent::TouchDown { slot, pos, .. } => {
                 ctx.request_focus = Some(ctx.node);
                 let mut st = self.shared.borrow_mut();
                 st.context_menu = None;
+                let now = st.gesture_clock_ms;
+                let _ = st.gesture_arbiter.touch_down(*slot, *pos, now);
                 let hit = Self::hit_entry(&st, ctx.bounds, *pos);
                 if let Some(idx) = hit {
                     st.long_press_target = Some((idx, *pos));
-                    st.long_press_ms = 0.0;
                     let entry = st.entries[idx].clone();
                     if entry.is_archive_entry {
                         st.selected_archive_paths.clear();
@@ -971,11 +972,30 @@ impl Component for FilesWorkspaceComponent {
                 ctx.emit_command(CommandId::new("ui.sync"));
                 EventOutcome::StopPropagation
             }
-            UiEvent::TouchUp { .. } => {
+            UiEvent::TouchMotion { slot, pos } => {
                 let mut st = self.shared.borrow_mut();
+                let now = st.gesture_clock_ms;
+                if matches!(
+                    st.gesture_arbiter.touch_motion(*slot, *pos, now),
+                    Some(dl_kit::sdk::touch::GestureKind::DragStart { .. })
+                        | Some(dl_kit::sdk::touch::GestureKind::Pan { .. })
+                ) {
+                    st.long_press_target = None;
+                }
+                EventOutcome::Handled
+            }
+            UiEvent::TouchUp { slot, .. } => {
+                let mut st = self.shared.borrow_mut();
+                let now = st.gesture_clock_ms;
+                let _ = st.gesture_arbiter.touch_up(*slot, now);
                 st.long_press_target = None;
-                st.long_press_ms = 0.0;
                 EventOutcome::StopPropagation
+            }
+            UiEvent::TouchCancel { .. } => {
+                let mut st = self.shared.borrow_mut();
+                let _ = st.gesture_arbiter.cancel_all();
+                st.long_press_target = None;
+                EventOutcome::Cancelled
             }
             UiEvent::Scroll { dy, .. } => {
                 let mut st = self.shared.borrow_mut();

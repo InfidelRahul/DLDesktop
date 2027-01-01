@@ -1486,14 +1486,17 @@ impl Application for FilesRuntimeApp {
             }
         }
 
-        // 3. Touch long-press context menu trigger (~500ms).
+        // 3. Touch long-press context menu trigger via shared DL Touch GestureArbiter.
         {
             let mut st = self.shared.borrow_mut();
-            if let Some((idx, pos)) = st.long_press_target {
-                st.long_press_ms += dt_ms;
-                if st.long_press_ms >= 500.0 {
-                    st.long_press_target = None;
-                    st.long_press_ms = 0.0;
+            st.gesture_clock_ms = st
+                .gesture_clock_ms
+                .saturating_add(dt_ms.max(0.0).round() as u32);
+            let now = st.gesture_clock_ms;
+            if let Some(dl_kit::sdk::touch::GestureKind::LongPress { pos }) =
+                st.gesture_arbiter.tick(now)
+            {
+                if let Some((idx, _)) = st.long_press_target.take() {
                     let path = st.entries.get(idx).map(|e| e.path.clone());
                     st.context_menu = Some(ContextMenuState {
                         pos,
