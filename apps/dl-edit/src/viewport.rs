@@ -27,22 +27,74 @@ pub struct EditorViewportComponent {
 
 impl EditorViewportComponent {
     fn hit_selection_handle(st: &EditorSharedState, pos: Point) -> Option<TouchHandle> {
-        let near = |p: Point| {
-            let dx = pos.x - p.x;
-            let dy = pos.y - p.y;
-            dx * dx + dy * dy <= 16 * 16
+        use dl_kit::sdk::touch::SelectionHandleKind;
+        let (sp, ep) = match (st.selection_handle_start, st.selection_handle_end) {
+            (Some(s), Some(e)) => (s, e),
+            (Some(s), None) => (s, s),
+            (None, Some(e)) => (e, e),
+            (None, None) => return None,
         };
-        if let Some(p) = st.selection_handle_start {
-            if near(p) {
-                return Some(TouchHandle::Start);
+        let mut sel = dl_kit::sdk::touch::TextTouchSelection::new();
+        sel.anchor = 0;
+        sel.cursor = if st.selection_handle_start.is_some() {
+            1
+        } else {
+            0
+        };
+        match sel.hit_test_handle(pos, sp, ep) {
+            Some(SelectionHandleKind::Start) => Some(TouchHandle::Start),
+            Some(SelectionHandleKind::End) | Some(SelectionHandleKind::Insertion) => {
+                Some(TouchHandle::End)
             }
+            None => None,
         }
-        if let Some(p) = st.selection_handle_end {
-            if near(p) {
-                return Some(TouchHandle::End);
+    }
+
+    fn apply_toolbar_action(
+        st: &mut EditorSharedState,
+        act: dl_kit::sdk::touch::SelectionToolbarAction,
+        ctx: &mut EventContext<'_>,
+    ) {
+        use dl_kit::sdk::touch::SelectionToolbarAction as STA;
+        match act {
+            STA::SelectAll => {
+                let len = st.current().buffer.byte_len();
+                let tab = st.current_mut();
+                tab.anchor_byte = Some(0);
+                tab.cursor_byte = len;
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                let vp = st.last_viewport_rect;
+                let tctx = st.toolbar_context(has_clip);
+                st.touch_interaction.show_toolbar(
+                    Rect::new(vp.x + 24, vp.y + 48, 48, 24),
+                    vp,
+                    tctx,
+                );
             }
+            STA::Copy => {
+                ctx.clipboard_write = st.current().selected_text();
+                st.touch_interaction.dismiss_toolbar();
+            }
+            STA::Cut => {
+                if !st.current().read_only {
+                    ctx.clipboard_write = st.current().selected_text();
+                    st.current_mut().insert_text("");
+                    st.mark_doc_state_dirty();
+                }
+                st.touch_interaction.dismiss_toolbar();
+            }
+            STA::Paste => {
+                if !st.current().read_only {
+                    if let Some(p) = ctx.clipboard_read.clone() {
+                        st.current_mut().insert_text(&p);
+                        st.mark_doc_state_dirty();
+                    }
+                }
+                st.touch_interaction.dismiss_toolbar();
+            }
+            STA::Share => st.touch_interaction.dismiss_toolbar(),
         }
-        None
+        ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
     }
 
     fn apply_scrollbar_drag(st: &mut EditorSharedState, py: i32) {
@@ -396,6 +448,8 @@ impl EditorViewportComponent {
         st.last_editor_rect = er;
         st.selection_handle_start = handle_start;
         st.selection_handle_end = handle_end;
+        st.touch_interaction.handle_start_pt = handle_start;
+        st.touch_interaction.handle_end_pt = handle_end;
     }
 
     fn paint_preview_pane(
@@ -949,6 +1003,9 @@ impl Component for EditorViewportComponent {
             let prefs = st.prefs.clone();
             Self::paint_preview_pane(painter, pr, &raw, preview_y, &prefs, &theme);
         }
+        if state.focused {
+            st.touch_interaction.toolbar.paint(painter);
+        }
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -1107,9 +1164,13 @@ impl Component for EditorViewportComponent {
                 }
                 EventOutcome::Ignored
             }
-            UiEvent::TouchDown { pos, .. } => {
+            UiEvent::TouchDown { slot, pos } => {
                 ctx.request_focus = Some(ctx.node);
                 st.context_menu = None;
+                if let Some(act) = st.touch_interaction.touch_down(*slot, *pos, None) {
+                    Self::apply_toolbar_action(&mut st, act, ctx);
+                    return EventOutcome::StopPropagation;
+                }
                 if let Some(dr) = divider_r {
                     let hit_div = if stacked {
                         Rect::new(dr.x, dr.y - 8, dr.width, dr.height + 16)
@@ -1118,22 +1179,24 @@ impl Component for EditorViewportComponent {
                     };
                     if hit_div.contains(*pos) {
                         st.dragging_split = true;
+                        st.touch_interaction.cancel();
                         ctx.capture_pointer = true;
                         return EventOutcome::StopPropagation;
                     }
                 }
                 if let Some(handle) = Self::hit_selection_handle(&st, *pos) {
                     st.dragging_handle = Some(handle);
+                    st.touch_interaction.selection.active_handle = Some(match handle {
+                        TouchHandle::Start => dl_kit::sdk::touch::SelectionHandleKind::Start,
+                        TouchHandle::End => dl_kit::sdk::touch::SelectionHandleKind::End,
+                    });
                     ctx.capture_pointer = true;
                     return EventOutcome::StopPropagation;
                 }
-                // Defer cursor placement until TouchUp so drag-scroll doesn't jump caret.
-                st.touch_start_pos = Some(*pos);
-                st.touch_last_y = pos.y;
-                st.touch_scrolled = false;
+                st.touch_preview_target = preview_r.is_some_and(|pr| pr.contains(*pos));
                 EventOutcome::StopPropagation
             }
-            UiEvent::TouchMotion { pos, .. } => {
+            UiEvent::TouchMotion { slot, pos } => {
                 if st.dragging_split {
                     Self::apply_split_drag(&mut st, *pos, stacked);
                     ctx.request_repaint();
@@ -1141,6 +1204,20 @@ impl Component for EditorViewportComponent {
                 }
                 if let Some(handle) = st.dragging_handle {
                     if let Some(er) = editor_r {
+                        // Edge auto-scroll during selection handle drag on large documents.
+                        let auto_dy = dl_kit::sdk::touch::TextTouchSelection::edge_autoscroll(
+                            pos.y,
+                            er.y + 8,
+                            er.bottom() - 8,
+                            28,
+                        );
+                        if auto_dy != 0 {
+                            let step = if auto_dy > 0 { 1isize } else { -1isize };
+                            let tab = st.current_mut();
+                            let max_l = tab.buffer.line_count().saturating_sub(1) as isize;
+                            tab.scroll_line =
+                                (tab.scroll_line as isize + step).clamp(0, max_l) as usize;
+                        }
                         let prefs = st.prefs.clone();
                         let bp = st.current_mut().point_to_byte(*pos, er, &prefs);
                         let tab = st.current_mut();
@@ -1161,66 +1238,98 @@ impl Component for EditorViewportComponent {
                     }
                     return EventOutcome::StopPropagation;
                 }
-                if let Some(start) = st.touch_start_pos {
-                    let dy = st.touch_last_y - pos.y;
-                    if (pos.y - start.y).abs() > 8 || st.touch_scrolled {
-                        st.touch_scrolled = true;
-                        st.touch_last_y = pos.y;
-                        if preview_r.is_some_and(|pr| pr.contains(start)) {
+                let (_g, _dx, dy) = st.touch_interaction.touch_motion(*slot, *pos, None);
+                if st.touch_interaction.is_scrolling() && dy != 0 {
+                    if st.touch_preview_target {
+                        let tab = st.current_mut();
+                        tab.preview_scroll_y = (tab.preview_scroll_y + dy).max(0);
+                    } else {
+                        let lh = line_height_px(st.prefs.font_px, st.prefs.line_spacing).max(1);
+                        st.touch_scroll_accum_y += dy as f32;
+                        let lines = (st.touch_scroll_accum_y / lh as f32).trunc() as isize;
+                        if lines != 0 {
+                            st.touch_scroll_accum_y -= lines as f32 * lh as f32;
                             let tab = st.current_mut();
-                            tab.preview_scroll_y = (tab.preview_scroll_y + dy).max(0);
-                        } else {
-                            let lh = line_height_px(st.prefs.font_px, st.prefs.line_spacing);
-                            let lines = dy / lh.max(1);
-                            if lines != 0 {
-                                let tab = st.current_mut();
-                                let max_l = tab.buffer.line_count().saturating_sub(1);
-                                tab.scroll_line = (tab.scroll_line as isize + lines as isize)
-                                    .clamp(0, max_l as isize)
-                                    as usize;
-                            }
+                            let max_l = tab.buffer.line_count().saturating_sub(1) as isize;
+                            tab.scroll_line =
+                                (tab.scroll_line as isize + lines).clamp(0, max_l) as usize;
                         }
-                        st.mark_doc_state_dirty();
-                        ctx.request_repaint();
-                        return EventOutcome::StopPropagation;
                     }
+                    st.mark_doc_state_dirty();
+                    ctx.request_repaint();
+                    return EventOutcome::StopPropagation;
                 }
                 EventOutcome::Ignored
             }
             UiEvent::TouchCancel { .. } => {
                 st.dragging_split = false;
                 st.dragging_handle = None;
-                st.touch_start_pos = None;
-                st.touch_scrolled = false;
+                st.touch_scroll_accum_y = 0.0;
+                st.pending_outgoing_drag = None;
+                st.touch_interaction.cancel();
                 ctx.release_pointer = true;
                 ctx.request_repaint();
                 EventOutcome::Cancelled
             }
-            UiEvent::TouchUp { pos, .. } => {
+            UiEvent::TouchUp { slot, pos } => {
+                use dl_kit::sdk::touch::TextTouchResult as TTR;
                 if st.dragging_split || st.dragging_handle.is_some() {
+                    let was_handle = st.dragging_handle.is_some();
                     st.dragging_split = false;
                     st.dragging_handle = None;
-                    st.touch_start_pos = None;
-                    st.touch_scrolled = false;
+                    st.touch_interaction.selection.cancel_drag();
                     ctx.release_pointer = true;
+                    if was_handle && st.current().selection_range().is_some() {
+                        let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                        let anchor =
+                            Rect::new(pos.x.saturating_sub(24), pos.y.saturating_sub(12), 48, 24);
+                        let vp = st.last_viewport_rect;
+                        let tctx = st.toolbar_context(has_clip);
+                        st.touch_interaction.show_toolbar(anchor, vp, tctx);
+                    }
                     ctx.request_repaint();
                     return EventOutcome::StopPropagation;
                 }
-                let scrolled = st.touch_scrolled;
-                st.touch_start_pos = None;
-                st.touch_scrolled = false;
-                if !scrolled {
-                    if let Some(er) = editor_r {
-                        if er.contains(*pos) {
-                            let prefs = st.prefs.clone();
-                            let bp = st.current_mut().point_to_byte(*pos, er, &prefs);
-                            let tab = st.current_mut();
-                            tab.anchor_byte = None;
-                            tab.cursor_byte = bp;
-                            st.mark_doc_state_dirty();
-                            ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                match st.touch_interaction.touch_up(*slot, *pos, None) {
+                    TTR::PlaceCaret { pos: tp } => {
+                        if let Some(er) = editor_r {
+                            if er.contains(tp) {
+                                let prefs = st.prefs.clone();
+                                let bp = st.current_mut().point_to_byte(tp, er, &prefs);
+                                let tab = st.current_mut();
+                                tab.anchor_byte = None;
+                                tab.cursor_byte = bp;
+                                st.mark_doc_state_dirty();
+                                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                            }
                         }
                     }
+                    TTR::SelectWord { pos: wp } => {
+                        if let Some(er) = editor_r {
+                            if er.contains(wp) {
+                                let prefs = st.prefs.clone();
+                                let bp = st.current_mut().point_to_byte(wp, er, &prefs);
+                                st.current_mut().select_word_at(bp);
+                                let anchor = Rect::new(
+                                    wp.x.saturating_sub(24),
+                                    wp.y.saturating_sub(12),
+                                    48,
+                                    24,
+                                );
+                                let vp = st.last_viewport_rect;
+                                let tctx = st.toolbar_context(has_clip);
+                                st.touch_interaction.show_toolbar(anchor, vp, tctx);
+                                st.mark_doc_state_dirty();
+                                ctx.dirty.insert(DirtyFlags::PAINT | DirtyFlags::SEMANTICS);
+                            }
+                        }
+                    }
+                    TTR::Scrolled => {
+                        // Momentum velocity is already flung by TextInteractionController::touch_up.
+                        st.touch_scroll_accum_y = 0.0;
+                    }
+                    _ => {}
                 }
                 EventOutcome::StopPropagation
             }
@@ -1230,6 +1339,7 @@ impl Component for EditorViewportComponent {
                 dy,
                 modifiers,
             } => {
+                st.touch_interaction.on_scroll();
                 if preview_r.is_some_and(|pr| pr.contains(*pos)) {
                     let tab = st.current_mut();
                     tab.preview_scroll_y = (tab.preview_scroll_y + (*dy).round() as i32).max(0);

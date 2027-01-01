@@ -451,6 +451,24 @@ impl LoadedSettings {
         )?;
         Ok(())
     }
+
+    /// Atomically persists the validated `TerminalConfig` (e.g. after pinch-to-zoom)
+    /// to `<dir>/config.toml`.
+    pub fn save_config(&self) -> Result<(), String> {
+        let valid = self.config.clone().validated();
+        fs::create_dir_all(&self.dir).map_err(|e| format!("create config dir failed: {e}"))?;
+        let text =
+            toml::to_string_pretty(&valid).map_err(|e| format!("serialize config.toml: {e}"))?;
+        let target = self.dir.join("config.toml");
+        let tmp = self
+            .dir
+            .join(format!("config.toml.tmp.{}", std::process::id()));
+        fs::write(&tmp, text).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, &target).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("rename {}: {e}", target.display())
+        })
+    }
 }
 
 pub fn config_dir() -> PathBuf {

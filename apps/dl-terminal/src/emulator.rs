@@ -424,6 +424,59 @@ impl TermEngine {
         self.selection = None;
     }
 
+    /// Selects the alphanumeric/underscore word at viewport `(col, vp_row)`.
+    pub fn select_word_at(&mut self, col: usize, vp_row: usize) -> Option<String> {
+        let pos = self.vp_to_global(col, vp_row);
+        let row = self.global_row(pos.line)?;
+        if row.is_empty() {
+            return None;
+        }
+        let idx = pos.col.min(row.len() - 1);
+        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-' || c == '.';
+        if !is_word(row[idx].ch) {
+            return None;
+        }
+        let mut s = idx;
+        while s > 0 && is_word(row[s - 1].ch) {
+            s -= 1;
+        }
+        let mut e = idx;
+        while e + 1 < row.len() && is_word(row[e + 1].ch) {
+            e += 1;
+        }
+        self.selection = Some((
+            CellPos {
+                line: pos.line,
+                col: s,
+            },
+            CellPos {
+                line: pos.line,
+                col: e,
+            },
+        ));
+        self.selected_text()
+    }
+
+    /// Maps the current selection endpoints back into viewport coordinates `(col, vp_row)`
+    /// for rendering/hit-testing touch selection handles.
+    pub fn selection_viewport_bounds(&self) -> Option<((usize, usize), (usize, usize))> {
+        let (a, b) = self.selection?;
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        let top_global = self.scrollback.len().saturating_sub(self.display_offset);
+        let bot_global = top_global + self.rows;
+        let clamp_to_vp = |p: CellPos| -> (usize, usize) {
+            let vp_r = p
+                .line
+                .saturating_sub(top_global)
+                .min(self.rows.saturating_sub(1));
+            (p.col.min(self.cols.saturating_sub(1)), vp_r)
+        };
+        if end.line < top_global || start.line >= bot_global {
+            return None;
+        }
+        Some((clamp_to_vp(start), clamp_to_vp(end)))
+    }
+
     pub fn selected_text(&self) -> Option<String> {
         let (a, b) = self.selection?;
         let (start, end) = if a <= b { (a, b) } else { (b, a) };

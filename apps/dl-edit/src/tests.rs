@@ -1191,3 +1191,132 @@ fn write_argb_png(path: &Path, width: usize, height: usize, bgra: &[u8]) -> std:
     }
     fs::write(path, png)
 }
+
+#[test]
+fn dl_edit_touch_long_press_double_tap_toolbar_momentum_and_cancel() {
+    let dir = temp_dir("touch-complete");
+    let mut st = isolated_state(&dir);
+    let body = (0..60)
+        .map(|i| format!("alpha_{i} beta gamma delta"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    st.current_mut().buffer = PieceTableBuffer::new(&body);
+    st.current_mut().read_only = false;
+
+    let mut h = TestHarness::new(DlEditApp::with_state(st), Size::new(720, 480));
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    h.render();
+
+    let er = h.runtime.app.shared.borrow().last_editor_rect;
+    let tap_pt = Point {
+        x: er.x + 80,
+        y: er.y + 18,
+    };
+
+    // 1. Long-press via shared GestureArbiter selects word and shows single toolbar.
+    h.send(UiEvent::TouchDown {
+        slot: 0,
+        pos: tap_pt,
+    });
+    let fired = h.runtime.app.shared.borrow_mut().tick_touch(550.0, true);
+    assert!(fired, "long-press must fire via shared GestureArbiter");
+    {
+        let st = h.runtime.app.shared.borrow();
+        assert!(st.current().selected_text().is_some());
+        assert!(st.touch_interaction.toolbar.visible);
+    }
+    h.send(UiEvent::TouchUp {
+        slot: 0,
+        pos: tap_pt,
+    });
+
+    // 2. Toolbar Copy writes selection to clipboard and dismisses toolbar.
+    let copy_pt = {
+        let st = h.runtime.app.shared.borrow();
+        let item = st
+            .touch_interaction
+            .toolbar
+            .items
+            .iter()
+            .find(|i| i.action == dl_kit::sdk::touch::SelectionToolbarAction::Copy)
+            .expect("Copy button present");
+        assert!(item.enabled);
+        Point {
+            x: item.rect.x + 8,
+            y: item.rect.y + 8,
+        }
+    };
+    h.send(UiEvent::TouchDown {
+        slot: 0,
+        pos: copy_pt,
+    });
+    assert!(
+        !h.runtime
+            .app
+            .shared
+            .borrow()
+            .touch_interaction
+            .toolbar
+            .visible
+    );
+
+    // 3. Touch drag-to-scroll scrolls lines and TouchCancel clears active touch state.
+    let drag_start = Point {
+        x: er.x + 120,
+        y: er.y + 200,
+    };
+    let scroll0 = h.runtime.app.shared.borrow().current().scroll_line;
+    h.send(UiEvent::TouchDown {
+        slot: 0,
+        pos: drag_start,
+    });
+    let _ = h.runtime.app.shared.borrow_mut().tick_touch(20.0, false);
+    h.send(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: drag_start.x,
+            y: drag_start.y - 120,
+        },
+    });
+    let scroll1 = h.runtime.app.shared.borrow().current().scroll_line;
+    assert!(scroll1 > scroll0, "touch drag must scroll editor");
+    h.send(UiEvent::TouchCancel { slot: 0 });
+    assert!(!h
+        .runtime
+        .app
+        .shared
+        .borrow()
+        .touch_interaction
+        .is_scrolling());
+    assert!(!h.runtime.app.shared.borrow().dragging_split);
+    assert!(h.runtime.app.shared.borrow().dragging_handle.is_none());
+
+    // 4. Read-only tab disables Cut and Paste on the selection toolbar.
+    {
+        let mut st = h.runtime.app.shared.borrow_mut();
+        st.current_mut().read_only = true;
+        st.current_mut().anchor_byte = Some(0);
+        st.current_mut().cursor_byte = 5;
+        let tctx = st.toolbar_context(true);
+        let vp = st.last_viewport_rect;
+        st.touch_interaction
+            .show_toolbar(Rect::new(er.x + 40, er.y + 40, 40, 20), vp, tctx);
+        for act in [
+            dl_kit::sdk::touch::SelectionToolbarAction::Cut,
+            dl_kit::sdk::touch::SelectionToolbarAction::Paste,
+        ] {
+            assert!(
+                !st.touch_interaction
+                    .toolbar
+                    .items
+                    .iter()
+                    .find(|i| i.action == act)
+                    .unwrap()
+                    .enabled,
+                "read-only dl-edit must disable {act:?}"
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

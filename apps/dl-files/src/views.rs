@@ -639,7 +639,15 @@ impl Component for FilesWorkspaceComponent {
                     } else {
                         st.selected.contains(&entry.path)
                     };
-                    if is_sel {
+                    let is_drop = st.drop_target_path.as_ref() == Some(&entry.path);
+                    if is_drop {
+                        painter.fill_rounded_rect(
+                            row,
+                            8.0,
+                            c.accent.primary.with_alpha(64),
+                            Some(c.accent.primary),
+                        );
+                    } else if is_sel {
                         painter.fill_rounded_rect(row, 8.0, c.accent.soft, Some(c.accent.primary));
                     } else if idx % 2 == 1 {
                         painter.fill_rounded_rect(
@@ -949,59 +957,192 @@ impl Component for FilesWorkspaceComponent {
             UiEvent::TouchDown { slot, pos, .. } => {
                 ctx.request_focus = Some(ctx.node);
                 let mut st = self.shared.borrow_mut();
+                st.last_workspace_rect = ctx.bounds;
                 st.context_menu = None;
+                st.scroll_momentum.cancel();
+                st.touch_scrolling = false;
+                st.touch_last_y = pos.y;
+                st.touch_last_vy = 0.0;
                 let now = st.gesture_clock_ms;
                 let _ = st.gesture_arbiter.touch_down(*slot, *pos, now);
                 let hit = Self::hit_entry(&st, ctx.bounds, *pos);
+                st.touch_tap_idx = hit;
                 if let Some(idx) = hit {
                     st.long_press_target = Some((idx, *pos));
-                    let entry = st.entries[idx].clone();
-                    if entry.is_archive_entry {
-                        st.selected_archive_paths.clear();
-                        st.selected_archive_paths
-                            .insert(entry.path.to_string_lossy().into_owned());
-                    } else {
-                        st.selected.clear();
-                        st.selected.insert(entry.path);
-                    }
                     st.focus_idx = idx;
-                    st.update_inspector();
                 } else {
                     st.long_press_target = None;
                 }
-                ctx.emit_command(CommandId::new("ui.sync"));
                 EventOutcome::StopPropagation
             }
             UiEvent::TouchMotion { slot, pos } => {
                 let mut st = self.shared.borrow_mut();
+                st.last_workspace_rect = ctx.bounds;
                 let now = st.gesture_clock_ms;
-                if matches!(
-                    st.gesture_arbiter.touch_motion(*slot, *pos, now),
-                    Some(dl_kit::sdk::touch::GestureKind::DragStart { .. })
-                        | Some(dl_kit::sdk::touch::GestureKind::Pan { .. })
-                ) {
-                    st.long_press_target = None;
+                let dy = st.touch_last_y - pos.y;
+                st.touch_last_y = pos.y;
+                let g = st.gesture_arbiter.touch_motion(*slot, *pos, now);
+                match g {
+                    Some(dl_kit::sdk::touch::GestureKind::DragStart { start, current }) => {
+                        st.long_press_target = None;
+                        st.touch_tap_idx = None;
+                        // Horizontal drag from an already-selected item in selection mode starts DnD.
+                        let dx = (current.x - start.x).abs();
+                        let ady = (current.y - start.y).abs();
+                        if st.touch_selection_mode && !st.selected.is_empty() && dx > ady {
+                            let srcs = st.selected_sources();
+                            let payload = srcs
+                                .iter()
+                                .map(|p| format!("file://{}", p.to_string_lossy()))
+                                .collect::<Vec<_>>()
+                                .join("\r\n");
+                            st.pending_outgoing_drag =
+                                Some(dl_kit::sdk::app::OutgoingDragRequest {
+                                    mime_types: vec!["text/uri-list".into()],
+                                    payload: payload.as_bytes().to_vec(),
+                                    operation: dl_kit::sdk::touch::DragDropOperation::Copy,
+                                });
+                            st.active_drag =
+                                Some(dl_kit::sdk::touch::DragDropSession::begin_with_op(
+                                    payload,
+                                    "text/uri-list",
+                                    (start.x, start.y),
+                                    dl_kit::sdk::touch::DragDropOperation::Move,
+                                    true,
+                                ));
+                        } else {
+                            st.touch_scrolling = true;
+                        }
+                    }
+                    Some(dl_kit::sdk::touch::GestureKind::Pan { vy, .. }) => {
+                        st.long_press_target = None;
+                        st.touch_tap_idx = None;
+                        if st.active_drag.is_some() {
+                            if let Some(ref mut dnd) = st.active_drag {
+                                dnd.update_position((pos.x, pos.y));
+                            }
+                            let hit = Self::hit_entry(&st, ctx.bounds, *pos);
+                            let srcs = st.selected_sources();
+                            st.drop_target_path = hit
+                                .and_then(|i| st.entries.get(i))
+                                .filter(|e| e.is_dir && st.validate_drop_dest(&srcs, &e.path))
+                                .map(|e| e.path.clone());
+                            st.drop_target_secondary =
+                                st.split_enabled && pos.x > ctx.bounds.right() - 24;
+                            ctx.request_repaint();
+                        } else {
+                            st.touch_scrolling = true;
+                            st.touch_last_vy = -vy;
+                            let max_s = st.max_scroll_px(ctx.bounds.height as i32) as f32;
+                            let (next, _) = dl_kit::sdk::touch::ScrollMomentum::chain_axis(
+                                st.scroll_px as f32,
+                                max_s,
+                                dy as f32,
+                            );
+                            st.scroll_px = next.round() as i32;
+                            ctx.request_repaint();
+                        }
+                    }
+                    _ => {}
                 }
                 EventOutcome::Handled
             }
             UiEvent::TouchUp { slot, .. } => {
-                let mut st = self.shared.borrow_mut();
-                let now = st.gesture_clock_ms;
-                let _ = st.gesture_arbiter.touch_up(*slot, now);
-                st.long_press_target = None;
+                let mut open_cmd = false;
+                {
+                    let mut st = self.shared.borrow_mut();
+                    let now = st.gesture_clock_ms;
+                    let g = st.gesture_arbiter.touch_up(*slot, now);
+                    st.long_press_target = None;
+                    if st.active_drag.take().is_some() {
+                        if let Some(dest) = st.drop_target_path.take() {
+                            match st.complete_drop_to(
+                                &dest,
+                                dl_kit::sdk::touch::DragDropOperation::Move,
+                            ) {
+                                Ok(msg) => st.status = msg,
+                                Err(err) => st.status = err,
+                            }
+                        } else if st.drop_target_secondary && st.split_enabled {
+                            let dest = st.secondary_dir.clone();
+                            match st.complete_drop_to(
+                                &dest,
+                                dl_kit::sdk::touch::DragDropOperation::Move,
+                            ) {
+                                Ok(msg) => st.status = msg,
+                                Err(err) => st.status = err,
+                            }
+                        }
+                        st.drop_target_secondary = false;
+                    } else if st.touch_scrolling {
+                        st.touch_scrolling = false;
+                        let cfg = st.gesture_arbiter.config();
+                        let vy = st.touch_last_vy;
+                        st.scroll_momentum.fling(0.0, vy, &cfg);
+                        st.touch_last_vy = 0.0;
+                    } else if matches!(g, Some(dl_kit::sdk::touch::GestureKind::Tap { .. })) {
+                        if let Some(idx) = st.touch_tap_idx.take() {
+                            if let Some(entry) = st.entries.get(idx).cloned() {
+                                if st.touch_selection_mode {
+                                    // Multi-select toggle without accidentally opening file.
+                                    if entry.is_archive_entry {
+                                        let key = entry.path.to_string_lossy().into_owned();
+                                        if !st.selected_archive_paths.remove(&key) {
+                                            st.selected_archive_paths.insert(key);
+                                        }
+                                    } else if !st.selected.remove(&entry.path) {
+                                        st.selected.insert(entry.path);
+                                    }
+                                    if st.selected.is_empty()
+                                        && st.selected_archive_paths.is_empty()
+                                    {
+                                        st.touch_selection_mode = false;
+                                    }
+                                    st.update_inspector();
+                                } else {
+                                    st.selected.clear();
+                                    st.selected_archive_paths.clear();
+                                    if entry.is_archive_entry {
+                                        st.selected_archive_paths
+                                            .insert(entry.path.to_string_lossy().into_owned());
+                                    } else {
+                                        st.selected.insert(entry.path);
+                                    }
+                                    st.focus_idx = idx;
+                                    st.update_inspector();
+                                    open_cmd = true;
+                                }
+                            }
+                        }
+                    }
+                    st.touch_tap_idx = None;
+                }
+                if open_cmd {
+                    ctx.emit_command(CommandId::new(CMD_OPEN));
+                } else {
+                    ctx.emit_command(CommandId::new("ui.sync"));
+                }
                 EventOutcome::StopPropagation
             }
-            UiEvent::TouchCancel { .. } => {
-                let mut st = self.shared.borrow_mut();
-                let _ = st.gesture_arbiter.cancel_all();
-                st.long_press_target = None;
+            UiEvent::TouchCancel { .. } | UiEvent::PointerCancel => {
+                self.shared.borrow_mut().cancel_touch_and_drag();
+                ctx.request_repaint();
                 EventOutcome::Cancelled
             }
             UiEvent::Scroll { dy, .. } => {
                 let mut st = self.shared.borrow_mut();
-                st.scroll_px = (st.scroll_px + (*dy).round() as i32).max(0);
+                st.last_workspace_rect = ctx.bounds;
+                let max_s = st.max_scroll_px(ctx.bounds.height as i32) as f32;
+                let prev = st.scroll_px;
+                let (next, rem) =
+                    dl_kit::sdk::touch::ScrollMomentum::chain_axis(prev as f32, max_s, *dy);
+                st.scroll_px = next.round() as i32;
                 ctx.request_repaint();
-                EventOutcome::StopPropagation
+                if rem.abs() > 0.0 && st.scroll_px == prev {
+                    EventOutcome::Ignored
+                } else {
+                    EventOutcome::StopPropagation
+                }
             }
             UiEvent::KeyDown {
                 keycode: code,
@@ -1420,7 +1561,12 @@ impl Component for FilesSecondaryPaneComponent {
     fn paint(&self, painter: &mut Painter<'_>, bounds: Rect, _: NodeInteraction, _: &Environment) {
         let c = painter.theme().resolved().colors;
         let st = self.shared.borrow();
-        painter.fill_rounded_rect(bounds, 10.0, c.surface.canvas, Some(c.border.subtle));
+        let border = if st.drop_target_secondary {
+            c.accent.primary
+        } else {
+            c.border.subtle
+        };
+        painter.fill_rounded_rect(bounds, 10.0, c.surface.canvas, Some(border));
         painter.push_clip(bounds);
 
         let hdr = Rect::new(
@@ -1490,6 +1636,71 @@ impl Component for FilesSecondaryPaneComponent {
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
         if ctx.phase != EventPhase::Target {
             return EventOutcome::Ignored;
+        }
+        match event {
+            UiEvent::Drag(DragEvent::Enter { mime_type, .. }) => {
+                let mut st = self.shared.borrow_mut();
+                st.drop_target_secondary = mime_type == "text/uri-list";
+                ctx.request_repaint();
+                return EventOutcome::StopPropagation;
+            }
+            UiEvent::Drag(DragEvent::Leave) => {
+                self.shared.borrow_mut().drop_target_secondary = false;
+                ctx.request_repaint();
+                return EventOutcome::StopPropagation;
+            }
+            UiEvent::Drag(DragEvent::Drop {
+                mime_type, payload, ..
+            }) if mime_type == "text/uri-list" => {
+                let mut st = self.shared.borrow_mut();
+                st.drop_target_secondary = false;
+                let srcs: Vec<PathBuf> = payload
+                    .lines()
+                    .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+                    .map(|l| PathBuf::from(l.trim().strip_prefix("file://").unwrap_or(l.trim())))
+                    .collect();
+                let dest = st.secondary_dir.clone();
+                if st.validate_drop_dest(&srcs, &dest) {
+                    st.transfers.enqueue(crate::tasks::TransferSpec::Copy {
+                        sources: srcs,
+                        dest_dir: dest,
+                        policy: crate::fs_ops::ConflictPolicy::KeepBoth,
+                    });
+                    st.status = "Copying dropped item(s) to Pane 2".into();
+                } else {
+                    st.status = "Invalid drop destination".into();
+                }
+                ctx.emit_command(CommandId::new("ui.sync"));
+                return EventOutcome::StopPropagation;
+            }
+            UiEvent::TouchCancel { .. } | UiEvent::PointerCancel => {
+                self.shared.borrow_mut().drop_target_secondary = false;
+                ctx.request_repaint();
+                return EventOutcome::Cancelled;
+            }
+            UiEvent::TouchDown { pos, .. } => {
+                if pos.y <= ctx.bounds.y + 31 && pos.x >= ctx.bounds.right() - 40 {
+                    ctx.emit_command(CommandId::new(CMD_SPLIT_PARENT));
+                    return EventOutcome::StopPropagation;
+                }
+                let rel_y = pos.y - (ctx.bounds.y + 35);
+                if rel_y >= 0 {
+                    let idx = (rel_y / 26) as usize;
+                    let mut st = self.shared.borrow_mut();
+                    if let Some(entry) = st.secondary_entries.get(idx).cloned() {
+                        if entry.is_dir {
+                            st.secondary_dir = entry.path;
+                            st.secondary_selected = None;
+                            st.reload();
+                        } else {
+                            st.secondary_selected = Some(entry.path);
+                        }
+                        ctx.emit_command(CommandId::new("ui.sync"));
+                        return EventOutcome::StopPropagation;
+                    }
+                }
+            }
+            _ => {}
         }
         if let UiEvent::PointerDown {
             pos,

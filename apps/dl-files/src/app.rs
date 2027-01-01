@@ -1486,32 +1486,28 @@ impl Application for FilesRuntimeApp {
             }
         }
 
-        // 3. Touch long-press context menu trigger via shared DL Touch GestureArbiter.
+        // 3. Touch long-press selection mode + context menu & scroll momentum.
         {
             let mut st = self.shared.borrow_mut();
-            st.gesture_clock_ms = st
-                .gesture_clock_ms
-                .saturating_add(dt_ms.max(0.0).round() as u32);
-            let now = st.gesture_clock_ms;
-            if let Some(dl_kit::sdk::touch::GestureKind::LongPress { pos }) =
-                st.gesture_arbiter.tick(now)
-            {
-                if let Some((idx, _)) = st.long_press_target.take() {
-                    let path = st.entries.get(idx).map(|e| e.path.clone());
-                    st.context_menu = Some(ContextMenuState {
-                        pos,
-                        items: vec![
-                            (CMD_OPEN.into(), "Open".into()),
-                            (CMD_PREVIEW.into(), "Quick Preview".into()),
-                            (CMD_OPEN_TERMINAL.into(), "Open Terminal Here".into()),
-                            (CMD_COMPRESS_DIALOG.into(), "Compress…".into()),
-                            (CMD_PROPERTIES.into(), "Properties".into()),
-                        ],
-                        target_path: path,
-                        target_volume: None,
-                    });
-                    changed = true;
-                }
+            let (tick_changed, lp) = st.tick_touch(dt_ms);
+            if tick_changed {
+                changed = true;
+            }
+            if let Some((idx, pos)) = lp {
+                let path = st.entries.get(idx).map(|e| e.path.clone());
+                st.context_menu = Some(ContextMenuState {
+                    pos,
+                    items: vec![
+                        (CMD_OPEN.into(), "Open".into()),
+                        (CMD_PREVIEW.into(), "Quick Preview".into()),
+                        (CMD_OPEN_TERMINAL.into(), "Open Terminal Here".into()),
+                        (CMD_MOVE_OTHER_PANE.into(), "Move to Other Pane".into()),
+                        (CMD_COMPRESS_DIALOG.into(), "Compress…".into()),
+                        (CMD_PROPERTIES.into(), "Properties".into()),
+                    ],
+                    target_path: path,
+                    target_volume: None,
+                });
             }
         }
 
@@ -1527,8 +1523,13 @@ impl Application for FilesRuntimeApp {
         changed
     }
 
+    fn take_drag_start(&mut self) -> Option<dl_kit::sdk::app::OutgoingDragRequest> {
+        self.shared.borrow_mut().pending_outgoing_drag.take()
+    }
+
     fn on_shutdown(&mut self, _ctx: &mut AppContext) {
         let mut st = self.shared.borrow_mut();
+        st.cancel_touch_and_drag();
         let active = st.current_dir_opt();
         let _ = crate::mounts::cleanup_managed_mounts(&mut st.managed_mounts, active.as_deref());
     }

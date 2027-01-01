@@ -700,6 +700,17 @@ impl Application for DlEditApp {
             }
         }
 
+        let has_clip = ctx
+            .services
+            .clipboard
+            .read_text()
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.is_empty());
+        if self.shared.borrow_mut().tick_touch(dt_ms, has_clip) {
+            changed = true;
+        }
+
         if changed {
             self.sync_ui(ctx);
         }
@@ -719,8 +730,13 @@ impl Application for DlEditApp {
         true
     }
 
+    fn take_drag_start(&mut self) -> Option<OutgoingDragRequest> {
+        self.shared.borrow_mut().pending_outgoing_drag.take()
+    }
+
     fn on_shutdown(&mut self, _: &mut AppContext) {
         let mut st = self.shared.borrow_mut();
+        st.pending_outgoing_drag = None;
         if let Err(err) = st.flush_doc_state() {
             eprintln!("dl-edit: failed to persist document state on shutdown: {err}");
         }

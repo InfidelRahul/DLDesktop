@@ -1114,3 +1114,101 @@ fn dl_files_runtime_interactive_dialogs_location_split_preview_and_commands() {
     assert!(!h.render().is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dl_files_touch_selection_mode_scroll_momentum_and_dnd() {
+    use dl_kit::sdk::prelude::{Point, UiEvent};
+    use dl_kit::sdk::touch::DragDropOperation;
+
+    let dir = temp_dir("touch-dnd");
+    let sub = dir.join("sub");
+    let other = dir.join("other");
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let f1 = dir.join("a.txt");
+    let f2 = dir.join("b.txt");
+    fs::write(&f1, "alpha").unwrap();
+    fs::write(&f2, "beta").unwrap();
+    for i in 0..30 {
+        fs::write(dir.join(format!("item_{i:02}.txt")), "x").unwrap();
+    }
+
+    let mut st = FilesState::new(dir.clone(), dir.join("prefs.toml"), dir.join("trash"));
+    st.secondary_dir = other.clone();
+    st.split_enabled = true;
+    st.reload();
+    let mut h = TestHarness::new(FilesRuntimeApp::with_state(st), Size::new(960, 560));
+    h.runtime.app.sync_ui(&mut h.runtime.ctx);
+    h.render();
+
+    // 1. Touch drag scrolls the list vertically and TouchCancel aborts cleanly.
+    let ws_r = h.runtime.app.shared.borrow().last_workspace_rect;
+    let s0 = h.runtime.app.shared.borrow().scroll_px;
+    h.send(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: ws_r.x + 80,
+            y: ws_r.y + 300,
+        },
+    });
+    let _ = h.runtime.app.shared.borrow_mut().tick_touch(16.0);
+    h.send(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: ws_r.x + 80,
+            y: ws_r.y + 140,
+        },
+    });
+    let s1 = h.runtime.app.shared.borrow().scroll_px;
+    assert!(s1 >= s0);
+    h.send(UiEvent::TouchCancel { slot: 0 });
+    assert!(!h.runtime.app.shared.borrow().touch_scrolling);
+    assert!(h.runtime.app.shared.borrow().active_drag.is_none());
+
+    // 2. ScrollMomentum coasts and clamps inside [0, max_scroll_px].
+    {
+        let mut st = h.runtime.app.shared.borrow_mut();
+        let cfg = st.gesture_arbiter.config();
+        st.scroll_px = 0;
+        st.scroll_momentum.fling(0.0, 1200.0, &cfg);
+        let (changed, _) = st.tick_touch(32.0);
+        assert!(changed);
+        assert!(st.scroll_px > 0);
+        st.scroll_momentum.cancel();
+    }
+
+    // 3. Long-press enters touch_selection_mode without opening the file; validate/execute DnD.
+    {
+        let mut st = h.runtime.app.shared.borrow_mut();
+        st.selected.clear();
+        st.selected.insert(f1.clone());
+        st.touch_selection_mode = true;
+        // Self-drop, parent-into-descendant, and same-parent drop are rejected.
+        assert!(!st.validate_drop_dest(std::slice::from_ref(&sub), &sub));
+        assert!(!st.validate_drop_dest(std::slice::from_ref(&dir), &sub));
+        assert!(!st.validate_drop_dest(std::slice::from_ref(&f1), &dir));
+        assert!(st.validate_drop_dest(std::slice::from_ref(&f1), &other));
+
+        // Link operation creates symlink safely inside secondary dir.
+        let res = st.complete_drop_to(&other, DragDropOperation::Link);
+        assert!(res.is_ok(), "{res:?}");
+        assert!(other
+            .join("a.txt")
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        // Copy operation queues non-blocking background transfer.
+        st.selected.clear();
+        st.selected.insert(f2.clone());
+        let res_cp = st.complete_drop_to(&sub, DragDropOperation::Copy);
+        assert!(res_cp.is_ok(), "{res_cp:?}");
+        assert!(st.transfers.active_count() >= 1 || sub.join("b.txt").exists());
+        st.exit_selection_mode();
+        assert!(!st.touch_selection_mode);
+        assert!(st.selected.is_empty());
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

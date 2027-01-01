@@ -899,9 +899,10 @@ pub struct EditorSharedState {
     pub dragging_scrollbar: bool,
     pub dragging_split: bool,
     pub dragging_handle: Option<TouchHandle>,
-    pub touch_start_pos: Option<Point>,
-    pub touch_last_y: i32,
-    pub touch_scrolled: bool,
+    pub touch_interaction: dl_kit::sdk::touch::TextInteractionController,
+    pub touch_preview_target: bool,
+    pub touch_scroll_accum_y: f32,
+    pub pending_outgoing_drag: Option<OutgoingDragRequest>,
     pub split_ratio: f32,
     pub tab_scroll: usize,
     pub last_editor_rect: Rect,
@@ -952,9 +953,10 @@ impl Default for EditorSharedState {
             dragging_scrollbar: false,
             dragging_split: false,
             dragging_handle: None,
-            touch_start_pos: None,
-            touch_last_y: 0,
-            touch_scrolled: false,
+            touch_interaction: dl_kit::sdk::touch::TextInteractionController::default(),
+            touch_preview_target: false,
+            touch_scroll_accum_y: 0.0,
+            pending_outgoing_drag: None,
             split_ratio: 0.5,
             tab_scroll: 0,
             last_editor_rect: Rect::new(0, 0, 800, 480),
@@ -973,6 +975,89 @@ impl EditorSharedState {
     pub fn current_mut(&mut self) -> &mut EditorTab {
         let idx = self.active.min(self.tabs.len() - 1);
         &mut self.tabs[idx]
+    }
+
+    /// Queues an outgoing cross-application Wayland drag payload for selected text.
+    pub fn queue_drag_selection(&mut self) -> bool {
+        let Some(text) = self.current().selected_text() else {
+            return false;
+        };
+        if text.is_empty() || text.len() > 2 * 1024 * 1024 {
+            return false;
+        }
+        self.pending_outgoing_drag = Some(OutgoingDragRequest {
+            mime_types: vec!["text/plain;charset=utf-8".into(), "text/plain".into()],
+            payload: text.into_bytes(),
+            operation: dl_kit::sdk::touch::DragDropOperation::Copy,
+        });
+        true
+    }
+
+    pub fn toolbar_context(
+        &self,
+        clipboard_has_text: bool,
+    ) -> dl_kit::sdk::touch::SelectionToolbarContext {
+        let tab = self.current();
+        let sel = tab.selection_range();
+        let total = tab.buffer.byte_len();
+        dl_kit::sdk::touch::SelectionToolbarContext {
+            has_selection: sel.is_some(),
+            all_selected: sel.is_some_and(|(s, e)| s == 0 && e == total && total > 0),
+            read_only: tab.read_only,
+            masked: false,
+            clipboard_has_text,
+            share_supported: false,
+        }
+    }
+
+    /// Advances shared `GestureArbiter` (live long-press word selection + toolbar)
+    /// and `ScrollMomentum` (inertial editor/preview scroll).
+    pub fn tick_touch(&mut self, dt_ms: f32, clipboard_has_text: bool) -> bool {
+        let (lp, (_mdx, mdy)) = self.touch_interaction.tick(dt_ms);
+        let mut changed = false;
+        if let Some(pos) = lp {
+            let er = self.last_editor_rect;
+            if er.contains(pos) {
+                let prefs = self.prefs.clone();
+                let bp = self.current_mut().point_to_byte(pos, er, &prefs);
+                self.current_mut().select_word_at(bp);
+                let anchor = Rect::new(pos.x.saturating_sub(24), pos.y.saturating_sub(12), 48, 24);
+                let vp = self.last_viewport_rect;
+                let tctx = self.toolbar_context(clipboard_has_text);
+                self.touch_interaction.show_toolbar(anchor, vp, tctx);
+                self.mark_doc_state_dirty();
+                changed = true;
+            }
+        }
+        if mdy.abs() > 0.25 {
+            if self.touch_preview_target {
+                let tab = self.current_mut();
+                let next = (tab.preview_scroll_y + mdy.round() as i32).max(0);
+                if next != tab.preview_scroll_y {
+                    tab.preview_scroll_y = next;
+                    self.touch_interaction.on_scroll();
+                    self.mark_doc_state_dirty();
+                    changed = true;
+                }
+            } else {
+                let lh = line_height_px(self.prefs.font_px, self.prefs.line_spacing).max(1);
+                self.touch_scroll_accum_y += mdy;
+                let lines = (self.touch_scroll_accum_y / lh as f32).trunc() as isize;
+                if lines != 0 {
+                    self.touch_scroll_accum_y -= lines as f32 * lh as f32;
+                    let tab = self.current_mut();
+                    let max_l = tab.buffer.line_count().saturating_sub(1) as isize;
+                    let next = (tab.scroll_line as isize + lines).clamp(0, max_l) as usize;
+                    if next != tab.scroll_line {
+                        tab.scroll_line = next;
+                        self.touch_interaction.on_scroll();
+                        self.mark_doc_state_dirty();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
     }
 
     pub fn mark_doc_state_dirty(&mut self) {

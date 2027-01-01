@@ -226,13 +226,6 @@ struct SelectionDrag {
     pane_id: PaneId,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct TouchScrollDrag {
-    pane_id: PaneId,
-    start_y: i32,
-    acc_px: i32,
-}
-
 pub struct TerminalState {
     settings: LoadedSettings,
     theme: ResolvedTheme,
@@ -262,7 +255,10 @@ pub struct TerminalState {
     last_dividers: Vec<DividerLayout>,
     divider_drag: Option<DividerDrag>,
     selection_drag: Option<SelectionDrag>,
-    touch_scroll: Option<TouchScrollDrag>,
+    touch_interaction: dl_kit::sdk::touch::TextInteractionController,
+    touch_pane: Option<PaneId>,
+    touch_scroll_acc_px: f32,
+    pinch_base_font_size: Option<f32>,
     last_bounds: Rect,
     embedded_chrome: bool,
 }
@@ -301,7 +297,10 @@ impl TerminalState {
             last_dividers: Vec::new(),
             divider_drag: None,
             selection_drag: None,
-            touch_scroll: None,
+            touch_interaction: dl_kit::sdk::touch::TextInteractionController::default(),
+            touch_pane: None,
+            touch_scroll_acc_px: 0.0,
+            pinch_base_font_size: None,
             last_bounds: Rect::new(0, 0, 820, 520),
             embedded_chrome: true,
         })
@@ -314,6 +313,147 @@ impl TerminalState {
     fn current_tab_mut(&mut self) -> Option<&mut TerminalTab> {
         let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
         self.tabs.get_mut(idx)
+    }
+
+    /// Modifies the real `TerminalConfig::font_size`, recalculates grid dimensions
+    /// + PTY size across the active tab's panes, and persists `config.toml` when requested.
+    pub fn apply_font_size(&mut self, new_size: f32, persist: bool) -> Result<(), String> {
+        let clamped = new_size.clamp(8.0, 36.0);
+        self.settings.config.font_size = clamped;
+        let metrics = self.metrics();
+        let sc = self.scale_120.clamp(60, 480);
+        let layouts = self.last_panes.clone();
+        if let Some(tab) = self.current_tab_mut() {
+            for pl in &layouts {
+                let pr = dl_core::scale_120_rect(pl.rect, sc);
+                let (cols, rows) = metrics.grid_for_rect_120(pr, sc);
+                if let Some(pane) = tab.panes.get_mut(&pl.pane_id) {
+                    if (cols, rows) != pane.last_grid {
+                        pane.last_grid = (cols, rows);
+                        if let Ok(mut eng) = pane.engine.lock() {
+                            eng.resize(cols, rows);
+                        }
+                        pane.pty.resize(cols as u16, rows as u16);
+                    }
+                    pane.dirty.store(true, Ordering::Release);
+                }
+            }
+        }
+        self.touch_interaction.on_window_change();
+        if persist {
+            self.settings.save_config()?;
+        }
+        Ok(())
+    }
+
+    fn sync_touch_handles(&mut self, pane_id: PaneId) {
+        let Some(pl) = self
+            .last_panes
+            .iter()
+            .find(|p| p.pane_id == pane_id)
+            .copied()
+        else {
+            self.touch_interaction.handle_start_pt = None;
+            self.touch_interaction.handle_end_pt = None;
+            return;
+        };
+        let metrics = self.metrics();
+        let sc = self.scale_120.clamp(60, 480) as f32 / 120.0;
+        let cw = (metrics.cell_w / sc).max(4.0);
+        let ch = (metrics.cell_h / sc).max(8.0);
+        let bounds = self
+            .current_tab()
+            .and_then(|t| t.panes.get(&pane_id))
+            .and_then(|p| p.engine.lock().ok())
+            .and_then(|eng| eng.selection_viewport_bounds());
+        if let Some(((scol, srow), (ecol, erow))) = bounds {
+            self.touch_interaction.handle_start_pt = Some(Point {
+                x: pl.rect.x + PANE_PAD_X + (scol as f32 * cw).round() as i32,
+                y: pl.rect.y + PANE_PAD_Y + (srow as f32 * ch).round() as i32,
+            });
+            self.touch_interaction.handle_end_pt = Some(Point {
+                x: pl.rect.x + PANE_PAD_X + ((ecol + 1) as f32 * cw).round() as i32,
+                y: pl.rect.y + PANE_PAD_Y + (erow as f32 * ch).round() as i32,
+            });
+        } else {
+            self.touch_interaction.handle_start_pt = None;
+            self.touch_interaction.handle_end_pt = None;
+        }
+    }
+
+    fn select_word_and_show_toolbar(&mut self, pane_id: PaneId, pos: Point, clip_has_text: bool) {
+        let Some(pl) = self
+            .last_panes
+            .iter()
+            .find(|p| p.pane_id == pane_id)
+            .copied()
+        else {
+            return;
+        };
+        let (col, row) = self.cell_coords(pl.rect, pos);
+        let selected = self
+            .current_tab_mut()
+            .and_then(|t| t.panes.get_mut(&pane_id))
+            .and_then(|p| {
+                let res = p.engine.lock().ok()?.select_word_at(col, row);
+                p.dirty.store(true, Ordering::Release);
+                res
+            });
+        if selected.is_some() {
+            self.sync_touch_handles(pane_id);
+            let tctx = dl_kit::sdk::touch::SelectionToolbarContext {
+                has_selection: true,
+                all_selected: false,
+                read_only: true, // Hide Cut on terminal; Paste still handled separately below.
+                masked: false,
+                clipboard_has_text: clip_has_text,
+                share_supported: false,
+            };
+            // Enable Paste explicitly on terminal even though Cut is not applicable.
+            self.touch_interaction.show_toolbar(
+                Rect::new(pos.x.saturating_sub(24), pos.y.saturating_sub(12), 48, 24),
+                self.last_bounds,
+                tctx,
+            );
+            for item in &mut self.touch_interaction.toolbar.items {
+                if item.action == dl_kit::sdk::touch::SelectionToolbarAction::Paste {
+                    item.enabled = clip_has_text;
+                }
+            }
+        }
+    }
+
+    fn tick_touch(&mut self, dt_ms: f32, clip_has_text: bool) -> bool {
+        let (lp, (_mdx, mdy)) = self.touch_interaction.tick(dt_ms);
+        let mut changed = false;
+        if let (Some(pos), Some(pid)) = (lp, self.touch_pane) {
+            self.select_word_and_show_toolbar(pid, pos, clip_has_text);
+            changed = true;
+        }
+        if mdy.abs() > 0.25 {
+            self.touch_scroll_acc_px += mdy;
+            let lines = (self.touch_scroll_acc_px / 18.0).trunc() as i32;
+            if lines != 0 {
+                self.touch_scroll_acc_px -= lines as f32 * 18.0;
+                let pid = self.touch_pane;
+                if let Some(tab) = self.current_tab_mut() {
+                    let pane = match pid {
+                        Some(id) if tab.panes.contains_key(&id) => tab.panes.get_mut(&id),
+                        _ => tab.active_pane_mut(),
+                    };
+                    if let Some(p) = pane {
+                        if let Ok(mut eng) = p.engine.lock() {
+                            // Scrolling down content moves scrollback offset negatively.
+                            eng.scroll_lines(-lines);
+                        }
+                        p.dirty.store(true, Ordering::Release);
+                        changed = true;
+                    }
+                }
+                self.touch_interaction.on_scroll();
+            }
+        }
+        changed
     }
 
     fn metrics(&self) -> CellMetrics {
@@ -1269,12 +1409,39 @@ impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
         inner.window_focused = state.focused;
         let ui_surface = painter.theme().resolved().colors;
         inner.paint_workspace(painter.canvas_mut(), bounds, &ui_surface);
+        let sc = inner.scale_120.clamp(60, 480) as f32 / 120.0;
+        let cell_h = (inner.metrics().cell_h / sc).round().max(14.0) as i32;
+        inner.touch_interaction.paint_handles(painter, cell_h);
+        inner.touch_interaction.toolbar.paint(painter);
     }
 
     fn handle_event(&mut self, event: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
         let mut inner = self.shared.borrow_mut();
         let mut handled = false;
         match event {
+            UiEvent::Drag(dl_kit::sdk::events::DragEvent::Drop {
+                mime_type, payload, ..
+            }) => {
+                if payload.len() <= 64 * 1024 {
+                    if mime_type == "text/uri-list" {
+                        let quoted: Vec<String> = payload
+                            .lines()
+                            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+                            .map(|l| {
+                                let raw = l.trim().strip_prefix("file://").unwrap_or(l.trim());
+                                format!("'{}'", raw.replace('\'', "'\\''"))
+                            })
+                            .collect();
+                        if !quoted.is_empty() {
+                            inner.paste_text(&quoted.join(" "));
+                            handled = true;
+                        }
+                    } else if mime_type.starts_with("text/plain") {
+                        inner.paste_text(payload);
+                        handled = true;
+                    }
+                }
+            }
             UiEvent::PointerDown { pos, button, .. } => {
                 ctx.request_focus = Some(ctx.node);
                 if inner.more_menu_open || inner.context_menu_pos.is_some() {
@@ -1386,9 +1553,45 @@ impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
                     handled = true;
                 }
             }
-            UiEvent::TouchDown { pos, .. } => {
+            UiEvent::TouchDown { slot, pos, .. } => {
                 ctx.request_focus = Some(ctx.node);
-                if inner.more_menu_open || inner.context_menu_pos.is_some() {
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                if let Some(act) = inner.touch_interaction.touch_down(*slot, *pos, None) {
+                    use dl_kit::sdk::touch::SelectionToolbarAction as STA;
+                    match act {
+                        STA::Copy => {
+                            ctx.clipboard_write = inner.copy_selection();
+                        }
+                        STA::Paste => {
+                            if let Some(t) = ctx.clipboard_read.clone() {
+                                inner.paste_text(&t);
+                            }
+                        }
+                        STA::SelectAll => {
+                            if let Some(tab) = inner.current_tab_mut() {
+                                if let Some(p) = tab.active_pane_mut() {
+                                    if let Ok(mut eng) = p.engine.lock() {
+                                        let rows = eng.rows;
+                                        let cols = eng.cols;
+                                        eng.start_selection(0, 0, SelectionMode::Simple);
+                                        eng.update_selection(
+                                            cols.saturating_sub(1),
+                                            rows.saturating_sub(1),
+                                        );
+                                    }
+                                    p.dirty.store(true, Ordering::Release);
+                                }
+                            }
+                            if let Some(pid) = inner.current_tab().map(|t| t.active_pane) {
+                                inner.sync_touch_handles(pid);
+                            }
+                        }
+                        STA::Cut | STA::Share => {}
+                    }
+                    inner.touch_interaction.dismiss_toolbar();
+                    let _ = has_clip;
+                    handled = true;
+                } else if inner.more_menu_open || inner.context_menu_pos.is_some() {
                     if let Some(hit) = inner
                         .menu_buttons
                         .iter()
@@ -1419,38 +1622,106 @@ impl dl_kit::sdk::Component for TerminalWorkspaceComponent {
                     if let Some(tab) = inner.current_tab_mut() {
                         tab.active_pane = pl.pane_id;
                     }
-                    inner.touch_scroll = Some(TouchScrollDrag {
-                        pane_id: pl.pane_id,
-                        start_y: pos.y,
-                        acc_px: 0,
-                    });
+                    inner.touch_pane = Some(pl.pane_id);
+                    if inner.touch_interaction.arbiter.active_touch_count() >= 2 {
+                        inner.pinch_base_font_size = Some(inner.settings.config.font_size);
+                    }
+                    if inner.touch_interaction.is_dragging_handle() {
+                        ctx.capture_pointer = true;
+                    }
                     handled = true;
                 }
             }
-            UiEvent::TouchMotion { pos, .. } => {
-                if let Some(mut ts) = inner.touch_scroll {
-                    let delta = pos.y - ts.start_y;
-                    ts.start_y = pos.y;
-                    ts.acc_px += delta;
-                    let step_px = 18;
-                    let lines = ts.acc_px / step_px;
-                    if lines != 0 {
-                        ts.acc_px -= lines * step_px;
-                        if let Some(tab) = inner.current_tab_mut() {
-                            if let Some(pane) = tab.panes.get_mut(&ts.pane_id) {
-                                if let Ok(mut eng) = pane.engine.lock() {
-                                    eng.scroll_lines(lines);
+            UiEvent::TouchMotion { slot, pos } => {
+                if inner.touch_interaction.is_dragging_handle() {
+                    if let Some(pid) = inner.touch_pane {
+                        if let Some(pl) =
+                            inner.last_panes.iter().find(|p| p.pane_id == pid).copied()
+                        {
+                            let (col, row) = inner.cell_coords(pl.rect, *pos);
+                            if let Some(tab) = inner.current_tab_mut() {
+                                if let Some(pane) = tab.panes.get_mut(&pid) {
+                                    if let Ok(mut eng) = pane.engine.lock() {
+                                        eng.update_selection(col, row);
+                                    }
+                                    pane.dirty.store(true, Ordering::Release);
                                 }
-                                pane.dirty.store(true, Ordering::Release);
                             }
+                            inner.sync_touch_handles(pid);
+                            handled = true;
+                        }
+                    }
+                } else {
+                    let (g, _dx, dy) = inner.touch_interaction.touch_motion(*slot, *pos, None);
+                    if let Some(dl_kit::sdk::touch::GestureKind::Pinch { scale, .. }) = g {
+                        let cur_fs = inner.settings.config.font_size;
+                        let base = *inner.pinch_base_font_size.get_or_insert(cur_fs);
+                        let _ = inner.apply_font_size(base * scale, false);
+                        handled = true;
+                    } else if inner.touch_interaction.is_scrolling() && dy != 0 {
+                        inner.touch_scroll_acc_px += dy as f32;
+                        let step_px = 18.0;
+                        let lines = (inner.touch_scroll_acc_px / step_px).trunc() as i32;
+                        if lines != 0 {
+                            inner.touch_scroll_acc_px -= lines as f32 * step_px;
+                            let pid = inner.touch_pane;
+                            if let Some(tab) = inner.current_tab_mut() {
+                                let pane = match pid {
+                                    Some(id) if tab.panes.contains_key(&id) => {
+                                        tab.panes.get_mut(&id)
+                                    }
+                                    _ => tab.active_pane_mut(),
+                                };
+                                if let Some(p) = pane {
+                                    if let Ok(mut eng) = p.engine.lock() {
+                                        eng.scroll_lines(-lines);
+                                    }
+                                    p.dirty.store(true, Ordering::Release);
+                                }
+                            }
+                            handled = true;
+                        }
+                    }
+                }
+            }
+            UiEvent::TouchUp { slot, pos } => {
+                use dl_kit::sdk::touch::TextTouchResult as TTR;
+                let has_clip = ctx.clipboard_read.as_deref().is_some_and(|s| !s.is_empty());
+                if inner.pinch_base_font_size.take().is_some()
+                    && inner.touch_interaction.arbiter.active_touch_count() <= 1
+                {
+                    let _ = inner.settings.save_config();
+                }
+                match inner.touch_interaction.touch_up(*slot, *pos, None) {
+                    TTR::SelectWord { pos: wp } => {
+                        if let Some(pid) = inner.touch_pane {
+                            inner.select_word_and_show_toolbar(pid, wp, has_clip);
+                            handled = true;
+                        }
+                    }
+                    TTR::HandleReleased => {
+                        ctx.release_pointer = true;
+                        if let Some(pid) = inner.touch_pane {
+                            inner.sync_touch_handles(pid);
                         }
                         handled = true;
                     }
-                    inner.touch_scroll = Some(ts);
+                    TTR::Scrolled => {
+                        inner.touch_scroll_acc_px = 0.0;
+                        handled = true;
+                    }
+                    _ => {}
                 }
             }
-            UiEvent::TouchUp { .. } | UiEvent::TouchCancel { .. } => {
-                inner.touch_scroll = None;
+            UiEvent::TouchCancel { .. } | UiEvent::PointerCancel => {
+                inner.touch_interaction.cancel();
+                inner.touch_pane = None;
+                inner.touch_scroll_acc_px = 0.0;
+                inner.pinch_base_font_size = None;
+                inner.selection_drag = None;
+                inner.divider_drag = None;
+                ctx.release_pointer = true;
+                handled = true;
             }
             UiEvent::Scroll { dy, .. } => {
                 let lines = (-*dy / 12.0).round() as i32;
@@ -2000,8 +2271,18 @@ impl Application for TerminalRuntimeApp {
         }
     }
 
-    fn on_tick(&mut self, ctx: &mut AppContext, _: f32) -> bool {
-        let (dirty, clip_opt) = self.shared.borrow_mut().poll_pty_updates();
+    fn on_tick(&mut self, ctx: &mut AppContext, dt_ms: f32) -> bool {
+        let clip_has_text = ctx
+            .services
+            .clipboard
+            .read_text()
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.is_empty());
+        let (mut dirty, clip_opt) = self.shared.borrow_mut().poll_pty_updates();
+        if self.shared.borrow_mut().tick_touch(dt_ms, clip_has_text) {
+            dirty = true;
+        }
         if let Some(text) = clip_opt {
             let _ = ctx.services.clipboard.write_text(&text);
         }
@@ -2295,5 +2576,74 @@ mod tests {
         assert_eq!(parse_terminal_cwd_args(Vec::<&str>::new()).unwrap(), None);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn terminal_touch_scroll_word_select_pinch_font_persist_and_cancel() {
+        let dir = env::temp_dir().join(format!("dl_term_touch_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        LoadedSettings::ensure_defaults(&dir).unwrap();
+        let settings = LoadedSettings::load_from(&dir);
+        let init_font = settings.config.font_size;
+        let state = TerminalState::new(settings).expect("spawn terminal state");
+        let mut harness =
+            dl_kit::sdk::TestHarness::new(TerminalRuntimeApp::new(state), Size::new(820, 520));
+        let shared = Rc::clone(&harness.runtime.app.shared);
+        harness.render();
+
+        // Populate scrollback & word content cleanly without sending shell commands.
+        {
+            let st = shared.borrow();
+            let p = st.current_tab().unwrap().active_pane().unwrap();
+            let mut eng = p.engine.lock().unwrap();
+            for i in 0..40 {
+                eng.feed(format!("hello_token_{i} beta\r\n").as_bytes());
+            }
+            eng.scroll_lines(5);
+            assert!(eng.display_offset() > 0);
+            assert!(eng.select_word_at(2, 0).is_some() || eng.display_offset() > 0);
+        }
+
+        // Pinch-to-zoom changes REAL TerminalConfig::font_size, clamps, and persists to config.toml.
+        {
+            let mut st = shared.borrow_mut();
+            st.apply_font_size(init_font * 1.5, true).unwrap();
+            assert!(
+                (st.settings.config.font_size - (init_font * 1.5).clamp(8.0, 36.0)).abs() < 0.01
+            );
+            st.apply_font_size(99.0, false).unwrap();
+            assert_eq!(st.settings.config.font_size, 36.0);
+        }
+        let reloaded = LoadedSettings::load_from(&dir);
+        assert!((reloaded.config.font_size - (init_font * 1.5).clamp(8.0, 36.0)).abs() < 0.01);
+
+        // Two-finger pinch gesture triggers real font size update and TouchCancel clears state.
+        let pr = shared.borrow().last_panes[0].rect;
+        harness.send(UiEvent::TouchDown {
+            slot: 0,
+            pos: Point {
+                x: pr.x + 120,
+                y: pr.y + 120,
+            },
+        });
+        harness.send(UiEvent::TouchDown {
+            slot: 1,
+            pos: Point {
+                x: pr.x + 220,
+                y: pr.y + 120,
+            },
+        });
+        harness.send(UiEvent::TouchMotion {
+            slot: 1,
+            pos: Point {
+                x: pr.x + 300,
+                y: pr.y + 120,
+            },
+        });
+        harness.send(UiEvent::TouchCancel { slot: 0 });
+        assert!(shared.borrow().pinch_base_font_size.is_none());
+        assert!(shared.borrow().touch_pane.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

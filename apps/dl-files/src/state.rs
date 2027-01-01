@@ -2,8 +2,11 @@
 //! Shared UI state, navigation history, command IDs, overlay models, and
 //! sidebar/context-menu definitions for `dl-files`.
 
+use crate::fs_ops::ConflictPolicy;
+use crate::tasks::TransferSpec;
+use dl_kit::sdk::geometry::Rect;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use dl_kit::sdk::geometry::Point;
 
@@ -246,6 +249,17 @@ pub struct FilesState {
     pub gesture_arbiter: dl_kit::sdk::touch::GestureArbiter,
     pub gesture_clock_ms: u32,
     pub long_press_target: Option<(usize, Point)>,
+    pub scroll_momentum: dl_kit::sdk::touch::ScrollMomentum,
+    pub touch_scrolling: bool,
+    pub touch_last_y: i32,
+    pub touch_last_vy: f32,
+    pub touch_tap_idx: Option<usize>,
+    pub touch_selection_mode: bool,
+    pub active_drag: Option<dl_kit::sdk::touch::DragDropSession>,
+    pub pending_outgoing_drag: Option<dl_kit::sdk::app::OutgoingDragRequest>,
+    pub drop_target_path: Option<PathBuf>,
+    pub drop_target_secondary: bool,
+    pub last_workspace_rect: Rect,
     pub secondary_selected: Option<PathBuf>,
     pub pending_command: Option<String>,
 }
@@ -302,6 +316,17 @@ impl FilesState {
             gesture_arbiter: dl_kit::sdk::touch::GestureArbiter::default(),
             gesture_clock_ms: 0,
             long_press_target: None,
+            scroll_momentum: dl_kit::sdk::touch::ScrollMomentum::default(),
+            touch_scrolling: false,
+            touch_last_y: 0,
+            touch_last_vy: 0.0,
+            touch_tap_idx: None,
+            touch_selection_mode: false,
+            active_drag: None,
+            pending_outgoing_drag: None,
+            drop_target_path: None,
+            drop_target_secondary: false,
+            last_workspace_rect: Rect::new(0, 0, 800, 480),
             secondary_selected: None,
             pending_command: None,
         };
@@ -661,5 +686,154 @@ impl FilesState {
 
     pub fn selected_sources(&self) -> Vec<PathBuf> {
         self.selected.iter().cloned().collect()
+    }
+
+    pub fn max_scroll_px(&self, viewport_h: i32) -> i32 {
+        let content_h = match self.view_mode {
+            ViewMode::List => 32 + self.entries.len() as i32 * 40,
+            ViewMode::Grid => {
+                let cols = ((self.last_workspace_rect.width as i32 - 24) / 140).max(1);
+                let rows = (self.entries.len() as i32 + cols - 1) / cols;
+                24 + rows * 124
+            }
+        };
+        (content_h - viewport_h.max(1)).max(0)
+    }
+
+    #[cfg(test)]
+    pub fn exit_selection_mode(&mut self) {
+        self.touch_selection_mode = false;
+        self.selected.clear();
+        self.selected_archive_paths.clear();
+        self.update_inspector();
+    }
+
+    pub fn cancel_touch_and_drag(&mut self) {
+        let _ = self.gesture_arbiter.cancel_all();
+        self.scroll_momentum.cancel();
+        self.touch_scrolling = false;
+        self.touch_last_vy = 0.0;
+        self.touch_tap_idx = None;
+        self.long_press_target = None;
+        self.active_drag = None;
+        self.pending_outgoing_drag = None;
+        self.drop_target_path = None;
+        self.drop_target_secondary = false;
+    }
+
+    /// Validates that dropping `sources` into `dest_dir` will not self-nest,
+    /// target an archive/non-directory, or duplicate the same parent folder.
+    pub fn validate_drop_dest(&self, sources: &[PathBuf], dest_dir: &Path) -> bool {
+        if sources.is_empty() || !dest_dir.is_dir() {
+            return false;
+        }
+        for src in sources {
+            if src == dest_dir {
+                return false;
+            }
+            if dest_dir.starts_with(src) {
+                return false;
+            }
+            if src.parent() == Some(dest_dir) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Executes an intra-app drop operation without blocking UI on Copy/Move.
+    pub fn complete_drop_to(
+        &mut self,
+        dest_dir: &Path,
+        op: dl_kit::sdk::touch::DragDropOperation,
+    ) -> Result<String, String> {
+        use dl_kit::sdk::touch::DragDropOperation as Op;
+        let sources = self.selected_sources();
+        if !self.validate_drop_dest(&sources, dest_dir) {
+            return Err("Invalid drop destination".into());
+        }
+        match op {
+            Op::Move => {
+                self.transfers.enqueue(TransferSpec::Move {
+                    sources: sources.clone(),
+                    dest_dir: dest_dir.to_path_buf(),
+                    policy: ConflictPolicy::KeepBoth,
+                });
+                Ok(format!("Moving {} item(s)", sources.len()))
+            }
+            Op::Copy => {
+                self.transfers.enqueue(TransferSpec::Copy {
+                    sources: sources.clone(),
+                    dest_dir: dest_dir.to_path_buf(),
+                    policy: ConflictPolicy::KeepBoth,
+                });
+                Ok(format!("Copying {} item(s)", sources.len()))
+            }
+            Op::Link => {
+                let mut created = 0usize;
+                for src in &sources {
+                    let Some(name) = src.file_name() else {
+                        continue;
+                    };
+                    let link_path = dest_dir.join(name);
+                    if link_path.exists() || link_path.symlink_metadata().is_ok() {
+                        continue;
+                    }
+                    std::os::unix::fs::symlink(src, &link_path)
+                        .map_err(|e| format!("link failed: {e}"))?;
+                    created += 1;
+                }
+                self.reload();
+                Ok(format!("Linked {created} item(s)"))
+            }
+        }
+    }
+
+    /// Advances shared `GestureArbiter` (long-press selection mode + context menu)
+    /// and `ScrollMomentum` inertia.
+    pub fn tick_touch(&mut self, dt_ms: f32) -> (bool, Option<(usize, Point)>) {
+        self.gesture_clock_ms = self
+            .gesture_clock_ms
+            .saturating_add(dt_ms.max(0.0).round() as u32);
+        let now = self.gesture_clock_ms;
+        let mut changed = false;
+        let mut lp_event = None;
+        if let Some(dl_kit::sdk::touch::GestureKind::LongPress { pos }) =
+            self.gesture_arbiter.tick(now)
+        {
+            if let Some((idx, _)) = self.long_press_target.take() {
+                self.touch_tap_idx = None;
+                self.touch_selection_mode = true;
+                if let Some(entry) = self.entries.get(idx).cloned() {
+                    if entry.is_archive_entry {
+                        self.selected_archive_paths
+                            .insert(entry.path.to_string_lossy().into_owned());
+                    } else {
+                        self.selected.insert(entry.path);
+                    }
+                    self.focus_idx = idx;
+                    self.update_inspector();
+                }
+                lp_event = Some((idx, pos));
+                changed = true;
+            }
+        }
+        if !self.touch_scrolling && self.scroll_momentum.is_active() {
+            let (_dx, dy) = self.scroll_momentum.step(dt_ms);
+            if dy.abs() > 0.25 {
+                let max_s = self.max_scroll_px(self.last_workspace_rect.height as i32) as f32;
+                let (next, _rem) = dl_kit::sdk::touch::ScrollMomentum::chain_axis(
+                    self.scroll_px as f32,
+                    max_s,
+                    dy,
+                );
+                let next_i = next.round() as i32;
+                if next_i != self.scroll_px {
+                    self.scroll_px = next_i;
+                    changed = true;
+                }
+            }
+        }
+        (changed, lp_event)
     }
 }
