@@ -46,6 +46,7 @@ fn schema_round_trip_migration_validation_and_custom_wallpaper() {
     let dir = temp_dir("schema");
     let desired = DlSettings {
         version: CONFIG_VERSION,
+        theme_id: dl_kit::sdk::theme::ThemeId::HLG.as_str().to_owned(),
         theme_pref: ThemePref::Auto,
         accent: AccentColor::Purple,
         ui_style: UiStyle::Mobile,
@@ -92,6 +93,16 @@ fn schema_round_trip_migration_validation_and_custom_wallpaper() {
     assert_eq!(migrated.text_size_px, TEXT_SIZE_MAX);
     assert_eq!(migrated.dock_size_px, DOCK_SIZE_MIN);
     assert_eq!(migrated.workspace_count, 8);
+    assert_eq!(migrated.theme_id, dl_kit::sdk::theme::ThemeId::HLG.as_str());
+
+    // v7 -> v8 migration & corrupt/unknown theme_id safe fallback to HLG.
+    let v7_bad = "version = 7\ntheme_id = \"../corrupt!\"\ntheme = \"dark\"\n";
+    let fb1 = parse_settings(v7_bad);
+    assert_eq!(fb1.version, CONFIG_VERSION);
+    assert_eq!(fb1.theme_id, dl_kit::sdk::theme::ThemeId::HLG.as_str());
+    let v8_unknown = "version = 8\ntheme_id = \"org.example.theme.missing\"\ntheme = \"light\"\n";
+    let fb2 = parse_settings(v8_unknown);
+    assert_eq!(fb2.theme_id, dl_kit::sdk::theme::ThemeId::HLG.as_str());
 
     // Corrupt input safely recovers to defaults.
     let corrupt = parse_settings(":::invalid\nwallpaper_id = abc\n");

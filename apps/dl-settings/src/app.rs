@@ -1515,7 +1515,16 @@ impl Application for SettingsRuntimeApp {
                 .child(
                     UiNode::new(GlassCard::new()).child(
                         UiNode::new(StackComponent::column(6))
-                            .child(UiNode::new(LabelComponent::heading("Theme Mode", 12.5)))
+                            .child(UiNode::new(LabelComponent::heading(
+                                {
+                                    let reg = dl_kit::sdk::theme::ThemeRegistry::builtin();
+                                    let meta = reg
+                                        .get_or_default(&dl_kit::sdk::theme::ThemeId::HLG)
+                                        .metadata();
+                                    format!("Theme Mode · {} ({})", meta.name, meta.short_name)
+                                },
+                                12.5,
+                            )))
                             .child(
                                 UiNode::new(ThemeModePillsComponent {
                                     model: Rc::clone(&self.model),

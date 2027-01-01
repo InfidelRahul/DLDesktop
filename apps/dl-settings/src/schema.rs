@@ -19,9 +19,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use dl_core::{DisplayPreset, DisplayScaleOverride, DockPosition, UiStyle};
 use dl_kit::sdk::icons::IconName;
+use dl_kit::sdk::theme::{HlgTheme, ThemeId, ThemeRegistry};
 use dl_kit::sdk::{AccentColor, ThemeMode, HLG_DEFAULT_BLUR_PCT, HLG_DEFAULT_OPACITY_PCT};
 
-pub const CONFIG_VERSION: u32 = 7;
+pub const CONFIG_VERSION: u32 = 8;
 pub const OPACITY_MIN: u8 = 0;
 pub const OPACITY_MAX: u8 = 100;
 pub const TEXT_SIZE_MIN: u8 = 11;
@@ -892,6 +893,8 @@ pub fn search_settings(query: &str, settings: &DlSettings) -> Vec<SearchResult> 
 pub struct DlSettings {
     pub version: u32,
     // --- Live compositor-synced fields (dl-session IPC v4) ---
+    /// Active theme ID persisted through the DLDesign theme registry (only built-in: HLG).
+    pub theme_id: String,
     pub theme_pref: ThemePref,
     pub accent: AccentColor,
     pub ui_style: UiStyle,
@@ -929,6 +932,7 @@ impl Default for DlSettings {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
+            theme_id: HlgTheme::ID.as_str().to_owned(),
             theme_pref: ThemePref::Dark,
             accent: AccentColor::Blue,
             ui_style: UiStyle::Desktop,
@@ -965,8 +969,16 @@ impl Default for DlSettings {
 
 impl DlSettings {
     /// Clamps and normalizes every field into valid safe bounds.
+    ///
+    /// Any missing, malformed, or unregistered `theme_id` falls back safely to
+    /// Horizon Luminous Glass (`ThemeId::HLG`) so the desktop can always start.
     pub fn validate(&mut self) {
         self.version = CONFIG_VERSION;
+        let registry = ThemeRegistry::builtin();
+        self.theme_id = match ThemeId::parse(&self.theme_id) {
+            Ok(id) if registry.contains(&id) => id.as_str().to_owned(),
+            _ => ThemeId::HLG.as_str().to_owned(),
+        };
         self.glass_blur_pct = self.glass_blur_pct.min(100);
         self.glass_opacity_pct = self.glass_opacity_pct.clamp(OPACITY_MIN, OPACITY_MAX);
         self.wallpaper_id = self.wallpaper_id.min(3);
@@ -985,6 +997,7 @@ impl DlSettings {
         let d = Self::default();
         match cat {
             SettingsCategory::Appearance => {
+                self.theme_id = d.theme_id;
                 self.theme_pref = d.theme_pref;
                 self.accent = d.accent;
                 self.wallpaper_id = d.wallpaper_id;
@@ -1068,6 +1081,7 @@ pub fn serialize_appearance(s: &DlSettings) -> String {
     };
     format!(
         "version = {}\n\
+theme_id = \"{}\"\n\
 theme = \"{}\"\n\
 accent = \"{}\"\n\
 ui_style = \"{}\"\n\
@@ -1099,6 +1113,7 @@ dnd_enabled = {}\n\
 screen_timeout_min = {}\n\
 last_category = \"{}\"\n",
         CONFIG_VERSION,
+        c.theme_id,
         c.theme_pref.as_str(),
         c.accent.as_str(),
         ui_style,
@@ -1152,6 +1167,7 @@ pub fn parse_settings(text: &str) -> DlSettings {
                     saw_version = ver;
                 }
             }
+            "theme_id" => s.theme_id = val.to_owned(),
             "theme" => s.theme_pref = ThemePref::from_name(val),
             "accent" => s.accent = AccentColor::from_name(val),
             "ui_style" => {
