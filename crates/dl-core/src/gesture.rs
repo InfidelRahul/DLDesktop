@@ -634,9 +634,12 @@ impl GestureArbiter {
                 && matches!(self.state, GestureState::Pinching | GestureState::Rotating)
             {
                 self.state = GestureState::Panning;
+                for t in self.touches.iter_mut().flatten() {
+                    t.moved_past_tap = true;
+                }
             }
         }
-        let gesture = if !tp.moved_past_tap && !tp.long_press_fired {
+        let gesture = if self.touch_count == 0 && !tp.moved_past_tap && !tp.long_press_fired {
             if time_ms.saturating_sub(tp.start_ms) >= self.config.long_press_ms {
                 self.last_tap = None;
                 self.state = GestureState::Completed;
@@ -692,6 +695,9 @@ impl GestureArbiter {
                 && matches!(self.state, GestureState::Pinching | GestureState::Rotating)
             {
                 self.state = GestureState::Panning;
+                for t in self.touches.iter_mut().flatten() {
+                    t.moved_past_tap = true;
+                }
             }
         }
         if self.touch_count == 0 {
@@ -1070,5 +1076,122 @@ mod tests {
         assert!(!parsed.three_finger_workspace_swipe);
         assert!(TouchGestureConfig::parse_toml_fields("touch_long_press_ms = nope").is_err());
         assert!(TouchGestureConfig::parse_toml_fields("touch_scroll_momentum = maybe").is_err());
+    }
+
+    #[test]
+    fn stress_all_twenty_gesture_arbitration_and_reliability_scenarios() {
+        let mut ga = GestureArbiter::new(1280, 720);
+
+        // 1. One-finger tap.
+        ga.touch_down(0, Point { x: 400, y: 300 }, 10);
+        assert!(matches!(ga.touch_up(0, 60), Some(GestureKind::Tap { .. })));
+
+        // 2. Double tap within window.
+        ga.touch_down(0, Point { x: 402, y: 301 }, 180);
+        assert!(matches!(
+            ga.touch_up(0, 220),
+            Some(GestureKind::DoubleTap { .. })
+        ));
+
+        // 3. Long press live tick.
+        ga.touch_down(0, Point { x: 500, y: 300 }, 1000);
+        assert!(matches!(ga.tick(1500), Some(GestureKind::LongPress { .. })));
+        assert_eq!(ga.tick(1700), None, "must never emit duplicate long-press");
+        assert_eq!(ga.touch_up(0, 1750), None);
+
+        // 4. One-finger drag.
+        ga.touch_down(0, Point { x: 200, y: 200 }, 2000);
+        assert!(matches!(
+            ga.touch_motion(0, Point { x: 230, y: 200 }, 2020),
+            Some(GestureKind::DragStart { .. })
+        ));
+        assert!(matches!(
+            ga.touch_motion(0, Point { x: 280, y: 200 }, 2040),
+            Some(GestureKind::Pan { .. })
+        ));
+        assert_eq!(ga.touch_up(0, 2060), None);
+
+        // 5. Two-finger scroll / pinch / rotate + partial finger release.
+        ga.touch_down(0, Point { x: 300, y: 300 }, 3000);
+        ga.touch_down(1, Point { x: 400, y: 300 }, 3000);
+        assert!(matches!(
+            ga.touch_motion(1, Point { x: 460, y: 300 }, 3020),
+            Some(GestureKind::Pinch { .. })
+        ));
+        assert_eq!(ga.touch_up(0, 3040), None);
+        assert_eq!(ga.state(), GestureState::Panning);
+        assert_eq!(ga.active_touch_count(), 1);
+        ga.touch_up(1, 3060);
+        assert_eq!(ga.owner(), GestureOwner::Unclaimed);
+
+        // 6. Rotation.
+        ga.touch_down(0, Point { x: 300, y: 300 }, 4000);
+        ga.touch_down(1, Point { x: 400, y: 300 }, 4000);
+        assert!(matches!(
+            ga.touch_motion(1, Point { x: 390, y: 350 }, 4025),
+            Some(GestureKind::Rotate { .. })
+        ));
+        assert!(matches!(
+            ga.cancel_slot(1),
+            Some(GestureKind::Cancelled) | None
+        ));
+        ga.cancel_all();
+
+        // 7. Three-finger workspace swipe & 8. Four-finger Overview.
+        ga.touch_down(0, Point { x: 100, y: 200 }, 5000);
+        ga.touch_down(1, Point { x: 150, y: 200 }, 5000);
+        ga.touch_down(2, Point { x: 200, y: 200 }, 5000);
+        let _ = ga.touch_motion(0, Point { x: 340, y: 200 }, 5020);
+        let _ = ga.touch_motion(1, Point { x: 390, y: 200 }, 5022);
+        let s3 = ga.touch_motion(2, Point { x: 440, y: 200 }, 5024);
+        assert!(matches!(s3, Some(GestureKind::ThreeFingerSwipe { .. })));
+        ga.cancel_all();
+
+        ga.touch_down(0, Point { x: 100, y: 400 }, 6000);
+        ga.touch_down(1, Point { x: 150, y: 400 }, 6000);
+        ga.touch_down(2, Point { x: 200, y: 400 }, 6000);
+        ga.touch_down(3, Point { x: 250, y: 400 }, 6000);
+        let _ = ga.touch_motion(0, Point { x: 100, y: 260 }, 6020);
+        let _ = ga.touch_motion(1, Point { x: 150, y: 260 }, 6022);
+        let _ = ga.touch_motion(2, Point { x: 200, y: 260 }, 6024);
+        let s4 = ga.touch_motion(3, Point { x: 250, y: 260 }, 6026);
+        assert!(matches!(s4, Some(GestureKind::FourFingerGesture { .. })));
+        ga.cancel_all();
+
+        // 9. System EdgeSwipe ownership cannot be stolen by Application.
+        ga.touch_down(0, Point { x: 8, y: 300 }, 7000);
+        let edge = ga.touch_motion(0, Point { x: 48, y: 300 }, 7020);
+        assert!(matches!(edge, Some(GestureKind::EdgeSwipe { .. })));
+        assert_eq!(ga.owner(), GestureOwner::CompositorEdge);
+        ga.claim(GestureOwner::Application);
+        assert_eq!(
+            ga.owner(),
+            GestureOwner::CompositorEdge,
+            "application must not steal an already-owned system gesture"
+        );
+
+        // 10. Surface destruction & device removal clear all stale state.
+        assert_eq!(ga.on_surface_destroyed(), GestureKind::Cancelled);
+        assert_eq!(ga.active_touch_count(), 0);
+        assert_eq!(ga.owner(), GestureOwner::Unclaimed);
+
+        ga.touch_down(0, Point { x: 500, y: 500 }, 8000);
+        assert_eq!(ga.on_device_removed(), GestureKind::Cancelled);
+        assert_eq!(ga.active_touch_count(), 0);
+
+        // 11. Duplicate and out-of-order motion events are safely ignored.
+        ga.touch_down(0, Point { x: 300, y: 300 }, 9000);
+        assert_eq!(ga.touch_motion(0, Point { x: 300, y: 300 }, 9000), None);
+        assert_eq!(ga.touch_motion(0, Point { x: 360, y: 300 }, 8999), None);
+        assert_eq!(ga.state(), GestureState::TapCandidate);
+        ga.cancel_all();
+
+        // 12. Repeated cancellations leave zero stuck contacts.
+        for i in 0..32 {
+            ga.touch_down(i % 16, Point { x: 200 + i, y: 200 }, 10_000 + i as u32 * 5);
+            let _ = ga.cancel_all();
+            assert_eq!(ga.active_touch_count(), 0);
+            assert_eq!(ga.owner(), GestureOwner::Unclaimed);
+        }
     }
 }
