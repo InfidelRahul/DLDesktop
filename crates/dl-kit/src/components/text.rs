@@ -840,24 +840,42 @@ impl Component for TextFieldComponent {
             );
         }
         match &self.validation {
-            ValidationState::Error(msg) => painter.draw_text(
-                box_r.x + 4,
-                box_r.bottom() + 2,
-                msg,
-                theme.resolved().colors.status.error,
-                FontFace::Sans,
-                11.0,
-                Some(bounds.width),
-            ),
-            ValidationState::Warning(msg) => painter.draw_text(
-                box_r.x + 4,
-                box_r.bottom() + 2,
-                msg,
-                theme.resolved().colors.status.warning,
-                FontFace::Sans,
-                11.0,
-                Some(bounds.width),
-            ),
+            ValidationState::Error(msg) => {
+                let dot = Rect::new(box_r.x + 4, box_r.bottom() + 6, 7, 7);
+                painter.fill_rounded_rect(
+                    dot,
+                    3.5,
+                    theme.resolved().colors.status.error,
+                    Some(theme.resolved().colors.border.strong),
+                );
+                painter.draw_text(
+                    box_r.x + 15,
+                    box_r.bottom() + 2,
+                    msg,
+                    theme.resolved().colors.text.primary,
+                    FontFace::Sans,
+                    11.0,
+                    Some(bounds.width.saturating_sub(15)),
+                );
+            }
+            ValidationState::Warning(msg) => {
+                let dot = Rect::new(box_r.x + 4, box_r.bottom() + 6, 7, 7);
+                painter.fill_rounded_rect(
+                    dot,
+                    3.5,
+                    theme.resolved().colors.status.warning,
+                    Some(theme.resolved().colors.border.strong),
+                );
+                painter.draw_text(
+                    box_r.x + 15,
+                    box_r.bottom() + 2,
+                    msg,
+                    theme.resolved().colors.text.primary,
+                    FontFace::Sans,
+                    11.0,
+                    Some(bounds.width.saturating_sub(15)),
+                );
+            }
             ValidationState::Valid => {}
         }
         if state.focused {

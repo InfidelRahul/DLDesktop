@@ -133,6 +133,38 @@ impl<'a> Painter<'a> {
         self.theme
     }
 
+    /// Resolves pure opaque `DL White` or `DL Black` foreground ink against `effective_bg`
+    /// using the immutable runtime [`KitTheme`] snapshot and DLDesign typography policy.
+    pub fn resolve_foreground(
+        &self,
+        effective_bg: ColorRgba,
+        role: dl_design::TypographyRole,
+        font_size_px: f32,
+        bold: bool,
+        state: dl_design::InteractionState,
+    ) -> dl_design::ResolvedForeground {
+        dl_design::resolve_foreground_for_theme(
+            self.theme.resolved(),
+            effective_bg,
+            role,
+            font_size_px,
+            bold,
+            state,
+        )
+    }
+
+    /// Composites a translucent [`dl_design::SurfaceStack`] and resolves pure opaque ink.
+    pub fn resolve_foreground_stack(
+        &self,
+        stack: dl_design::SurfaceStack,
+        role: dl_design::TypographyRole,
+        font_size_px: f32,
+        bold: bool,
+        state: dl_design::InteractionState,
+    ) -> dl_design::ResolvedForeground {
+        self.resolve_foreground(stack.composite(), role, font_size_px, bold, state)
+    }
+
     pub fn scale(&self) -> i32 {
         self.theme.scale().max(1)
     }
@@ -814,5 +846,46 @@ mod tests {
         if with_shared_shaper(|s| s.font_count() > 0) {
             assert!(canvas.as_bytes().iter().any(|&b| b != 0));
         }
+    }
+
+    #[test]
+    fn painter_resolves_pure_typography_ink_dynamically() {
+        let mut canvas = Canvas::new(120, 80, PixelFormat::Argb8888);
+        let dark = KitTheme::new(
+            ThemeMode::Dark,
+            AccentColor::Blue,
+            MaterialPolicy::resolve(PlatformCapabilities::minimal(), false, false),
+            1,
+        );
+        let painter = Painter::new(&mut canvas, &dark, None, None);
+        // Dark mode on DL Red: large heading prefers White (3.55 >= 3.0); normal body picks Black (5.91 >= 4.5).
+        let heading = painter.resolve_foreground(
+            dl_design::DlPaletteV1::RED,
+            dl_design::TypographyRole::HeadingLarge,
+            24.0,
+            true,
+            dl_design::InteractionState::Default,
+        );
+        assert_eq!(heading.color, dl_design::DlPaletteV1::WHITE);
+        assert!(heading.meets_target);
+        let body = painter.resolve_foreground(
+            dl_design::DlPaletteV1::RED,
+            dl_design::TypographyRole::Body,
+            14.0,
+            false,
+            dl_design::InteractionState::Default,
+        );
+        assert_eq!(body.color, dl_design::DlPaletteV1::BLACK);
+        assert!(body.meets_target);
+        // Dark mode on light surface still switches to DL Black.
+        let light_card = painter.resolve_foreground_stack(
+            dl_design::SurfaceStack::new(dl_design::DlPaletteV1::WHITE),
+            dl_design::TypographyRole::Body,
+            14.0,
+            false,
+            dl_design::InteractionState::Hover,
+        );
+        assert_eq!(light_card.color, dl_design::DlPaletteV1::BLACK);
+        assert_eq!(light_card.color.a, 255);
     }
 }

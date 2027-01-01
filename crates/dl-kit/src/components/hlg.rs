@@ -755,7 +755,7 @@ impl Component for GlassNotification {
         painter.draw_text_vcentered(
             Rect::new(tx, b.y + 34, tw, 22),
             &self.body,
-            NeutralPalette::WHITE.with_alpha(220),
+            dl_design::DlPaletteV1::WHITE,
             FontFace::Sans,
             (env.text_base_px - 1.0).max(11.0),
         );
@@ -764,7 +764,7 @@ impl Component for GlassNotification {
             Rect::new(b.right() - 26, b.y + 12, 13, 13),
             IconName::Cross,
             IconVariant::Outline,
-            NeutralPalette::WHITE.with_alpha(210),
+            dl_design::DlPaletteV1::WHITE,
         );
     }
     fn handle_event(&mut self, ev: &UiEvent, ctx: &mut EventContext<'_>) -> EventOutcome {
@@ -1228,7 +1228,7 @@ impl Component for SystemBar {
                 painter.draw_text_vcentered(
                     Rect::new(x, b.y, mw, b.height),
                     m,
-                    NeutralPalette::WHITE.with_alpha(232),
+                    dl_design::DlPaletteV1::WHITE,
                     FontFace::Sans,
                     px,
                 );
@@ -1400,15 +1400,11 @@ impl ControlCenter {
         );
         let cy = if sub.is_some() { r.y + 10 } else { r.y + 16 };
         let fg_primary = if light_surface {
-            NeutralPalette::INK_900
+            dl_design::DlPaletteV1::BLACK
         } else {
-            NeutralPalette::WHITE
+            dl_design::DlPaletteV1::WHITE
         };
-        let fg_sub = if light_surface {
-            NeutralPalette::INK_700
-        } else {
-            NeutralPalette::WHITE.with_alpha(205)
-        };
+        let fg_sub = fg_primary;
         let ic_col = if active { accent } else { fg_primary };
         if active && sub.is_some() {
             let circ = Rect::new(r.x + (r.width as i32 - 34) / 2, cy, 34, 34);
@@ -1455,9 +1451,9 @@ impl ControlCenter {
         light_surface: bool,
     ) {
         let fg = if light_surface {
-            NeutralPalette::INK_900
+            dl_design::DlPaletteV1::BLACK
         } else {
-            NeutralPalette::WHITE
+            dl_design::DlPaletteV1::WHITE
         };
         painter.draw_icon(
             Rect::new(r.x + 4, r.y + (r.height as i32 - 18) / 2, 18, 18),
@@ -1554,7 +1550,7 @@ impl Component for ControlCenter {
         painter.draw_text_vcentered(
             Rect::new(av.right() + 25, b.y + 39, 100, 16),
             &self.status_text,
-            NeutralPalette::WHITE.with_alpha(225),
+            dl_design::DlPaletteV1::WHITE,
             FontFace::Sans,
             11.5,
         );

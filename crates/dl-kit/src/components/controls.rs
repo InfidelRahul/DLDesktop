@@ -74,20 +74,28 @@ pub(crate) fn paint_hlg_button_surface(
                 } else {
                     colors.accent.primary
                 };
+                let fill_alpha = if dark { 86 } else { 102 };
                 painter.fill_rounded_gradient_glass(
                     draw_r,
                     draw_rad,
-                    base.with_alpha(if dark { 86 } else { 102 }),
+                    base.with_alpha(fill_alpha),
                     base.scale_brightness(0.92)
                         .with_alpha(if dark { 76 } else { 94 }),
                     Some(colors.border.subtle),
                     None,
                 );
-                if dark {
-                    NeutralPalette::WHITE.with_alpha(155)
-                } else {
-                    NeutralPalette::WHITE.with_alpha(205)
-                }
+                let eff_bg = dl_design::SurfaceStack::new(colors.surface.canvas)
+                    .with_layer(base.with_alpha(fill_alpha))
+                    .composite();
+                painter
+                    .resolve_foreground(
+                        eff_bg,
+                        dl_design::TypographyRole::Label,
+                        14.0,
+                        false,
+                        dl_design::InteractionState::Disabled,
+                    )
+                    .color
             }
             ButtonVariant::Secondary => {
                 painter.fill_rounded_rect(
@@ -251,7 +259,7 @@ pub(crate) fn paint_hlg_button_surface(
                 ),
             );
         }
-        colors.accent.primary
+        colors.accent.ink
     } else {
         if hovered || pressed {
             painter.draw_material_role_interactive(

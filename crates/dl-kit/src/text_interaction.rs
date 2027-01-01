@@ -236,7 +236,7 @@ impl SelectionToolbarState {
             let ink = if item.enabled {
                 theme.resolved().colors.text.primary
             } else {
-                theme.resolved().colors.text.tertiary.with_alpha(120)
+                theme.resolved().colors.text.tertiary
             };
             painter.fill_rounded_rect(
                 item.rect,

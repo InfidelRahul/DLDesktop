@@ -337,9 +337,9 @@ impl SceneBuilder {
                         rect: Rect::new(tile.x, icon_box.bottom() + 4, tile.width, 22),
                         text: short_label,
                         color: if dark {
-                            NeutralPalette::WHITE
+                            dl_design::DlPaletteV1::WHITE
                         } else {
-                            NeutralPalette::INK_900
+                            dl_design::DlPaletteV1::BLACK
                         },
                         centered: true,
                         bold: true,
@@ -623,7 +623,7 @@ impl SceneBuilder {
                         rect: Rect::new(pill.x + 3, pill.y + 3, btn_d - 6, btn_d - 6),
                         glyph,
                         color: if win.focused && matches!(glyph, IconGlyph::Close) {
-                            NeutralPalette::WHITE
+                            colors.status.on_error
                         } else if win.focused {
                             colors.text.primary
                         } else {
@@ -827,7 +827,7 @@ impl SceneBuilder {
                     cmds.push(SceneCommand::Icon {
                         rect: Rect::new(close_btn.x + 6, close_btn.y + 6, 16, 16),
                         glyph: IconGlyph::Close,
-                        color: NeutralPalette::WHITE,
+                        color: colors.status.on_error,
                     });
                 }
             }
@@ -860,7 +860,7 @@ impl SceneBuilder {
                             cmds.push(SceneCommand::Icon {
                                 rect: Rect::new(search_rect.x + 12, search_rect.y + 11, 16, 16),
                                 glyph: IconGlyph::Search,
-                                color: NeutralPalette::WHITE.with_alpha(200),
+                                color: dl_design::DlPaletteV1::WHITE,
                             });
                             let search_label = if shell.search_query.is_empty() {
                                 String::from("Search applications...")
@@ -940,7 +940,7 @@ impl SceneBuilder {
                             cmds.push(SceneCommand::Text {
                                 rect: Rect::new(first.x, panel.y + 14, first.width, 22),
                                 text: "Workspaces".into(),
-                                color: NeutralPalette::WHITE.with_alpha(232),
+                                color: dl_design::DlPaletteV1::WHITE,
                                 centered: false,
                                 bold: true,
                                 dimmed: false,
@@ -1495,13 +1495,9 @@ impl SceneBuilder {
                                     rect.height,
                                 ),
                                 text: label.into(),
-                                color: if item == SystemMenuItem::LogOut {
-                                    colors.status.error
-                                } else {
-                                    colors.text.primary
-                                },
+                                color: colors.text.primary,
                                 centered: false,
-                                bold: false,
+                                bold: item == SystemMenuItem::LogOut,
                                 dimmed: false,
                             });
                             if sep_after {
