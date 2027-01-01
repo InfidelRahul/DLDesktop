@@ -3,6 +3,7 @@
 //! multi-window hosting via `dl_ui::multi_window::run_windows` (as well as
 //! clipboard/IME sync for single-window flows via `dl_ui::wayland_app`).
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use dl_core::{Point, Rect, Size};
@@ -20,6 +21,8 @@ struct RuntimeMultiHost<A: Application> {
     runtime: AppRuntime<A>,
     modifiers: Modifiers,
     pointer_pos: Point,
+    /// Per-slot touch coordinates kept strictly isolated from mouse `pointer_pos`.
+    touch_positions: HashMap<i32, Point>,
     last_tick: Instant,
     last_seen_clip: Option<String>,
     last_ime_state: Option<(u64, bool, Option<Rect>)>,
@@ -234,24 +237,36 @@ impl<A: Application> MultiWindowApp for RuntimeMultiHost<A> {
                 modifiers: self.modifiers,
             },
             AppEvent::TouchDown { slot, x, y } => {
-                self.pointer_pos = Point { x, y };
+                let pos = Point { x, y };
+                self.touch_positions.insert(slot, pos);
                 self.runtime.ctx.set_active_window(wid);
-                UiEvent::TouchDown {
-                    slot,
-                    pos: self.pointer_pos,
-                }
+                UiEvent::TouchDown { slot, pos }
             }
             AppEvent::TouchMotion { slot, x, y } => {
-                self.pointer_pos = Point { x, y };
-                UiEvent::TouchMotion {
-                    slot,
-                    pos: self.pointer_pos,
-                }
+                let pos = Point { x, y };
+                self.touch_positions.insert(slot, pos);
+                UiEvent::TouchMotion { slot, pos }
             }
-            AppEvent::TouchUp { slot } => UiEvent::TouchUp {
-                slot,
-                pos: self.pointer_pos,
-            },
+            AppEvent::TouchUp { slot } => {
+                let pos = self
+                    .touch_positions
+                    .remove(&slot)
+                    .unwrap_or(self.pointer_pos);
+                UiEvent::TouchUp { slot, pos }
+            }
+            AppEvent::TouchCancel { slot } => {
+                let cancel_slot = match slot {
+                    Some(s) => {
+                        self.touch_positions.remove(&s);
+                        s
+                    }
+                    None => {
+                        self.touch_positions.clear();
+                        -1
+                    }
+                };
+                UiEvent::TouchCancel { slot: cancel_slot }
+            }
             AppEvent::Key {
                 keycode: code,
                 pressed,
@@ -312,6 +327,7 @@ pub fn run_application<A: Application>(
         runtime,
         modifiers: Modifiers::NONE,
         pointer_pos: Point { x: 0, y: 0 },
+        touch_positions: HashMap::new(),
         last_tick: Instant::now(),
         last_seen_clip: None,
         last_ime_state: None,

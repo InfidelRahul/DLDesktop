@@ -412,6 +412,15 @@ impl Component for ButtonComponent {
         FocusPolicy::PointerAndKeyboard
     }
 
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        use crate::gestures::TouchCapabilities as TC;
+        TC::TAP
+            .union(TC::LONG_PRESS)
+            .union(TC::KEYBOARD)
+            .union(TC::POINTER)
+            .union(TC::A11Y_ACTION)
+    }
+
     fn measure(
         &mut self,
         constraints: LayoutConstraints,

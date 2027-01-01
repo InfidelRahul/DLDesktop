@@ -692,3 +692,95 @@ fn forms_status_key_value_progress_ring_selectable_card_and_button_group_contrac
         .any(|n| n.role == A11yRole::Toolbar && n.label == "Button group"));
     assert!(ftree.bounds(b2).unwrap().x > ftree.bounds(b1).unwrap().x);
 }
+
+#[test]
+fn dl_touch_capabilities_selection_dnd_cancel_and_hit_target_contracts() {
+    use dl_kit::sdk::touch::{
+        ensure_touch_target, DragDropOperation, DragDropSession, SelectionHandleKind,
+        TextTouchSelection, TouchCapabilities, MIN_TOUCH_TARGET_PX, TARGET_MIN_PX,
+    };
+
+    // 1. Touch target expansion preserves visual center and enforces 44px min / 48px preferred.
+    assert_eq!(TARGET_MIN_PX, 44);
+    assert_eq!(MIN_TOUCH_TARGET_PX, 48);
+    let expanded = ensure_touch_target(Rect::new(100, 100, 20, 20), TARGET_MIN_PX);
+    assert!(expanded.width >= 44 && expanded.height >= 44);
+    assert_eq!(expanded.x + expanded.width as i32 / 2, 110);
+
+    // 2. Shared TextTouchSelection handles caret, Unicode word select, handle hit-test & autoscroll.
+    let mut sel = TextTouchSelection::new();
+    sel.place_caret(3);
+    assert_eq!(sel.selection_range(), (3, 3));
+    assert!(!sel.toolbar_visible);
+    let text = "hello horizon_glass world";
+    let (s, e) = sel.select_word(text, 8);
+    assert_eq!(&text[s..e], "horizon_glass");
+    assert!(sel.toolbar_visible);
+    assert_eq!(
+        sel.hit_test_handle(
+            Point { x: 10, y: 10 },
+            Point { x: 12, y: 12 },
+            Point { x: 140, y: 12 }
+        ),
+        Some(SelectionHandleKind::Start)
+    );
+    assert!(TextTouchSelection::edge_autoscroll(5, 0, 200, 24) < 0);
+    assert!(TextTouchSelection::edge_autoscroll(195, 0, 200, 24) > 0);
+    assert_eq!(TextTouchSelection::edge_autoscroll(100, 0, 200, 24), 0);
+
+    // 3. DragDropOperation preserves Move/Copy/Link and cancels cleanly.
+    let mut dnd = DragDropSession::begin_with_op(
+        "item-1",
+        "text/uri-list",
+        (10, 10),
+        DragDropOperation::Copy,
+        true,
+    );
+    assert_eq!(dnd.operation, DragDropOperation::Copy);
+    assert!(dnd.offer_target(7, &["text/uri-list"]));
+    dnd.cancel();
+    assert!(dnd.finish().is_none());
+
+    // 4. Components declare capabilities and survive TouchCancel cleanly.
+    let btn = ButtonComponent::primary("OK");
+    assert!(btn.touch_capabilities().contains(TouchCapabilities::TAP));
+    assert!(btn
+        .touch_capabilities()
+        .contains(TouchCapabilities::LONG_PRESS));
+    assert!(btn
+        .touch_capabilities()
+        .contains(TouchCapabilities::KEYBOARD));
+    assert!(btn
+        .touch_capabilities()
+        .contains(TouchCapabilities::A11Y_ACTION));
+
+    let sc = ScrollContainerComponent::new();
+    assert!(sc.touch_capabilities().contains(TouchCapabilities::SCROLL));
+
+    let mut tree = ComponentTree::new(Environment::default());
+    let sl = tree.insert(SliderComponent::new("Blur", 0.3));
+    tree.set_root(sl);
+    tree.layout(Size::new(300, 48));
+    let b = tree.bounds(sl).unwrap();
+    let _ = tree.dispatch_event(UiEvent::TouchDown {
+        slot: 0,
+        pos: Point {
+            x: b.x + 80,
+            y: b.y + 24,
+        },
+    });
+    let _ = tree.dispatch_event(UiEvent::TouchCancel { slot: 0 });
+    // After cancel, TouchMotion must not keep dragging slider.
+    let val_after_cancel = tree.get::<SliderComponent>(sl).unwrap().value;
+    let _ = tree.dispatch_event(UiEvent::TouchMotion {
+        slot: 0,
+        pos: Point {
+            x: b.x + 260,
+            y: b.y + 24,
+        },
+    });
+    assert_eq!(
+        tree.get::<SliderComponent>(sl).unwrap().value,
+        val_after_cancel
+    );
+}

@@ -229,6 +229,8 @@ pub struct ShellState {
     pub blur_enabled: bool,
     /// Active theme ID resolved through `dl_design::ThemeRuntime` (built-in: HLG).
     pub theme_id: dl_design::ThemeId,
+    /// Shared validated touch gesture configuration coordinated with compositor & DLKit.
+    pub touch_config: dl_core::TouchGestureConfig,
     /// Independent HLG background blur percentage (`0..=100`, default `30%`).
     pub glass_blur_pct: u8,
     /// Independent HLG optical tint opacity percentage (`0..=100`, default `20%`).
@@ -282,6 +284,7 @@ impl ShellState {
             ui_style: UiStyle::Desktop,
             blur_enabled: true,
             theme_id: dl_design::ThemeId::HLG,
+            touch_config: dl_core::TouchGestureConfig::default(),
             glass_blur_pct: dl_design::HLG_DEFAULT_BLUR_PCT,
             glass_opacity_pct: dl_design::HLG_DEFAULT_OPACITY_PCT,
             dock_position: dl_core::DockPosition::Bottom,
@@ -405,6 +408,11 @@ impl ShellState {
         let total_h = header_h + rows * (tile_h + gap_y) as i32 + 12;
         let max_scroll = (total_h - work.height as i32).max(0);
         (cols, tile_w, tile_h, gap_x, gap_y, start_x, max_scroll)
+    }
+
+    /// Applies a validated [`dl_core::TouchGestureConfig`] consistently to shell state.
+    pub fn apply_touch_config(&mut self, cfg: dl_core::TouchGestureConfig) {
+        self.touch_config = cfg.validated();
     }
 
     /// Resolves the canonical `dl_design::ResolvedTheme` for the shell.

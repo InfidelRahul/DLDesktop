@@ -167,6 +167,8 @@ pub struct Environment {
     /// When `true`, the Wayland compositor owns titlebar decorations (SSD) so
     /// client `GlassWindow` containers omit duplicate titlebars and buttons.
     pub server_side_decorations: bool,
+    /// Shared validated touch gesture recognition and momentum configuration.
+    pub touch_config: dl_core::TouchGestureConfig,
     /// Optional subtree-scoped canonical `ComponentRecipes` override applied on
     /// top of `DesignSystem`'s density-derived recipes during theme resolution.
     pub recipe_override: Option<dl_design::ComponentRecipes>,
@@ -196,6 +198,7 @@ impl Default for Environment {
             dock_position: dl_core::DockPosition::Bottom,
             titlebar_buttons_right: false,
             server_side_decorations: false,
+            touch_config: dl_core::TouchGestureConfig::default(),
             recipe_override: None,
         }
     }
@@ -357,6 +360,11 @@ pub trait Component: 'static {
 
     fn focus_policy(&self) -> FocusPolicy {
         FocusPolicy::None
+    }
+
+    /// Declares supported touch, gesture, pointer, keyboard, and accessibility modalities.
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        crate::gestures::TouchCapabilities::NONE
     }
 
     fn is_modal_scope(&self) -> bool {

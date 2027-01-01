@@ -482,6 +482,11 @@ impl Component for ScrollContainerComponent {
         true
     }
 
+    fn touch_capabilities(&self) -> crate::gestures::TouchCapabilities {
+        use crate::gestures::TouchCapabilities as TC;
+        TC::SCROLL.union(TC::PAN).union(TC::POINTER)
+    }
+
     fn child_measure_constraints(&self, inner: LayoutConstraints) -> LayoutConstraints {
         LayoutConstraints::loose(dl_core::Size::new(inner.max_w, 16_384))
     }
@@ -577,15 +582,30 @@ impl Component for ScrollContainerComponent {
                 let dy = last - pos.y;
                 if dy.abs() > 2 {
                     self.drag_last_y = Some(pos.y);
-                    self.scroll.scroll_by(dy);
+                    let prev = self.scroll.offset_px as f32;
+                    let (next, rem) = crate::gestures::ScrollMomentum::chain_axis(
+                        prev,
+                        self.scroll.max_offset() as f32,
+                        dy as f32,
+                    );
+                    self.scroll.offset_px = next.round() as u32;
                     ctx.request_repaint();
-                    return EventOutcome::Handled;
+                    // Propagate unconsumed delta to outer nested scroll container.
+                    return if rem.abs() > 0.5 && (next - prev).abs() < 0.5 {
+                        EventOutcome::Ignored
+                    } else {
+                        EventOutcome::Handled
+                    };
                 }
                 EventOutcome::Ignored
             }
-            UiEvent::TouchUp { .. } => {
+            UiEvent::TouchUp { .. } | UiEvent::TouchCancel { .. } => {
                 self.drag_last_y = None;
-                EventOutcome::Ignored
+                if matches!(event, UiEvent::TouchCancel { .. }) {
+                    EventOutcome::Cancelled
+                } else {
+                    EventOutcome::Ignored
+                }
             }
             _ => EventOutcome::Ignored,
         }

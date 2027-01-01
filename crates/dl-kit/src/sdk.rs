@@ -112,8 +112,22 @@ pub mod theme {
 /// Unified pointer, touch, keyboard, drag, and focus event APIs.
 pub mod events {
     pub use crate::runtime::{
-        keycode, DragEvent, EventContext, EventOutcome, EventPhase, FocusPolicy, ImeEvent,
-        Modifiers, PointerButton, PointerKind, UiEvent,
+        keycode, DragEvent, EventContext, EventOutcome, EventPhase, FocusPolicy, GesturePayload,
+        ImeEvent, Modifiers, PointerButton, PointerKind, UiEvent,
+    };
+}
+
+/// Shared native DL Touch recognition, arbitration, capabilities, momentum,
+/// drag-and-drop operation, and text-selection APIs.
+pub mod touch {
+    pub use crate::gestures::{
+        ensure_touch_target, DragDropOperation, DragDropSession, GestureArbiter, GestureKind,
+        GestureOwner, GestureState, HapticKind, InputDeviceCapabilities, InputDeviceEvent,
+        InputDeviceInfo, InputSource, PullToRefresh, ScreenEdge, ScrollMomentum,
+        SelectionHandleKind, StylusData, StylusSample, StylusTool, TextTouchSelection,
+        TouchCapabilities, TouchGestureConfig, DEFAULT_DOUBLE_TAP_MS, DEFAULT_DRAG_THRESHOLD_PX,
+        DEFAULT_EDGE_ZONE_PX, DEFAULT_LONG_PRESS_MS, DEFAULT_TOUCH_SLOP_PX, MAX_TOUCH_CONTACTS,
+        MIN_TOUCH_TARGET_PX, TARGET_MIN_PX,
     };
 }
 

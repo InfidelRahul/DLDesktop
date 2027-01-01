@@ -142,6 +142,7 @@ pub enum GesturePayload {
     Pinch { scale_delta: f32, center: Point },
     Pan { dx: f32, dy: f32 },
     Swipe { dx: f32, dy: f32 },
+    Rotate { angle_delta_rad: f32, center: Point },
 }
 
 /// Normalized UI event shared by headless tests, Wayland hosting, and components.
@@ -238,7 +239,9 @@ impl UiEvent {
                 | DragEvent::Motion { pos }
                 | DragEvent::Drop { pos, .. },
             ) => Some(*pos),
-            Self::Gesture(GesturePayload::Pinch { center, .. }) => Some(*center),
+            Self::Gesture(
+                GesturePayload::Pinch { center, .. } | GesturePayload::Rotate { center, .. },
+            ) => Some(*center),
             _ => None,
         }
     }
