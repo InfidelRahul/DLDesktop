@@ -4,6 +4,7 @@ pub mod capabilities;
 pub mod display;
 pub mod geometry;
 pub mod gesture;
+pub mod input;
 pub mod layout;
 pub mod tokens;
 pub mod window;
@@ -23,8 +24,14 @@ pub use geometry::{
     Rect, Rotation, Size,
 };
 pub use gesture::{
-    GestureArbiter, GestureKind, GestureOwner, ScreenEdge, DEFAULT_EDGE_ZONE_PX,
-    DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,
+    GestureArbiter, GestureKind, GestureOwner, GestureState, ScreenEdge, ScrollMomentum,
+    TouchGestureConfig, DEFAULT_DOUBLE_TAP_MS, DEFAULT_DRAG_THRESHOLD_PX, DEFAULT_EDGE_ZONE_PX,
+    DEFAULT_LONG_PRESS_MS, DEFAULT_SWIPE_THRESHOLD_PX, DEFAULT_TOUCH_SLOP_PX,
+    DEFAULT_VELOCITY_WINDOW_MS, MAX_TOUCH_CONTACTS,
+};
+pub use input::{
+    DragDropOperation, InputDeviceCapabilities, InputDeviceEvent, InputDeviceInfo, InputSource,
+    StylusData, StylusTool,
 };
 pub use layout::{DockPosition, LayoutClass, LayoutEngine, LayoutInputs, LayoutPolicy};
 #[allow(deprecated)]
