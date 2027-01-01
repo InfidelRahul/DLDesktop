@@ -6,6 +6,7 @@
 //! semantic material roles, component visual recipes, and centralized theme
 //! resolution. Depends only on `dl-core` and `dl-graphics` (never the reverse).
 
+pub mod colour_system;
 pub mod contract;
 pub mod density;
 pub mod geometry;
@@ -21,6 +22,11 @@ pub mod system;
 pub mod themes;
 pub mod typography;
 
+pub use colour_system::{
+    alpha_composite, meets_wcag_22, meets_wcag_22_composited, pairing_contrast_ratio,
+    validate_approved_pairings, ApprovedPairing, ContrastTarget, DlColorCategory, DlColorId,
+    DlPaletteV1, FocusRingColours, APPROVED_PAIRINGS, PALETTE_VERSION,
+};
 pub use contract::{
     EffectsThemeTokens, IconThemeTokens, MaterialFamily, MaterialFamilyProfile,
     MaterialSystemTokens, ThemeCapabilities, ThemeContext, ThemeContractVersion, ThemeDefinition,
@@ -92,7 +98,7 @@ mod tests {
                 let t = sys.resolve();
                 let expected = pref.resolve(ThemeMode::Light);
                 assert_eq!(t.mode, expected);
-                assert_eq!(t.colors.accent.primary, accent.color(expected));
+                assert_eq!(t.colors.accent.primary, accent_swatch(accent, expected));
                 assert!(meets_wcag_aa(
                     t.colors.text.primary,
                     t.colors.surface.canvas,

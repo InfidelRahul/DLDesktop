@@ -5,7 +5,10 @@
 
 use dl_core::{AccentColor, ColorRgba, ThemeMode};
 
-/// Neutrals ordered from deepest dark surface to purest light surface.
+use crate::colour_system::DlPaletteV1;
+
+/// HLG material/surface neutrals (owned by **Horizon Luminous Glass**, NOT part
+/// of the frozen eight-colour DL Palette v1.0 identities).
 pub struct NeutralPalette;
 
 impl NeutralPalette {
@@ -102,14 +105,14 @@ impl IconTilePalette {
     );
 }
 
-/// Core semantic status hues shared across light and dark appearances.
+/// Core semantic status hues derived strictly from DLDesign Colour System v1.0.
 pub struct StatusPalette;
 
 impl StatusPalette {
-    pub const SUCCESS: ColorRgba = ColorRgba::rgb(0x30, 0xD1, 0x58);
-    pub const WARNING: ColorRgba = ColorRgba::rgb(0xFF, 0xD6, 0x0A);
-    pub const ERROR: ColorRgba = ColorRgba::rgb(0xFF, 0x45, 0x3A);
-    pub const INFO: ColorRgba = ColorRgba::rgb(0x64, 0xD2, 0xFF);
+    pub const SUCCESS: ColorRgba = DlPaletteV1::GREEN;
+    pub const WARNING: ColorRgba = DlPaletteV1::YELLOW;
+    pub const ERROR: ColorRgba = DlPaletteV1::RED;
+    pub const INFO: ColorRgba = DlPaletteV1::CYAN;
 }
 
 /// Canonical optical glass tokens for Horizon Luminous Glass (HLG).
@@ -127,7 +130,15 @@ impl HlgOpticalTokens {
     pub const CRYSTAL_EDGE_WHITE: ColorRgba = ColorRgba::rgb(252, 254, 255);
 }
 
-/// Resolves an `AccentColor` preset from the primitive accent palette.
-pub const fn accent_swatch(accent: AccentColor, mode: ThemeMode) -> ColorRgba {
-    accent.color(mode)
+/// Maps legacy `dl_core::AccentColor` choices strictly onto the frozen eight-colour
+/// DLDesign Colour System v1.0 palette identities (same hex in Light and Dark modes).
+pub const fn accent_swatch(accent: AccentColor, _mode: ThemeMode) -> ColorRgba {
+    match accent {
+        AccentColor::Blue => DlPaletteV1::BLUE,
+        AccentColor::Purple => DlPaletteV1::PURPLE,
+        AccentColor::Pink | AccentColor::Coral => DlPaletteV1::RED,
+        AccentColor::Orange | AccentColor::Amber => DlPaletteV1::YELLOW,
+        AccentColor::Green => DlPaletteV1::GREEN,
+        AccentColor::Teal => DlPaletteV1::CYAN,
+    }
 }

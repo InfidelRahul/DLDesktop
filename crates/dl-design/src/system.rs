@@ -11,6 +11,7 @@ use dl_graphics::{
     HLG_DEFAULT_OPTICAL_TINT,
 };
 
+use crate::colour_system::DlPaletteV1;
 use crate::contract::{
     EffectsThemeTokens, IconThemeTokens, MaterialSystemTokens, ThemeContext, ThemeContractVersion,
     ThemeDefinition, ThemeId, TypographySystemTokens, WindowChromeThemeTokens,
@@ -159,6 +160,9 @@ pub struct ResolvedTheme {
     pub theme_version: (u16, u16, u16),
     pub mode: ThemeMode,
     pub accent: AccentColor,
+    /// Official frozen DLDesign Colour System v1.0 identities (kept strictly
+    /// separate from HLG material tokens).
+    pub palette: DlPaletteV1,
     pub colors: SemanticColors,
     pub typography: TypeScale,
     pub typography_tokens: TypographySystemTokens,
@@ -275,6 +279,7 @@ impl ThemeResolver {
             theme_version: meta.version,
             mode,
             accent: system.accent,
+            palette: DlPaletteV1::V1,
             colors: theme.colors(ctx),
             typography: typography_tokens.scale,
             typography_tokens,
@@ -301,11 +306,11 @@ impl ThemeResolver {
     }
 }
 
-/// WCAG 2.x relative luminance (`0.0..=1.0`).
+/// Official WCAG 2.2 relative luminance (`0.0..=1.0`, sRGB threshold `0.04045`).
 pub fn relative_luminance(c: ColorRgba) -> f32 {
     fn lin(ch: u8) -> f32 {
         let s = ch as f32 / 255.0;
-        if s <= 0.03928 {
+        if s <= 0.04045 {
             s / 12.92
         } else {
             ((s + 0.055) / 1.055).powf(2.4)
@@ -314,7 +319,7 @@ pub fn relative_luminance(c: ColorRgba) -> f32 {
     0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
 }
 
-/// WCAG 2.x contrast ratio (`1.0..=21.0`).
+/// WCAG 2.2 contrast ratio (`1.0..=21.0`).
 pub fn wcag_contrast_ratio(fg: ColorRgba, bg: ColorRgba) -> f32 {
     let l1 = relative_luminance(fg);
     let l2 = relative_luminance(bg);
@@ -327,13 +332,13 @@ pub fn meets_wcag_aa(fg: ColorRgba, bg: ColorRgba, large_text: bool) -> bool {
     wcag_contrast_ratio(fg, bg) >= min
 }
 
-/// Ensures foreground text remains legible against any backdrop tint.
+/// Ensures foreground ink uses strictly official DL Black (`#000000`) or
+/// DL White (`#FFFFFF`), whichever achieves higher WCAG 2.2 contrast over `bg`.
+/// On all six chromatic DL Palette v1.0 fills, this strictly selects `DL Black`.
 pub fn adaptive_ink(bg: ColorRgba) -> ColorRgba {
-    let dark_ink = ColorRgba::rgb(24, 26, 32);
-    let light_ink = ColorRgba::rgb(246, 248, 252);
-    if wcag_contrast_ratio(light_ink, bg) >= wcag_contrast_ratio(dark_ink, bg) {
-        light_ink
+    if wcag_contrast_ratio(DlPaletteV1::BLACK, bg) >= wcag_contrast_ratio(DlPaletteV1::WHITE, bg) {
+        DlPaletteV1::BLACK
     } else {
-        dark_ink
+        DlPaletteV1::WHITE
     }
 }

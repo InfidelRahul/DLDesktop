@@ -4,13 +4,17 @@
 
 use dl_core::{AccentColor, ColorRgba, ThemeMode};
 
+use crate::colour_system::{DlPaletteV1, FocusRingColours};
 use crate::palette::{accent_swatch, NeutralPalette, StatusPalette};
+use crate::system::adaptive_ink;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextColors {
     pub primary: ColorRgba,
     pub secondary: ColorRgba,
     pub tertiary: ColorRgba,
+    /// Foreground ink for icons placed over standard HLG surfaces.
+    pub icon: ColorRgba,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,10 @@ pub struct StatusColors {
     pub warning: ColorRgba,
     pub error: ColorRgba,
     pub info: ColorRgba,
+    pub on_success: ColorRgba,
+    pub on_warning: ColorRgba,
+    pub on_error: ColorRgba,
+    pub on_info: ColorRgba,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +60,10 @@ pub struct InteractionColors {
     pub hover: ColorRgba,
     pub pressed: ColorRgba,
     pub focus: ColorRgba,
+    /// High-contrast two-colour focus indicator outer ring (`DL Black`).
+    pub focus_outer: ColorRgba,
+    /// High-contrast two-colour focus indicator inner ring (`DL White`).
+    pub focus_inner: ColorRgba,
     pub selection: ColorRgba,
     pub disabled: ColorRgba,
 }
@@ -77,45 +89,56 @@ pub struct SemanticColors {
 impl SemanticColors {
     pub fn resolve(mode: ThemeMode, accent: AccentColor, high_contrast: bool) -> Self {
         let base_accent = accent_swatch(accent, mode);
+        // Link/emphasis ink guarantees AA/AAA normal-text contrast over real HLG
+        // translucent surfaces using strictly DL Black (Light) or DL White (Dark).
         let accent_ink = match mode {
-            ThemeMode::Light => base_accent.scale_brightness(0.82),
-            ThemeMode::Dark => base_accent.scale_brightness(1.25),
+            ThemeMode::Light => DlPaletteV1::BLACK,
+            ThemeMode::Dark => DlPaletteV1::WHITE,
         };
         let accent_tokens = AccentColors {
             primary: base_accent,
             soft: base_accent.with_alpha(41),
             ink: accent_ink,
-            foreground: base_accent.on_color(),
+            foreground: adaptive_ink(base_accent),
         };
         let status = StatusColors {
             success: StatusPalette::SUCCESS,
             warning: StatusPalette::WARNING,
             error: StatusPalette::ERROR,
             info: StatusPalette::INFO,
+            on_success: adaptive_ink(StatusPalette::SUCCESS),
+            on_warning: adaptive_ink(StatusPalette::WARNING),
+            on_error: adaptive_ink(StatusPalette::ERROR),
+            on_info: adaptive_ink(StatusPalette::INFO),
         };
         let interaction = match mode {
             ThemeMode::Dark => InteractionColors {
-                hover: NeutralPalette::WHITE.with_alpha(26),
-                pressed: NeutralPalette::WHITE.with_alpha(42),
-                focus: base_accent.with_alpha(220),
+                hover: DlPaletteV1::WHITE.with_alpha(26),
+                pressed: DlPaletteV1::WHITE.with_alpha(42),
+                focus: FocusRingColours::V1.inner,
+                focus_outer: FocusRingColours::V1.outer,
+                focus_inner: FocusRingColours::V1.inner,
                 selection: base_accent.with_alpha(64),
-                disabled: NeutralPalette::SLATE_300.with_alpha(108),
+                disabled: DlPaletteV1::WHITE.with_alpha(108),
             },
             ThemeMode::Light => InteractionColors {
                 hover: ColorRgba::rgba(18, 22, 40, 18),
                 pressed: ColorRgba::rgba(18, 22, 40, 32),
-                focus: base_accent.with_alpha(220),
+                focus: FocusRingColours::V1.outer,
+                focus_outer: FocusRingColours::V1.outer,
+                focus_inner: FocusRingColours::V1.inner,
                 selection: base_accent.with_alpha(64),
-                disabled: NeutralPalette::INK_500.with_alpha(108),
+                disabled: DlPaletteV1::BLACK.with_alpha(108),
             },
         };
 
         match (mode, high_contrast) {
             (ThemeMode::Dark, false) => Self {
                 text: TextColors {
-                    primary: ColorRgba::rgb(0xF2, 0xF3, 0xF7),
-                    secondary: NeutralPalette::SLATE_300,
-                    tertiary: NeutralPalette::SLATE_500,
+                    primary: DlPaletteV1::WHITE,
+                    secondary: DlPaletteV1::WHITE.with_alpha(204),
+                    tertiary: DlPaletteV1::WHITE.with_alpha(178),
+                    icon: DlPaletteV1::WHITE,
                 },
                 surface: SurfaceColors {
                     canvas: NeutralPalette::OBSIDIAN_900,
@@ -141,9 +164,10 @@ impl SemanticColors {
             },
             (ThemeMode::Dark, true) => Self {
                 text: TextColors {
-                    primary: NeutralPalette::WHITE,
-                    secondary: ColorRgba::rgb(224, 228, 238),
-                    tertiary: ColorRgba::rgb(184, 190, 206),
+                    primary: DlPaletteV1::WHITE,
+                    secondary: DlPaletteV1::WHITE.with_alpha(230),
+                    tertiary: DlPaletteV1::WHITE.with_alpha(196),
+                    icon: DlPaletteV1::WHITE,
                 },
                 surface: SurfaceColors {
                     canvas: NeutralPalette::OBSIDIAN_950,
@@ -169,9 +193,10 @@ impl SemanticColors {
             },
             (ThemeMode::Light, false) => Self {
                 text: TextColors {
-                    primary: NeutralPalette::INK_900,
-                    secondary: NeutralPalette::INK_500,
-                    tertiary: NeutralPalette::SLATE_400,
+                    primary: DlPaletteV1::BLACK,
+                    secondary: DlPaletteV1::BLACK.with_alpha(196),
+                    tertiary: DlPaletteV1::BLACK.with_alpha(166),
+                    icon: DlPaletteV1::BLACK,
                 },
                 surface: SurfaceColors {
                     canvas: NeutralPalette::CLOUD_150,
@@ -197,9 +222,10 @@ impl SemanticColors {
             },
             (ThemeMode::Light, true) => Self {
                 text: TextColors {
-                    primary: NeutralPalette::INK_950,
-                    secondary: NeutralPalette::INK_700,
-                    tertiary: NeutralPalette::INK_600,
+                    primary: DlPaletteV1::BLACK,
+                    secondary: DlPaletteV1::BLACK.with_alpha(230),
+                    tertiary: DlPaletteV1::BLACK.with_alpha(196),
+                    icon: DlPaletteV1::BLACK,
                 },
                 surface: SurfaceColors {
                     canvas: ColorRgba::rgb(250, 251, 254),
@@ -233,6 +259,15 @@ impl SemanticColors {
             "text.primary" => Some(self.text.primary),
             "text.secondary" => Some(self.text.secondary),
             "text.tertiary" => Some(self.text.tertiary),
+            "text.icon" => Some(self.text.icon),
+            "palette.red" => Some(DlPaletteV1::RED),
+            "palette.blue" => Some(DlPaletteV1::BLUE),
+            "palette.green" => Some(DlPaletteV1::GREEN),
+            "palette.yellow" => Some(DlPaletteV1::YELLOW),
+            "palette.cyan" => Some(DlPaletteV1::CYAN),
+            "palette.purple" => Some(DlPaletteV1::PURPLE),
+            "palette.white" => Some(DlPaletteV1::WHITE),
+            "palette.black" => Some(DlPaletteV1::BLACK),
             "surface.canvas" => Some(self.surface.canvas),
             "surface.card" => Some(self.surface.card),
             "surface.elevated" => Some(self.surface.elevated),
@@ -251,9 +286,15 @@ impl SemanticColors {
             "status.warning" => Some(self.status.warning),
             "status.error" => Some(self.status.error),
             "status.info" => Some(self.status.info),
+            "status.on_success" => Some(self.status.on_success),
+            "status.on_warning" => Some(self.status.on_warning),
+            "status.on_error" => Some(self.status.on_error),
+            "status.on_info" => Some(self.status.on_info),
             "interaction.hover" => Some(self.interaction.hover),
             "interaction.pressed" => Some(self.interaction.pressed),
             "interaction.focus" => Some(self.interaction.focus),
+            "interaction.focus_outer" => Some(self.interaction.focus_outer),
+            "interaction.focus_inner" => Some(self.interaction.focus_inner),
             "interaction.selection" => Some(self.interaction.selection),
             "interaction.disabled" => Some(self.interaction.disabled),
             "overlay.scrim" => Some(self.overlay.scrim),
