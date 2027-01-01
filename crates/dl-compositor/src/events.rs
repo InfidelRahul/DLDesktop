@@ -89,6 +89,7 @@ pub enum HostCommand {
         rgba: Vec<u8>,
     },
     ApplyAppearanceExt(dl_shell::AppearanceExtSnapshot),
+    ApplyTouchConfig(dl_core::TouchGestureConfig),
     FocusWindow(WindowId),
     MoveResizeWindow {
         id: WindowId,

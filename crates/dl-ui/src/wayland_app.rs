@@ -40,6 +40,7 @@ pub enum AppEvent {
     TouchDown { slot: i32, x: i32, y: i32 },
     TouchMotion { slot: i32, x: i32, y: i32 },
     TouchUp { slot: i32 },
+    TouchCancel { slot: Option<i32> },
     Key { keycode: u32, pressed: bool },
     Tick,
     CloseRequested,
@@ -732,6 +733,14 @@ impl Dispatch<wl_touch::WlTouch, ()> for State {
             wl_touch::Event::Up { id, .. } => {
                 state.pending_events.push(AppEvent::TouchUp { slot: id });
             }
+            wl_touch::Event::Cancel => {
+                state
+                    .pending_events
+                    .push(AppEvent::TouchCancel { slot: None });
+            }
+            wl_touch::Event::Frame
+            | wl_touch::Event::Shape { .. }
+            | wl_touch::Event::Orientation { .. } => {}
             _ => {}
         }
     }

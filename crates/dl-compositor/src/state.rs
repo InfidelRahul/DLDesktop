@@ -1076,6 +1076,9 @@ impl DlCompositorState {
                 let _ = self.gesture_arbiter.touch_down(slot, dl_pt, time_ms);
                 if self.grabbed_touch_slot.is_none() {
                     if self.dispatch_shell_kit_tap(dl_pt) {
+                        if let Some(touch) = self.seat.get_touch() {
+                            touch.cancel(self);
+                        }
                         self.gesture_arbiter.claim(GestureOwner::ShellChrome);
                         self.grabbed_touch_slot = Some(slot);
                         return;
@@ -1091,6 +1094,9 @@ impl DlCompositorState {
                         &top_first,
                     );
                     if !self.apply_shell_actions(actions) {
+                        if let Some(touch) = self.seat.get_touch() {
+                            touch.cancel(self);
+                        }
                         self.gesture_arbiter.claim(GestureOwner::ShellChrome);
                         self.grabbed_touch_slot = Some(slot);
                         return;
@@ -1139,7 +1145,13 @@ impl DlCompositorState {
                     delta,
                 }) = gesture
                 {
-                    if delta > 64.0 && self.grabbed_touch_slot.is_none() {
+                    let trigger = self.gesture_arbiter.config().swipe_threshold_px.min(64.0);
+                    if delta > trigger && self.grabbed_touch_slot.is_none() {
+                        // Cancel active client touch sequence so the app never gets stuck down.
+                        if let Some(touch) = self.seat.get_touch() {
+                            touch.cancel(self);
+                        }
+                        self.grabbed_touch_slot = Some(slot);
                         self.shell.mode = dl_shell::ShellMode::QuickSettings;
                         return;
                     }
@@ -1536,7 +1548,13 @@ impl DlCompositorState {
                     }
                 }
             }
+            HostCommand::ApplyTouchConfig(cfg) => {
+                let valid = cfg.validated();
+                self.gesture_arbiter.set_config(valid);
+                self.shell.touch_config = valid;
+            }
             HostCommand::Vsync { timestamp_ms } => {
+                let _ = self.gesture_arbiter.tick(timestamp_ms);
                 self.flush_pending_resizes(false);
                 let time = Duration::from_millis(timestamp_ms as u64);
                 let out = self.output.clone();

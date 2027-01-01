@@ -247,6 +247,8 @@ struct MultiState {
     pointer_focus: Option<u64>,
     keyboard_focus: Option<u64>,
     touch_focus: Option<u64>,
+    /// Per-slot active touch target window IDs so multitouch never cross-routes.
+    touch_contacts: HashMap<i32, u64>,
     pointer_pos: (i32, i32),
     events: Vec<(u64, AppEvent)>,
     pending_mods: Option<(bool, bool, bool, bool)>,
@@ -291,6 +293,7 @@ impl Default for MultiState {
             pointer_focus: None,
             keyboard_focus: None,
             touch_focus: None,
+            touch_contacts: HashMap::new(),
             pointer_pos: (0, 0),
             events: Vec::new(),
             pending_mods: None,
@@ -1004,8 +1007,9 @@ impl Dispatch<wl_touch::WlTouch, ()> for MultiState {
                 ..
             } => {
                 st.last_seat_serial = serial;
-                st.touch_focus = st.surface_to_win.get(&surface.id().protocol_id()).copied();
-                if let Some(wid) = st.touch_focus {
+                if let Some(&wid) = st.surface_to_win.get(&surface.id().protocol_id()) {
+                    st.touch_focus = Some(wid);
+                    st.touch_contacts.insert(id, wid);
                     st.events.push((
                         wid,
                         AppEvent::TouchDown {
@@ -1017,7 +1021,7 @@ impl Dispatch<wl_touch::WlTouch, ()> for MultiState {
                 }
             }
             wl_touch::Event::Motion { id, x, y, .. } => {
-                if let Some(wid) = st.touch_focus {
+                if let Some(&wid) = st.touch_contacts.get(&id).or(st.touch_focus.as_ref()) {
                     st.events.push((
                         wid,
                         AppEvent::TouchMotion {
@@ -1029,10 +1033,30 @@ impl Dispatch<wl_touch::WlTouch, ()> for MultiState {
                 }
             }
             wl_touch::Event::Up { id, .. } => {
-                if let Some(wid) = st.touch_focus {
+                if let Some(wid) = st.touch_contacts.remove(&id).or(st.touch_focus) {
                     st.events.push((wid, AppEvent::TouchUp { slot: id }));
                 }
+                if st.touch_contacts.is_empty() {
+                    st.touch_focus = None;
+                }
             }
+            wl_touch::Event::Cancel => {
+                let active: Vec<(i32, u64)> = st.touch_contacts.drain().collect();
+                if active.is_empty() {
+                    if let Some(wid) = st.touch_focus.take() {
+                        st.events.push((wid, AppEvent::TouchCancel { slot: None }));
+                    }
+                } else {
+                    st.touch_focus = None;
+                    for (slot, wid) in active {
+                        st.events
+                            .push((wid, AppEvent::TouchCancel { slot: Some(slot) }));
+                    }
+                }
+            }
+            wl_touch::Event::Frame
+            | wl_touch::Event::Shape { .. }
+            | wl_touch::Event::Orientation { .. } => {}
             _ => {}
         }
     }
