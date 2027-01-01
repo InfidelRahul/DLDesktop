@@ -136,8 +136,8 @@ impl SemanticColors {
             (ThemeMode::Dark, false) => Self {
                 text: TextColors {
                     primary: DlPaletteV1::WHITE,
-                    secondary: DlPaletteV1::WHITE.with_alpha(204),
-                    tertiary: DlPaletteV1::WHITE.with_alpha(178),
+                    secondary: DlPaletteV1::WHITE,
+                    tertiary: DlPaletteV1::WHITE,
                     icon: DlPaletteV1::WHITE,
                 },
                 surface: SurfaceColors {
@@ -165,8 +165,8 @@ impl SemanticColors {
             (ThemeMode::Dark, true) => Self {
                 text: TextColors {
                     primary: DlPaletteV1::WHITE,
-                    secondary: DlPaletteV1::WHITE.with_alpha(230),
-                    tertiary: DlPaletteV1::WHITE.with_alpha(196),
+                    secondary: DlPaletteV1::WHITE,
+                    tertiary: DlPaletteV1::WHITE,
                     icon: DlPaletteV1::WHITE,
                 },
                 surface: SurfaceColors {
@@ -194,8 +194,8 @@ impl SemanticColors {
             (ThemeMode::Light, false) => Self {
                 text: TextColors {
                     primary: DlPaletteV1::BLACK,
-                    secondary: DlPaletteV1::BLACK.with_alpha(196),
-                    tertiary: DlPaletteV1::BLACK.with_alpha(166),
+                    secondary: DlPaletteV1::BLACK,
+                    tertiary: DlPaletteV1::BLACK,
                     icon: DlPaletteV1::BLACK,
                 },
                 surface: SurfaceColors {
@@ -223,8 +223,8 @@ impl SemanticColors {
             (ThemeMode::Light, true) => Self {
                 text: TextColors {
                     primary: DlPaletteV1::BLACK,
-                    secondary: DlPaletteV1::BLACK.with_alpha(230),
-                    tertiary: DlPaletteV1::BLACK.with_alpha(196),
+                    secondary: DlPaletteV1::BLACK,
+                    tertiary: DlPaletteV1::BLACK,
                     icon: DlPaletteV1::BLACK,
                 },
                 surface: SurfaceColors {

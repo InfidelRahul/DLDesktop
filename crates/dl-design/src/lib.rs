@@ -23,9 +23,13 @@ pub mod themes;
 pub mod typography;
 
 pub use colour_system::{
-    alpha_composite, meets_wcag_22, meets_wcag_22_composited, pairing_contrast_ratio,
-    validate_approved_pairings, ApprovedPairing, ContrastTarget, DlColorCategory, DlColorId,
-    DlPaletteV1, FocusRingColours, APPROVED_PAIRINGS, PALETTE_VERSION,
+    alpha_composite, is_wcag_large_text, meets_wcag_22, meets_wcag_22_composited,
+    pairing_contrast_ratio, resolve_foreground, resolve_foreground_for_theme,
+    resolve_foreground_over_range, resolve_foreground_strict, validate_approved_pairings,
+    ApprovedPairing, ContrastTarget, DlColorCategory, DlColorId, DlPaletteV1, FocusRingColours,
+    ForegroundContrastError, ForegroundRequest, InteractionState, ResolvedForeground,
+    SurfaceRemediation, SurfaceStack, TypographyRole, APPROVED_PAIRINGS, PALETTE_VERSION,
+    WCAG_LARGE_BOLD_MIN_PX, WCAG_LARGE_TEXT_MIN_PX,
 };
 pub use contract::{
     EffectsThemeTokens, IconThemeTokens, MaterialFamily, MaterialFamilyProfile,

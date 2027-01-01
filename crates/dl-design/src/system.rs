@@ -332,13 +332,17 @@ pub fn meets_wcag_aa(fg: ColorRgba, bg: ColorRgba, large_text: bool) -> bool {
     wcag_contrast_ratio(fg, bg) >= min
 }
 
-/// Ensures foreground ink uses strictly official DL Black (`#000000`) or
-/// DL White (`#FFFFFF`), whichever achieves higher WCAG 2.2 contrast over `bg`.
-/// On all six chromatic DL Palette v1.0 fills, this strictly selects `DL Black`.
+/// Ensures foreground ink uses strictly official opaque DL Black (`#000000`) or
+/// DL White (`#FFFFFF`), resolving normal-text AA contrast over `bg` via the
+/// centralized typography foreground policy.
 pub fn adaptive_ink(bg: ColorRgba) -> ColorRgba {
-    if wcag_contrast_ratio(DlPaletteV1::BLACK, bg) >= wcag_contrast_ratio(DlPaletteV1::WHITE, bg) {
-        DlPaletteV1::BLACK
-    } else {
-        DlPaletteV1::WHITE
-    }
+    crate::colour_system::resolve_foreground(crate::colour_system::ForegroundRequest::new(
+        ThemeMode::Light,
+        bg,
+        crate::colour_system::TypographyRole::Body,
+        14.0,
+        false,
+        crate::colour_system::InteractionState::Default,
+    ))
+    .color
 }
