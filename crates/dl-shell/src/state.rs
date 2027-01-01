@@ -146,6 +146,9 @@ pub enum ShellAction {
         id: WindowId,
         workspace: WorkspaceId,
     },
+    SaveDockOrder {
+        pinned: Vec<String>,
+    },
     LaunchApp {
         desktop_id: String,
     },
@@ -272,6 +275,24 @@ pub struct ShellState {
     next_notif_id: u64,
     active_drag: Option<DragKind>,
     mobile_grid_drag: Option<(i32, i32, bool, Option<String>)>,
+    /// Active Dock icon reorder drag `(desktop_id, start_pos, current_insert_index, moved)`.
+    pub dock_drag: Option<(String, Point, usize, bool)>,
+    /// Active long-press Dock icon action menu `(desktop_id, anchor_rect, actions)`.
+    pub dock_context_menu: Option<(String, Rect, Vec<DockIconAction>)>,
+    /// Active Overview window drag `(window_id, start_pos, target_workspace, moved)`.
+    pub overview_drag: Option<(WindowId, Point, Option<WorkspaceId>, bool)>,
+}
+
+/// Contextual actions exposed by long-pressing a Dock icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockIconAction {
+    Open,
+    Focus,
+    Minimize,
+    Restore,
+    Close,
+    Pin,
+    Unpin,
 }
 
 impl ShellState {
@@ -322,6 +343,9 @@ impl ShellState {
             next_notif_id: 1,
             active_drag: None,
             mobile_grid_drag: None,
+            dock_drag: None,
+            dock_context_menu: None,
+            overview_drag: None,
         }
     }
 
@@ -609,6 +633,318 @@ impl ShellState {
 
     pub fn unpin_app(&mut self, desktop_id: &str) {
         self.dock_pinned.retain(|id| id != desktop_id);
+    }
+
+    /// Reorders a pinned Dock app into `target_index` (clamped safely to `0..len`).
+    pub fn reorder_dock_pinned(&mut self, desktop_id: &str, target_index: usize) -> bool {
+        let Some(from) = self.dock_pinned.iter().position(|id| id == desktop_id) else {
+            return false;
+        };
+        let len = self.dock_pinned.len();
+        if len < 2 {
+            return false;
+        }
+        let clamped = target_index.min(len - 1);
+        if clamped == from {
+            return false;
+        }
+        let item = self.dock_pinned.remove(from);
+        self.dock_pinned.insert(clamped, item);
+        true
+    }
+
+    /// Default path for persisting pinned Dock order (`~/.config/dl/dock-order.toml`).
+    pub fn default_dock_order_path() -> std::path::PathBuf {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.trim().is_empty() {
+                return std::path::PathBuf::from(xdg).join("dl/dock-order.toml");
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                return std::path::PathBuf::from(home).join(".config/dl/dock-order.toml");
+            }
+        }
+        std::path::PathBuf::from("/tmp/dl-dock-order.toml")
+    }
+
+    /// Atomically writes `pinned` desktop IDs to `path` without breaking `DLIP v4`.
+    pub fn save_dock_order_to(path: &std::path::Path, pinned: &[String]) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        let mut buf = String::from("# DLDesktop pinned Dock order\n");
+        for id in pinned {
+            if !id.is_empty() && !id.contains('\n') && !id.contains('\0') {
+                buf.push_str(id);
+                buf.push('\n');
+            }
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, buf).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("rename {}: {e}", path.display())
+        })
+    }
+
+    /// Loads pinned Dock order previously persisted via [`Self::save_dock_order_to`].
+    pub fn load_dock_order_from(path: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns the real context actions valid for a given Dock item.
+    pub fn dock_icon_actions(
+        &self,
+        item: &DockItem,
+        all_windows: &[WindowRecord],
+    ) -> Vec<DockIconAction> {
+        let mut acts = Vec::new();
+        if let Some(&wid) = item.running_windows.first() {
+            if let Some(w) = all_windows.iter().find(|w| w.id == wid) {
+                if w.state == WindowState::Minimized {
+                    acts.push(DockIconAction::Restore);
+                } else if w.focused {
+                    acts.push(DockIconAction::Minimize);
+                } else {
+                    acts.push(DockIconAction::Focus);
+                }
+                acts.push(DockIconAction::Close);
+            }
+        } else {
+            acts.push(DockIconAction::Open);
+        }
+        if item.pinned {
+            acts.push(DockIconAction::Unpin);
+        } else {
+            acts.push(DockIconAction::Pin);
+        }
+        acts
+    }
+
+    /// Executes a chosen long-press Dock icon action.
+    pub fn apply_dock_icon_action(
+        &mut self,
+        desktop_id: &str,
+        action: DockIconAction,
+        all_windows: &[WindowRecord],
+    ) -> Vec<ShellAction> {
+        self.dock_context_menu = None;
+        let running = self
+            .dock_items(all_windows)
+            .into_iter()
+            .find(|i| i.id == desktop_id)
+            .and_then(|i| i.running_windows.first().copied());
+        match action {
+            DockIconAction::Open => vec![
+                ShellAction::LaunchApp {
+                    desktop_id: desktop_id.to_owned(),
+                },
+                ShellAction::Redraw,
+            ],
+            DockIconAction::Focus => running
+                .map(|w| vec![ShellAction::FocusWindow(w), ShellAction::Redraw])
+                .unwrap_or_default(),
+            DockIconAction::Minimize => running
+                .map(|w| vec![ShellAction::MinimizeWindow(w), ShellAction::Redraw])
+                .unwrap_or_default(),
+            DockIconAction::Restore => running
+                .map(|w| vec![ShellAction::RestoreWindow(w), ShellAction::Redraw])
+                .unwrap_or_default(),
+            DockIconAction::Close => running
+                .map(|w| vec![ShellAction::CloseWindow(w), ShellAction::Redraw])
+                .unwrap_or_default(),
+            DockIconAction::Pin => {
+                self.pin_app(desktop_id);
+                vec![
+                    ShellAction::SaveDockOrder {
+                        pinned: self.dock_pinned.clone(),
+                    },
+                    ShellAction::Redraw,
+                ]
+            }
+            DockIconAction::Unpin => {
+                self.unpin_app(desktop_id);
+                vec![
+                    ShellAction::SaveDockOrder {
+                        pinned: self.dock_pinned.clone(),
+                    },
+                    ShellAction::Redraw,
+                ]
+            }
+        }
+    }
+
+    /// Long-pressing a Dock icon exposes real actions without launching the app.
+    pub fn on_dock_long_press(
+        &mut self,
+        pos: Point,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+    ) -> bool {
+        let regions = self.compute_regions(workspaces, all_windows, active_workspace);
+        for (rect, item) in regions.dock_slots {
+            if rect.contains(pos) {
+                let acts = self.dock_icon_actions(&item, all_windows);
+                self.dock_context_menu = Some((item.id, rect, acts));
+                self.dock_drag = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Begins tracking a Dock icon drag for reordering pinned apps (works on Bottom/Left/Right).
+    pub fn begin_dock_drag(
+        &mut self,
+        pos: Point,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+    ) -> bool {
+        let regions = self.compute_regions(workspaces, all_windows, active_workspace);
+        for (idx, (rect, item)) in regions.dock_slots.into_iter().enumerate() {
+            if item.pinned && rect.contains(pos) {
+                self.dock_context_menu = None;
+                self.dock_drag = Some((item.id, pos, idx, false));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Updates Dock insertion index during drag along the Dock's active axis.
+    pub fn update_dock_drag(
+        &mut self,
+        pos: Point,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+    ) -> bool {
+        let Some((id, start, _cur, mut moved)) = self.dock_drag.clone() else {
+            return false;
+        };
+        let dist = ((pos.x - start.x).abs() + (pos.y - start.y).abs()) as f32;
+        if dist >= self.touch_config.drag_threshold_px {
+            moved = true;
+        }
+        let regions = self.compute_regions(workspaces, all_windows, active_workspace);
+        let vertical = self.dock_position.is_vertical();
+        let pinned_slots: Vec<Rect> = regions
+            .dock_slots
+            .into_iter()
+            .filter(|(_, it)| it.pinned)
+            .map(|(r, _)| r)
+            .collect();
+        let mut insert_idx = pinned_slots.len().saturating_sub(1);
+        for (i, r) in pinned_slots.iter().enumerate() {
+            let center = if vertical {
+                r.y + r.height as i32 / 2
+            } else {
+                r.x + r.width as i32 / 2
+            };
+            let coord = if vertical { pos.y } else { pos.x };
+            if coord < center {
+                insert_idx = i;
+                break;
+            }
+        }
+        self.dock_drag = Some((id, start, insert_idx, moved));
+        moved
+    }
+
+    /// Finalizes Dock reorder without launching the dragged application.
+    pub fn finish_dock_drag(&mut self) -> Vec<ShellAction> {
+        let Some((id, _start, target_idx, moved)) = self.dock_drag.take() else {
+            return Vec::new();
+        };
+        if moved && self.reorder_dock_pinned(&id, target_idx) {
+            return vec![
+                ShellAction::SaveDockOrder {
+                    pinned: self.dock_pinned.clone(),
+                },
+                ShellAction::Redraw,
+            ];
+        }
+        vec![ShellAction::Redraw]
+    }
+
+    /// Begins dragging a window card inside Overview to move it between workspaces.
+    pub fn begin_overview_drag(
+        &mut self,
+        pos: Point,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+    ) -> bool {
+        if self.mode != ShellMode::Overview {
+            return false;
+        }
+        let regions = self.compute_regions(workspaces, all_windows, active_workspace);
+        for (card, close_btn, wid) in regions.overview_cards {
+            if card.contains(pos) && !close_btn.contains(pos) {
+                self.overview_drag = Some((wid, pos, None, false));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Updates hovered workspace pill target during Overview window card drag.
+    pub fn update_overview_drag(
+        &mut self,
+        pos: Point,
+        workspaces: &[Workspace],
+        all_windows: &[WindowRecord],
+        active_workspace: WorkspaceId,
+    ) -> bool {
+        let Some((wid, start, _old_target, mut moved)) = self.overview_drag else {
+            return false;
+        };
+        let dist = ((pos.x - start.x).abs() + (pos.y - start.y).abs()) as f32;
+        if dist >= self.touch_config.drag_threshold_px {
+            moved = true;
+        }
+        let regions = self.compute_regions(workspaces, all_windows, active_workspace);
+        let hovered_ws = regions
+            .workspace_pills
+            .into_iter()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, ws)| ws);
+        self.overview_drag = Some((wid, start, hovered_ws, moved));
+        moved
+    }
+
+    /// Completes Overview window drag, moving window to target workspace if valid.
+    pub fn finish_overview_drag(&mut self) -> Vec<ShellAction> {
+        let Some((wid, _start, target_ws, moved)) = self.overview_drag.take() else {
+            return Vec::new();
+        };
+        if moved {
+            if let Some(ws) = target_ws {
+                return vec![
+                    ShellAction::MoveWindowToWorkspace {
+                        id: wid,
+                        workspace: ws,
+                    },
+                    ShellAction::Redraw,
+                ];
+            }
+            return vec![ShellAction::Redraw];
+        }
+        self.mode = ShellMode::Desktop;
+        vec![ShellAction::FocusWindow(wid), ShellAction::Redraw]
     }
 
     pub fn notifications(&self) -> &VecDeque<Notification> {
@@ -1916,10 +2252,13 @@ impl ShellState {
         }
     }
 
-    /// Aborts any active touch drag/grid interaction without triggering tap/launch actions.
+    /// Aborts any active touch drag/grid/Dock/Overview interaction without triggering tap/launch actions.
     pub fn cancel_interaction(&mut self) {
         self.mobile_grid_drag = None;
         self.active_drag = None;
+        self.dock_drag = None;
+        self.dock_context_menu = None;
+        self.overview_drag = None;
     }
 
     /// Handles double-tap on a floating window's titlebar (toggles maximize/restore).

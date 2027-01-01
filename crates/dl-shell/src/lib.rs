@@ -925,4 +925,137 @@ mod tests {
             "cancelled touch must never launch an app: {after_cancel:?}"
         );
     }
+
+    #[test]
+    fn dock_long_press_reorder_persistence_placements_and_overview_move() {
+        use crate::state::DockIconAction;
+        let mut wm = WindowManager::new();
+        let ws1 = wm.active_workspace();
+        let ws2 = wm.add_workspace("Work");
+        let w1 = wm.create_window(
+            WindowRole::Toplevel,
+            "org.dl.files",
+            "Files",
+            Rect::new(60, 80, 720, 480),
+        );
+        wm.map_window(w1).unwrap();
+        let all = vec![wm.window(w1).unwrap().clone()];
+
+        let mut shell = ShellState::new(
+            OutputInfo {
+                id: 1,
+                physical_size: Size::new(1920, 1080),
+                logical_size: Size::new(1280, 720),
+                scale_120: 180,
+                refresh_mhz: 60_000,
+                rotation: dl_core::Rotation::Normal,
+                safe_area: dl_core::Insets::zero(),
+            },
+            touch_caps(),
+        );
+        shell.dock_pinned = vec![
+            "org.dl.files.desktop".into(),
+            "org.dl.edit.desktop".into(),
+            "org.dl.terminal.desktop".into(),
+        ];
+
+        // 1. Long-press exposes real context actions without launching app.
+        for pos_mode in [
+            dl_core::DockPosition::Bottom,
+            dl_core::DockPosition::Left,
+            dl_core::DockPosition::Right,
+        ] {
+            shell.dock_position = pos_mode;
+            let regs = shell.compute_regions(wm.workspaces(), &all, ws1);
+            let first_slot = regs.dock_slots[0].0;
+            let center = Point {
+                x: first_slot.x + first_slot.width as i32 / 2,
+                y: first_slot.y + first_slot.height as i32 / 2,
+            };
+            assert!(shell.on_dock_long_press(center, wm.workspaces(), &all, ws1));
+            assert!(shell.dock_context_menu.is_some());
+            let (_, _, acts) = shell.dock_context_menu.clone().unwrap();
+            assert!(acts.contains(&DockIconAction::Unpin));
+            // Running Files window offers Close + Focus/Minimize instead of Open.
+            assert!(acts.contains(&DockIconAction::Close));
+            shell.cancel_interaction();
+            assert!(shell.dock_context_menu.is_none());
+        }
+
+        // 2. Drag-to-reorder changes order, persists atomically, never launches app, cancels cleanly.
+        shell.dock_position = dl_core::DockPosition::Bottom;
+        let regs = shell.compute_regions(wm.workspaces(), &all, ws1);
+        let s0 = regs.dock_slots[0].0;
+        let s2 = regs.dock_slots[2].0;
+        let p0 = Point {
+            x: s0.x + s0.width as i32 / 2,
+            y: s0.y + s0.height as i32 / 2,
+        };
+        let p2 = Point {
+            x: s2.right() - 2,
+            y: s2.y + s2.height as i32 / 2,
+        };
+        assert!(shell.begin_dock_drag(p0, wm.workspaces(), &all, ws1));
+        assert!(shell.update_dock_drag(p2, wm.workspaces(), &all, ws1));
+        let acts = shell.finish_dock_drag();
+        assert!(!acts
+            .iter()
+            .any(|a| matches!(a, ShellAction::LaunchApp { .. })));
+        assert_eq!(shell.dock_pinned[2], "org.dl.files.desktop");
+        assert!(acts
+            .iter()
+            .any(|a| matches!(a, ShellAction::SaveDockOrder { .. })));
+
+        // Persistence round-trip.
+        let tmp = std::env::temp_dir().join(format!("dl-dock-order-{}.toml", std::process::id()));
+        ShellState::save_dock_order_to(&tmp, &shell.dock_pinned).unwrap();
+        assert_eq!(ShellState::load_dock_order_from(&tmp), shell.dock_pinned);
+        let _ = std::fs::remove_file(&tmp);
+
+        // Cancel aborts Dock drag without reordering.
+        let before = shell.dock_pinned.clone();
+        assert!(shell.begin_dock_drag(p0, wm.workspaces(), &all, ws1));
+        assert!(shell.update_dock_drag(p2, wm.workspaces(), &all, ws1));
+        shell.cancel_interaction();
+        assert_eq!(shell.dock_pinned, before);
+
+        // 3. Overview window card drag onto workspace pill emits MoveWindowToWorkspace.
+        shell.mode = ShellMode::Overview;
+        let ov = shell.compute_regions(wm.workspaces(), &all, ws1);
+        let (card_r, _, card_wid) = ov.overview_cards[0];
+        let (ws2_pill, _) = ov
+            .workspace_pills
+            .iter()
+            .copied()
+            .find(|(_, id)| *id == ws2)
+            .unwrap();
+        let card_pt = Point {
+            x: card_r.x + card_r.width as i32 / 2,
+            y: card_r.y + card_r.height as i32 / 2,
+        };
+        let ws2_pt = Point {
+            x: ws2_pill.x + ws2_pill.width as i32 / 2,
+            y: ws2_pill.y + ws2_pill.height as i32 / 2,
+        };
+        assert!(shell.begin_overview_drag(card_pt, wm.workspaces(), &all, ws1));
+        assert!(shell.update_overview_drag(ws2_pt, wm.workspaces(), &all, ws1));
+        // Scene renders cleanly with drop-target highlight.
+        let _ = SceneBuilder::build(&shell, wm.workspaces(), &all, ws1, &[w1]);
+        let mv = shell.finish_overview_drag();
+        assert_eq!(
+            mv,
+            vec![
+                ShellAction::MoveWindowToWorkspace {
+                    id: card_wid,
+                    workspace: ws2
+                },
+                ShellAction::Redraw,
+            ]
+        );
+        // Cancel Overview drag clears state without moving window.
+        assert!(shell.begin_overview_drag(card_pt, wm.workspaces(), &all, ws1));
+        assert!(shell.update_overview_drag(ws2_pt, wm.workspaces(), &all, ws1));
+        shell.cancel_interaction();
+        assert!(shell.overview_drag.is_none());
+    }
 }

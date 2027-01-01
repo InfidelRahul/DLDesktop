@@ -724,8 +724,12 @@ impl SceneBuilder {
         match shell.mode {
             ShellMode::Desktop => {}
             ShellMode::Overview => {
+                let drag_target_ws = shell
+                    .overview_drag
+                    .and_then(|(_, _, ws, moved)| if moved { ws } else { None });
                 for (rect, ws_id) in regions.workspace_pills {
                     let active = ws_id == active_workspace;
+                    let drop_target = drag_target_ws == Some(ws_id);
                     let label = workspaces
                         .iter()
                         .find(|w| w.id == ws_id)
@@ -733,13 +737,21 @@ impl SceneBuilder {
                         .unwrap_or_else(|| format!("WS {}", ws_id.0));
                     cmds.push(SceneCommand::GradientRect {
                         rect,
-                        top: if active {
+                        top: if active || drop_target {
                             colors.accent.primary
                         } else {
                             panel_top
                         },
-                        bottom: if active { colors.accent.ink } else { panel_bot },
-                        border,
+                        bottom: if active || drop_target {
+                            colors.accent.ink
+                        } else {
+                            panel_bot
+                        },
+                        border: if drop_target {
+                            Some(colors.accent.primary)
+                        } else {
+                            border
+                        },
                         top_highlight: top_hl,
                         radius: 20u16,
                         shadow_spread: 6,

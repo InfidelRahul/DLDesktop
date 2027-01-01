@@ -599,6 +599,12 @@ impl DlCompositorState {
                 ShellAction::MoveWindowToWorkspace { id, workspace } => {
                     let _ = self.wm.move_to_workspace(id, workspace);
                 }
+                ShellAction::SaveDockOrder { pinned } => {
+                    let path = dl_shell::ShellState::default_dock_order_path();
+                    if let Err(err) = dl_shell::ShellState::save_dock_order_to(&path, &pinned) {
+                        eprintln!("dl-compositor: failed to persist dock order: {err}");
+                    }
+                }
                 ShellAction::LaunchApp { desktop_id } => {
                     self.emit(HostEvent::LaunchAppRequested { desktop_id });
                 }
