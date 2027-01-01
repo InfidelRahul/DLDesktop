@@ -11,6 +11,10 @@ use dl_graphics::{
     HLG_DEFAULT_OPTICAL_TINT,
 };
 
+use crate::contract::{
+    EffectsThemeTokens, IconThemeTokens, MaterialSystemTokens, ThemeContext, ThemeContractVersion,
+    ThemeDefinition, ThemeId, TypographySystemTokens, WindowChromeThemeTokens,
+};
 use crate::density::{DensityMetrics, DensityMode};
 use crate::geometry::{
     BorderWidthScale, ControlHeightScale, IconSizeScale, RadiusScale, SpacingScale,
@@ -18,6 +22,7 @@ use crate::geometry::{
 use crate::materials::MaterialRole;
 use crate::recipes::ComponentRecipes;
 use crate::semantic::SemanticColors;
+use crate::themes::HlgTheme;
 use crate::typography::TypeScale;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -41,6 +46,8 @@ impl AppearancePreference {
 /// One authoritative configuration governing visual identity across DLDesktop.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DesignSystem {
+    /// Active theme identifier (default and sole built-in theme: `ThemeId::HLG`).
+    pub theme_id: ThemeId,
     pub appearance: AppearancePreference,
     pub system_mode: ThemeMode,
     pub accent: AccentColor,
@@ -66,6 +73,7 @@ pub struct DesignSystem {
 impl Default for DesignSystem {
     fn default() -> Self {
         Self {
+            theme_id: ThemeId::HLG,
             appearance: AppearancePreference::Dark,
             system_mode: ThemeMode::Dark,
             accent: AccentColor::Blue,
@@ -143,17 +151,28 @@ impl DesignSystem {
 /// Immutable resolved theme snapshot consumed by `dl-kit`, `dl-shell`, and apps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ResolvedTheme {
+    /// Active theme ID resolved through the theme contract (built-in: `ThemeId::HLG`).
+    pub theme_id: ThemeId,
+    /// Contract version implemented by the active theme.
+    pub contract_version: ThemeContractVersion,
+    /// Semantic version of the active theme `(major, minor, patch)`.
+    pub theme_version: (u16, u16, u16),
     pub mode: ThemeMode,
     pub accent: AccentColor,
     pub colors: SemanticColors,
     pub typography: TypeScale,
+    pub typography_tokens: TypographySystemTokens,
     pub spacing: SpacingScale,
     pub radii: RadiusScale,
     pub borders: BorderWidthScale,
     pub icons: IconSizeScale,
+    pub icon_tokens: IconThemeTokens,
     pub controls: ControlHeightScale,
     pub density: DensityMetrics,
     pub recipes: ComponentRecipes,
+    pub material_tokens: MaterialSystemTokens,
+    pub window_chrome: WindowChromeThemeTokens,
+    pub effects: EffectsThemeTokens,
     pub material_policy: MaterialPolicy,
     pub glass_blur_pct: u8,
     pub glass_opacity_pct: u8,
@@ -209,39 +228,75 @@ impl ResolvedTheme {
     }
 }
 
-/// Centralized single-source theme resolver.
+/// Centralized single-source theme resolver backed by [`ThemeDefinition`].
 pub struct ThemeResolver;
 
 impl ThemeResolver {
+    /// Resolves `system` through the built-in theme (currently HLG only).
+    /// Unknown theme IDs fall back safely to [`HlgTheme`].
     pub fn resolve(system: DesignSystem) -> ResolvedTheme {
+        Self::resolve_with_theme(&HlgTheme, system)
+    }
+
+    /// Resolves `system` through any validated [`ThemeDefinition`] implementation
+    /// without dynamic lookup or heap allocation.
+    pub fn resolve_with_theme(theme: &dyn ThemeDefinition, system: DesignSystem) -> ResolvedTheme {
+        let meta = theme.metadata();
         let mode = system.appearance.resolve(system.system_mode);
         let policy = system.material_policy();
-        let colors = SemanticColors::resolve(mode, system.accent, system.high_contrast);
-        let density = system.density.metrics();
-        ResolvedTheme {
+        let blur_pct = if system.blur_enabled {
+            system.glass_blur_pct.min(100)
+        } else {
+            0
+        };
+        let opacity_pct = system.glass_opacity_pct.min(100);
+        let ctx = ThemeContext {
             mode,
             accent: system.accent,
-            colors,
-            typography: TypeScale::scaled(system.text_base_px),
-            spacing: SpacingScale::DEFAULT,
-            radii: RadiusScale::DEFAULT,
-            borders: BorderWidthScale::DEFAULT,
-            icons: IconSizeScale::DEFAULT,
-            controls: ControlHeightScale::DEFAULT,
+            high_contrast: system.high_contrast,
+            reduce_motion: system.reduce_motion,
+            density: system.density,
+            text_base_px: system.text_base_px,
+            blur_enabled: system.blur_enabled,
+            hardware_accelerated: system.hardware_accelerated,
+            glass_blur_pct: blur_pct,
+            glass_opacity_pct: opacity_pct,
+            glass_tint: system.glass_tint,
+        };
+        let density = system.density.metrics();
+        let typography_tokens = theme.typography(ctx);
+        let icon_tokens = theme.icons(ctx);
+        let material_tokens = theme.materials(ctx);
+        let eff_scale_120 = system.effective_scale_120();
+
+        ResolvedTheme {
+            theme_id: meta.id,
+            contract_version: meta.contract_version,
+            theme_version: meta.version,
+            mode,
+            accent: system.accent,
+            colors: theme.colors(ctx),
+            typography: typography_tokens.scale,
+            typography_tokens,
+            spacing: theme.spacing(ctx),
+            radii: theme.radii(ctx),
+            borders: theme.borders(ctx),
+            icons: icon_tokens.sizes,
+            icon_tokens,
+            controls: theme.controls(ctx),
             density,
-            recipes: ComponentRecipes::for_density(density),
+            recipes: theme.recipes(ctx, density),
+            material_tokens,
+            window_chrome: theme.window_chrome(ctx),
+            effects: theme.effects(ctx),
             material_policy: policy,
-            glass_blur_pct: if system.blur_enabled {
-                system.glass_blur_pct.min(100)
-            } else {
-                0
-            },
-            glass_opacity_pct: system.glass_opacity_pct.min(100),
-            glass_tint: system.glass_tint.unwrap_or(HLG_DEFAULT_OPTICAL_TINT),
+            glass_blur_pct: blur_pct,
+            glass_opacity_pct: opacity_pct,
+            glass_tint: system.glass_tint.unwrap_or(material_tokens.default_tint),
             dock_position: system.dock_position,
-            hlg_lighting: HlgLighting::default(),
-            scale: ((system.effective_scale_120() + 60) / 120).clamp(1, 4) as i32,
-            scale_120: system.effective_scale_120(),
+            hlg_lighting: theme.lighting(ctx),
+            scale: ((eff_scale_120 + 60) / 120).clamp(1, 4) as i32,
+            scale_120: eff_scale_120,
         }
     }
 }
