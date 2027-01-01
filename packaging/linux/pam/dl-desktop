@@ -1,0 +1,11 @@
+#%PAM-1.0
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# DLDesktop PAM stack configuration (delegates entirely to standard distro auth).
+# Never replace with a custom password check.
+
+auth       include      common-auth
+account    include      common-account
+password   include      common-password
+session    optional     pam_keyinit.so force revoke
+session    include      common-session
+-session   optional     pam_systemd.so

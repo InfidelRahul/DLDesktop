@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Example greetd configuration for DLDesktop.
+# Security:
+# - Never store a user password here.
+# - `[default_session]` MUST always point to the DLDesktop greeter so logout
+#   returns to normal authentication and NEVER re-triggers automatic login.
+# - `[initial_session]` runs only on initial boot when explicitly enabled via
+#   Polkit-authorized helper (`org.dl.desktop.autologin.configure`).
+
+[terminal]
+vt = 1
+
+# Optional boot-only automatic login (uncomment only when explicitly configured):
+# [initial_session]
+# command = "dl-tty-session"
+# user = "REPLACE_WITH_USERNAME"
+
+[default_session]
+command = "dl-greeter"
+user = "greeter"

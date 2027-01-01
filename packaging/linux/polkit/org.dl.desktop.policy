@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<policyconfig>
+  <vendor>DLDesktop</vendor>
+  <vendor_url>https://github.com/InfidelRahul/DLDesktop</vendor_url>
+
+  <action id="org.dl.desktop.autologin.configure">
+    <description>Configure automatic login on next boot</description>
+    <message>Authentication is required to change DLDesktop automatic login settings.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.dl.desktop.power.manage">
+    <description>Manage system suspend, restart, and power-off</description>
+    <message>Authentication is required to suspend, restart, or shut down the system.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

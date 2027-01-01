@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=DLDesktop Greeter
+Comment=DLDesktop Linux Wayland login greeter (greetd / PAM)
+Exec=dl-greeter
+TryExec=dl-greeter
+Type=Application
+NoDisplay=true
