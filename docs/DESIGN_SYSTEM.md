@@ -22,8 +22,9 @@ No proprietary Apple fonts, icon packs, or wallpapers are used or bundled.
 
 ## Palette, Materials & Theme Pipeline
 
-- Canonical visual source: `crates/dl-design` (`palette.rs`, `semantic.rs`, `typography.rs`, `geometry.rs`, `density.rs`, `motion.rs`, `materials.rs`, `recipes.rs`, `system.rs`).
-- Single resolution pipeline: `DesignSystem → ThemeResolver → ResolvedTheme → DLKit components → DLGraphics rendering`.
+- **Default & sole built-in theme:** **Horizon Luminous Glass (HLG)** (`org.dldesktop.theme.hlg`). See [THEME_ARCHITECTURE.md](THEME_ARCHITECTURE.md) and [THEME_PACKAGE_SPEC.md](THEME_PACKAGE_SPEC.md).
+- Canonical visual source: `crates/dl-design` (`contract.rs`, `themes/hlg.rs`, `registry.rs`, `package.rs`, `palette.rs`, `semantic.rs`, `typography.rs`, `geometry.rs`, `density.rs`, `motion.rs`, `materials.rs`, `recipes.rs`, `system.rs`).
+- Single resolution pipeline: `DesignSystem → ThemeRuntime / ThemeResolver (ThemeDefinition) → ResolvedTheme → DLKit components → DLGraphics rendering`.
 - Default accent: electric blue `#0A84FF` plus 7 alternates with WCAG 2.x adaptive foreground contrast.
 - Twelve `MaterialClass` rendering tiers in `crates/dl-graphics/src/materials.rs` mapped from twelve semantic `MaterialRole` entries in `crates/dl-design/src/materials.rs`, with centralized `FallbackMode` (`None`, `TranslucentNoBlur`, `SolidHighContrast`, `SolidSoftware`), `min_contrast_ratio`, and `fallback_alpha_floor`.
 - Canonical `ComponentRecipes` covers buttons, inputs, search fields, toggles/sliders, chips, cards/panels/floating/modal/popover/dock/sidebar/notification surfaces, dialogs, menus, navigation entries, tabs, lists/tables, toolbars, banners, toasts, inspectors, pickers, empty/loading/error state views, dock items, and window chrome; `47` `impl Component` blocks are individually verified by `scripts/check_arch_rust.py` (`rule-7`, see [COMPONENT_RECIPES.md](COMPONENT_RECIPES.md)).
