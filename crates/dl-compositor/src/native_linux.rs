@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dl_core::{DisplayPreset, DisplayScaleOverride, Insets, PlatformCapabilities, Rect, Rotation};
-use dl_graphics::{is_software_renderer_name, GpuBackendKind, GpuDiagnosticsReport};
+use dl_graphics::{is_software_renderer_name, GpuBackendKind, GpuDiagnosticsReport, PresenterCaps};
 use dl_platform_linux::{find_xwayland, LinuxHostProbe, RestartBackoff};
 use dl_shell::SceneCommand;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
@@ -180,12 +180,69 @@ impl NativeLoopState {
     }
 
     fn render_gpu_outputs(&mut self, dev_id: u64) {
-        let _ = self.ensure_layers();
         let scale = self
             .compositor_state
             .output
             .current_scale()
             .fractional_scale();
+        // Fail-closed ext-session-lock-v1 rendering: NEVER composite normal client
+        // windows or shell chrome while the session is locked.
+        if self.compositor_state.is_session_locked() {
+            let lock_clear = smithay::backend::renderer::Color32F::new(0.03, 0.04, 0.06, 1.0);
+            let output_name = self.compositor_state.output.name();
+            let Some(gpu) = self.gpus.get_mut(&dev_id) else {
+                return;
+            };
+            for out_surf in gpu.outputs.values_mut() {
+                if out_surf.pending_flip || !out_surf.needs_render {
+                    continue;
+                }
+                let mut lock_elements: Vec<ShellRenderElement> = Vec::new();
+                if let Some(lock_surf) =
+                    self.compositor_state.lock_surface_for_output(&output_name)
+                {
+                    let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                        smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                            &mut gpu.renderer,
+                            lock_surf.wl_surface(),
+                            Point::<i32, Physical>::from((0, 0)),
+                            Scale::from(scale),
+                            1.0,
+                            Kind::Unspecified,
+                        );
+                    for elem in elems {
+                        lock_elements.push(ShellRenderElement::Surface(elem));
+                    }
+                }
+                match out_surf.compositor.render_frame(
+                    &mut gpu.renderer,
+                    &lock_elements,
+                    lock_clear,
+                    FrameFlags::DEFAULT,
+                ) {
+                    Ok(res) => {
+                        if !res.is_empty {
+                            if let Err(err) = out_surf.compositor.queue_frame(()) {
+                                eprintln!(
+                                    "dl-compositor(native): queue_frame (locked) error: {err}"
+                                );
+                            } else {
+                                out_surf.pending_flip = true;
+                                out_surf.needs_render = false;
+                                self.compositor_state.frames_committed += 1;
+                            }
+                        } else {
+                            out_surf.needs_render = false;
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("dl-compositor(native): render_frame (locked) error: {err}");
+                    }
+                }
+            }
+            return;
+        }
+        let _ = self.ensure_layers();
         let clear = to_color32f(
             self.compositor_state
                 .shell
@@ -475,6 +532,13 @@ impl NativeLoopState {
             formats.clone(),
         );
         if let Some(run_dir) = env::var_os("XDG_RUNTIME_DIR") {
+            let presenter_caps = PresenterCaps {
+                dmabuf_import,
+                dmabuf_modifiers,
+                external_gpu_buffer_interop: false,
+                explicit_sync,
+                format_count: formats.len(),
+            };
             let report = GpuDiagnosticsReport {
                 active_backend: if is_software {
                     GpuBackendKind::SoftwareLlvmpipe
@@ -501,12 +565,10 @@ impl NativeLoopState {
                     "drm-legacy-kms"
                 }
                 .to_string(),
-                zero_copy_path: if dmabuf_import {
-                    "gpu-import-no-cpu-copy"
-                } else {
-                    "cpu-copy"
-                }
-                .to_string(),
+                zero_copy_path: presenter_caps
+                    .classify_buffer_path(false, false)
+                    .as_str()
+                    .to_string(),
                 refresh_mhz: self.compositor_state.output_info.refresh_mhz,
                 format_count: formats.len(),
                 fallback_reason: is_software

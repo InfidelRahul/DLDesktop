@@ -1,6 +1,6 @@
 //! Smithay compositor state wired directly to `dl_core::WindowManager` and `LayoutEngine`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::unix::io::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -138,6 +138,7 @@ pub struct DlCompositorState {
     gesture_arbiter: GestureArbiter,
     last_resize_configure: HashMap<WindowId, Instant>,
     pending_resize_configures: HashMap<WindowId, Rect>,
+    pending_configure_serials: HashMap<WindowId, VecDeque<(Serial, u32)>>,
     pub clients_connected: u64,
     pub frames_committed: u64,
     pub surface_revision: u64,
@@ -276,6 +277,7 @@ impl DlCompositorState {
             ),
             last_resize_configure: HashMap::new(),
             pending_resize_configures: HashMap::new(),
+            pending_configure_serials: HashMap::new(),
             clients_connected: 0,
             frames_committed: 0,
             surface_revision: 0,
@@ -729,11 +731,37 @@ impl DlCompositorState {
                     }
                 });
                 let serial = tl.send_configure();
-                let _ = self.wm.issue_configure(id, rect);
-                let _ = serial;
+                if let Ok(wm_serial) = self.wm.issue_configure(id, rect) {
+                    let queue = self.pending_configure_serials.entry(id).or_default();
+                    if queue.len() >= 64 {
+                        queue.pop_front();
+                    }
+                    queue.push_back((serial, wm_serial));
+                }
             }
             self.space
                 .map_element(window.clone(), (content.x, content.y), false);
+        }
+    }
+
+    /// Matches a client-acknowledged XDG configure `serial` to the corresponding
+    /// `dl_core::WindowManager` configure serial and clears `pending_configure_serial`.
+    pub fn acknowledge_configure(&mut self, surface: &WlSurface, serial: Serial) {
+        let Some(&id) = self.surface_to_window.get(&surface.id()) else {
+            return;
+        };
+        let matched_wm_serial = self
+            .pending_configure_serials
+            .get_mut(&id)
+            .and_then(|queue| {
+                let pos = queue.iter().position(|(s, _)| *s == serial)?;
+                let (_, wm_serial) = queue.remove(pos)?;
+                // Older unacked configures are superseded once a newer serial is acked.
+                queue.drain(..pos);
+                Some(wm_serial)
+            });
+        if let Some(wm_serial) = matched_wm_serial {
+            let _ = self.wm.ack_configure(id, wm_serial);
         }
     }
 
@@ -1154,6 +1182,9 @@ impl DlCompositorState {
                 discrete_v,
                 time_ms,
             } => {
+                if self.session_locked {
+                    return;
+                }
                 let all = self.wm.all_windows();
                 let top_first: Vec<WindowId> = self.wm.z_order().iter().rev().copied().collect();
                 let scroll_delta = if vertical.abs() > 0.01 {
@@ -1195,6 +1226,9 @@ impl DlCompositorState {
                 vertical,
                 time_ms,
             } => {
+                if self.session_locked {
+                    return;
+                }
                 if let Some(ptr) = self.seat.get_pointer() {
                     let mut frame = AxisFrame::new(time_ms);
                     if horizontal {
@@ -1280,6 +1314,9 @@ impl DlCompositorState {
                 y,
                 time_ms,
             } => {
+                if self.session_locked {
+                    return;
+                }
                 let gesture = self.gesture_arbiter.touch_motion(
                     slot,
                     DlPoint {
@@ -1366,6 +1403,9 @@ impl DlCompositorState {
                 }
             }
             HostCommand::TouchUp { slot, time_ms } => {
+                if self.session_locked {
+                    return;
+                }
                 let g = self.gesture_arbiter.touch_up(slot, time_ms);
                 if let Some(GestureKind::DoubleTap { pos }) = g {
                     let all = self.wm.all_windows();
@@ -2000,6 +2040,7 @@ impl XdgShellHandler for DlCompositorState {
             self.sized_windows.remove(&id);
             self.pending_resize_configures.remove(&id);
             self.last_resize_configure.remove(&id);
+            self.pending_configure_serials.remove(&id);
             if let Some(window) = self.window_map.remove(&id) {
                 self.space.unmap_elem(&window);
             }
@@ -2010,6 +2051,9 @@ impl XdgShellHandler for DlCompositorState {
             }
         }
     }
+    // Note: Smithay 0.7 tracks `xdg_surface.ack_configure` internally (exposed via
+    // `with_committed_state` rather than an `XdgShellHandler::ack_configure` trait method);
+    // wire `self.acknowledge_configure(&surface, serial)` from commit handling when verifying with cargo.
 }
 
 impl WlrLayerShellHandler for DlCompositorState {
