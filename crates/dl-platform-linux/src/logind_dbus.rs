@@ -221,6 +221,26 @@ impl SessionPowerBackend for LinuxLogindBackend {
     }
 }
 
+fn parse_proc_stat_start_time(stat: &str) -> Result<u64, String> {
+    let rparen = stat
+        .rfind(')')
+        .ok_or_else(|| "malformed /proc stat: missing ')'".to_owned())?;
+    let field_22 = stat[rparen + 1..]
+        .split_whitespace()
+        .nth(19)
+        .ok_or_else(|| "malformed /proc stat: missing start-time field 22".to_owned())?;
+    field_22
+        .parse::<u64>()
+        .map_err(|e| format!("malformed /proc stat start-time: {e}"))
+}
+
+fn read_process_start_time(pid: u32) -> Result<u64, String> {
+    let path = format!("/proc/{pid}/stat");
+    let stat = std::fs::read_to_string(&path)
+        .map_err(|e| format!("failed to read {path} for polkit start-time: {e}"))?;
+    parse_proc_stat_start_time(&stat)
+}
+
 /// DBus `org.freedesktop.PolicyKit1.Authority` authorization backend.
 pub struct LinuxPolkitAuthorizationBackend;
 
@@ -239,11 +259,12 @@ impl AuthorizationBackend for LinuxPolkitAuthorizationBackend {
         }
         let conn = system_bus().ok_or_else(|| "system DBus unavailable".to_owned())?;
         let pid = std::process::id();
-        let subject = (
-            "unix-process",
-            vec![("pid", zbus::zvariant::Value::from(pid))],
-        );
-        let details: Vec<(&str, &str)> = Vec::new();
+        let start_time = read_process_start_time(pid)?;
+        let mut subject_details = std::collections::HashMap::new();
+        subject_details.insert("pid", zbus::zvariant::Value::from(pid));
+        subject_details.insert("start-time", zbus::zvariant::Value::from(start_time));
+        let subject = ("unix-process", subject_details);
+        let details: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
         let flags: u32 = u32::from(interactive);
         let reply = conn
             .call_method(
@@ -260,5 +281,20 @@ impl AuthorizationBackend for LinuxPolkitAuthorizationBackend {
             std::collections::HashMap<String, String>,
         ) = reply.body().deserialize().map_err(|e| e.to_string())?;
         Ok(is_authorized)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_proc_stat_start_time_with_spaces_and_parens() {
+        let stat = "20188 (my (weird) proc) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 6362130 6410240";
+        assert_eq!(parse_proc_stat_start_time(stat).unwrap(), 6362130);
+        assert!(parse_proc_stat_start_time("20188 no_parens R").is_err());
+        assert!(parse_proc_stat_start_time("20188 (short) R 1 2").is_err());
+        let bad_num = "20188 (bad) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 notanint 0";
+        assert!(parse_proc_stat_start_time(bad_num).is_err());
     }
 }

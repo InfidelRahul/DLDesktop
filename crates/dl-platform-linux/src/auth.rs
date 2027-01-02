@@ -195,17 +195,21 @@ impl AuthBackend for GreetdClient {
 
     fn submit_secret(&mut self, mut secret: SecretBytes) -> Result<AuthOutcome, AuthError> {
         let Some(text) = secret.expose_str() else {
+            secret.zeroize();
             return Err(AuthError::InvalidInput("non-utf8 secret".into()));
         };
-        let mut msg = format!(
-            "{{\"type\":\"post_auth_message_response\",\"response\":\"{}\"}}",
-            json_escape(text)
-        );
+        const PREFIX: &str = "{\"type\":\"post_auth_message_response\",\"response\":\"";
+        const SUFFIX: &str = "\"}";
+        // Pre-size exactly so no intermediate password String or realloc copy is left on the heap.
+        let mut msg = String::with_capacity(PREFIX.len() + json_escaped_len(text) + SUFFIX.len());
+        msg.push_str(PREFIX);
+        json_escape_into(text, &mut msg);
+        msg.push_str(SUFFIX);
+        let mut frame = SecretBytes::from_string(msg);
         secret.zeroize();
-        let res = self.round_trip(msg.as_bytes());
-        // Wipe serialized credential frame immediately after IPC write.
-        let mut tmp = SecretBytes::new(std::mem::take(&mut msg).into_bytes());
-        tmp.zeroize();
+        let res = self.round_trip(frame.expose_secret());
+        // Volatile-zeroize the serialized credential frame immediately after IPC write (and on Drop).
+        frame.zeroize();
         parse_greetd_response(&res?)
     }
 
@@ -257,8 +261,19 @@ pub(crate) fn read_greetd_frame<R: Read>(r: &mut R) -> Result<String, AuthError>
     String::from_utf8(buf).map_err(|_| AuthError::ProtocolError("invalid utf8 reply".into()))
 }
 
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+fn json_escaped_len(s: &str) -> usize {
+    let mut len = 0usize;
+    for ch in s.chars() {
+        len += match ch {
+            '"' | '\\' | '\n' | '\r' | '\t' => 2,
+            c if c.is_control() => 0,
+            c => c.len_utf8(),
+        };
+    }
+    len
+}
+
+fn json_escape_into(s: &str, out: &mut String) {
     for ch in s.chars() {
         match ch {
             '"' => out.push_str("\\\""),
@@ -270,6 +285,11 @@ fn json_escape(s: &str) -> String {
             c => out.push(c),
         }
     }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(json_escaped_len(s));
+    json_escape_into(s, &mut out);
     out
 }
 
@@ -588,6 +608,15 @@ nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
         );
         assert!(tr.can_attempt(t0 + Duration::from_secs(31)).is_ok());
         assert_eq!(tr.failed_attempts(), 0);
+    }
+
+    #[test]
+    fn json_escaped_len_matches_exact_output_length() {
+        let sample = "p@ss\"\\w\n\r\t\x07é🦀";
+        let escaped = json_escape(sample);
+        assert_eq!(json_escaped_len(sample), escaped.len());
+        assert_eq!(escaped, "p@ss\\\"\\\\w\\n\\r\\té🦀");
+        assert_eq!(escaped.capacity(), escaped.len());
     }
 
     #[test]
