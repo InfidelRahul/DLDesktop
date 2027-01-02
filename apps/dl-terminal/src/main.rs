@@ -70,6 +70,22 @@ struct PaneSession {
 
 impl PaneSession {
     fn spawn(_id: PaneId, settings: &LoadedSettings) -> Result<Self, String> {
+        Self::spawn_inner(settings, None)
+    }
+
+    fn spawn_with_command(
+        _id: PaneId,
+        settings: &LoadedSettings,
+        program: &str,
+        args: &[String],
+    ) -> Result<Self, String> {
+        Self::spawn_inner(settings, Some((program, args)))
+    }
+
+    fn spawn_inner(
+        settings: &LoadedSettings,
+        command: Option<(&str, &[String])>,
+    ) -> Result<Self, String> {
         let engine = Arc::new(Mutex::new(TermEngine::new(
             80,
             24,
@@ -79,17 +95,30 @@ impl PaneSession {
         let dirty = Arc::new(AtomicBool::new(true));
         let eng_cb = Arc::clone(&engine);
         let dirty_cb = Arc::clone(&dirty);
-        let pty = PtySession::spawn_profile(&settings.profile, 80, 24, move |chunk| {
-            if let Ok(mut eng) = eng_cb.lock() {
-                eng.feed(chunk);
-            }
-            dirty_cb.store(true, Ordering::Release);
-        })?;
-        let cwd = settings
-            .profile
-            .resolved_cwd()
-            .to_string_lossy()
-            .into_owned();
+        let resolved_cwd = settings.profile.resolved_cwd();
+        let pty = match command {
+            Some((program, args)) => PtySession::spawn_command(
+                program,
+                args,
+                Some(resolved_cwd.as_path()),
+                &settings.profile.env,
+                80,
+                24,
+                move |chunk| {
+                    if let Ok(mut eng) = eng_cb.lock() {
+                        eng.feed(chunk);
+                    }
+                    dirty_cb.store(true, Ordering::Release);
+                },
+            )?,
+            None => PtySession::spawn_profile(&settings.profile, 80, 24, move |chunk| {
+                if let Ok(mut eng) = eng_cb.lock() {
+                    eng.feed(chunk);
+                }
+                dirty_cb.store(true, Ordering::Release);
+            })?,
+        };
+        let cwd = resolved_cwd.to_string_lossy().into_owned();
         Ok(Self {
             pty,
             engine,
@@ -154,6 +183,27 @@ impl TerminalTab {
         } else {
             pane.pty.shell_name.clone()
         };
+        let mut panes = BTreeMap::new();
+        panes.insert(pane_id, pane);
+        Ok(Self {
+            id: tab_id,
+            name,
+            custom_name: false,
+            panes,
+            layout: SplitNode::leaf(pane_id),
+            active_pane: pane_id,
+        })
+    }
+
+    fn spawn_with_command(
+        tab_id: u32,
+        pane_id: PaneId,
+        settings: &LoadedSettings,
+        program: &str,
+        args: &[String],
+    ) -> Result<Self, String> {
+        let pane = PaneSession::spawn_with_command(pane_id, settings, program, args)?;
+        let name = pane.pty.shell_name.clone();
         let mut panes = BTreeMap::new();
         panes.insert(pane_id, pane);
         Ok(Self {
@@ -265,9 +315,21 @@ pub struct TerminalState {
 
 impl TerminalState {
     fn new(settings: LoadedSettings) -> Result<Self, String> {
+        Self::new_with_command(settings, None)
+    }
+
+    fn new_with_command(
+        settings: LoadedSettings,
+        initial_command: Option<(String, Vec<String>)>,
+    ) -> Result<Self, String> {
         let theme = settings.resolved_theme;
         let shortcuts = ShortcutTable::from_config(&settings.keybindings);
-        let first_tab = TerminalTab::spawn(1, 1, &settings)?;
+        let first_tab = match initial_command {
+            Some((program, args)) => {
+                TerminalTab::spawn_with_command(1, 1, &settings, &program, &args)?
+            }
+            None => TerminalTab::spawn(1, 1, &settings)?,
+        };
         Ok(Self {
             settings,
             theme,
@@ -2355,16 +2417,36 @@ impl Application for TerminalRuntimeApp {
     }
 }
 
-fn parse_terminal_cwd_args<I, S>(args: I) -> Result<Option<PathBuf>, String>
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TerminalCliArgs {
+    cwd: Option<PathBuf>,
+    command: Option<(String, Vec<String>)>,
+}
+
+fn parse_terminal_args<I, S>(args: I) -> Result<TerminalCliArgs, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     let items: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
-    let mut cwd: Option<PathBuf> = None;
+    let mut parsed = TerminalCliArgs::default();
     let mut i = 0;
     while i < items.len() {
         let arg = &items[i];
+        if arg == "-e" || arg == "--" {
+            let Some(program) = items.get(i + 1) else {
+                return Err(format!("missing command for {arg}"));
+            };
+            if program.is_empty() || program.contains('\0') {
+                return Err(format!("invalid command for {arg}"));
+            }
+            let cmd_args: Vec<String> = items[i + 2..].to_vec();
+            if cmd_args.iter().any(|a| a.contains('\0')) {
+                return Err(format!("invalid command argument for {arg}"));
+            }
+            parsed.command = Some((program.clone(), cmd_args));
+            break;
+        }
         let raw_dir = if let Some(val) = arg.strip_prefix("--cwd=") {
             i += 1;
             val
@@ -2393,13 +2475,22 @@ where
                 canon.display()
             ));
         }
-        cwd = Some(canon);
+        parsed.cwd = Some(canon);
     }
-    Ok(cwd)
+    Ok(parsed)
+}
+
+#[cfg(test)]
+fn parse_terminal_cwd_args<I, S>(args: I) -> Result<Option<PathBuf>, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    parse_terminal_args(args).map(|p| p.cwd)
 }
 
 fn main() {
-    let cwd_override = match parse_terminal_cwd_args(env::args().skip(1)) {
+    let cli = match parse_terminal_args(env::args().skip(1)) {
         Ok(c) => c,
         Err(err) => {
             eprintln!("dl-terminal: {err}");
@@ -2411,10 +2502,10 @@ fn main() {
         eprintln!("dl-terminal: warning: could not initialize default config: {err}");
     }
     let mut settings = LoadedSettings::load_from(&cfg_dir);
-    if let Some(dir) = cwd_override {
+    if let Some(dir) = cli.cwd {
         settings.profile.working_directory = dir.to_string_lossy().into_owned();
     }
-    let state = match TerminalState::new(settings) {
+    let state = match TerminalState::new_with_command(settings, cli.command) {
         Ok(s) => s,
         Err(err) => {
             eprintln!("dl-terminal: {err}");
@@ -2574,6 +2665,49 @@ mod tests {
         assert!(parse_terminal_cwd_args(["--cwd", "/nonexistent_dl_term_dir_xyz"]).is_err());
         assert!(parse_terminal_cwd_args(["--unknown-flag"]).is_err());
         assert_eq!(parse_terminal_cwd_args(Vec::<&str>::new()).unwrap(), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_exec_flag_and_double_dash_command_args() {
+        let base = env::temp_dir().join(format!("dl_term_exec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let simple = parse_terminal_args(["-e", "htop"]).unwrap();
+        assert_eq!(simple.cwd, None);
+        assert_eq!(simple.command, Some(("htop".into(), Vec::new())));
+
+        let with_cwd = parse_terminal_args([
+            "--cwd",
+            base.to_str().unwrap(),
+            "-e",
+            "sh",
+            "-c",
+            "echo --cwd /ignored",
+        ])
+        .unwrap();
+        assert_eq!(with_cwd.cwd, Some(base.canonicalize().unwrap()));
+        assert_eq!(
+            with_cwd.command,
+            Some((
+                "sh".into(),
+                vec!["-c".into(), "echo --cwd /ignored".into()],
+            ))
+        );
+
+        let dd = parse_terminal_args(["--", "ls", "-la", "--color=never"]).unwrap();
+        assert_eq!(dd.cwd, None);
+        assert_eq!(
+            dd.command,
+            Some(("ls".into(), vec!["-la".into(), "--color=never".into()]))
+        );
+
+        assert!(parse_terminal_args(["-e"]).is_err());
+        assert!(parse_terminal_args(["--"]).is_err());
+        assert!(parse_terminal_args(["-e", ""]).is_err());
+        assert!(parse_terminal_args(["--", "ok", "bad\0arg"]).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

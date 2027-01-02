@@ -379,19 +379,44 @@ pub fn parse_meminfo(text: &str) -> MemoryInfo {
 
 /// Parses `gpu-diag.json` written atomically by `dl-compositor` to discover the
 /// **active** renderer/driver/API instead of assuming the first GPU renders the desktop.
+/// Matches `dl-graphics::GpuDiagnosticsReport::to_json()` keys (`active_backend`,
+/// `gpu_device`, `driver_name`, `vulkan_version`, `gl_version`, `hardware_accelerated`,
+/// `zero_copy_path`, `explicit_sync`), with fallback to legacy keys for older fixtures.
 pub fn parse_gpu_diag_json(json: &str) -> GraphicsInfo {
-    fn grab_str(json: &str, key: &str) -> Option<String> {
-        let needle = format!("\"{key}\":\"");
-        let start = json.find(&needle)? + needle.len();
-        let rest = &json[start..];
-        let end = rest.find('"')?;
-        let val = rest[..end].trim();
-        (!val.is_empty()).then(|| val.to_owned())
-    }
-    fn grab_bool(json: &str, key: &str) -> Option<bool> {
+    fn find_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
         let needle = format!("\"{key}\":");
         let start = json.find(&needle)? + needle.len();
-        let rest = json[start..].trim_start();
+        Some(json[start..].trim_start())
+    }
+    fn grab_str(json: &str, key: &str) -> Option<String> {
+        let rest = find_value(json, key)?;
+        if rest.starts_with("null") {
+            return None;
+        }
+        let inner = rest.strip_prefix('"')?;
+        let mut out = String::new();
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => {
+                    let val = out.trim();
+                    return (!val.is_empty()).then(|| val.to_owned());
+                }
+                '\\' => match chars.next()? {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => out.push(other),
+                },
+                other => out.push(other),
+            }
+        }
+        None
+    }
+    fn grab_bool(json: &str, key: &str) -> Option<bool> {
+        let rest = find_value(json, key)?;
         if rest.starts_with("true") {
             Some(true)
         } else if rest.starts_with("false") {
@@ -400,19 +425,57 @@ pub fn parse_gpu_diag_json(json: &str) -> GraphicsInfo {
             None
         }
     }
-    GraphicsInfo {
-        installed_devices: Vec::new(),
-        active_renderer: grab_str(json, "renderer").unwrap_or_else(|| "Unavailable".into()),
-        active_driver: grab_str(json, "vendor").unwrap_or_else(|| "Unavailable".into()),
-        active_api: grab_str(json, "api")
+    let gl = grab_str(json, "gl_version").filter(|s| !s.eq_ignore_ascii_case("unavailable"));
+    let vk = grab_str(json, "vulkan_version")
+        .filter(|s| !s.eq_ignore_ascii_case("unavailable") && s != "external-probe");
+    let active_api = match (vk, gl) {
+        (Some(v), Some(g)) => format!("Vulkan {v} · {g}"),
+        (Some(v), None) => format!("Vulkan {v}"),
+        (None, Some(g)) => g,
+        (None, None) => grab_str(json, "api")
             .or_else(|| grab_str(json, "version"))
             .unwrap_or_else(|| "Unavailable".into()),
-        hw_accel: match grab_bool(json, "hardware_acceleration") {
+    };
+    let mut backend = grab_str(json, "active_backend")
+        .or_else(|| grab_str(json, "backend"))
+        .unwrap_or_else(|| "Unavailable".into());
+    if backend != "Unavailable" {
+        let mut details: Vec<String> = Vec::new();
+        if let Some(zc) = grab_str(json, "zero_copy_path") {
+            details.push(zc);
+        }
+        if let Some(sync) = grab_bool(json, "explicit_sync") {
+            details.push(
+                if sync {
+                    "explicit-sync"
+                } else {
+                    "implicit-sync"
+                }
+                .into(),
+            );
+        }
+        if !details.is_empty() {
+            backend = format!("{backend} ({})", details.join(" · "));
+        }
+    }
+    GraphicsInfo {
+        installed_devices: Vec::new(),
+        active_renderer: grab_str(json, "gpu_device")
+            .filter(|s| !s.eq_ignore_ascii_case("unavailable"))
+            .or_else(|| grab_str(json, "renderer"))
+            .unwrap_or_else(|| "Unavailable".into()),
+        active_driver: grab_str(json, "driver_name")
+            .or_else(|| grab_str(json, "vendor"))
+            .unwrap_or_else(|| "Unavailable".into()),
+        active_api,
+        hw_accel: match grab_bool(json, "hardware_accelerated")
+            .or_else(|| grab_bool(json, "hardware_acceleration"))
+        {
             Some(true) => "Enabled".into(),
             Some(false) => "Software fallback".into(),
             None => "Unavailable".into(),
         },
-        backend: grab_str(json, "backend").unwrap_or_else(|| "Unavailable".into()),
+        backend,
     }
 }
 
@@ -562,5 +625,46 @@ fn collect_session_info(gfx: &GraphicsInfo) -> SessionInfo {
         wayland_display,
         compositor,
         protocol: "xdg-shell · xdg-decoration · wp-fractional-scale-v1".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_gpu_diag_json;
+
+    #[test]
+    fn parses_real_gpu_diagnostics_report_json() {
+        let sample = concat!(
+            r#"{"active_backend":"host-direct-gpu","gpu_device":"Adreno \"830\"","#,
+            r#""driver_name":"Qualcomm","driver_info":"Turnip","#,
+            r#""vulkan_version":"1.3.284","gl_version":"OpenGL ES 3.2","#,
+            r#""hardware_accelerated":true,"blur_supported":true,"dmabuf_import":true,"#,
+            r#""dmabuf_modifiers":true,"external_buffer_interop":true,"explicit_sync":true,"#,
+            r#""swap_with_damage":true,"presentation_time":true,"presentation_mode":"egl-swap-damage","#,
+            r#""zero_copy_path":"gpu-import-no-cpu-copy","refresh_mhz":120000,"format_count":4,"#,
+            r#""fallback_reason":null,"workarounds":[],"frames_submitted":42}"#,
+        );
+        let gfx = parse_gpu_diag_json(sample);
+        assert_eq!(gfx.active_renderer, "Adreno \"830\"");
+        assert_eq!(gfx.active_driver, "Qualcomm");
+        assert_eq!(gfx.active_api, "Vulkan 1.3.284 · OpenGL ES 3.2");
+        assert_eq!(gfx.hw_accel, "Enabled");
+        assert_eq!(
+            gfx.backend,
+            "host-direct-gpu (gpu-import-no-cpu-copy · explicit-sync)"
+        );
+
+        let sw = concat!(
+            r#"{"active_backend":"software-cpu","gpu_device":"unavailable","#,
+            r#""driver_name":"cpu","driver_info":"","vulkan_version":"unavailable","#,
+            r#""gl_version":"unavailable","hardware_accelerated":false,"explicit_sync":false,"#,
+            r#""zero_copy_path":"cpu-copy","fallback_reason":"no gpu"}"#,
+        );
+        let sw_gfx = parse_gpu_diag_json(sw);
+        assert_eq!(sw_gfx.active_renderer, "Unavailable");
+        assert_eq!(sw_gfx.active_driver, "cpu");
+        assert_eq!(sw_gfx.active_api, "Unavailable");
+        assert_eq!(sw_gfx.hw_accel, "Software fallback");
+        assert_eq!(sw_gfx.backend, "software-cpu (cpu-copy · implicit-sync)");
     }
 }

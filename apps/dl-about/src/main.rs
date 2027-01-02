@@ -56,7 +56,7 @@ impl AboutApp {
             } else {
                 "unavailable".into()
             };
-            vec![
+            let mut rows = vec![
                 ("Operating System".into(), self.info.os_name.clone()),
                 ("Kernel".into(), self.info.kernel.clone()),
                 ("Architecture".into(), self.info.arch.clone()),
@@ -67,12 +67,15 @@ impl AboutApp {
                     "Icons".into(),
                     "Horizon Glass (532 glyphs, 40 app icons)".into(),
                 ),
-                ("Browser".into(), "Chromium 156 (Debian arm64)".into()),
-                (
-                    "Design Reference".into(),
-                    dl_kit::sdk::CANONICAL_DESIGN_REFERENCE.label.into(),
-                ),
-            ]
+            ];
+            if let Some(browser) = detect_installed_browser() {
+                rows.push(("Browser".into(), browser.into()));
+            }
+            rows.push((
+                "Design Reference".into(),
+                dl_kit::sdk::CANONICAL_DESIGN_REFERENCE.label.into(),
+            ));
+            rows
         }
     }
 
@@ -185,6 +188,38 @@ impl Application for AboutApp {
             return true;
         }
         false
+    }
+}
+
+fn detect_installed_browser() -> Option<&'static str> {
+    let path_var = std::env::var_os("PATH")?;
+    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path_var).collect();
+    for (bin, label) in [
+        ("chromium", "Chromium (Installed)"),
+        ("google-chrome", "Google Chrome (Installed)"),
+        ("firefox", "Firefox (Installed)"),
+    ] {
+        for dir in &dirs {
+            let candidate = dir.join(bin);
+            if candidate.is_file() && is_executable(&candidate) {
+                return Some(label);
+            }
+        }
+    }
+    None
+}
+
+fn is_executable(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.exists()
     }
 }
 
