@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,10 +15,52 @@ use dl_ipc::{AppEntry, AppInstance, PowerAction};
 
 use crate::desktop_entry::{build_exec_argv, find_executable, scan_applications, DesktopApp};
 
+const MAX_DAEMON_RESTARTS: u32 = 5;
+const INITIAL_RESTART_BACKOFF_SECS: u64 = 1;
+const MAX_RESTART_BACKOFF_SECS: u64 = 16;
+
 struct TrackedInstance {
     instance_id: u64,
     desktop_id: String,
     child: Child,
+}
+
+#[derive(Clone, Debug)]
+struct DaemonRestartSpec {
+    bin: PathBuf,
+    args: Vec<OsString>,
+    silence_output: bool,
+    remove_socket: Option<PathBuf>,
+}
+
+struct TrackedDaemon {
+    name: &'static str,
+    child: Option<Child>,
+    restart: Option<DaemonRestartSpec>,
+    restarts: u32,
+    next_restart_at: Option<Instant>,
+}
+
+impl TrackedDaemon {
+    fn restartable(name: &'static str, child: Child, spec: DaemonRestartSpec) -> Self {
+        Self {
+            name,
+            child: Some(child),
+            restart: Some(spec),
+            restarts: 0,
+            next_restart_at: None,
+        }
+    }
+
+    fn unsupervised(name: &'static str, child: Child) -> Self {
+        Self {
+            name,
+            child: Some(child),
+            restart: None,
+            restarts: 0,
+            next_restart_at: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -33,9 +77,10 @@ pub struct Supervisor {
     cfg: SupervisorConfig,
     apps: BTreeMap<String, DesktopApp>,
     instances: BTreeMap<u64, TrackedInstance>,
-    daemons: Vec<(&'static str, Child)>,
+    daemons: Vec<TrackedDaemon>,
     next_instance_id: u64,
     power_requested: Option<PowerAction>,
+    shutting_down: bool,
 }
 
 const DBUS_SYSTEM_CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
@@ -62,12 +107,16 @@ impl Supervisor {
             daemons: Vec::new(),
             next_instance_id: 1,
             power_requested: None,
+            shutting_down: false,
         };
         sup.refresh_apps();
         sup
     }
 
     pub fn start_session_daemons(&mut self) {
+        if self.shutting_down {
+            return;
+        }
         if self.cfg.start_daemons {
             self.start_dbus();
             self.start_pipewire();
@@ -83,18 +132,24 @@ impl Supervisor {
         };
         let sys_sock = self.cfg.run_dir.join("system_bus_socket");
         let sys_conf = self.cfg.run_dir.join("system-bus.conf");
-        let _ = fs::remove_file(&sys_sock);
         let escaped_sock = escape_xml(&sys_sock.to_string_lossy());
         let conf_text = DBUS_SYSTEM_CONFIG.replace("__SOCK__", &escaped_sock);
         if fs::write(&sys_conf, conf_text).is_ok() {
-            if let Ok(child) = Command::new(&dbus_bin)
-                .args(["--nofork", "--nopidfile", "--config-file"])
-                .arg(&sys_conf)
-                .stdin(Stdio::null())
-                .spawn()
-            {
+            let spec = DaemonRestartSpec {
+                bin: dbus_bin.clone(),
+                args: vec![
+                    OsString::from("--nofork"),
+                    OsString::from("--nopidfile"),
+                    OsString::from("--config-file"),
+                    sys_conf.into_os_string(),
+                ],
+                silence_output: false,
+                remove_socket: Some(sys_sock.clone()),
+            };
+            if let Ok(child) = spawn_daemon(&spec) {
                 let pid = child.id();
-                self.daemons.push(("dbus-system", child));
+                self.daemons
+                    .push(TrackedDaemon::restartable("dbus-system", child, spec));
                 wait_for_socket(&sys_sock, Duration::from_secs(2));
                 // Best-effort standard symlink for unmodified Linux clients.
                 if sys_sock.exists() {
@@ -114,15 +169,23 @@ impl Supervisor {
             if fs::create_dir_all(&rt).is_ok() {
                 let _ = fs::set_permissions(&rt, fs::Permissions::from_mode(0o700));
                 let ses_sock = rt.join("bus");
-                let _ = fs::remove_file(&ses_sock);
                 let addr = format!("unix:path={}", ses_sock.display());
-                if let Ok(child) = Command::new(&dbus_bin)
-                    .args(["--session", "--nofork", "--nopidfile", "--address", &addr])
-                    .stdin(Stdio::null())
-                    .spawn()
-                {
+                let spec = DaemonRestartSpec {
+                    bin: dbus_bin,
+                    args: vec![
+                        OsString::from("--session"),
+                        OsString::from("--nofork"),
+                        OsString::from("--nopidfile"),
+                        OsString::from("--address"),
+                        OsString::from(addr),
+                    ],
+                    silence_output: false,
+                    remove_socket: Some(ses_sock.clone()),
+                };
+                if let Ok(child) = spawn_daemon(&spec) {
                     let pid = child.id();
-                    self.daemons.push(("dbus-session", child));
+                    self.daemons
+                        .push(TrackedDaemon::restartable("dbus-session", child, spec));
                     wait_for_socket(&ses_sock, Duration::from_secs(2));
                     eprintln!("[session] session dbus ready (pid={pid})");
                 }
@@ -134,13 +197,15 @@ impl Supervisor {
         let Some(pw_bin) = find_executable("pipewire") else {
             return;
         };
-        if let Ok(child) = Command::new(pw_bin)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            self.daemons.push(("pipewire", child));
+        let pw_spec = DaemonRestartSpec {
+            bin: pw_bin,
+            args: Vec::new(),
+            silence_output: true,
+            remove_socket: None,
+        };
+        if let Ok(child) = spawn_daemon(&pw_spec) {
+            self.daemons
+                .push(TrackedDaemon::restartable("pipewire", child, pw_spec));
             if let Ok(rt) = env::var("XDG_RUNTIME_DIR") {
                 wait_for_socket(
                     &PathBuf::from(rt).join("pipewire-0"),
@@ -148,13 +213,15 @@ impl Supervisor {
                 );
             }
             if let Some(wp_bin) = find_executable("wireplumber") {
-                if let Ok(wp) = Command::new(wp_bin)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    self.daemons.push(("wireplumber", wp));
+                let wp_spec = DaemonRestartSpec {
+                    bin: wp_bin,
+                    args: Vec::new(),
+                    silence_output: true,
+                    remove_socket: None,
+                };
+                if let Ok(wp) = spawn_daemon(&wp_spec) {
+                    self.daemons
+                        .push(TrackedDaemon::restartable("wireplumber", wp, wp_spec));
                 }
             }
         }
@@ -176,7 +243,8 @@ impl Supervisor {
                 bin.display(),
                 child.id()
             );
-            self.daemons.push(("dl-shell", child));
+            self.daemons
+                .push(TrackedDaemon::unsupervised("dl-shell", child));
         }
     }
 
@@ -351,7 +419,105 @@ impl Supervisor {
                 exited.push((id, code));
             }
         }
+        if !self.shutting_down {
+            self.supervise_daemons();
+        }
         exited
+    }
+
+    fn supervise_daemons(&mut self) {
+        if self.shutting_down {
+            return;
+        }
+        let now = Instant::now();
+        for daemon in &mut self.daemons {
+            if daemon.restart.is_none() {
+                continue;
+            }
+            if let Some(ref mut child) = daemon.child {
+                let exited = match child.try_wait() {
+                    Ok(Some(status)) => Some(Some(status)),
+                    Ok(None) => None,
+                    Err(_) => Some(None),
+                };
+                if let Some(status) = exited {
+                    daemon.child = None;
+                    if daemon.restarts < MAX_DAEMON_RESTARTS {
+                        let delay = restart_backoff(daemon.restarts);
+                        daemon.next_restart_at = Some(now + delay);
+                        eprintln!(
+                            "[session] daemon {} exited ({status:?}); scheduling restart {}/{} in {}s",
+                            daemon.name,
+                            daemon.restarts + 1,
+                            MAX_DAEMON_RESTARTS,
+                            delay.as_secs()
+                        );
+                    } else {
+                        daemon.next_restart_at = None;
+                        eprintln!(
+                            "[session] daemon {} exited ({status:?}); max restarts ({MAX_DAEMON_RESTARTS}) reached",
+                            daemon.name
+                        );
+                    }
+                }
+                continue;
+            }
+
+            let Some(due) = daemon.next_restart_at else {
+                continue;
+            };
+            if now < due {
+                continue;
+            }
+            if daemon.restarts >= MAX_DAEMON_RESTARTS {
+                daemon.next_restart_at = None;
+                continue;
+            }
+            let Some(ref spec) = daemon.restart else {
+                daemon.next_restart_at = None;
+                continue;
+            };
+            daemon.restarts += 1;
+            match spawn_daemon(spec) {
+                Ok(child) => {
+                    let pid = child.id();
+                    daemon.child = Some(child);
+                    daemon.next_restart_at = None;
+                    eprintln!(
+                        "[session] restarted daemon {} (pid={}, attempt={}/{})",
+                        daemon.name, pid, daemon.restarts, MAX_DAEMON_RESTARTS
+                    );
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    daemon.restarts = MAX_DAEMON_RESTARTS;
+                    daemon.next_restart_at = None;
+                    eprintln!(
+                        "[session] daemon {} binary missing ({}); disabling restarts",
+                        daemon.name,
+                        spec.bin.display()
+                    );
+                }
+                Err(err) => {
+                    if daemon.restarts < MAX_DAEMON_RESTARTS {
+                        let delay = restart_backoff(daemon.restarts);
+                        daemon.next_restart_at = Some(now + delay);
+                        eprintln!(
+                            "[session] failed to restart daemon {} ({err}); retry {}/{} in {}s",
+                            daemon.name,
+                            daemon.restarts + 1,
+                            MAX_DAEMON_RESTARTS,
+                            delay.as_secs()
+                        );
+                    } else {
+                        daemon.next_restart_at = None;
+                        eprintln!(
+                            "[session] failed to restart daemon {} ({err}); max restarts ({MAX_DAEMON_RESTARTS}) reached",
+                            daemon.name
+                        );
+                    }
+                }
+            }
+        }
     }
 
     pub fn request_power(&mut self, action: PowerAction) -> Result<(), (u16, String)> {
@@ -394,6 +560,7 @@ impl Supervisor {
     }
 
     pub fn shutdown_all(&mut self) {
+        self.shutting_down = true;
         let ids: Vec<u64> = self.instances.keys().copied().collect();
         for id in ids {
             if let Some(inst) = self.instances.get(&id) {
@@ -406,12 +573,15 @@ impl Supervisor {
                 }
             }
         }
-        for (_, child) in self.daemons.iter().rev() {
-            let pid = child.id() as libc::pid_t;
-            if pid > 1 {
-                // SAFETY: signaling a tracked daemon PID still held in `self.daemons`.
-                unsafe {
-                    libc::kill(pid, libc::SIGTERM);
+        for daemon in self.daemons.iter_mut().rev() {
+            daemon.next_restart_at = None;
+            if let Some(ref child) = daemon.child {
+                let pid = child.id() as libc::pid_t;
+                if pid > 1 {
+                    // SAFETY: signaling a tracked daemon PID still held in `self.daemons`.
+                    unsafe {
+                        libc::kill(pid, libc::SIGTERM);
+                    }
                 }
             }
         }
@@ -421,7 +591,7 @@ impl Supervisor {
             let any_daemon = self
                 .daemons
                 .iter_mut()
-                .any(|(_, c)| matches!(c.try_wait(), Ok(None)));
+                .any(|d| matches!(d.child.as_mut().map(|c| c.try_wait()), Some(Ok(None))));
             if self.instances.is_empty() && !any_daemon {
                 break;
             }
@@ -433,10 +603,12 @@ impl Supervisor {
                 let _ = inst.child.wait();
             }
         }
-        for (_, mut child) in std::mem::take(&mut self.daemons).into_iter().rev() {
-            if matches!(child.try_wait(), Ok(None)) {
-                let _ = child.kill();
-                let _ = child.wait();
+        for daemon in std::mem::take(&mut self.daemons).into_iter().rev() {
+            if let Some(mut child) = daemon.child {
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
             }
         }
     }
@@ -499,6 +671,26 @@ fn find_terminal() -> Option<TerminalSpec> {
         }
     }
     None
+}
+
+fn restart_backoff(attempt: u32) -> Duration {
+    let shift = attempt.min(4);
+    let secs = INITIAL_RESTART_BACKOFF_SECS
+        .saturating_mul(1u64 << shift)
+        .min(MAX_RESTART_BACKOFF_SECS);
+    Duration::from_secs(secs)
+}
+
+fn spawn_daemon(spec: &DaemonRestartSpec) -> io::Result<Child> {
+    if let Some(ref sock) = spec.remove_socket {
+        let _ = fs::remove_file(sock);
+    }
+    let mut cmd = Command::new(&spec.bin);
+    cmd.args(&spec.args).stdin(Stdio::null());
+    if spec.silence_output {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    cmd.spawn()
 }
 
 fn wait_for_socket(path: &Path, timeout: Duration) {
@@ -576,6 +768,194 @@ mod tests {
             resolve_override_bin_in(Path::new("relative/dir"), "dl-settings"),
             None
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn test_supervisor(run_dir: &Path) -> Supervisor {
+        Supervisor::new(SupervisorConfig {
+            run_dir: run_dir.to_path_buf(),
+            power_file: run_dir.join("power_action"),
+            start_daemons: false,
+            start_shell: false,
+            shell_bin: None,
+            app_dirs: Vec::new(),
+        })
+    }
+
+    fn wait_for_child_exit(child: &mut Child) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("child did not exit before deadline");
+    }
+
+    #[test]
+    fn restart_backoff_is_bounded_exponential() {
+        assert_eq!(restart_backoff(0), Duration::from_secs(1));
+        assert_eq!(restart_backoff(1), Duration::from_secs(2));
+        assert_eq!(restart_backoff(2), Duration::from_secs(4));
+        assert_eq!(restart_backoff(3), Duration::from_secs(8));
+        assert_eq!(restart_backoff(4), Duration::from_secs(16));
+        assert_eq!(restart_backoff(5), Duration::from_secs(16));
+        assert_eq!(restart_backoff(u32::MAX), Duration::from_secs(16));
+    }
+
+    #[test]
+    fn daemon_restart_enforces_backoff_and_max_restarts() {
+        let dir = env::temp_dir().join(format!("dl_sup_restart_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("crash.sh");
+        let log = dir.join("starts.log");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\necho x >> '{}'\nexit 1\n", log.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let spec = DaemonRestartSpec {
+            bin: script,
+            args: Vec::new(),
+            silence_output: true,
+            remove_socket: None,
+        };
+        let mut sup = test_supervisor(&dir);
+        let child = spawn_daemon(&spec).unwrap();
+        sup.daemons
+            .push(TrackedDaemon::restartable("pipewire", child, spec));
+
+        for attempt in 0..MAX_DAEMON_RESTARTS {
+            wait_for_child_exit(sup.daemons[0].child.as_mut().unwrap());
+            let before = Instant::now();
+            sup.reap_exited();
+            assert!(sup.daemons[0].child.is_none());
+            assert_eq!(sup.daemons[0].restarts, attempt);
+            let due = sup.daemons[0]
+                .next_restart_at
+                .expect("restart must be scheduled");
+            let expected = restart_backoff(attempt);
+            assert!(due >= before + expected);
+            assert!(due <= before + expected + Duration::from_millis(500));
+
+            // Non-blocking: calling reap_exited before due time does not respawn.
+            sup.reap_exited();
+            assert!(sup.daemons[0].child.is_none());
+            assert_eq!(sup.daemons[0].restarts, attempt);
+
+            // Simulate elapsed backoff and trigger restart.
+            sup.daemons[0].next_restart_at = Some(Instant::now() - Duration::from_millis(1));
+            sup.reap_exited();
+            assert!(sup.daemons[0].child.is_some());
+            assert_eq!(sup.daemons[0].restarts, attempt + 1);
+            assert!(sup.daemons[0].next_restart_at.is_none());
+        }
+
+        // Next crash exceeds MAX_DAEMON_RESTARTS and disables restarts.
+        wait_for_child_exit(sup.daemons[0].child.as_mut().unwrap());
+        sup.reap_exited();
+        assert!(sup.daemons[0].child.is_none());
+        assert_eq!(sup.daemons[0].restarts, MAX_DAEMON_RESTARTS);
+        assert!(sup.daemons[0].next_restart_at.is_none());
+
+        let starts = fs::read_to_string(&log).unwrap().lines().count();
+        assert_eq!(starts, (MAX_DAEMON_RESTARTS + 1) as usize);
+
+        sup.shutdown_all();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daemon_restart_stops_on_missing_binary() {
+        let dir = env::temp_dir().join(format!("dl_sup_missing_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("gone.sh");
+        fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let spec = DaemonRestartSpec {
+            bin: script.clone(),
+            args: Vec::new(),
+            silence_output: true,
+            remove_socket: None,
+        };
+        let mut sup = test_supervisor(&dir);
+        let child = spawn_daemon(&spec).unwrap();
+        sup.daemons
+            .push(TrackedDaemon::restartable("wireplumber", child, spec));
+
+        wait_for_child_exit(sup.daemons[0].child.as_mut().unwrap());
+        fs::remove_file(&script).unwrap();
+
+        sup.reap_exited();
+        sup.daemons[0].next_restart_at = Some(Instant::now() - Duration::from_millis(1));
+        sup.reap_exited();
+        assert!(sup.daemons[0].child.is_none());
+        assert_eq!(sup.daemons[0].restarts, MAX_DAEMON_RESTARTS);
+        assert!(sup.daemons[0].next_restart_at.is_none());
+
+        // Subsequent ticks do not re-arm restarts.
+        sup.reap_exited();
+        assert!(sup.daemons[0].child.is_none());
+        assert!(sup.daemons[0].next_restart_at.is_none());
+
+        sup.shutdown_all();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsupervised_daemon_is_not_restarted() {
+        let dir = env::temp_dir().join(format!("dl_sup_unsup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut sup = test_supervisor(&dir);
+        let child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        sup.daemons
+            .push(TrackedDaemon::unsupervised("dl-shell", child));
+
+        wait_for_child_exit(sup.daemons[0].child.as_mut().unwrap());
+        sup.reap_exited();
+        assert_eq!(sup.daemons[0].restarts, 0);
+        assert!(sup.daemons[0].next_restart_at.is_none());
+
+        sup.shutdown_all();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shutdown_all_stops_restarts_and_reaps_daemon() {
+        let dir = env::temp_dir().join(format!("dl_sup_shutdown_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let spec = DaemonRestartSpec {
+            bin: PathBuf::from("/bin/sh"),
+            args: vec![OsString::from("-c"), OsString::from("sleep 30")],
+            silence_output: true,
+            remove_socket: None,
+        };
+        let mut sup = test_supervisor(&dir);
+        let child = spawn_daemon(&spec).unwrap();
+        sup.daemons
+            .push(TrackedDaemon::restartable("dbus-session", child, spec));
+
+        sup.shutdown_all();
+        assert!(sup.shutting_down);
+        assert!(sup.daemons.is_empty());
+
+        sup.reap_exited();
+        assert!(sup.daemons.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
