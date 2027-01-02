@@ -3,7 +3,7 @@ name = "dl-platform-linux"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Conventional Linux host capability discovery and XDG session adapter for DroidLinux Desktop"
+description = "Conventional Linux host capability discovery and XDG session adapter for DLDesktop"
 
 [features]
 default = []

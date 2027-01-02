@@ -1,4 +1,4 @@
-//! Conventional Linux platform adapter for DroidLinux Desktop.
+//! Conventional Linux platform adapter for DLDesktop.
 //!
 //! Discovers host capabilities dynamically at runtime without requiring root,
 //! Ubuntu-specific paths, or mandatory host daemons. Integrates with standard

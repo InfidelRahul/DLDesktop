@@ -3,7 +3,7 @@ name = "dl-session"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Pure-Rust guest session daemon for DroidLinux Desktop (XDG discovery, supervisor, dl-launcher.sock)"
+description = "Pure-Rust guest session daemon for DLDesktop (XDG discovery, supervisor, dl-launcher.sock)"
 
 [lib]
 name = "dl_session"

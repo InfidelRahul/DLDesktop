@@ -3,7 +3,7 @@ name = "dl-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Portable pure-Rust desktop shell model, hit-testing, declarative scene builder, and dl-ipc client for DroidLinux Desktop"
+description = "Portable pure-Rust desktop shell model, hit-testing, declarative scene builder, and dl-ipc client for DLDesktop"
 
 [dependencies]
 dl-core = { path = "../dl-core" }

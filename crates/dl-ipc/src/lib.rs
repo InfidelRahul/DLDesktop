@@ -2,7 +2,7 @@
 //!
 //! Frame layout (little-endian, 12-byte header):
 //! - `[0..4]`:  magic `b"DLIP"`
-//! - `[4..6]`:  protocol version (`PROTOCOL_VERSION = 1`)
+//! - `[4..6]`:  protocol version (`PROTOCOL_VERSION = 4`)
 //! - `[6..8]`:  message kind (`u16`)
 //! - `[8..12]`: payload length (`u32`, capped at `MAX_PAYLOAD_BYTES`)
 //!

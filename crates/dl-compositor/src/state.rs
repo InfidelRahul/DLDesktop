@@ -188,7 +188,7 @@ impl DlCompositorState {
             PhysicalProperties {
                 size: (0, 0).into(),
                 subpixel: Subpixel::Unknown,
-                make: "DroidLinux".into(),
+                make: "DLDesktop".into(),
                 model: "Virtual Output".into(),
             },
         );

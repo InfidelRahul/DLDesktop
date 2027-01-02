@@ -1,6 +1,6 @@
-//! Pure-Rust guest session daemon for DroidLinux Desktop.
+//! Pure-Rust guest session daemon for DLDesktop.
 //!
-//! Binds `<run-dir>/dl-launcher.sock`, serves `dl-ipc` v1 with same-UID
+//! Binds `<run-dir>/dl-launcher.sock`, serves `dl-ipc` v4 with same-UID
 //! verification, optionally supervises `dbus-daemon`, `pipewire`/`wireplumber`,
 //! and `dl-shell`, and shuts down cleanly on `SIGTERM`, `SIGINT`, or `RequestPower`.
 

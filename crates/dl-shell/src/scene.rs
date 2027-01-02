@@ -1600,7 +1600,7 @@ impl SceneBuilder {
                     }
                 })
                 .filter(|s| !s.is_empty())
-                .unwrap_or("DroidLinux");
+                .unwrap_or("DLDesktop");
             let logo_d = 22u32.min(regions.top_bar.height.saturating_sub(6));
             let logo_y =
                 regions.top_bar.y + ((regions.top_bar.height.saturating_sub(logo_d)) / 2) as i32;

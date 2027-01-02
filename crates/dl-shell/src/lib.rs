@@ -1,5 +1,5 @@
 //! `dl-shell`: portable pure-Rust desktop shell model, declarative scene builder,
-//! and `dl-ipc` client for DroidLinux Desktop.
+//! and `dl-ipc` client for DLDesktop.
 
 pub mod ipc_client;
 pub mod kit_view;

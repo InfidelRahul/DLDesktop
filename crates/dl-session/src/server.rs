@@ -1,4 +1,4 @@
-//! `dl-launcher.sock` Unix-domain socket server speaking `dl-ipc` v1 with
+//! `dl-launcher.sock` Unix-domain socket server speaking `dl-ipc` v4 with
 //! `0600` socket permissions and `SO_PEERCRED` same-UID verification.
 
 use std::fs;

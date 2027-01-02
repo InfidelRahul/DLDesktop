@@ -3,7 +3,7 @@ name = "dl-monitor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Real /proc system monitor for DroidLinux Desktop"
+description = "Real /proc system monitor for DLDesktop"
 
 [dependencies]
 dl-graphics = { path = "../../crates/dl-graphics" }

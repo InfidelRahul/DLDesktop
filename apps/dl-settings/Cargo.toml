@@ -3,7 +3,7 @@ name = "dl-settings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Versioned atomic settings app for DroidLinux Desktop"
+description = "Versioned atomic settings app for DLDesktop"
 
 [dependencies]
 dl-core = { path = "../../crates/dl-core" }

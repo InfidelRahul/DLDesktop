@@ -3,7 +3,7 @@ name = "dl-files"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Real Linux filesystem manager for DroidLinux Desktop"
+description = "Real Linux filesystem manager for DLDesktop"
 
 [dependencies]
 dl-kit = { path = "../../crates/dl-kit", features = ["wayland"] }
