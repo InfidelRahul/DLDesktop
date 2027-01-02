@@ -10,6 +10,7 @@
 //! MIME resolution; command execution is isolated behind the explicit
 //! `RunInTerminal` message so search never runs arbitrary shell commands.
 
+use std::fmt;
 use std::io::{self, Read, Write};
 
 pub const MAGIC: [u8; 4] = *b"DLIP";
@@ -30,6 +31,24 @@ pub enum IpcError {
     InvalidValue,
     TrailingBytes(usize),
 }
+
+impl fmt::Display for IpcError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(k) => write!(f, "IPC I/O error: {k:?}"),
+            Self::BadMagic(m) => write!(f, "invalid DLIP magic: {m:?}"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported DLIP version: {v}"),
+            Self::UnknownKind(k) => write!(f, "unknown DLIP message kind: {k}"),
+            Self::PayloadTooLarge(n) => write!(f, "DLIP payload {n} exceeds {MAX_PAYLOAD_BYTES}"),
+            Self::Truncated => write!(f, "truncated DLIP frame"),
+            Self::InvalidUtf8 => write!(f, "invalid UTF-8 in DLIP payload"),
+            Self::InvalidValue => write!(f, "invalid enum/bool value in DLIP payload"),
+            Self::TrailingBytes(n) => write!(f, "DLIP payload has {n} trailing bytes"),
+        }
+    }
+}
+
+impl std::error::Error for IpcError {}
 
 impl From<io::Error> for IpcError {
     fn from(err: io::Error) -> Self {
@@ -679,6 +698,23 @@ mod tests {
                 wallpaper_id: 2,
                 resolution_preset: 3,
                 scale_override: 5,
+            },
+            Message::GetAppearanceExt,
+            Message::AppearanceExtState {
+                window_animations: true,
+                dock_animations: true,
+                blur_behind_panels: false,
+                dock_magnification: true,
+                dock_running_indicators: true,
+                focus_follows_pointer: false,
+                dnd_enabled: false,
+                font_family: 1,
+                text_size_px: 14,
+                ui_density: 1,
+                dock_size_px: 52,
+                workspace_count: 4,
+                titlebar_buttons_side: 1,
+                custom_wallpaper_path: "/home/user/wall.png".into(),
             },
             Message::EventInstanceStarted(AppInstance {
                 instance_id: 9,
