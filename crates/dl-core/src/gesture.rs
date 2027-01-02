@@ -69,20 +69,29 @@ impl Default for TouchGestureConfig {
 }
 
 impl TouchGestureConfig {
+    #[inline]
+    fn clamp_finite(v: f32, default: f32, min: f32, max: f32) -> f32 {
+        if v.is_finite() {
+            v.clamp(min, max)
+        } else {
+            default
+        }
+    }
+
     /// Clamps every timing and threshold into safe, ergonomic operating ranges.
     pub fn validate(&mut self) {
+        let d = Self::default();
         self.long_press_ms = self.long_press_ms.clamp(250, 1500);
         self.double_tap_ms = self.double_tap_ms.clamp(150, 700);
-        self.tap_tolerance_px = self.tap_tolerance_px.clamp(4.0, 24.0);
-        self.drag_threshold_px = self
-            .drag_threshold_px
-            .max(self.tap_tolerance_px)
-            .clamp(4.0, 36.0);
+        self.tap_tolerance_px = Self::clamp_finite(self.tap_tolerance_px, d.tap_tolerance_px, 4.0, 24.0);
+        let drag = Self::clamp_finite(self.drag_threshold_px, d.drag_threshold_px, 4.0, 36.0);
+        self.drag_threshold_px = drag.max(self.tap_tolerance_px).clamp(4.0, 36.0);
         self.velocity_window_ms = self.velocity_window_ms.clamp(50, 250);
         self.edge_zone_px = self.edge_zone_px.clamp(8, 64);
-        self.swipe_threshold_px = self.swipe_threshold_px.clamp(32.0, 240.0);
-        self.pinch_threshold = self.pinch_threshold.clamp(0.02, 0.35);
-        self.rotation_threshold_rad = self.rotation_threshold_rad.clamp(0.03, 0.60);
+        self.swipe_threshold_px = Self::clamp_finite(self.swipe_threshold_px, d.swipe_threshold_px, 32.0, 240.0);
+        self.pinch_threshold = Self::clamp_finite(self.pinch_threshold, d.pinch_threshold, 0.02, 0.35);
+        self.rotation_threshold_rad =
+            Self::clamp_finite(self.rotation_threshold_rad, d.rotation_threshold_rad, 0.03, 0.60);
     }
 
     pub fn validated(mut self) -> Self {
@@ -1193,5 +1202,24 @@ mod tests {
             assert_eq!(ga.active_touch_count(), 0);
             assert_eq!(ga.owner(), GestureOwner::Unclaimed);
         }
+    }
+
+    #[test]
+    fn validate_replaces_nan_and_inf_with_defaults() {
+        let d = TouchGestureConfig::default();
+        let cfg = TouchGestureConfig {
+            tap_tolerance_px: f32::NAN,
+            drag_threshold_px: f32::INFINITY,
+            swipe_threshold_px: f32::NEG_INFINITY,
+            pinch_threshold: f32::NAN,
+            rotation_threshold_rad: f32::NAN,
+            ..d
+        }
+        .validated();
+        assert_eq!(cfg.tap_tolerance_px, d.tap_tolerance_px);
+        assert_eq!(cfg.drag_threshold_px, d.drag_threshold_px.max(d.tap_tolerance_px));
+        assert_eq!(cfg.swipe_threshold_px, d.swipe_threshold_px);
+        assert_eq!(cfg.pinch_threshold, d.pinch_threshold);
+        assert_eq!(cfg.rotation_threshold_rad, d.rotation_threshold_rad);
     }
 }
