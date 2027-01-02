@@ -286,13 +286,7 @@ const fn libc_o_nofollow() -> i32 {
     0o400000
 }
 
-#[cfg(all(target_os = "android", not(target_os = "linux")))]
-#[inline]
-const fn libc_o_nofollow() -> i32 {
-    0o400000
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(target_os = "linux"))]
 #[inline]
 const fn libc_o_nofollow() -> i32 {
     0

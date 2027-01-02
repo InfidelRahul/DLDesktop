@@ -122,8 +122,13 @@ impl SettingsService for LinuxSettingsService {
                     }
                 }
                 "accent" => pref.accent = AccentColor::from_name(val),
-                "reduce_motion" => pref.reduce_motion = val == "true",
+                "reduced_motion" | "reduce_motion" => pref.reduce_motion = val == "true",
                 "high_contrast" => pref.high_contrast = val == "true",
+                "text_scale_pct" => {
+                    if let Ok(pct) = val.parse::<u16>() {
+                        pref.text_scale_pct = pct.clamp(50, 200);
+                    }
+                }
                 _ => {}
             }
         }
@@ -140,10 +145,12 @@ impl SettingsService for LinuxSettingsService {
             "dark"
         };
         let body = format!(
-            "theme = \"{mode_s}\"\naccent = \"{}\"\nreduce_motion = {}\nhigh_contrast = {}\n",
+            "theme = \"{mode_s}\"\naccent = \"{}\"\nreduce_motion = {}\nreduced_motion = {}\nhigh_contrast = {}\ntext_scale_pct = {}\n",
             pref.accent.as_str(),
             pref.reduce_motion,
-            pref.high_contrast
+            pref.reduce_motion,
+            pref.high_contrast,
+            pref.text_scale_pct
         );
         let tmp = self.path.with_extension("toml.tmp");
         fs::write(&tmp, body)
@@ -561,9 +568,11 @@ impl PowerService for LinuxPowerService {
                         .and_then(|s| s.trim().parse::<u8>().ok())
                         .map(|v| v.min(100));
                     let st = fs::read_to_string(p.join("status")).unwrap_or_default();
-                    let charging = st.trim().eq_ignore_ascii_case("Charging");
+                    let status = st.trim();
+                    let charging = status.eq_ignore_ascii_case("Charging");
+                    let on_battery = status.eq_ignore_ascii_case("Discharging");
                     return Ok(PowerStatus {
-                        on_battery: !charging,
+                        on_battery,
                         percent: cap,
                         charging,
                         supply_name: entry.file_name().to_string_lossy().into_owned(),

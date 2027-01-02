@@ -208,13 +208,14 @@ impl PowerService for LinuxDbusPowerService {
                     let pct = get_prop("Percentage")
                         .and_then(|v| f64::try_from(&v).ok())
                         .map(|f| f.round().clamp(0.0, 100.0) as u8);
-                    // UPower Device State: 1 = Charging, 2 = Discharging.
+                    // UPower Device State: 1 = Charging, 2 = Discharging, 4 = FullyCharged.
                     let state = get_prop("State")
                         .and_then(|v| u32::try_from(&v).ok())
                         .unwrap_or(0);
                     let charging = state == 1;
+                    let on_battery = state == 2;
                     return Ok(PowerStatus {
-                        on_battery: !charging,
+                        on_battery,
                         percent: pct,
                         charging,
                         supply_name: "UPower DisplayDevice".into(),
