@@ -102,9 +102,9 @@ pub fn build_shell_tree_with_windows(
             format!("{}  {}", shell.date_label, shell.clock_label)
         },
         wifi_on: !shell.quick_settings.airplane_mode
-            && shell.quick_settings.wifi_enabled.unwrap_or(true),
-        bluetooth_on: shell.quick_settings.bluetooth_enabled.unwrap_or(true),
-        battery_pct: shell.quick_settings.battery_pct.or(Some(88)),
+            && shell.quick_settings.wifi_enabled.unwrap_or(false),
+        bluetooth_on: shell.quick_settings.bluetooth_enabled.unwrap_or(false),
+        battery_pct: shell.quick_settings.battery_pct,
         unread_alerts: shell.unread_notifications || !shell.notifications().is_empty(),
     })
     .key("shell-top-bar");
@@ -231,25 +231,36 @@ pub fn build_shell_tree_with_windows(
                 .key("shell-launcher"),
             )
         }
-        ShellMode::QuickSettings => Some(
-            UiNode::new(ControlCenter {
-                user_name: if shell.user_label.is_empty() {
-                    "Admin".into()
-                } else {
-                    shell.user_label.clone()
-                },
-                status_text: "Online".into(),
-                wifi_on: shell.quick_settings.wifi_enabled.unwrap_or(true)
-                    && !shell.quick_settings.airplane_mode,
-                bluetooth_on: shell.quick_settings.bluetooth_enabled.unwrap_or(true),
-                airplane_on: shell.quick_settings.airplane_mode,
-                brightness_pct: shell.quick_settings.screen_brightness_pct,
-                volume_pct: shell.quick_settings.volume_pct.unwrap_or(60),
-                dark_mode: shell.theme_mode == ThemeMode::Dark,
-                focus_mode: shell.quick_settings.do_not_disturb,
-            })
-            .key("shell-quick-settings"),
-        ),
+        ShellMode::QuickSettings => {
+            let status_text = if shell.quick_settings.airplane_mode {
+                "Airplane"
+            } else {
+                match shell.quick_settings.wifi_enabled {
+                    Some(true) => "Connected",
+                    Some(false) => "Offline",
+                    None => "Unavailable",
+                }
+            };
+            Some(
+                UiNode::new(ControlCenter {
+                    user_name: if shell.user_label.is_empty() {
+                        "Admin".into()
+                    } else {
+                        shell.user_label.clone()
+                    },
+                    status_text: status_text.into(),
+                    wifi_on: shell.quick_settings.wifi_enabled.unwrap_or(false)
+                        && !shell.quick_settings.airplane_mode,
+                    bluetooth_on: shell.quick_settings.bluetooth_enabled.unwrap_or(false),
+                    airplane_on: shell.quick_settings.airplane_mode,
+                    brightness_pct: shell.quick_settings.screen_brightness_pct,
+                    volume_pct: shell.quick_settings.volume_pct.unwrap_or(0),
+                    dark_mode: shell.theme_mode == ThemeMode::Dark,
+                    focus_mode: shell.quick_settings.do_not_disturb,
+                })
+                .key("shell-quick-settings"),
+            )
+        }
         ShellMode::Overview => {
             let mut row = UiNode::new(StackComponent::row(12).padding(InsetsPx::all(12)))
                 .key("shell-overview-grid");
@@ -375,15 +386,50 @@ pub fn build_shell_tree_with_windows(
                         ButtonComponent::new("About").command("shell.launch.org.dl.about.desktop"),
                     ))
                     .child(UiNode::new(
-                        ButtonComponent::ghost("Log Out").command("shell.power.logout"),
+                        ButtonComponent::new("Lock Screen")
+                            .icon(IconName::Lock)
+                            .command("shell.lock"),
                     ))
                     .child(UiNode::new(
-                        ButtonComponent::new("Restart").command("shell.power.reboot"),
+                        ButtonComponent::new("Switch User")
+                            .icon(IconName::Users)
+                            .command("shell.switch_user"),
                     ))
                     .child(UiNode::new(
-                        ButtonComponent::destructive("Shut Down")
-                            .icon(IconName::Power)
-                            .command("shell.power.poweroff"),
+                        ButtonComponent::new("Suspend")
+                            .icon(IconName::Sleep)
+                            .command("shell.power.suspend"),
+                    ))
+                    .child(UiNode::new(
+                        ButtonComponent::ghost(
+                            if shell.pending_power_confirm == Some(dl_ipc::PowerAction::Logout) {
+                                "Confirm Log Out"
+                            } else {
+                                "Log Out…"
+                            },
+                        )
+                        .command("shell.power.logout"),
+                    ))
+                    .child(UiNode::new(
+                        ButtonComponent::new(
+                            if shell.pending_power_confirm == Some(dl_ipc::PowerAction::Reboot) {
+                                "Confirm Restart"
+                            } else {
+                                "Restart…"
+                            },
+                        )
+                        .command("shell.power.reboot"),
+                    ))
+                    .child(UiNode::new(
+                        ButtonComponent::destructive(
+                            if shell.pending_power_confirm == Some(dl_ipc::PowerAction::PowerOff) {
+                                "Confirm Shut Down"
+                            } else {
+                                "Shut Down…"
+                            },
+                        )
+                        .icon(IconName::Power)
+                        .command("shell.power.poweroff"),
                     )),
             ),
         ),
@@ -545,6 +591,10 @@ pub fn shell_chrome_signature_with_windows(
     shell.quick_settings.muted.hash(&mut h);
     shell.quick_settings.battery_pct.hash(&mut h);
     shell.quick_settings.charging.hash(&mut h);
+    shell
+        .pending_power_confirm
+        .map(std::mem::discriminant)
+        .hash(&mut h);
     workspaces.len().hash(&mut h);
     active_workspace_idx.hash(&mut h);
     shell.apps.len().hash(&mut h);
@@ -640,9 +690,12 @@ fn infer_shell_command_for_label(label: &str, shell: &ShellState) -> Option<Stri
             Some("shell.launch.org.dl.settings.desktop".into())
         }
         "About" => Some("shell.launch.org.dl.about.desktop".into()),
-        "Log Out" => Some("shell.power.logout".into()),
-        "Restart" => Some("shell.power.reboot".into()),
-        "Shut Down" => Some("shell.power.poweroff".into()),
+        "Lock Screen" => Some("shell.lock".into()),
+        "Switch User" => Some("shell.switch_user".into()),
+        "Suspend" => Some("shell.power.suspend".into()),
+        "Log Out" | "Log Out…" | "Confirm Log Out" => Some("shell.power.logout".into()),
+        "Restart" | "Restart…" | "Confirm Restart" => Some("shell.power.reboot".into()),
+        "Shut Down" | "Shut Down…" | "Confirm Shut Down" => Some("shell.power.poweroff".into()),
         other => shell
             .apps
             .iter()
@@ -970,19 +1023,44 @@ pub fn dispatch_shell_kit_command_in_workspaces(
             shell.toggle_mode(ShellMode::Notifications);
             Vec::new()
         }
-        "shell.power.logout" => {
+        "shell.lock" => {
+            shell.pending_power_confirm = None;
+            shell.session_locked = true;
             shell.mode = ShellMode::Desktop;
-            vec![ShellAction::RequestPower(dl_ipc::PowerAction::Logout)]
+            vec![ShellAction::LockSession, ShellAction::Redraw]
         }
-        "shell.power.reboot" => {
+        "shell.switch_user" => {
+            shell.pending_power_confirm = None;
             shell.mode = ShellMode::Desktop;
-            vec![ShellAction::RequestPower(dl_ipc::PowerAction::Reboot)]
+            vec![ShellAction::SwitchUser, ShellAction::Redraw]
         }
-        "shell.power.poweroff" => {
+        "shell.power.suspend" => {
+            shell.pending_power_confirm = None;
             shell.mode = ShellMode::Desktop;
-            vec![ShellAction::RequestPower(dl_ipc::PowerAction::PowerOff)]
+            vec![
+                ShellAction::RequestPower(dl_ipc::PowerAction::Suspend),
+                ShellAction::Redraw,
+            ]
         }
+        "shell.power.logout" => confirm_or_request_power(shell, dl_ipc::PowerAction::Logout),
+        "shell.power.reboot" => confirm_or_request_power(shell, dl_ipc::PowerAction::Reboot),
+        "shell.power.poweroff" => confirm_or_request_power(shell, dl_ipc::PowerAction::PowerOff),
         _ => Vec::new(),
+    }
+}
+
+fn confirm_or_request_power(
+    shell: &mut ShellState,
+    action: dl_ipc::PowerAction,
+) -> Vec<ShellAction> {
+    if shell.pending_power_confirm == Some(action) {
+        shell.pending_power_confirm = None;
+        shell.mode = ShellMode::Desktop;
+        vec![ShellAction::RequestPower(action), ShellAction::Redraw]
+    } else {
+        shell.pending_power_confirm = Some(action);
+        shell.mode = ShellMode::SystemMenu;
+        vec![ShellAction::Redraw]
     }
 }
 
@@ -1068,11 +1146,23 @@ mod tests {
         assert_eq!(shell.quick_settings.screen_brightness_pct, 62);
         let _ = dispatch_shell_kit_command(&CommandId::new("shell.toggle_power_saver"), &mut shell);
         assert!(shell.quick_settings.power_saver);
-        let pwr = dispatch_shell_kit_command(&CommandId::new("shell.power.logout"), &mut shell);
+        let pwr_first = dispatch_shell_kit_command(&CommandId::new("shell.power.logout"), &mut shell);
+        assert_eq!(pwr_first, vec![ShellAction::Redraw]);
         assert_eq!(
-            pwr,
-            vec![ShellAction::RequestPower(dl_ipc::PowerAction::Logout)]
+            shell.pending_power_confirm,
+            Some(dl_ipc::PowerAction::Logout)
         );
+        assert_eq!(shell.mode, ShellMode::SystemMenu);
+        let pwr_confirm =
+            dispatch_shell_kit_command(&CommandId::new("shell.power.logout"), &mut shell);
+        assert_eq!(
+            pwr_confirm,
+            vec![
+                ShellAction::RequestPower(dl_ipc::PowerAction::Logout),
+                ShellAction::Redraw
+            ]
+        );
+        assert_eq!(shell.pending_power_confirm, None);
 
         for mode in [
             ShellMode::Overview,
@@ -1396,5 +1486,101 @@ mod tests {
             .unwrap();
         assert!(pal.commands.iter().any(|c| c.category == "Windows"));
         assert!(pal.commands.iter().any(|c| c.category == "Actions"));
+    }
+
+    #[test]
+    fn system_menu_session_actions_two_step_power_and_honest_statuses() {
+        let out = OutputInfo::from_logical(
+            1,
+            Size::new(1280, 720),
+            120,
+            60_000,
+            Rotation::Normal,
+            Insets::zero(),
+        );
+        let wm = WindowManager::new();
+        let mut shell = ShellState::new(out, PlatformCapabilities::minimal());
+        shell.quick_settings.wifi_enabled = None;
+        shell.quick_settings.bluetooth_enabled = None;
+        shell.quick_settings.battery_pct = None;
+        shell.quick_settings.volume_pct = None;
+        shell.mode = ShellMode::QuickSettings;
+
+        let (mut tree, _) = build_shell_tree(&shell, wm.workspaces(), &[], 0);
+        tree.layout(Size::new(1280, 720));
+        let bar = tree
+            .get::<SystemBar>(tree.find_by_key("shell-top-bar").unwrap())
+            .unwrap();
+        assert!(!bar.wifi_on);
+        assert!(!bar.bluetooth_on);
+        assert_eq!(bar.battery_pct, None);
+        let cc = tree
+            .get::<ControlCenter>(tree.find_by_key("shell-quick-settings").unwrap())
+            .unwrap();
+        assert!(!cc.wifi_on);
+        assert!(!cc.bluetooth_on);
+        assert_eq!(cc.volume_pct, 0);
+        assert_eq!(cc.status_text, "Unavailable");
+
+        shell.mode = ShellMode::SystemMenu;
+        let base_sig = shell_chrome_signature(&shell, wm.workspaces(), &[], 0);
+        let snap = build_shell_a11y_snapshot(&shell, wm.workspaces(), &[], 0);
+        for expected in ["Lock Screen", "Switch User", "Suspend", "Log Out…", "Restart…", "Shut Down…"] {
+            assert!(
+                snap.iter().any(|n| n.label == expected),
+                "missing SystemMenu item: {expected}"
+            );
+        }
+
+        // Reboot requires two clicks; switching to PowerOff resets confirmation.
+        assert_eq!(
+            dispatch_shell_kit_command(&CommandId::new("shell.power.reboot"), &mut shell),
+            vec![ShellAction::Redraw]
+        );
+        assert_eq!(
+            shell.pending_power_confirm,
+            Some(dl_ipc::PowerAction::Reboot)
+        );
+        assert_ne!(
+            shell_chrome_signature(&shell, wm.workspaces(), &[], 0),
+            base_sig
+        );
+        let confirm_snap = build_shell_a11y_snapshot(&shell, wm.workspaces(), &[], 0);
+        assert!(confirm_snap.iter().any(|n| n.label == "Confirm Restart"));
+        assert_eq!(
+            dispatch_shell_kit_command(&CommandId::new("shell.power.poweroff"), &mut shell),
+            vec![ShellAction::Redraw]
+        );
+        assert_eq!(
+            shell.pending_power_confirm,
+            Some(dl_ipc::PowerAction::PowerOff)
+        );
+        assert_eq!(
+            dispatch_shell_kit_command(&CommandId::new("shell.power.poweroff"), &mut shell),
+            vec![
+                ShellAction::RequestPower(dl_ipc::PowerAction::PowerOff),
+                ShellAction::Redraw
+            ]
+        );
+        assert_eq!(shell.pending_power_confirm, None);
+
+        // Suspend fires immediately matching state.rs.
+        assert_eq!(
+            dispatch_shell_kit_command(&CommandId::new("shell.power.suspend"), &mut shell),
+            vec![
+                ShellAction::RequestPower(dl_ipc::PowerAction::Suspend),
+                ShellAction::Redraw
+            ]
+        );
+        // Switch User & Lock Session match state.rs.
+        assert_eq!(
+            dispatch_shell_kit_command(&CommandId::new("shell.switch_user"), &mut shell),
+            vec![ShellAction::SwitchUser, ShellAction::Redraw]
+        );
+        assert_eq!(
+            dispatch_shell_kit_command(&CommandId::new("shell.lock"), &mut shell),
+            vec![ShellAction::LockSession, ShellAction::Redraw]
+        );
+        assert!(shell.session_locked);
     }
 }
