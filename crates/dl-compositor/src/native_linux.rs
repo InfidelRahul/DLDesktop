@@ -198,8 +198,7 @@ impl NativeLoopState {
                     continue;
                 }
                 let mut lock_elements: Vec<ShellRenderElement> = Vec::new();
-                if let Some(lock_surf) =
-                    self.compositor_state.lock_surface_for_output(&output_name)
+                if let Some(lock_surf) = self.compositor_state.lock_surface_for_output(&output_name)
                 {
                     let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                         smithay::backend::renderer::element::surface::render_elements_from_surface_tree(

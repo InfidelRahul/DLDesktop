@@ -1147,7 +1147,8 @@ mod tests {
         assert_eq!(shell.quick_settings.screen_brightness_pct, 62);
         let _ = dispatch_shell_kit_command(&CommandId::new("shell.toggle_power_saver"), &mut shell);
         assert!(shell.quick_settings.power_saver);
-        let pwr_first = dispatch_shell_kit_command(&CommandId::new("shell.power.logout"), &mut shell);
+        let pwr_first =
+            dispatch_shell_kit_command(&CommandId::new("shell.power.logout"), &mut shell);
         assert_eq!(pwr_first, vec![ShellAction::Redraw]);
         assert_eq!(
             shell.pending_power_confirm,
@@ -1526,7 +1527,14 @@ mod tests {
         shell.mode = ShellMode::SystemMenu;
         let base_sig = shell_chrome_signature(&shell, wm.workspaces(), &[], 0);
         let snap = build_shell_a11y_snapshot(&shell, wm.workspaces(), &[], 0);
-        for expected in ["Lock Screen", "Switch User", "Suspend", "Log Out…", "Restart…", "Shut Down…"] {
+        for expected in [
+            "Lock Screen",
+            "Switch User",
+            "Suspend",
+            "Log Out…",
+            "Restart…",
+            "Shut Down…",
+        ] {
             assert!(
                 snap.iter().any(|n| n.label == expected),
                 "missing SystemMenu item: {expected}"

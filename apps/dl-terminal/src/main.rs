@@ -314,6 +314,7 @@ pub struct TerminalState {
 }
 
 impl TerminalState {
+    #[cfg(test)]
     fn new(settings: LoadedSettings) -> Result<Self, String> {
         Self::new_with_command(settings, None)
     }
@@ -2691,10 +2692,7 @@ mod tests {
         assert_eq!(with_cwd.cwd, Some(base.canonicalize().unwrap()));
         assert_eq!(
             with_cwd.command,
-            Some((
-                "sh".into(),
-                vec!["-c".into(), "echo --cwd /ignored".into()],
-            ))
+            Some(("sh".into(), vec!["-c".into(), "echo --cwd /ignored".into()],))
         );
 
         let dd = parse_terminal_args(["--", "ls", "-la", "--color=never"]).unwrap();
