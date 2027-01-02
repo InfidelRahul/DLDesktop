@@ -593,6 +593,7 @@ pub fn shell_chrome_signature_with_windows(
     shell.quick_settings.charging.hash(&mut h);
     shell
         .pending_power_confirm
+        .as_ref()
         .map(std::mem::discriminant)
         .hash(&mut h);
     workspaces.len().hash(&mut h);
